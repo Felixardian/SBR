@@ -51,7 +51,7 @@ import java.util.Date
 import java.util.Locale
 
 class MainActivity : ComponentActivity() {
-    lateinit var host: BoxHost
+    internal lateinit var host: BoxHost
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         host = BoxHost(applicationContext) { method, arg ->

@@ -50,3 +50,23 @@ internal fun Connection.toWire(): Map<String, Any?> = mapOf(
         mapOf("id" to it.processId, "path" to it.processPath, "user" to it.userName, "packages" to it.packageNames)
     },
 )
+
+internal fun wireValue(value: Any?): Any? = when (value) {
+    Unit, org.json.JSONObject.NULL -> null
+    is org.json.JSONObject -> jsonObject(value)
+    is org.json.JSONArray -> (0 until value.length()).map { wireValue(value.get(it)) }
+    is Map<*, *> -> value.entries.associate { (key, entry) -> key.toString() to wireValue(entry) }
+    is Collection<*> -> value.map { wireValue(it) }
+    is Array<*> -> value.map { wireValue(it) }
+    else -> value
+}
+
+internal fun jsonObject(value: org.json.JSONObject): Map<String, Any?> =
+    value.keys().asSequence().associateWith { jsonValue(value.get(it)) }
+
+private fun jsonValue(value: Any?): Any? = when (value) {
+    org.json.JSONObject.NULL -> null
+    is org.json.JSONObject -> jsonObject(value)
+    is org.json.JSONArray -> (0 until value.length()).map { jsonValue(value.get(it)) }
+    else -> value
+}
