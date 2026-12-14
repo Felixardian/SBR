@@ -1,6 +1,16 @@
 package io.nekohasekai.sfa.compose
 
-import android.widget.Toast
+import top.yukonga.miuix.kmp.icon.MiuixIcons
+import top.yukonga.miuix.kmp.icon.extended.Download
+import top.yukonga.miuix.kmp.icon.extended.Edit
+import top.yukonga.miuix.kmp.icon.extended.GridView
+import top.yukonga.miuix.kmp.icon.extended.Link
+import top.yukonga.miuix.kmp.icon.extended.ListView
+import top.yukonga.miuix.kmp.icon.extended.Location
+import top.yukonga.miuix.kmp.icon.extended.Notes
+import top.yukonga.miuix.kmp.icon.extended.Reply
+import top.yukonga.miuix.kmp.icon.extended.Timer
+
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -34,22 +44,22 @@ private sealed interface ProcRoute {
     data class Form(val category: String?, val index: Int?) : ProcRoute
 }
 
-private data class ProcCategory(val key: String, val title: String, val icon: String, val color: Color)
+private data class ProcCategory(val key: String, val title: String, val icon: androidx.compose.ui.graphics.vector.ImageVector, val color: Color)
 
 private val rewriteCategories = listOf(
-    ProcCategory("url_rewrite", "URL 改写", "⇄", StashColors.teal),
-    ProcCategory("header_rewrite", "头部改写", "☰", StashColors.purple),
-    ProcCategory("body_rewrite", "正文改写", "✎", StashColors.orange),
-    ProcCategory("map_local", "模拟响应", "▣", StashColors.green),
-    ProcCategory("map_remote", "远程映射", "⤓", StashColors.blue),
+    ProcCategory("url_rewrite", "URL 改写", MiuixIcons.Link, StashColors.teal),
+    ProcCategory("header_rewrite", "头部改写", MiuixIcons.ListView, StashColors.purple),
+    ProcCategory("body_rewrite", "正文改写", MiuixIcons.Edit, StashColors.orange),
+    ProcCategory("map_local", "模拟响应", MiuixIcons.Reply, StashColors.green),
+    ProcCategory("map_remote", "远程映射", MiuixIcons.Download, StashColors.blue),
 )
 
 private val scriptCategories = listOf(
-    ProcCategory("generic", "通用脚本", "⌘", StashColors.purple),
-    ProcCategory("http", "HTTP 脚本", "◎", StashColors.blue),
-    ProcCategory("stream", "流脚本", "⇋", StashColors.teal),
-    ProcCategory("event", "事件脚本", "⚡", StashColors.orange),
-    ProcCategory("cron", "定时脚本", "◷", StashColors.green),
+    ProcCategory("generic", "通用脚本", MiuixIcons.Notes, StashColors.purple),
+    ProcCategory("http", "HTTP 脚本", MiuixIcons.Location, StashColors.blue),
+    ProcCategory("stream", "流脚本", MiuixIcons.GridView, StashColors.teal),
+    ProcCategory("event", "事件脚本", MiuixIcons.Timer, StashColors.orange),
+    ProcCategory("cron", "定时脚本", MiuixIcons.Timer, StashColors.green),
 )
 
 // ---------- config access / mutation helpers ----------
@@ -333,7 +343,7 @@ private fun ModuleForm(
                                 if (name.isBlank()) {
                                     name = runCatching { java.net.URI(target).host }.getOrNull() ?: name
                                 }
-                                Toast.makeText(context, "已拉取，点完成保存", Toast.LENGTH_SHORT).show()
+                                Snack.show("已拉取，点完成保存")
                             }
                             .onFailure { fetchError = it.message ?: "拉取失败" }
                         fetching = false

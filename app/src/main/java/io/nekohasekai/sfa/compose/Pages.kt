@@ -1,7 +1,6 @@
 package io.nekohasekai.sfa.compose
 
 import android.net.Uri
-import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
@@ -26,6 +25,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
+import top.yukonga.miuix.kmp.icon.MiuixIcons
+import top.yukonga.miuix.kmp.icon.extended.Download
+import top.yukonga.miuix.kmp.icon.extended.Import
 import io.nekohasekai.libbox.Libbox
 import io.nekohasekai.sfa.backend.connections.ConnectionsViewModel
 import io.nekohasekai.sfa.backend.log.LogViewModel
@@ -197,16 +199,8 @@ internal fun DnsServerForm(config: ConfigInfo, index: Int?, onClose: () -> Unit,
     }) {
         GroupTitle("服务器")
         StashCard {
-            var open by remember { mutableStateOf(false) }
-            Box {
-                FormRow("类型", type, valueColor = StashColors.blue, menu = true) { open = true }
-                DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-                    listOf("local", "udp", "tcp", "tls", "https", "quic", "h3", "dhcp", "mdns", "fakeip").forEach { option ->
-                        DropdownMenuItem(text = { Text((if (option == type) "✓ " else "") + option) },
-                            onClick = { type = option; open = false })
-                    }
-                }
-            }
+            val dnsTypes = listOf("local", "udp", "tcp", "tls", "https", "quic", "h3", "dhcp", "mdns", "fakeip")
+            DropdownRow("类型", dnsTypes, dnsTypes.indexOf(type).coerceAtLeast(0)) { type = dnsTypes[it] }
             Hairline()
             FieldRows(listOf(FieldSpec("tag", "名称", placeholder = "必填")), values, bools, headers)
             Hairline()
@@ -281,7 +275,7 @@ internal fun NodeImportPage(
                                 JSONObject(Libbox.addUIConfigNodes(config.root.toString(), nodes.toString(), false).config)
                             }
                         }.onSuccess { onSave(it) }
-                            .onFailure { Toast.makeText(context, it.message ?: "导入失败", Toast.LENGTH_SHORT).show() }
+                            .onFailure { Snack.show(it.message ?: "导入失败") }
                     }
                 }.padding(vertical = 13.dp), contentAlignment = Alignment.Center) {
                 Text("导入到当前配置", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
@@ -673,15 +667,10 @@ internal fun SettingsPage(onBack: () -> Unit) {
     ListScaffold("设置", onBack) {
         GroupTitle("服务")
         StashCard {
-            var open by remember { mutableStateOf(false) }
-            Box {
-                FormRow("服务模式", serviceMode, valueColor = StashColors.blue, menu = true) { open = true }
-                DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-                    listOf("normal", "vpn").forEach { option ->
-                        DropdownMenuItem(text = { Text((if (option == serviceMode) "✓ " else "") + option) },
-                            onClick = { serviceMode = option; open = false; save { Settings.serviceMode = option } })
-                    }
-                }
+            DropdownRow("服务模式", listOf("normal", "vpn"),
+                listOf("normal", "vpn").indexOf(serviceMode).coerceAtLeast(0)) {
+                serviceMode = listOf("normal", "vpn")[it]
+                save { Settings.serviceMode = serviceMode }
             }
             Hairline()
             SwitchRow("动态通知", dynamicNotification) { dynamicNotification = it; save { Settings.dynamicNotification = it } }
@@ -718,8 +707,8 @@ internal fun BackupPage(profileName: String, content: String, onBack: () -> Unit
                     context.contentResolver.openOutputStream(uri, "wt")?.use { it.write(content.toByteArray()) }
                         ?: error("无法写入")
                 }
-            }.onSuccess { Toast.makeText(context, "已导出", Toast.LENGTH_SHORT).show() }
-                .onFailure { Toast.makeText(context, it.message ?: "导出失败", Toast.LENGTH_SHORT).show() }
+            }.onSuccess { Snack.show("已导出") }
+                .onFailure { Snack.show(it.message ?: "导出失败") }
         }
     }
     val importer = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
@@ -729,17 +718,17 @@ internal fun BackupPage(profileName: String, content: String, onBack: () -> Unit
                     context.contentResolver.openInputStream(uri)?.bufferedReader()?.readText() ?: error("无法读取")
                 }
             }.onSuccess { onImport(uri.lastPathSegment ?: "导入配置", it) }
-                .onFailure { Toast.makeText(context, it.message ?: "导入失败", Toast.LENGTH_SHORT).show() }
+                .onFailure { Snack.show(it.message ?: "导入失败") }
         }
     }
     ListScaffold("备份与恢复", onBack) {
         GroupTitle("当前配置：$profileName")
         StashCard {
-            IconRow("⤓", StashColors.green, "导出当前配置 JSON", blueLabel = true) {
+            IconRow(MiuixIcons.Download, StashColors.green, "导出当前配置 JSON", blueLabel = true) {
                 exporter.launch("$profileName.json")
             }
             Hairline(58)
-            IconRow("⤒", StashColors.blue, "从文件恢复（新建配置）", blueLabel = true) {
+            IconRow(MiuixIcons.Import, StashColors.blue, "从文件恢复（新建配置）", blueLabel = true) {
                 importer.launch(arrayOf("application/json", "text/plain", "*/*"))
             }
         }
@@ -806,7 +795,7 @@ internal fun RemotePage(onBack: () -> Unit) {
                 Spacer(Modifier.height(10.dp))
                 Capsule("添加") {
                     val error = RemoteServer.validateURL(url)
-                    if (error != null) Toast.makeText(context, error, Toast.LENGTH_SHORT).show()
+                    if (error != null) Snack.show(error)
                     else scope.launch {
                         withContext(Dispatchers.IO) {
                             RemoteServerManager.create(RemoteServer().apply {

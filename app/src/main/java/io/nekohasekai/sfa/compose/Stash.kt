@@ -19,6 +19,13 @@ import top.yukonga.miuix.kmp.basic.SwitchDefaults
 import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.basic.TextField
 import top.yukonga.miuix.kmp.basic.TextFieldDefaults
+import top.yukonga.miuix.kmp.basic.Icon
+import top.yukonga.miuix.kmp.basic.IconButton
+import top.yukonga.miuix.kmp.basic.SnackbarHostState
+import top.yukonga.miuix.kmp.preference.OverlayDropdownPreference
+import top.yukonga.miuix.kmp.theme.MiuixTheme
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.launch
 import android.content.Context
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -29,6 +36,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -41,6 +51,13 @@ object ThemeState {
         private set
     var accentIndex by mutableIntStateOf(0)
         private set
+    var monet by mutableStateOf(false)
+        private set
+    var pureBlack by mutableStateOf(true)
+        private set
+    /** 0 = off, 1 = standard, 2 = strong. */
+    var haptic by mutableIntStateOf(1)
+        private set
     private var prefs: android.content.SharedPreferences? = null
     val accents = listOf(
         "Miuix 蓝" to Color(0xFF3482FF), "iOS 蓝" to Color(0xFF0A84FF),
@@ -52,26 +69,44 @@ object ThemeState {
         prefs = context.getSharedPreferences("sbr_theme", Context.MODE_PRIVATE)
         mode = prefs?.getString("mode", "system") ?: "system"
         accentIndex = prefs?.getInt("accent", 0) ?: 0
+        monet = prefs?.getBoolean("monet", false) ?: false
+        pureBlack = prefs?.getBoolean("pure_black", true) ?: true
+        haptic = prefs?.getInt("haptic", 1) ?: 1
     }
     fun updateMode(value: String) { mode = value; prefs?.edit()?.putString("mode", value)?.apply() }
     fun setAccent(index: Int) { accentIndex = index; prefs?.edit()?.putInt("accent", index)?.apply() }
+    fun setMonet(value: Boolean) { monet = value; prefs?.edit()?.putBoolean("monet", value)?.apply() }
+    fun setPureBlack(value: Boolean) { pureBlack = value; prefs?.edit()?.putBoolean("pure_black", value)?.apply() }
+    fun setHaptic(value: Int) { haptic = value; prefs?.edit()?.putInt("haptic", value)?.apply() }
 }
 
 object StashColors {
     val dark: Boolean @Composable get() = when (ThemeState.mode) {
         "dark" -> true; "light" -> false; else -> isSystemInDarkTheme()
     }
-    val background: Color @Composable get() = if (dark) Color.Black else Color(0xFFF2F2F7)
-    val card: Color @Composable get() = if (dark) Color(0xFF1C1C1E) else Color.White
-    val text: Color @Composable get() = if (dark) Color.White else Color.Black
-    val secondary = Color(0xFF8E8E93)
-    val separator: Color @Composable get() = if (dark) Color(0xFF38383A) else Color(0xFFE5E5EA)
-    val blue: Color get() = ThemeState.accent
+    // Page colors read the live Miuix colorScheme (ThemeController), so
+    // Monet / accent changes repaint the whole app, not just blue text.
+    val background: Color @Composable get() =
+        if (dark && ThemeState.pureBlack) Color.Black else MiuixTheme.colorScheme.surface
+    val card: Color @Composable get() = MiuixTheme.colorScheme.surfaceContainer
+    val text: Color @Composable get() = MiuixTheme.colorScheme.onSurface
+    val secondary: Color @Composable get() = MiuixTheme.colorScheme.onSurfaceVariantSummary
+    val separator: Color @Composable get() = MiuixTheme.colorScheme.dividerLine
+    val blue: Color @Composable get() = MiuixTheme.colorScheme.primary
     val green = Color(0xFF34C759)
     val orange = Color(0xFFFF9500)
     val red = Color(0xFFFF3B30)
     val purple = Color(0xFF5856D6)
     val teal = Color(0xFF30B0C7)
+}
+
+/** App-wide Miuix Snackbar host state; App() binds its scope once. */
+object Snack {
+    val state = SnackbarHostState()
+    var scope: CoroutineScope? = null
+    fun show(message: String) {
+        scope?.launch { runCatching { state.showSnackbar(message) } }
+    }
 }
 
 @Composable
@@ -128,7 +163,7 @@ fun FormRow(
 }
 
 @Composable
-fun IconRow(icon: String, iconColor: Color, label: String, value: String = "", blueLabel: Boolean = false, onClick: () -> Unit) {
+fun IconRow(icon: ImageVector, iconColor: Color, label: String, value: String = "", blueLabel: Boolean = false, onClick: () -> Unit) {
     BasicComponent(
         title = label,
         titleColor = BasicComponentDefaults.titleColor(
@@ -139,7 +174,7 @@ fun IconRow(icon: String, iconColor: Color, label: String, value: String = "", b
             Box(
                 Modifier.size(30.dp).clip(RoundedCornerShape(8.dp)).background(iconColor),
                 contentAlignment = Alignment.Center,
-            ) { Text(icon, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold) }
+            ) { Icon(icon, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp)) }
             Spacer(Modifier.width(12.dp))
         },
         endActions = {
@@ -147,16 +182,48 @@ fun IconRow(icon: String, iconColor: Color, label: String, value: String = "", b
                 Text(value, color = StashColors.secondary, fontSize = 16.sp, maxLines = 1,
                     overflow = TextOverflow.Ellipsis, textAlign = TextAlign.End)
             }
-            Text(" \u203a", color = Color(0xFFC7C7CC), fontSize = 18.sp)
+            Text(" \u203a", color = StashColors.secondary, fontSize = 18.sp)
         },
     )
+}
+
+/** Whole-row dropdown: Miuix OverlayDropdownPreference (rounded floating
+ *  popup anchored to the row, checkmark on the selected item). Replaces
+ *  every Material3 DropdownMenu in the app. */
+@Composable
+fun DropdownRow(label: String, options: List<String>, selectedIndex: Int, onSelect: (Int) -> Unit) {
+    OverlayDropdownPreference(
+        items = options,
+        selectedIndex = selectedIndex.coerceIn(0, (options.size - 1).coerceAtLeast(0)),
+        title = label,
+        insideMargin = PaddingValues(horizontal = 16.dp, vertical = 13.dp),
+        onSelectedIndexChange = onSelect,
+    )
+}
+
+@Composable
+fun IconCapsule(icon: ImageVector, description: String, onClick: () -> Unit) {
+    IconButton(
+        onClick = onClick, backgroundColor = StashColors.card,
+        cornerRadius = 999.dp, minWidth = 40.dp, minHeight = 36.dp,
+    ) {
+        Icon(icon, contentDescription = description, tint = StashColors.text, modifier = Modifier.size(20.dp))
+    }
 }
 
 @Composable
 fun IosSwitch(checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
     // Miuix Switch, iOS-green checked track per Stash spec.
+    val haptic = LocalHapticFeedback.current
     Switch(
-        checked = checked, onCheckedChange = onCheckedChange,
+        checked = checked,
+        onCheckedChange = { value ->
+            when (ThemeState.haptic) {
+                1 -> haptic.performHapticFeedback(HapticFeedbackType.ContextClick)
+                2 -> haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+            }
+            onCheckedChange(value)
+        },
         colors = SwitchDefaults.switchColors(
             checkedTrackColor = StashColors.green, checkedThumbColor = Color.White,
             uncheckedTrackColor = if (StashColors.dark) Color(0xFF48484A) else Color(0xFFC7C7CC),
@@ -214,7 +281,7 @@ fun DelayChip(delay: Int) {
 }
 
 @Composable
-fun SwitchTile(icon: String, iconColor: Color, title: String, checked: Boolean, onToggle: (Boolean) -> Unit, onOpen: () -> Unit, modifier: Modifier = Modifier) {
+fun SwitchTile(icon: ImageVector, iconColor: Color, title: String, checked: Boolean, onToggle: (Boolean) -> Unit, onOpen: () -> Unit, modifier: Modifier = Modifier) {
     // Miuix Card (clickable) + Miuix Switch, Stash tile layout.
     Card(
         modifier = modifier.height(104.dp), cornerRadius = 20.dp,
@@ -225,7 +292,7 @@ fun SwitchTile(icon: String, iconColor: Color, title: String, checked: Boolean, 
         Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.SpaceBetween) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.size(34.dp).clip(CircleShape).background(iconColor), contentAlignment = Alignment.Center) {
-                    Text(icon, color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                    Icon(icon, contentDescription = null, tint = Color.White, modifier = Modifier.size(20.dp))
                 }
                 IosSwitch(checked, onToggle)
             }

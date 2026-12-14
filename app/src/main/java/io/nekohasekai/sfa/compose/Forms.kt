@@ -9,6 +9,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import top.yukonga.miuix.kmp.basic.SmallTopAppBar
+import top.yukonga.miuix.kmp.basic.InputField
+import top.yukonga.miuix.kmp.basic.SearchBar
+import top.yukonga.miuix.kmp.icon.MiuixIcons
+import top.yukonga.miuix.kmp.icon.extended.Add
+import top.yukonga.miuix.kmp.icon.extended.Back
+import top.yukonga.miuix.kmp.preference.OverlayDropdownPreference
+import top.yukonga.miuix.kmp.preference.SwitchPreference
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -85,8 +92,8 @@ internal fun ListScaffold(title: String, onBack: () -> Unit, onAdd: (() -> Unit)
             SmallTopAppBar(
                 title = title, color = StashColors.background, titleColor = StashColors.text,
                 defaultWindowInsetsPadding = false,
-                navigationIcon = { Capsule("‹") { onBack() } },
-                actions = { if (onAdd != null) Capsule("＋") { onAdd() } },
+                navigationIcon = { IconCapsule(MiuixIcons.Back, "返回") { onBack() } },
+                actions = { if (onAdd != null) IconCapsule(MiuixIcons.Add, "添加") { onAdd() } },
             )
             Spacer(Modifier.height(8.dp))
             Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), content = content)
@@ -108,19 +115,12 @@ internal fun FieldRows(
                 IosSwitch(bools[spec.key] == true) { bools[spec.key] = it }
             }
             FieldKind.ENUM -> {
-                var open by remember(spec.key) { mutableStateOf(false) }
-                Box {
-                    FormRow(spec.label, values[spec.key].orEmpty().ifEmpty { spec.placeholder },
-                        valueColor = if (values[spec.key].isNullOrEmpty()) StashColors.secondary else StashColors.blue,
-                        menu = true) { open = true }
-                    DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-                        (listOf("") + spec.options).forEach { option ->
-                            DropdownMenuItem(
-                                text = { Text((if (option == values[spec.key].orEmpty()) "✓ " else "") + option.ifEmpty { "未设置" }) },
-                                onClick = { values[spec.key] = option; open = false })
-                        }
-                    }
-                }
+                val options = listOf("") + spec.options
+                DropdownRow(
+                    label = spec.label,
+                    options = options.map { it.ifEmpty { "未设置" } },
+                    selectedIndex = options.indexOf(values[spec.key].orEmpty()).coerceAtLeast(0),
+                ) { values[spec.key] = options[it] }
             }
             FieldKind.HEADERS -> HeadersEditor(spec.label, headers.getOrPut(spec.key) { mutableStateListOf() })
             else -> Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
@@ -398,19 +398,10 @@ internal fun NodeForm(config: ConfigInfo, index: Int?, onClose: () -> Unit, onSa
     }) {
         GroupTitle("节点")
         StashCard {
-            var typeOpen by remember { mutableStateOf(false) }
-            Box {
-                FormRow("协议", type, valueColor = StashColors.blue, menu = true) { typeOpen = true }
-                DropdownMenu(expanded = typeOpen, onDismissRequest = { typeOpen = false }) {
-                    nodeProtocols.forEach { protocol ->
-                        DropdownMenuItem(text = { Text((if (protocol == type) "✓ " else "") + protocol) },
-                            onClick = {
-                                type = protocol; typeOpen = false
-                                tlsOn = protocol in tlsRequired
-                                if (protocol == "ssh" && values["server_port"].isNullOrEmpty()) values["server_port"] = "22"
-                            })
-                    }
-                }
+            DropdownRow("协议", nodeProtocols, nodeProtocols.indexOf(type).coerceAtLeast(0)) { index ->
+                type = nodeProtocols[index]
+                tlsOn = type in tlsRequired
+                if (type == "ssh" && values["server_port"].isNullOrEmpty()) values["server_port"] = "22"
             }
             Hairline()
             FieldRows(listOf(
@@ -517,15 +508,8 @@ internal fun ProviderForm(config: ConfigInfo, index: Int?, onClose: () -> Unit, 
     }) {
         GroupTitle("代理集")
         StashCard {
-            var typeOpen by remember { mutableStateOf(false) }
-            Box {
-                FormRow("类型", if (type == "remote") "订阅链接" else "本地文件", valueColor = StashColors.blue, menu = true) { typeOpen = true }
-                DropdownMenu(expanded = typeOpen, onDismissRequest = { typeOpen = false }) {
-                    listOf("remote" to "订阅链接", "local" to "本地文件").forEach { (value, label) ->
-                        DropdownMenuItem(text = { Text((if (value == type) "✓ " else "") + label) },
-                            onClick = { type = value; typeOpen = false })
-                    }
-                }
+            DropdownRow("类型", listOf("订阅链接", "本地文件"), if (type == "remote") 0 else 1) {
+                type = if (it == 0) "remote" else "local"
             }
             Hairline()
             FieldRows(listOf(FieldSpec("tag", "名称", placeholder = "必填")), values, bools, headers)
@@ -591,15 +575,9 @@ internal fun GroupForm(config: ConfigInfo, index: Int?, onClose: () -> Unit, onS
     }) {
         GroupTitle("策略组")
         StashCard {
-            var typeOpen by remember { mutableStateOf(false) }
-            Box {
-                FormRow("类型", type, valueColor = StashColors.blue, menu = true) { typeOpen = true }
-                DropdownMenu(expanded = typeOpen, onDismissRequest = { typeOpen = false }) {
-                    listOf("selector", "urltest", "loadbalance").forEach { option ->
-                        DropdownMenuItem(text = { Text((if (option == type) "✓ " else "") + option) },
-                            onClick = { type = option; typeOpen = false })
-                    }
-                }
+            DropdownRow("类型", listOf("selector", "urltest", "loadbalance"),
+                listOf("selector", "urltest", "loadbalance").indexOf(type).coerceAtLeast(0)) {
+                type = listOf("selector", "urltest", "loadbalance")[it]
             }
             Hairline()
             FieldRows(listOf(FieldSpec("tag", "名称", placeholder = "必填")), values, bools, headers)
@@ -701,36 +679,26 @@ internal fun RuleForm(config: ConfigInfo, index: Int?, onClose: () -> Unit, onSa
     }) {
         GroupTitle("规则")
         StashCard {
-            var conditionOpen by remember { mutableStateOf(false) }
-            Box {
-                FormRow("类型", condition, valueColor = StashColors.blue, menu = true) { conditionOpen = true }
-                DropdownMenu(expanded = conditionOpen, onDismissRequest = { conditionOpen = false }) {
-                    ruleConditionTypes.forEach { option ->
-                        DropdownMenuItem(text = { Text((if (option == condition) "✓ " else "") + option) },
-                            onClick = { condition = option; conditionOpen = false })
-                    }
-                }
+            DropdownRow("类型", ruleConditionTypes,
+                ruleConditionTypes.indexOf(condition).coerceAtLeast(0)) {
+                condition = ruleConditionTypes[it]
             }
             if (condition == "logical") {
                 Hairline()
                 FieldRows(listOf(FieldSpec("mode", "逻辑", FieldKind.ENUM, listOf("and", "or"))), values, bools, headers)
                 subRules.forEachIndexed { subIndex, (key, value) ->
                     Hairline()
-                    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                        var subOpen by remember(subIndex) { mutableStateOf(false) }
-                        Box(Modifier.weight(1f)) {
-                            Text("$key ⇅", color = StashColors.blue, fontSize = 15.sp,
-                                modifier = Modifier.clickable { subOpen = true }.padding(vertical = 10.dp))
-                            DropdownMenu(expanded = subOpen, onDismissRequest = { subOpen = false }) {
-                                ruleConditionTypes.filter { it != "logical" }.forEach { option ->
-                                    DropdownMenuItem(text = { Text(option) },
-                                        onClick = { subRules[subIndex] = option to value; subOpen = false })
-                                }
-                            }
+                    Column {
+                        val subOptions = ruleConditionTypes.filter { it != "logical" }
+                        DropdownRow("条件", subOptions, subOptions.indexOf(key).coerceAtLeast(0)) {
+                            subRules[subIndex] = subOptions[it] to value
                         }
-                        BasicField(value, "值，逗号分隔", Modifier.weight(1.2f)) { subRules[subIndex] = key to it }
-                        Text("✕", color = StashColors.red, fontSize = 15.sp,
-                            modifier = Modifier.clickable { subRules.removeAt(subIndex) }.padding(6.dp))
+                        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically) {
+                            BasicField(value, "值，逗号分隔", Modifier.weight(1f)) { subRules[subIndex] = key to it }
+                            Text("✕", color = StashColors.red, fontSize = 15.sp,
+                                modifier = Modifier.clickable { subRules.removeAt(subIndex) }.padding(6.dp))
+                        }
                     }
                 }
                 Hairline()
@@ -744,15 +712,8 @@ internal fun RuleForm(config: ConfigInfo, index: Int?, onClose: () -> Unit, onSa
         }
         GroupTitle("动作")
         StashCard {
-            var actionOpen by remember { mutableStateOf(false) }
-            Box {
-                FormRow("动作", action, valueColor = StashColors.blue, menu = true) { actionOpen = true }
-                DropdownMenu(expanded = actionOpen, onDismissRequest = { actionOpen = false }) {
-                    ruleActions.forEach { option ->
-                        DropdownMenuItem(text = { Text((if (option == action) "✓ " else "") + option) },
-                            onClick = { action = option; actionOpen = false })
-                    }
-                }
+            DropdownRow("动作", ruleActions, ruleActions.indexOf(action).coerceAtLeast(0)) {
+                action = ruleActions[it]
             }
             if (action == "route") {
                 Hairline()
@@ -802,16 +763,9 @@ internal fun RuleSetForm(config: ConfigInfo, index: Int?, onClose: () -> Unit, o
         StashCard {
             FieldRows(listOf(FieldSpec("tag", "名称", placeholder = "必填")), values, bools, headers)
             Hairline()
-            var typeOpen by remember { mutableStateOf(false) }
-            Box {
-                FormRow("类型", when (type) { "remote" -> "链接"; "local" -> "文件"; else -> "直接写入" },
-                    valueColor = StashColors.blue, menu = true) { typeOpen = true }
-                DropdownMenu(expanded = typeOpen, onDismissRequest = { typeOpen = false }) {
-                    listOf("remote" to "链接", "local" to "文件", "inline" to "直接写入").forEach { (value, label) ->
-                        DropdownMenuItem(text = { Text((if (value == type) "✓ " else "") + label) },
-                            onClick = { type = value; typeOpen = false })
-                    }
-                }
+            DropdownRow("类型", listOf("链接", "文件", "直接写入"),
+                listOf("remote", "local", "inline").indexOf(type).coerceAtLeast(0)) {
+                type = listOf("remote", "local", "inline")[it]
             }
             Hairline()
             FieldRows(specs.filter {
@@ -829,17 +783,36 @@ internal fun RuleSetForm(config: ConfigInfo, index: Int?, onClose: () -> Unit, o
 // ---------- editable list pages ----------
 @Composable
 internal fun EditableList(
-    title: String, items: List<Pair<String, String>>, onBack: () -> Unit,
+    title: String, items: List<Pair<String, String>>, searchable: Boolean = false, onBack: () -> Unit,
     onAdd: () -> Unit, onEdit: (Int) -> Unit, onDelete: (Int) -> Unit,
     extraActions: List<Pair<String, () -> Unit>> = emptyList(),
     rowActions: List<Pair<String, () -> Unit>> = emptyList(),
 ) {
+    var query by remember { mutableStateOf("") }
+    val visible = items.withIndex().filter { (_, item) ->
+        query.isBlank() || item.first.contains(query, ignoreCase = true) ||
+            item.second.contains(query, ignoreCase = true)
+    }
     ListScaffold(title, onBack, onAdd) {
+        if (searchable) {
+            SearchBar(
+                inputField = {
+                    InputField(
+                        query = query, onQueryChange = { query = it },
+                        onSearch = {}, expanded = false, onExpandedChange = {},
+                        label = "搜索规则",
+                    )
+                },
+                onExpandedChange = {}, expanded = false,
+            ) {}
+        }
         Spacer(Modifier.height(12.dp))
         StashCard {
-            if (items.isEmpty()) FormRow("暂无内容，点右上 ＋ 添加", "")
-            items.forEachIndexed { index, (label, value) ->
-                if (index > 0) Hairline()
+            if (visible.isEmpty()) FormRow(
+                if (items.isEmpty()) "暂无内容，点右上 ＋ 添加" else "无匹配结果", "")
+            visible.forEachIndexed { position, (index, item) ->
+                val (label, value) = item
+                if (position > 0) Hairline()
                 Row(Modifier.fillMaxWidth().clickable { onEdit(index) }
                     .padding(horizontal = 16.dp, vertical = 13.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text(label, fontSize = 16.sp, color = StashColors.text, modifier = Modifier.weight(1.4f),
@@ -876,17 +849,30 @@ internal fun EditableList(
 // ---------- theme page ----------
 @Composable
 internal fun ThemePage(onBack: () -> Unit) {
-    ListScaffold("主题", onBack) {
+    ListScaffold("主题设置", onBack) {
         GroupTitle("外观")
         StashCard {
-            listOf("system" to "跟随系统", "light" to "浅色", "dark" to "深色").forEachIndexed { index, (value, label) ->
-                if (index > 0) Hairline()
-                Row(Modifier.fillMaxWidth().clickable { ThemeState.updateMode(value) }
-                    .padding(horizontal = 16.dp, vertical = 13.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(label, fontSize = 16.sp, color = StashColors.text, modifier = Modifier.weight(1f))
-                    if (ThemeState.mode == value) Text("✓", color = StashColors.blue, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-                }
-            }
+            val modes = listOf("system" to "跟随系统", "light" to "浅色", "dark" to "深色")
+            OverlayDropdownPreference(
+                items = modes.map { it.second },
+                selectedIndex = modes.indexOfFirst { it.first == ThemeState.mode }.coerceAtLeast(0),
+                title = "主题模式",
+                insideMargin = PaddingValues(horizontal = 16.dp, vertical = 13.dp),
+                onSelectedIndexChange = { ThemeState.updateMode(modes[it].first) },
+            )
+            Hairline()
+            SwitchPreference(
+                checked = ThemeState.monet, onCheckedChange = { ThemeState.setMonet(it) },
+                title = "使用 Monet 取色",
+                summary = "按系统壁纸生成配色",
+                insideMargin = PaddingValues(horizontal = 16.dp, vertical = 13.dp),
+            )
+            Hairline()
+            SwitchPreference(
+                checked = ThemeState.pureBlack, onCheckedChange = { ThemeState.setPureBlack(it) },
+                title = "深色使用纯黑背景",
+                insideMargin = PaddingValues(horizontal = 16.dp, vertical = 13.dp),
+            )
         }
         GroupTitle("主题色")
         StashCard {
@@ -900,6 +886,17 @@ internal fun ThemePage(onBack: () -> Unit) {
                     if (ThemeState.accentIndex == index) Text("✓", color = StashColors.blue, fontSize = 18.sp, fontWeight = FontWeight.Bold)
                 }
             }
+        }
+        if (ThemeState.monet) GroupNote("Monet 开启时配色来自系统壁纸，主题色不生效。")
+        GroupTitle("触觉反馈")
+        StashCard {
+            OverlayDropdownPreference(
+                items = listOf("关闭", "标准", "强"),
+                selectedIndex = ThemeState.haptic.coerceIn(0, 2),
+                title = "触觉反馈",
+                insideMargin = PaddingValues(horizontal = 16.dp, vertical = 13.dp),
+                onSelectedIndexChange = { ThemeState.setHaptic(it) },
+            )
         }
         GroupNote("选择立即生效并保存。")
         Spacer(Modifier.height(24.dp))

@@ -3,7 +3,6 @@ package io.nekohasekai.sfa.compose
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
-import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -60,7 +59,41 @@ import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import top.yukonga.miuix.kmp.basic.FloatingNavigationBar
+import top.yukonga.miuix.kmp.basic.Icon
+import top.yukonga.miuix.kmp.basic.Scaffold
+import top.yukonga.miuix.kmp.basic.SnackbarHost
+import top.yukonga.miuix.kmp.icon.MiuixIcons
+import top.yukonga.miuix.kmp.icon.extended.AddCircle
+import top.yukonga.miuix.kmp.icon.extended.Backup
+import top.yukonga.miuix.kmp.icon.extended.Copy
+import top.yukonga.miuix.kmp.icon.extended.Download
+import top.yukonga.miuix.kmp.icon.extended.Edit
+import top.yukonga.miuix.kmp.icon.extended.ExpandMore
+import top.yukonga.miuix.kmp.icon.extended.File
+import top.yukonga.miuix.kmp.icon.extended.GridView
+import top.yukonga.miuix.kmp.icon.extended.Home
+import top.yukonga.miuix.kmp.icon.extended.Import
+import top.yukonga.miuix.kmp.icon.extended.Info
+import top.yukonga.miuix.kmp.icon.extended.Layers
+import top.yukonga.miuix.kmp.icon.extended.Link
+import top.yukonga.miuix.kmp.icon.extended.ListView
+import top.yukonga.miuix.kmp.icon.extended.Location
+import top.yukonga.miuix.kmp.icon.extended.Lock
+import top.yukonga.miuix.kmp.icon.extended.Notes
+import top.yukonga.miuix.kmp.icon.extended.Reply
+import top.yukonga.miuix.kmp.icon.extended.Scan
+import top.yukonga.miuix.kmp.icon.extended.ScreenMirroring
+import top.yukonga.miuix.kmp.icon.extended.Settings
+import top.yukonga.miuix.kmp.icon.extended.Tasks
+import top.yukonga.miuix.kmp.icon.extended.Theme
+import top.yukonga.miuix.kmp.icon.extended.Timer
+import top.yukonga.miuix.kmp.icon.extended.Tune
+import top.yukonga.miuix.kmp.menu.OverlayIconDropdownMenu
+import top.yukonga.miuix.kmp.basic.DropdownEntry
+import top.yukonga.miuix.kmp.basic.DropdownItem
+import top.yukonga.miuix.kmp.theme.ColorSchemeMode
 import top.yukonga.miuix.kmp.theme.MiuixTheme
+import top.yukonga.miuix.kmp.theme.ThemeController
 import top.yukonga.miuix.kmp.theme.darkColorScheme
 import top.yukonga.miuix.kmp.theme.lightColorScheme
 import java.io.File
@@ -83,9 +116,39 @@ class MainActivity : ComponentActivity() {
         host.updateForeground(true)
         ThemeState.load(applicationContext)
         setContent {
-            val dark = StashColors.dark
-            MiuixTheme(colors = if (dark) darkColorScheme(primary = ThemeState.accent)
-                else lightColorScheme(primary = ThemeState.accent)) { App(host) }
+            // ThemeController drives the whole colorScheme: Monet modes read
+            // the system palette (keyColor = null), plain modes use the
+            // Stash light/dark schemes tinted by the accent preset.
+            val controller = remember(
+                ThemeState.mode, ThemeState.monet, ThemeState.accentIndex, ThemeState.pureBlack,
+            ) {
+                ThemeController(
+                    colorSchemeMode = when {
+                        ThemeState.monet && ThemeState.mode == "light" -> ColorSchemeMode.MonetLight
+                        ThemeState.monet && ThemeState.mode == "dark" -> ColorSchemeMode.MonetDark
+                        ThemeState.monet -> ColorSchemeMode.MonetSystem
+                        ThemeState.mode == "light" -> ColorSchemeMode.Light
+                        ThemeState.mode == "dark" -> ColorSchemeMode.Dark
+                        else -> ColorSchemeMode.System
+                    },
+                    lightColors = lightColorScheme(
+                        primary = ThemeState.accent, primaryVariant = ThemeState.accent,
+                        background = Color.White, surface = Color(0xFFF2F2F7),
+                        surfaceVariant = Color.White, surfaceContainer = Color.White,
+                        onSurface = Color.Black, dividerLine = Color(0xFFE5E5EA),
+                    ),
+                    darkColors = darkColorScheme(
+                        primary = ThemeState.accent, primaryVariant = ThemeState.accent,
+                        background = Color.Black,
+                        surface = if (ThemeState.pureBlack) Color.Black else Color(0xFF242424),
+                        surfaceVariant = Color(0xFF242424),
+                        surfaceContainer = if (ThemeState.pureBlack) Color(0xFF1C1C1E) else Color(0xFF2C2C2E),
+                        onSurface = Color.White, dividerLine = Color(0xFF38383A),
+                    ),
+                    keyColor = null,
+                )
+            }
+            MiuixTheme(controller = controller) { App(host) }
         }
     }
     override fun onResume() { super.onResume(); if (::host.isInitialized) host.updateForeground(true) }
@@ -210,7 +273,7 @@ private fun App(host: BoxHost) {
     val testingGroups = remember { mutableStateMapOf<String, Long>() }
     val profilesApi = remember { BoxProfiles(applySelected = { host.applyProfile() }) }
     val subscriptionsApi = remember { BoxNodeSubscriptions(applySelected = { host.applyProfile() }) }
-    fun toast(text: String) { Toast.makeText(context, text, Toast.LENGTH_SHORT).show() }
+    fun toast(text: String) { Snack.show(text) }
     suspend fun reload() {
         runCatching {
           withContext(Dispatchers.IO) {
@@ -301,7 +364,17 @@ private fun App(host: BoxHost) {
     // system handle it (exit). Inner pages with their own stack register a
     // later BackHandler and win while they have sub-pages.
     BackHandler(enabled = stack.isNotEmpty()) { pop() }
+    SideEffect { Snack.scope = scope }
 
+    // Miuix Scaffold hosts Overlay dropdowns/dialogs + Snackbar for the
+    // whole app (root scaffold, popups render above the page stack).
+    Scaffold(
+        containerColor = StashColors.background,
+        contentWindowInsets = WindowInsets(0),
+        snackbarHost = {
+            SnackbarHost(Snack.state, modifier = Modifier.padding(bottom = 84.dp))
+        },
+    ) {
     Box(Modifier.fillMaxSize().background(StashColors.background)) {
         Column(Modifier.fillMaxSize().statusBarsPadding()) {
             Box(Modifier.weight(1f)) {
@@ -362,20 +435,25 @@ private fun App(host: BoxHost) {
             // Miuix FloatingNavigationBar, Stash capsule layout.
             FloatingNavigationBar(
                 modifier = Modifier.fillMaxWidth().navigationBarsPadding()
-                    .padding(horizontal = 48.dp, vertical = 10.dp),
+                    .padding(horizontal = 64.dp, vertical = 8.dp),
                 color = StashColors.card, cornerRadius = 999.dp,
                 defaultWindowInsetsPadding = false,
             ) {
-                Row(Modifier.fillMaxWidth().padding(6.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
-                    listOf("首页" to "▦", "代理" to "◎", "工具" to "⚒").forEachIndexed { index, (label, icon) ->
+                Row(Modifier.fillMaxWidth().padding(4.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
+                    listOf(
+                        "首页" to MiuixIcons.Home,
+                        "代理" to MiuixIcons.Layers,
+                        "工具" to MiuixIcons.Tune,
+                    ).forEachIndexed { index, (label, icon) ->
                         Column(
                             Modifier.weight(1f).clip(RoundedCornerShape(999.dp))
                                 .background(if (tab == index) StashColors.blue.copy(alpha = 0.12f) else Color.Transparent)
-                                .clickable { tab = index }.padding(vertical = 6.dp),
+                                .clickable { tab = index }.padding(vertical = 4.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
                         ) {
-                            Text(icon, color = if (tab == index) StashColors.blue else StashColors.secondary, fontSize = 18.sp)
-                            Text(label, color = if (tab == index) StashColors.blue else StashColors.secondary, fontSize = 12.sp)
+                            Icon(icon, contentDescription = label, modifier = Modifier.size(20.dp),
+                                tint = if (tab == index) StashColors.blue else StashColors.secondary)
+                            Text(label, color = if (tab == index) StashColors.blue else StashColors.secondary, fontSize = 11.sp)
                         }
                     }
                 }
@@ -419,6 +497,7 @@ private fun App(host: BoxHost) {
                 }
             }
         }
+    }
     }
 }
 
@@ -510,7 +589,7 @@ private fun DestinationPage(
             })
         Dest.Rules -> EditableList("规则", config.rules.map {
             ruleLabel(it).substringBefore("  ") to ruleLabel(it).substringAfter("  ", "")
-        }, onBack = onBack, onAdd = { onPush(Dest.Form("rule", null)) },
+        }, searchable = true, onBack = onBack, onAdd = { onPush(Dest.Form("rule", null)) },
             onEdit = { onPush(Dest.Form("rule", it)) },
             onDelete = { index ->
                 val root = config.root.deepCopy()
@@ -691,7 +770,6 @@ private fun HomePage(
         mutableStateOf(when (config.root.optJSONObject("experimental")?.optJSONObject("clash_api")
             ?.optString("default_mode")) { "global" -> "全局"; "direct" -> "直连"; else -> "规则" })
     }
-    var modeMenu by remember { mutableStateOf(false) }
     val experimental = config.root.optJSONObject("experimental")
     val switches = mapOf(
         "模块" to experimental?.optJSONArray("modules").toObjects().any { it.optBoolean("enabled") },
@@ -702,14 +780,22 @@ private fun HomePage(
     val processingKind = mapOf("模块" to "modules", "改写" to "rewrite", "MitM" to "mitm", "脚本" to "scripts")
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(top = 12.dp, bottom = 16.dp)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            Capsule("▤ $profileName") { onProfiles() }
-            Box {
-                Capsule("$mode ⌄") { modeMenu = true }
-                DropdownMenu(expanded = modeMenu, onDismissRequest = { modeMenu = false }) {
-                    listOf("规则", "全局", "直连").forEach { item ->
-                        DropdownMenuItem(text = { Text(if (item == mode) "✓ $item" else item) },
-                            onClick = { mode = item; modeMenu = false; onMode(item) })
-                    }
+            Capsule(profileName) { onProfiles() }
+            OverlayIconDropdownMenu(
+                entry = DropdownEntry(listOf("规则", "全局", "直连").map { item ->
+                    DropdownItem(text = item, selected = item == mode,
+                        onClick = { mode = item; onMode(item) })
+                }),
+                backgroundColor = StashColors.card, cornerRadius = 999.dp,
+                minWidth = 0.dp, minHeight = 36.dp,
+            ) {
+                Row(
+                    Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(mode, color = StashColors.text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                    Icon(MiuixIcons.ExpandMore, contentDescription = null,
+                        tint = StashColors.secondary, modifier = Modifier.size(18.dp))
                 }
             }
         }
@@ -745,8 +831,8 @@ private fun HomePage(
         }
         Spacer(Modifier.height(12.dp))
         listOf(
-            Triple("模块", "★", StashColors.purple), Triple("改写", "🔨", StashColors.purple),
-            Triple("MitM", "🔒", StashColors.blue), Triple("脚本", "f", StashColors.blue),
+            Triple("模块", MiuixIcons.Layers, StashColors.purple), Triple("改写", MiuixIcons.Edit, StashColors.purple),
+            Triple("MitM", MiuixIcons.Lock, StashColors.blue), Triple("脚本", MiuixIcons.Notes, StashColors.blue),
         ).chunked(2).forEach { row ->
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 row.forEach { (title, icon, color) ->
@@ -925,11 +1011,11 @@ private fun ToolsPage(onOpenPage: (Dest) -> Unit) {
         GroupTitle("工具")
         StashCard {
             listOf(
-                Triple("⌘", StashColors.purple, "终端" to "terminal"),
-                Triple("◎", StashColors.teal, "WARP" to "warp"),
-                Triple("⚕", StashColors.orange, "诊断" to "diagnostics"),
-                Triple("⇄", StashColors.blue, "远程控制" to "remote"),
-                Triple("⤓", StashColors.green, "备份与恢复" to "backup"),
+                Triple(MiuixIcons.ListView, StashColors.purple, "终端" to "terminal"),
+                Triple(MiuixIcons.Location, StashColors.teal, "WARP" to "warp"),
+                Triple(MiuixIcons.Info, StashColors.orange, "诊断" to "diagnostics"),
+                Triple(MiuixIcons.ScreenMirroring, StashColors.blue, "远程控制" to "remote"),
+                Triple(MiuixIcons.Backup, StashColors.green, "备份与恢复" to "backup"),
             ).forEachIndexed { index, (icon, color, labelKind) ->
                 if (index > 0) Hairline(58)
                 IconRow(icon, color, labelKind.first) { onOpenPage(Dest.Tool(labelKind.second)) }
@@ -937,13 +1023,13 @@ private fun ToolsPage(onOpenPage: (Dest) -> Unit) {
         }
         GroupTitle("通用")
         StashCard {
-            IconRow("◐", StashColors.purple, "主题", when (ThemeState.mode) { "dark" -> "深色"; "light" -> "浅色"; else -> "跟随系统" }) {
+            IconRow(MiuixIcons.Theme, StashColors.purple, "主题", when (ThemeState.mode) { "dark" -> "深色"; "light" -> "浅色"; else -> "跟随系统" }) {
                 onOpenPage(Dest.Theme)
             }
             Hairline(58)
-            IconRow("⚙", StashColors.secondary, "设置") { onOpenPage(Dest.Tool("settings")) }
+            IconRow(MiuixIcons.Settings, StashColors.secondary, "设置") { onOpenPage(Dest.Tool("settings")) }
             Hairline(58)
-            IconRow("ⓘ", StashColors.blue, "关于", "2.0.0-compose.4") { onOpenPage(Dest.Tool("about")) }
+            IconRow(MiuixIcons.Info, StashColors.blue, "关于", "2.0.0-compose.5") { onOpenPage(Dest.Tool("about")) }
         }
     }
 }
@@ -993,29 +1079,29 @@ private fun ProfilePage(
             }
             GroupTitle("导入")
             StashCard {
-                IconRow("⤓", StashColors.purple, "从 URL 下载", blueLabel = true) { onPush(Dest.ProfileInput("url")) }
+                IconRow(MiuixIcons.Download, StashColors.purple, "从 URL 下载", blueLabel = true) { onPush(Dest.ProfileInput("url")) }
                 Hairline(58)
-                IconRow("▦", StashColors.purple, "从二维码下载", blueLabel = true) { onPush(Dest.Qr("profile")) }
+                IconRow(MiuixIcons.Scan, StashColors.purple, "从二维码下载", blueLabel = true) { onPush(Dest.Qr("profile")) }
                 Hairline(58)
-                IconRow("⤒", StashColors.purple, "从文件中导入", blueLabel = true) { filePicker.launch(arrayOf("*/*")) }
+                IconRow(MiuixIcons.Import, StashColors.purple, "从文件中导入", blueLabel = true) { filePicker.launch(arrayOf("*/*")) }
             }
             GroupTitle("编辑")
             StashCard {
-                IconRow("✎", StashColors.blue, "编辑", blueLabel = true) { onPush(Dest.JsonEditor) }
+                IconRow(MiuixIcons.Edit, StashColors.blue, "编辑", blueLabel = true) { onPush(Dest.JsonEditor) }
                 Hairline(58)
-                IconRow("☺", StashColors.blue, "可视化编辑器", blueLabel = true) { onPush(Dest.Editor) }
+                IconRow(MiuixIcons.GridView, StashColors.blue, "可视化编辑器", blueLabel = true) { onPush(Dest.Editor) }
             }
             GroupTitle("创建")
             StashCard {
-                IconRow("⤓", StashColors.teal, "从服务提供商链接创建", blueLabel = true) {
+                IconRow(MiuixIcons.Download, StashColors.teal, "从服务提供商链接创建", blueLabel = true) {
                     onPush(Dest.ProfileInput("subscription"))
                 }
                 Hairline(58)
-                IconRow("＋", StashColors.teal, "创建一个空的配置文件", blueLabel = true) {
+                IconRow(MiuixIcons.AddCircle, StashColors.teal, "创建一个空的配置文件", blueLabel = true) {
                     onPush(Dest.ProfileInput("empty"))
                 }
                 Hairline(58)
-                IconRow("⧉", StashColors.green, "复制当前配置", blueLabel = true) {
+                IconRow(MiuixIcons.Copy, StashColors.green, "复制当前配置", blueLabel = true) {
                     val current = profiles.firstOrNull { it.id == selectedId }
                     if (current != null) scope.launch {
                         runCatching {
@@ -1047,70 +1133,70 @@ private fun EditorPage(config: ConfigInfo, onBack: () -> Unit, onPush: (Dest) ->
             }
             GroupTitle("通用")
             StashCard {
-                IconRow("☰", StashColors.secondary, "通用") { onPush(Dest.General) }
+                IconRow(MiuixIcons.Tune, StashColors.secondary, "通用") { onPush(Dest.General) }
                 Hairline(58)
-                IconRow("◎", StashColors.blue, "DNS", "${config.dnsServers.size}") { onPush(Dest.Dns) }
+                IconRow(MiuixIcons.Location, StashColors.blue, "DNS", "${config.dnsServers.size}") { onPush(Dest.Dns) }
             }
             GroupNote("日志级别和 DNS 设置。")
             GroupTitle("代理")
             StashCard {
-                IconRow("▤", StashColors.blue, "本地代理", "${config.nodes.size}") { onPush(Dest.Nodes) }
+                IconRow(MiuixIcons.ListView, StashColors.blue, "本地代理", "${config.nodes.size}") { onPush(Dest.Nodes) }
                 Hairline(58)
-                IconRow("⛓", StashColors.teal, "策略组", "${config.groups.size}") { onPush(Dest.Groups) }
+                IconRow(MiuixIcons.Layers, StashColors.teal, "策略组", "${config.groups.size}") { onPush(Dest.Groups) }
                 Hairline(58)
-                IconRow("⤓", StashColors.teal, "代理集", "${config.providers.size}") { onPush(Dest.Providers) }
+                IconRow(MiuixIcons.Download, StashColors.teal, "代理集", "${config.providers.size}") { onPush(Dest.Providers) }
             }
             GroupNote("策略组可以包含单个代理和代理集中的节点。代理集可以加载本地文件，也可以通过 URL 更新。")
             GroupTitle("规则")
             StashCard {
-                IconRow("☷", StashColors.purple, "规则", "${config.rules.size}") { onPush(Dest.Rules) }
+                IconRow(MiuixIcons.Tasks, StashColors.purple, "规则", "${config.rules.size}") { onPush(Dest.Rules) }
                 Hairline(58)
-                IconRow("▤", StashColors.purple, "规则集", "${config.ruleSets.size}") { onPush(Dest.RuleSets) }
+                IconRow(MiuixIcons.File, StashColors.purple, "规则集", "${config.ruleSets.size}") { onPush(Dest.RuleSets) }
             }
             GroupNote("规则决定连接的路由方式。规则集可以汇集大量规则，并可从本地文件或 URL 加载。")
             GroupTitle("模块")
             StashCard {
-                IconRow("★", StashColors.purple, "模块", "$moduleCount") { onPush(Dest.Processing("modules")) }
+                IconRow(MiuixIcons.Layers, StashColors.purple, "模块", "$moduleCount") { onPush(Dest.Processing("modules")) }
             }
             GroupTitle("HTTP 引擎")
             StashCard {
-                IconRow("▣", Color(0xFF1C3D5A), "CA 证书 / MitM", "$mitmHosts 主机") {
+                IconRow(MiuixIcons.Lock, Color(0xFF1C3D5A), "CA 证书 / MitM", "$mitmHosts 主机") {
                     onPush(Dest.Processing("mitm"))
                 }
                 Hairline(58)
-                IconRow("🔒", StashColors.orange, "MitM 主机", "$mitmHosts") { onPush(Dest.Processing("mitm")) }
+                IconRow(MiuixIcons.Lock, StashColors.orange, "MitM 主机", "$mitmHosts") { onPush(Dest.Processing("mitm")) }
             }
             GroupTitle("HTTP 改写")
             StashCard {
-                IconRow("✎", StashColors.teal, "URL 改写", "${count("http_rewrite", "url_rewrite")}") {
+                IconRow(MiuixIcons.Link, StashColors.teal, "URL 改写", "${count("http_rewrite", "url_rewrite")}") {
                     onPush(Dest.Processing("rewrite"))
                 }
                 Hairline(58)
-                IconRow("✎", StashColors.teal, "头部改写", "${count("http_rewrite", "header_rewrite")}") {
+                IconRow(MiuixIcons.Edit, StashColors.teal, "头部改写", "${count("http_rewrite", "header_rewrite")}") {
                     onPush(Dest.Processing("rewrite"))
                 }
                 Hairline(58)
-                IconRow("✎", StashColors.teal, "正文改写", "${count("http_rewrite", "body_rewrite")}") {
+                IconRow(MiuixIcons.Notes, StashColors.teal, "正文改写", "${count("http_rewrite", "body_rewrite")}") {
                     onPush(Dest.Processing("rewrite"))
                 }
                 Hairline(58)
-                IconRow("↩", StashColors.blue, "模拟响应", "${count("http_rewrite", "map_local")}") {
+                IconRow(MiuixIcons.Reply, StashColors.blue, "模拟响应", "${count("http_rewrite", "map_local")}") {
                     onPush(Dest.Processing("rewrite"))
                 }
             }
             GroupTitle("脚本")
             StashCard {
-                IconRow("⌘", StashColors.purple, "脚本集", "${count("scripts", "generic")}") {
+                IconRow(MiuixIcons.Notes, StashColors.purple, "脚本集", "${count("scripts", "generic")}") {
                     onPush(Dest.Processing("scripts"))
                 }
                 Hairline(58)
-                IconRow("⌘", StashColors.purple, "脚本改写", "${count("scripts", "http")}") {
+                IconRow(MiuixIcons.Edit, StashColors.purple, "脚本改写", "${count("scripts", "http")}") {
                     onPush(Dest.Processing("scripts"))
                 }
                 Hairline(58)
-                IconRow("▦", StashColors.purple, "面板", "0") { onPush(Dest.Processing("scripts")) }
+                IconRow(MiuixIcons.GridView, StashColors.purple, "面板", "0") { onPush(Dest.Processing("scripts")) }
                 Hairline(58)
-                IconRow("◷", StashColors.red, "定时脚本", "${count("scripts", "cron")}") {
+                IconRow(MiuixIcons.Timer, StashColors.red, "定时脚本", "${count("scripts", "cron")}") {
                     onPush(Dest.Processing("scripts"))
                 }
             }

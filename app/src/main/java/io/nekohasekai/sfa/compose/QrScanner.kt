@@ -94,7 +94,7 @@ internal fun QrScannerPage(title: String, onBack: () -> Unit, onResult: (String)
 
     // Ask once on entry; afterwards the button below drives re-requests.
     LaunchedEffect(Unit) {
-        if (!hasPermission) permissionLauncher.launch(Manifest.permission.CAMERA)
+        if (!hasPermission) runCatching { permissionLauncher.launch(Manifest.permission.CAMERA) }
     }
 
     // Pick up a grant made in system Settings when returning to the app.
@@ -134,7 +134,7 @@ internal fun QrScannerPage(title: String, onBack: () -> Unit, onResult: (String)
                                 ),
                             )
                         } else {
-                            permissionLauncher.launch(Manifest.permission.CAMERA)
+                            runCatching { permissionLauncher.launch(Manifest.permission.CAMERA) }
                         }
                     },
                 )
@@ -255,12 +255,23 @@ private fun CameraPreview(
     val delivered = remember { AtomicBoolean(false) }
     val binding = remember { CameraBinding() }
     val analysisExecutor = remember { Executors.newSingleThreadExecutor() }
-    val scanner = remember {
-        BarcodeScanning.getClient(
-            BarcodeScannerOptions.Builder()
-                .setBarcodeFormats(Barcode.FORMAT_QR_CODE)
-                .build(),
-        )
+    // ML Kit client creation can throw when MlKit init failed or its
+    // native library is unavailable; surface it as an error card instead
+    // of crashing composition (compose.4 QR-entry flash crash).
+    val scannerResult = remember {
+        runCatching {
+            BarcodeScanning.getClient(
+                BarcodeScannerOptions.Builder()
+                    .setBarcodeFormats(Barcode.FORMAT_QR_CODE)
+                    .build(),
+            )
+        }
+    }
+    val scanner = scannerResult.getOrNull()
+    LaunchedEffect(scannerResult) {
+        scannerResult.exceptionOrNull()?.let {
+            currentOnError(it.message ?: "扫码组件初始化失败")
+        }
     }
 
     DisposableEffect(Unit) {
@@ -271,16 +282,18 @@ private fun CameraPreview(
             val preview = binding.preview
             val analysis = binding.analysis
             if (provider != null && preview != null && analysis != null) {
-                provider.unbind(preview, analysis)
+                runCatching { provider.unbind(preview, analysis) }
             }
-            scanner.close()
-            analysisExecutor.shutdown()
+            runCatching { scanner?.close() }
+            runCatching { analysisExecutor.shutdown() }
         }
     }
 
     AndroidView(
         modifier = modifier,
         factory = { viewContext ->
+            if (scanner == null) return@AndroidView android.view.View(viewContext)
+            runCatching {
             PreviewView(viewContext).apply {
                 scaleType = PreviewView.ScaleType.FILL_CENTER
                 implementationMode = PreviewView.ImplementationMode.COMPATIBLE
@@ -298,6 +311,10 @@ private fun CameraPreview(
                     onError = { message -> currentOnError(message) },
                 )
             }
+            }.getOrElse { error ->
+                currentOnError(error.message ?: "相机预览创建失败")
+                android.view.View(viewContext)
+            }
         },
     )
 }
@@ -311,7 +328,14 @@ private fun bindCamera(
     analysisExecutor: java.util.concurrent.ExecutorService,
     onError: (String) -> Unit,
 ) {
-    val providerFuture = ProcessCameraProvider.getInstance(context)
+    val providerFuture = runCatching { ProcessCameraProvider.getInstance(context) }
+        .getOrElse { error ->
+            if (!binding.disposed.get()) {
+                onError(error.message?.takeIf { it.isNotBlank() } ?: "相机初始化失败，请重试。")
+            }
+            return
+        }
+    runCatching {
     providerFuture.addListener(
         {
             if (binding.disposed.get()) return@addListener
@@ -342,6 +366,11 @@ private fun bindCamera(
         },
         ContextCompat.getMainExecutor(context),
     )
+    }.onFailure { error ->
+        if (!binding.disposed.get()) {
+            onError(error.message?.takeIf { it.isNotBlank() } ?: "相机初始化失败，请重试。")
+        }
+    }
 }
 
 @OptIn(ExperimentalGetImage::class)
