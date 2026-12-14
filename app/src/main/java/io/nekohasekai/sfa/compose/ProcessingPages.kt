@@ -51,12 +51,12 @@ private val rewriteCategories = listOf(
     ProcCategory("header_rewrite", "头部改写", MiuixIcons.ListView, StashColors.purple),
     ProcCategory("body_rewrite", "正文改写", MiuixIcons.Edit, StashColors.orange),
     ProcCategory("map_local", "模拟响应", MiuixIcons.Reply, StashColors.green),
-    ProcCategory("map_remote", "远程映射", MiuixIcons.Download, StashColors.blue),
+    ProcCategory("map_remote", "远程映射", MiuixIcons.Download, Color(0xFF0A84FF)),
 )
 
 private val scriptCategories = listOf(
     ProcCategory("generic", "通用脚本", MiuixIcons.Notes, StashColors.purple),
-    ProcCategory("http", "HTTP 脚本", MiuixIcons.Location, StashColors.blue),
+    ProcCategory("http", "HTTP 脚本", MiuixIcons.Location, Color(0xFF0A84FF)),
     ProcCategory("stream", "流脚本", MiuixIcons.GridView, StashColors.teal),
     ProcCategory("event", "事件脚本", MiuixIcons.Timer, StashColors.orange),
     ProcCategory("cron", "定时脚本", MiuixIcons.Timer, StashColors.green),
