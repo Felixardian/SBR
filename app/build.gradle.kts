@@ -136,6 +136,13 @@ dependencies {
     val lifecycleVersion = "2.11.0"
     val roomVersion = "2.8.4"
     implementation("com.google.mlkit:barcode-scanning:17.3.0")
+    // CameraX (QR scanner preview + analysis); 1.7.0 is the current stable and
+    // matches compileSdk 37 / AGP 9.3.1 / Kotlin 2.4.10. Keep all four aligned.
+    val cameraxVersion = "1.7.0"
+    implementation("androidx.camera:camera-core:$cameraxVersion")
+    implementation("androidx.camera:camera-camera2:$cameraxVersion")
+    implementation("androidx.camera:camera-lifecycle:$cameraxVersion")
+    implementation("androidx.camera:camera-view:$cameraxVersion")
     implementation("androidx.appcompat:appcompat:1.7.1")
     implementation("androidx.preference:preference-ktx:1.2.1")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")

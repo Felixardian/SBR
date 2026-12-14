@@ -835,6 +835,8 @@ internal fun RuleSetForm(config: ConfigInfo, index: Int?, onClose: () -> Unit, o
 internal fun EditableList(
     title: String, items: List<Pair<String, String>>, onBack: () -> Unit,
     onAdd: () -> Unit, onEdit: (Int) -> Unit, onDelete: (Int) -> Unit,
+    extraActions: List<Pair<String, () -> Unit>> = emptyList(),
+    rowActions: List<Pair<String, () -> Unit>> = emptyList(),
 ) {
     ListScaffold(title, onBack, onAdd) {
         Spacer(Modifier.height(12.dp))
@@ -852,9 +854,22 @@ internal fun EditableList(
                             maxLines = 1, overflow = TextOverflow.Ellipsis,
                             textAlign = androidx.compose.ui.text.style.TextAlign.End)
                     }
+                    rowActions.getOrNull(index)?.let { (label, action) ->
+                        Text(label, color = StashColors.blue, fontSize = 14.sp,
+                            modifier = Modifier.clickable { action() }.padding(start = 12.dp))
+                    }
                     Text("  ›", color = Color(0xFFC7C7CC), fontSize = 18.sp)
                     Text("删除", color = StashColors.red, fontSize = 14.sp,
                         modifier = Modifier.clickable { onDelete(index) }.padding(start = 12.dp))
+                }
+            }
+        }
+        if (extraActions.isNotEmpty()) {
+            Spacer(Modifier.height(12.dp))
+            StashCard {
+                extraActions.forEachIndexed { index, (label, action) ->
+                    if (index > 0) Hairline()
+                    FormRow(label, "", valueColor = StashColors.blue) { action() }
                 }
             }
         }

@@ -1,0 +1,883 @@
+package io.nekohasekai.sfa.compose
+
+import android.net.Uri
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.viewmodel.compose.viewModel
+import io.nekohasekai.libbox.Libbox
+import io.nekohasekai.sfa.backend.connections.ConnectionsViewModel
+import io.nekohasekai.sfa.backend.log.LogViewModel
+import io.nekohasekai.sfa.backend.tools.STUNTestViewModel
+import io.nekohasekai.sfa.bg.BoxService
+import io.nekohasekai.sfa.bg.TrafficGroup
+import io.nekohasekai.sfa.bg.TrafficPeriod
+import io.nekohasekai.sfa.bg.TrafficStore
+import io.nekohasekai.sfa.constant.Status
+import io.nekohasekai.sfa.database.ProfileContent
+import io.nekohasekai.sfa.database.RemoteServer
+import io.nekohasekai.sfa.database.RemoteServerManager
+import io.nekohasekai.sfa.database.Settings
+import io.nekohasekai.sfa.flutter.BoxWarp
+import io.nekohasekai.sfa.flutter.BoxWarpProfiles
+import io.nekohasekai.sfa.utils.RemoteControlManager
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.UUID
+
+internal data class ProviderInfo(
+    val tag: String, val nodeCount: Int = -1, val upload: Long = 0, val download: Long = 0,
+    val total: Long = 0, val expire: Long = 0, val updatedAt: Long = 0,
+    val canUpdate: Boolean = false, val hasInfo: Boolean = false,
+)
+
+internal fun formatBytes(bytes: Long): String {
+    if (bytes <= 0) return "0 B"
+    val units = listOf("B", "KB", "MB", "GB", "TB")
+    var value = bytes.toDouble(); var unit = 0
+    while (value >= 1024 && unit < units.lastIndex) { value /= 1024; unit++ }
+    return if (unit == 0) "$bytes B" else String.format(Locale.US, "%.1f %s", value, units[unit])
+}
+
+internal fun formatExpire(epochSeconds: Long): String =
+    if (epochSeconds <= 0) "" else SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date(epochSeconds * 1000))
+
+@Composable
+internal fun Segmented(options: List<String>, selected: Int, onSelect: (Int) -> Unit) {
+    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
+        .background(StashColors.separator.copy(alpha = 0.5f)).padding(3.dp)) {
+        options.forEachIndexed { index, label ->
+            Box(Modifier.weight(1f).clip(RoundedCornerShape(8.dp))
+                .background(if (selected == index) StashColors.card else Color.Transparent)
+                .clickable { onSelect(index) }.padding(vertical = 7.dp), contentAlignment = Alignment.Center) {
+                Text(label, fontSize = 14.sp, color = StashColors.text)
+            }
+        }
+    }
+}
+
+// ---------- general / DNS ----------
+@Composable
+internal fun GeneralPage(config: ConfigInfo, onBack: () -> Unit, onSave: (JSONObject) -> Unit) {
+    val values = remember { mutableStateMapOf<String, String>() }
+    val bools = remember { mutableStateMapOf<String, Boolean>() }
+    val headers = remember { mutableStateMapOf<String, MutableList<Pair<String, String>>>() }
+    val specs = listOf(
+        FieldSpec("log.level", "日志级别", FieldKind.ENUM, listOf("panic", "fatal", "error", "warn", "info", "debug", "trace")),
+        FieldSpec("log.timestamp", "日志时间戳", FieldKind.BOOL),
+        FieldSpec("route.final", "最终出站"),
+        FieldSpec("route.auto_detect_interface", "自动检测接口", FieldKind.BOOL),
+        FieldSpec("route.default_domain_resolver", "默认域名解析器"),
+        FieldSpec("experimental.clash_api.default_mode", "默认模式", FieldKind.ENUM, listOf("rule", "global", "direct")),
+        FieldSpec("experimental.cache_file.enabled", "缓存文件", FieldKind.BOOL),
+        FieldSpec("experimental.cache_file.store_fakeip", "保存 FakeIP", FieldKind.BOOL),
+        FieldSpec("experimental.cache_file.store_rdrc", "保存 RDRC", FieldKind.BOOL),
+    )
+    LaunchedEffect(Unit) { loadFields(config.root, specs, values, bools, headers) }
+    FormScaffold("通用", onBack, onDone = {
+        val root = config.root.deepCopy(); applyFields(root, specs, values, bools, headers); onSave(root)
+    }) {
+        GroupTitle("通用")
+        StashCard { FieldRows(specs, values, bools, headers) }
+        GroupNote("保存后重启服务生效。")
+        Spacer(Modifier.height(24.dp))
+    }
+}
+
+@Composable
+internal fun DnsPage(config: ConfigInfo, onBack: () -> Unit, onSave: (JSONObject) -> Unit, onEditServer: (Int?) -> Unit) {
+    val dns = config.root.optJSONObject("dns") ?: JSONObject()
+    val values = remember { mutableStateMapOf<String, String>() }
+    val bools = remember { mutableStateMapOf<String, Boolean>() }
+    val headers = remember { mutableStateMapOf<String, MutableList<Pair<String, String>>>() }
+    val specs = listOf(
+        FieldSpec("final", "最终服务器", FieldKind.ENUM, config.dnsServers.map { it.optString("tag") }),
+        FieldSpec("strategy", "解析策略", FieldKind.ENUM, listOf("prefer_ipv4", "prefer_ipv6", "ipv4_only", "ipv6_only")),
+        FieldSpec("disable_cache", "禁用缓存", FieldKind.BOOL),
+        FieldSpec("disable_expire", "禁用过期", FieldKind.BOOL),
+        FieldSpec("independent_cache", "独立缓存", FieldKind.BOOL),
+        FieldSpec("reverse_mapping", "反向映射", FieldKind.BOOL),
+        FieldSpec("client_subnet", "客户端子网"),
+    )
+    LaunchedEffect(Unit) { loadFields(dns, specs, values, bools, headers) }
+    ListScaffold("DNS", onBack, onAdd = { onEditServer(null) }) {
+        GroupTitle("服务器")
+        StashCard {
+            if (config.dnsServers.isEmpty()) FormRow("暂无服务器，点右上 ＋ 添加", "")
+            config.dnsServers.forEachIndexed { index, server ->
+                if (index > 0) Hairline()
+                Row(Modifier.fillMaxWidth().clickable { onEditServer(index) }
+                    .padding(horizontal = 16.dp, vertical = 13.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(server.optString("tag"), fontSize = 16.sp, color = StashColors.text)
+                        Text(listOf(server.optString("type"), server.optString("server")).filter { it.isNotEmpty() }.joinToString(" · "),
+                            fontSize = 13.sp, color = StashColors.secondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    Text("删除", color = StashColors.red, fontSize = 14.sp, modifier = Modifier.clickable {
+                        val root = config.root.deepCopy()
+                        root.optJSONObject("dns")?.optJSONArray("servers")?.remove(index)
+                        onSave(root)
+                    }.padding(6.dp))
+                    Text(" ›", color = Color(0xFFC7C7CC), fontSize = 18.sp)
+                }
+            }
+        }
+        GroupTitle("选项")
+        StashCard { FieldRows(specs, values, bools, headers) }
+        Spacer(Modifier.height(12.dp))
+        Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(StashColors.blue)
+            .clickable {
+                val root = config.root.deepCopy()
+                applyFields(root.ensureObject("dns"), specs, values, bools, headers)
+                onSave(root)
+            }.padding(vertical = 13.dp), contentAlignment = Alignment.Center) {
+            Text("保存 DNS 选项", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+        }
+        Spacer(Modifier.height(24.dp))
+    }
+}
+
+@Composable
+internal fun DnsServerForm(config: ConfigInfo, index: Int?, onClose: () -> Unit, onSave: (JSONObject) -> Unit) {
+    val existing = index?.let { config.dnsServers.getOrNull(it) }
+    var type by remember { mutableStateOf(existing?.optString("type")?.ifEmpty { "https" } ?: "https") }
+    val values = remember { mutableStateMapOf<String, String>() }
+    val bools = remember { mutableStateMapOf<String, Boolean>() }
+    val headers = remember { mutableStateMapOf<String, MutableList<Pair<String, String>>>() }
+    val specs = listOf(
+        FieldSpec("server", "服务器地址", placeholder = "如 8.8.8.8 / dns.google"),
+        FieldSpec("server_port", "端口", FieldKind.NUMBER),
+        FieldSpec("path", "路径（DoH）", placeholder = "/dns-query"),
+        FieldSpec("tls.server_name", "TLS SNI"),
+        FieldSpec("tls.insecure", "跳过证书验证", FieldKind.BOOL),
+        FieldSpec("detour", "前置代理", FieldKind.ENUM,
+            (config.groups + config.nodes).map { it.optString("tag") } + listOf("direct")),
+        FieldSpec("domain_resolver", "域名解析器"),
+        FieldSpec("strategy", "解析策略", FieldKind.ENUM, listOf("prefer_ipv4", "prefer_ipv6", "ipv4_only", "ipv6_only")),
+        FieldSpec("client_subnet", "客户端子网"),
+    )
+    LaunchedEffect(Unit) {
+        values["tag"] = existing?.optString("tag") ?: ""
+        loadFields(existing ?: JSONObject(), specs, values, bools, headers)
+    }
+    FormScaffold(if (existing == null) "新建 DNS 服务器" else "编辑 DNS 服务器", onClose, onDone = {
+        val root = config.root.deepCopy()
+        val servers = root.ensureObject("dns").ensureArray("servers")
+        val server = existing?.deepCopy() ?: JSONObject()
+        server.put("type", type); server.put("tag", values["tag"].orEmpty().trim())
+        applyFields(server, specs, values, bools, headers)
+        if (type in setOf("local", "dhcp", "mdns", "fakeip")) {
+            listOf("server", "server_port", "path", "tls").forEach { server.remove(it) }
+        }
+        if (existing == null) servers.put(server) else servers.put(index, server)
+        onSave(root)
+    }) {
+        GroupTitle("服务器")
+        StashCard {
+            var open by remember { mutableStateOf(false) }
+            Box {
+                FormRow("类型", type, valueColor = StashColors.blue, menu = true) { open = true }
+                DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+                    listOf("local", "udp", "tcp", "tls", "https", "quic", "h3", "dhcp", "mdns", "fakeip").forEach { option ->
+                        DropdownMenuItem(text = { Text((if (option == type) "✓ " else "") + option) },
+                            onClick = { type = option; open = false })
+                    }
+                }
+            }
+            Hairline()
+            FieldRows(listOf(FieldSpec("tag", "名称", placeholder = "必填")), values, bools, headers)
+            Hairline()
+            FieldRows(specs, values, bools, headers)
+        }
+        Spacer(Modifier.height(24.dp))
+    }
+}
+
+// ---------- node import ----------
+@Composable
+internal fun NodeImportPage(
+    config: ConfigInfo, initial: String, onBack: () -> Unit,
+    onScan: () -> Unit, onSave: (JSONObject) -> Unit,
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var text by remember(initial) { mutableStateOf(initial) }
+    var preview by remember { mutableStateOf<List<Pair<String, String>>>(emptyList()) }
+    var skipped by remember { mutableIntStateOf(0) }
+    var error by remember { mutableStateOf("") }
+    fun parse() {
+        scope.launch {
+            runCatching {
+                withContext(Dispatchers.IO) { JSONObject(Libbox.parseUINodes(text.trim()).value) }
+            }.onSuccess { parsed ->
+                val nodes = parsed.optJSONArray("nodes").toObjects()
+                preview = nodes.map { it.optString("tag") to it.optString("type") }
+                skipped = parsed.optJSONArray("skipped")?.length() ?: 0
+                error = if (nodes.isEmpty()) "没有解析到节点" else ""
+            }.onFailure { error = it.message ?: "解析失败"; preview = emptyList() }
+        }
+    }
+    LaunchedEffect(initial) { if (initial.isNotBlank()) parse() }
+    ListScaffold("导入节点", onBack) {
+        GroupTitle("链接 / 订阅内容")
+        StashCard {
+            Column(Modifier.padding(16.dp)) {
+                OutlinedTextField(text, { text = it }, modifier = Modifier.fillMaxWidth().height(140.dp),
+                    placeholder = { Text("粘贴 vmess:// vless:// trojan:// ss:// 等链接，或 Base64 订阅", color = StashColors.secondary) },
+                    textStyle = LocalTextStyle.current.copy(fontSize = 13.sp, fontFamily = FontFamily.Monospace, color = StashColors.text),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedContainerColor = StashColors.background, unfocusedContainerColor = StashColors.background,
+                        focusedBorderColor = StashColors.separator, unfocusedBorderColor = StashColors.separator),
+                    shape = RoundedCornerShape(12.dp))
+                Spacer(Modifier.height(10.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Capsule("解析预览") { parse() }
+                    Capsule("扫码导入") { onScan() }
+                    Capsule("粘贴") {
+                        val clipboard = context.getSystemService(android.content.ClipboardManager::class.java)
+                        text = clipboard?.primaryClip?.takeIf { it.itemCount > 0 }
+                            ?.getItemAt(0)?.coerceToText(context)?.toString() ?: ""
+                        if (text.isNotBlank()) parse()
+                    }
+                }
+                if (error.isNotEmpty()) Text(error, color = StashColors.red, fontSize = 13.sp,
+                    modifier = Modifier.padding(top = 8.dp))
+            }
+        }
+        if (preview.isNotEmpty()) {
+            GroupTitle("预览（${preview.size} 个节点${if (skipped > 0) "，跳过 $skipped" else ""}）")
+            StashCard {
+                preview.forEachIndexed { index, (tag, type) ->
+                    if (index > 0) Hairline()
+                    FormRow(tag, type)
+                }
+            }
+            Spacer(Modifier.height(12.dp))
+            Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(StashColors.blue)
+                .clickable {
+                    scope.launch {
+                        runCatching {
+                            withContext(Dispatchers.IO) {
+                                val parsed = JSONObject(Libbox.parseUINodes(text.trim()).value)
+                                val nodes = parsed.optJSONArray("nodes") ?: JSONArray()
+                                JSONObject(Libbox.addUIConfigNodes(config.root.toString(), nodes.toString(), false).config)
+                            }
+                        }.onSuccess { onSave(it) }
+                            .onFailure { Toast.makeText(context, it.message ?: "导入失败", Toast.LENGTH_SHORT).show() }
+                    }
+                }.padding(vertical = 13.dp), contentAlignment = Alignment.Center) {
+                Text("导入到当前配置", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+            }
+        }
+        Spacer(Modifier.height(24.dp))
+    }
+}
+
+// ---------- traffic ----------
+@Composable
+internal fun TrafficPage(onBack: () -> Unit) {
+    val context = LocalContext.current
+    var period by remember { mutableIntStateOf(0) }
+    var group by remember { mutableIntStateOf(0) }
+    var stats by remember { mutableStateOf<Map<String, Any?>?>(null) }
+    var error by remember { mutableStateOf("") }
+    LaunchedEffect(period, group) {
+        runCatching {
+            withContext(Dispatchers.IO) {
+                TrafficStore(context).use { store ->
+                    store.stats(
+                        listOf(TrafficPeriod.TODAY, TrafficPeriod.MONTH, TrafficPeriod.LAST_MONTH)[period],
+                        listOf(TrafficGroup.HOST, TrafficGroup.POLICY, TrafficGroup.IFACE)[group],
+                        System.currentTimeMillis(),
+                    )
+                }
+            }
+        }.onSuccess { stats = it; error = "" }
+            .onFailure { error = "流量统计暂时不可用，请稍后再试" }
+    }
+    ListScaffold("流量统计", onBack) {
+        Spacer(Modifier.height(12.dp))
+        Segmented(listOf("今天", "本月", "上月"), period) { period = it }
+        Spacer(Modifier.height(10.dp))
+        Segmented(listOf("主机", "策略", "网络接口"), group) { group = it }
+        val data = stats
+        if (error.isNotEmpty()) {
+            GroupTitle("提示"); StashCard { FormRow(error, "") }
+        } else if (data == null) {
+            GroupTitle("加载中"); StashCard { FormRow("正在读取…", "") }
+        } else {
+            val totalUp = data["totalUp"] as? Long ?: 0L
+            val totalDown = data["totalDown"] as? Long ?: 0L
+            GroupTitle("总览")
+            StashCard {
+                FormRow("总流量", formatBytes(totalUp + totalDown))
+                Hairline(); FormRow("↑ 上传", formatBytes(totalUp))
+                Hairline(); FormRow("↓ 下载", formatBytes(totalDown))
+                Hairline(); FormRow("代理", formatBytes((data["proxyUp"] as? Long ?: 0) + (data["proxyDown"] as? Long ?: 0)))
+                Hairline(); FormRow("直连", formatBytes((data["directUp"] as? Long ?: 0) + (data["directDown"] as? Long ?: 0)))
+            }
+            @Suppress("UNCHECKED_CAST")
+            val buckets = data["buckets"] as? List<Map<String, Any?>> ?: emptyList()
+            if (buckets.isNotEmpty()) {
+                GroupTitle("趋势（蓝=代理，绿=直连）")
+                StashCard {
+                    Column(Modifier.padding(16.dp)) {
+                        val maxValue = buckets.maxOfOrNull {
+                            ((it["proxy"] as? Long ?: 0) + (it["direct"] as? Long ?: 0)).toFloat()
+                        }?.coerceAtLeast(1f) ?: 1f
+                        Canvas(Modifier.fillMaxWidth().height(140.dp)) {
+                            val slot = size.width / buckets.size.coerceAtLeast(1)
+                            val barWidth = (slot * 0.62f).coerceAtLeast(2f)
+                            buckets.forEachIndexed { index, bucket ->
+                                val proxy = (bucket["proxy"] as? Long ?: 0).toFloat()
+                                val direct = (bucket["direct"] as? Long ?: 0).toFloat()
+                                val x = index * slot + (slot - barWidth) / 2
+                                val proxyHeight = proxy / maxValue * size.height
+                                val directHeight = direct / maxValue * size.height
+                                drawRect(Color(0xFF0A84FF), Offset(x, size.height - proxyHeight), Size(barWidth, proxyHeight))
+                                drawRect(Color(0xFF34C759), Offset(x, size.height - proxyHeight - directHeight), Size(barWidth, directHeight))
+                            }
+                        }
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text(buckets.first()["label"]?.toString() ?: "", fontSize = 11.sp, color = StashColors.secondary)
+                            Text(buckets.last()["label"]?.toString() ?: "", fontSize = 11.sp, color = StashColors.secondary)
+                        }
+                    }
+                }
+            }
+            @Suppress("UNCHECKED_CAST")
+            val rows = data["rows"] as? List<Map<String, Any?>> ?: emptyList()
+            GroupTitle("排行")
+            StashCard {
+                if (rows.isEmpty()) FormRow("暂无数据，运行服务后开始记账", "")
+                rows.take(100).forEachIndexed { index, row ->
+                    if (index > 0) Hairline()
+                    Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(row["name"]?.toString() ?: "", fontSize = 15.sp, color = StashColors.text,
+                                modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(formatBytes((row["up"] as? Long ?: 0) + (row["down"] as? Long ?: 0)),
+                                fontSize = 15.sp, color = StashColors.text)
+                        }
+                        Text("请求 ${row["requests"] ?: 0} · ↑ ${formatBytes(row["up"] as? Long ?: 0)} · ↓ ${formatBytes(row["down"] as? Long ?: 0)}",
+                            fontSize = 12.sp, color = StashColors.secondary)
+                    }
+                }
+            }
+        }
+        Spacer(Modifier.height(24.dp))
+    }
+}
+
+// ---------- connections / logs ----------
+@Composable
+internal fun ConnectionsPage(status: Status, onBack: () -> Unit) {
+    val vm: ConnectionsViewModel = viewModel()
+    val state by vm.uiState.collectAsState()
+    LaunchedEffect(status) { vm.updateServiceStatus(status) }
+    DisposableEffect(Unit) {
+        vm.setVisible(true)
+        onDispose { vm.setVisible(false) }
+    }
+    var query by remember { mutableStateOf("") }
+    val connections = state.allConnections.values
+        .filter { it.closedAt == null }
+        .filter { query.isBlank() || it.displayDestination.contains(query, true) || it.outbound.contains(query, true) }
+        .sortedByDescending { it.createdAt }
+    ListScaffold("连接", onBack) {
+        Spacer(Modifier.height(12.dp))
+        OutlinedTextField(query, { query = it }, modifier = Modifier.fillMaxWidth(), singleLine = true,
+            placeholder = { Text("搜索主机 / 出站", color = StashColors.secondary) },
+            colors = OutlinedTextFieldDefaults.colors(
+                focusedContainerColor = StashColors.card, unfocusedContainerColor = StashColors.card,
+                focusedBorderColor = StashColors.separator, unfocusedBorderColor = StashColors.separator),
+            shape = RoundedCornerShape(12.dp))
+        GroupTitle("活动连接（${connections.size}）")
+        StashCard {
+            if (status != Status.Started) FormRow("服务未运行", "")
+            else if (connections.isEmpty()) FormRow(if (state.isLoading) "加载中…" else "暂无连接", "")
+            connections.take(200).forEachIndexed { index, connection ->
+                if (index > 0) Hairline()
+                Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(connection.displayDestination.ifEmpty { connection.destination },
+                            fontSize = 15.sp, color = StashColors.text, modifier = Modifier.weight(1f),
+                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(formatBytes(connection.uploadTotal + connection.downloadTotal),
+                            fontSize = 13.sp, color = StashColors.secondary)
+                    }
+                    Text("${connection.network} · ${connection.chain.joinToString(" → ").ifEmpty { connection.outbound }} · ${connection.rule}",
+                        fontSize = 12.sp, color = StashColors.secondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text("↑ ${formatBytes(connection.uploadTotal)} · ↓ ${formatBytes(connection.downloadTotal)}" +
+                        (connection.processInfo?.packageNames?.firstOrNull()?.let { " · $it" } ?: ""),
+                        fontSize = 12.sp, color = StashColors.secondary)
+                }
+            }
+        }
+        Spacer(Modifier.height(24.dp))
+    }
+}
+
+@Composable
+internal fun LogsPage(status: Status, onBack: () -> Unit) {
+    val vm: LogViewModel = viewModel()
+    val state by vm.uiState.collectAsState()
+    LaunchedEffect(status) { vm.updateServiceStatus(status) }
+    var query by remember { mutableStateOf("") }
+    var paused by remember { mutableStateOf(false) }
+    var snapshot by remember { mutableStateOf(state.logs) }
+    LaunchedEffect(state.logs, paused) { if (!paused) snapshot = state.logs }
+    val logs = snapshot.filter { query.isBlank() || it.entry.message.contains(query, true) }.takeLast(500).reversed()
+    ListScaffold("日志", onBack) {
+        Spacer(Modifier.height(12.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+            OutlinedTextField(query, { query = it }, modifier = Modifier.weight(1f), singleLine = true,
+                placeholder = { Text("搜索日志", color = StashColors.secondary) },
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedContainerColor = StashColors.card, unfocusedContainerColor = StashColors.card,
+                    focusedBorderColor = StashColors.separator, unfocusedBorderColor = StashColors.separator),
+                shape = RoundedCornerShape(12.dp))
+            Capsule(if (paused) "继续" else "暂停") { paused = !paused }
+            Capsule("清空") { vm.requestClearLogs(); snapshot = emptyList() }
+        }
+        GroupTitle(if (status == Status.Started) "日志（${logs.size}）" else "服务未运行")
+        StashCard {
+            if (logs.isEmpty()) FormRow("暂无日志", "")
+            logs.forEachIndexed { index, log ->
+                if (index > 0) Hairline()
+                Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+                    Text("${SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date(log.receivedAt))} · ${log.entry.level.label}",
+                        fontSize = 11.sp, color = StashColors.secondary)
+                    Text(log.entry.message, fontSize = 12.sp, fontFamily = FontFamily.Monospace, color = StashColors.text)
+                }
+            }
+        }
+        Spacer(Modifier.height(24.dp))
+    }
+}
+
+// ---------- tools ----------
+@Composable
+internal fun TerminalPage(onBack: () -> Unit) {
+    val scope = rememberCoroutineScope()
+    var output by remember { mutableStateOf("Singbox R 终端（本地 shell）\n") }
+    var command by remember { mutableStateOf("") }
+    var running by remember { mutableStateOf(false) }
+    val scroll = rememberScrollState()
+    LaunchedEffect(output) { scroll.animateScrollTo(scroll.maxValue) }
+    ListScaffold("终端", onBack) {
+        Spacer(Modifier.height(12.dp))
+        Box(Modifier.fillMaxWidth().height(420.dp).clip(RoundedCornerShape(16.dp))
+            .background(Color(0xFF111111)).padding(12.dp)) {
+            Text(output, color = Color(0xFF33FF66), fontSize = 12.sp, fontFamily = FontFamily.Monospace,
+                modifier = Modifier.fillMaxSize().verticalScroll(scroll))
+        }
+        Spacer(Modifier.height(10.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+            OutlinedTextField(command, { command = it }, modifier = Modifier.weight(1f), singleLine = true,
+                placeholder = { Text("输入命令，如 id / ping -c1 1.1.1.1", color = StashColors.secondary) },
+                textStyle = LocalTextStyle.current.copy(fontFamily = FontFamily.Monospace, fontSize = 13.sp, color = StashColors.text),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedContainerColor = StashColors.card, unfocusedContainerColor = StashColors.card,
+                    focusedBorderColor = StashColors.separator, unfocusedBorderColor = StashColors.separator),
+                shape = RoundedCornerShape(12.dp))
+            Capsule(if (running) "运行中" else "执行") {
+                val cmd = command.trim()
+                if (cmd.isNotEmpty() && !running) {
+                    running = true; output += "\n$ $cmd\n"; command = ""
+                    scope.launch {
+                        val result = withContext(Dispatchers.IO) {
+                            runCatching {
+                                val process = ProcessBuilder("/system/bin/sh", "-c", cmd)
+                                    .redirectErrorStream(true).start()
+                                val text = process.inputStream.bufferedReader().readText()
+                                val code = process.waitFor()
+                                text + if (code != 0) "\n[exit $code]\n" else ""
+                            }.getOrElse { "错误：${it.message}\n" }
+                        }
+                        output = (output + result).takeLast(60000)
+                        running = false
+                    }
+                }
+            }
+            Capsule("清空") { output = "" }
+        }
+        Spacer(Modifier.height(24.dp))
+    }
+}
+
+@Composable
+internal fun WarpPage(
+    profileId: Long, content: String, applySelected: suspend (Boolean) -> Unit,
+    onBack: () -> Unit, onChanged: () -> Unit,
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var name by remember { mutableStateOf("WARP") }
+    var transport by remember { mutableIntStateOf(0) }
+    var busy by remember { mutableStateOf(false) }
+    var result by remember { mutableStateOf("") }
+    ListScaffold("WARP", onBack) {
+        GroupTitle("注册 WARP 节点")
+        StashCard {
+            Column(Modifier.padding(16.dp)) {
+                OutlinedTextField(name, { name = it }, label = { Text("节点名称") }, singleLine = true,
+                    modifier = Modifier.fillMaxWidth())
+                Spacer(Modifier.height(10.dp))
+                Segmented(listOf("WireGuard", "HTTP/2", "HTTP/3"), transport) { transport = it }
+                Spacer(Modifier.height(12.dp))
+                Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
+                    .background(if (busy) StashColors.secondary else StashColors.blue)
+                    .clickable {
+                        if (!busy) {
+                            busy = true; result = ""
+                            scope.launch {
+                                runCatching {
+                                    val profiles = BoxWarpProfiles(applySelected = applySelected)
+                                    val warp = BoxWarp(prepare = profiles::prepare, commit = profiles::commit)
+                                    try {
+                                        warp.register(UUID.randomUUID().toString(), profileId,
+                                            ProfileContent.revision(content), name.trim(),
+                                            listOf("wireguard", "http2", "http3")[transport])
+                                    } finally { warp.close() }
+                                }.onSuccess {
+                                    result = "已注册并加入当前配置：${it["tag"] ?: name}"
+                                    onChanged()
+                                }.onFailure { result = it.message ?: "注册失败" }
+                                busy = false
+                            }
+                        }
+                    }.padding(vertical = 13.dp), contentAlignment = Alignment.Center) {
+                    Text(if (busy) "注册中…" else "注册并添加节点", color = Color.White,
+                        fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                }
+                if (result.isNotEmpty()) Text(result, fontSize = 13.sp, color = StashColors.secondary,
+                    modifier = Modifier.padding(top = 10.dp))
+            }
+        }
+        GroupNote("向 Cloudflare 注册免费 WARP 账号，节点写入当前配置（WireGuard 为端点，HTTP/2·3 为 MASQUE）。")
+        Spacer(Modifier.height(24.dp))
+    }
+}
+
+@Composable
+internal fun DiagnosticsPage(status: Status, onBack: () -> Unit) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val stun: STUNTestViewModel = viewModel()
+    val stunState by stun.uiState.collectAsState()
+    var target by remember { mutableStateOf("") }
+    var domain by remember { mutableStateOf("") }
+    var output by remember { mutableStateOf("") }
+    fun run(label: String, block: suspend () -> String) {
+        scope.launch {
+            output = "$label 运行中…"
+            output = runCatching { withContext(Dispatchers.IO) { block() } }
+                .getOrElse { "$label 失败：${it.message}" }
+        }
+    }
+    ListScaffold("诊断", onBack) {
+        GroupTitle("STUN / NAT")
+        StashCard {
+            FormRow("服务器", stunState.server)
+            Hairline()
+            FormRow("外部地址", stunState.externalAddr.ifEmpty { "—" })
+            Hairline()
+            FormRow("延迟", if (stunState.latencyMs > 0) "${stunState.latencyMs} ms" else "—")
+            Hairline()
+            FormRow("NAT 映射 / 过滤",
+                "${runCatching { Libbox.formatNATMapping(stunState.natMapping) }.getOrDefault("-")} / " +
+                    runCatching { Libbox.formatNATFiltering(stunState.natFiltering) }.getOrDefault("-"))
+            Hairline()
+            FormRow(if (stunState.isRunning) "停止测试" else "开始 STUN 测试", "", valueColor = StashColors.blue) {
+                if (stunState.isRunning) stun.cancelTest() else stun.startTest(status == Status.Started)
+            }
+        }
+        GroupTitle("路由匹配 / DNS 查询")
+        StashCard {
+            Column(Modifier.padding(16.dp)) {
+                OutlinedTextField(target, { target = it }, label = { Text("目标（域名或 IP）") },
+                    singleLine = true, modifier = Modifier.fillMaxWidth())
+                Spacer(Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Capsule("路由匹配") {
+                        run("路由匹配") {
+                            val server = BoxService.dashboardServer ?: error("先启动服务")
+                            server.testUIRouteMatch(JSONObject().put("target", target.trim()).toString())
+                        }
+                    }
+                    Capsule("端点探测") {
+                        run("端点探测") {
+                            val server = BoxService.dashboardServer ?: error("先启动服务")
+                            server.probeUIEndpoint(JSONObject().put("target", target.trim()).toString())
+                        }
+                    }
+                }
+                Spacer(Modifier.height(12.dp))
+                OutlinedTextField(domain, { domain = it }, label = { Text("DNS 查询域名") },
+                    singleLine = true, modifier = Modifier.fillMaxWidth())
+                Spacer(Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Capsule("DNS 查询") {
+                        run("DNS 查询") {
+                            val server = BoxService.dashboardServer ?: error("先启动服务")
+                            server.queryUIDNS(JSONObject().put("domain", domain.trim()).toString())
+                        }
+                    }
+                    Capsule("清 DNS 缓存") {
+                        run("清 DNS 缓存") {
+                            val server = BoxService.dashboardServer ?: error("先启动服务")
+                            server.clearUIDNSCache(); "已清除"
+                        }
+                    }
+                }
+                if (output.isNotEmpty()) {
+                    Spacer(Modifier.height(12.dp))
+                    Text(output, fontSize = 12.sp, fontFamily = FontFamily.Monospace, color = StashColors.text)
+                }
+            }
+        }
+        GroupNote(if (status == Status.Started) "服务运行中，可做路由/DNS 诊断。" else "STUN 可离线测；路由/DNS 诊断需先启动服务。")
+        Spacer(Modifier.height(24.dp))
+    }
+}
+
+@Composable
+internal fun SettingsPage(onBack: () -> Unit) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var loaded by remember { mutableStateOf(false) }
+    var serviceMode by remember { mutableStateOf("normal") }
+    var dynamicNotification by remember { mutableStateOf(true) }
+    var systemProxy by remember { mutableStateOf(true) }
+    var allowBypass by remember { mutableStateOf(false) }
+    var autoRedirect by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        withContext(Dispatchers.IO) {
+            Settings.dataStore.initialize()
+            val values = listOf(Settings.serviceMode, Settings.dynamicNotification.toString(),
+                Settings.systemProxyEnabled.toString(), Settings.allowBypass.toString(), Settings.autoRedirect.toString())
+            withContext(Dispatchers.Main) {
+                serviceMode = values[0]; dynamicNotification = values[1].toBoolean()
+                systemProxy = values[2].toBoolean(); allowBypass = values[3].toBoolean()
+                autoRedirect = values[4].toBoolean(); loaded = true
+            }
+        }
+    }
+    fun save(block: () -> Unit) { scope.launch(Dispatchers.IO) { runCatching(block) } }
+    ListScaffold("设置", onBack) {
+        GroupTitle("服务")
+        StashCard {
+            var open by remember { mutableStateOf(false) }
+            Box {
+                FormRow("服务模式", serviceMode, valueColor = StashColors.blue, menu = true) { open = true }
+                DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+                    listOf("normal", "vpn").forEach { option ->
+                        DropdownMenuItem(text = { Text((if (option == serviceMode) "✓ " else "") + option) },
+                            onClick = { serviceMode = option; open = false; save { Settings.serviceMode = option } })
+                    }
+                }
+            }
+            Hairline()
+            SwitchRow("动态通知", dynamicNotification) { dynamicNotification = it; save { Settings.dynamicNotification = it } }
+            Hairline()
+            SwitchRow("系统代理", systemProxy) { systemProxy = it; save { Settings.systemProxyEnabled = it } }
+            Hairline()
+            SwitchRow("允许绕过 VPN", allowBypass) { allowBypass = it; save { Settings.allowBypass = it } }
+            Hairline()
+            SwitchRow("自动重定向（Root）", autoRedirect) { autoRedirect = it; save { Settings.autoRedirect = it } }
+        }
+        if (!loaded) GroupNote("加载中…")
+        GroupNote("修改后重启服务生效。")
+        Spacer(Modifier.height(24.dp))
+    }
+}
+
+@Composable
+internal fun SwitchRow(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(label, fontSize = 16.sp, color = StashColors.text, modifier = Modifier.weight(1f))
+        IosSwitch(checked, onChange)
+    }
+}
+
+@Composable
+internal fun BackupPage(profileName: String, content: String, onBack: () -> Unit, onImport: (String, String) -> Unit) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val exporter = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/json")) { uri: Uri? ->
+        if (uri != null) scope.launch {
+            runCatching {
+                withContext(Dispatchers.IO) {
+                    context.contentResolver.openOutputStream(uri, "wt")?.use { it.write(content.toByteArray()) }
+                        ?: error("无法写入")
+                }
+            }.onSuccess { Toast.makeText(context, "已导出", Toast.LENGTH_SHORT).show() }
+                .onFailure { Toast.makeText(context, it.message ?: "导出失败", Toast.LENGTH_SHORT).show() }
+        }
+    }
+    val importer = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
+        if (uri != null) scope.launch {
+            runCatching {
+                withContext(Dispatchers.IO) {
+                    context.contentResolver.openInputStream(uri)?.bufferedReader()?.readText() ?: error("无法读取")
+                }
+            }.onSuccess { onImport(uri.lastPathSegment ?: "导入配置", it) }
+                .onFailure { Toast.makeText(context, it.message ?: "导入失败", Toast.LENGTH_SHORT).show() }
+        }
+    }
+    ListScaffold("备份与恢复", onBack) {
+        GroupTitle("当前配置：$profileName")
+        StashCard {
+            IconRow("⤓", StashColors.green, "导出当前配置 JSON", blueLabel = true) {
+                exporter.launch("$profileName.json")
+            }
+            Hairline(58)
+            IconRow("⤒", StashColors.blue, "从文件恢复（新建配置）", blueLabel = true) {
+                importer.launch(arrayOf("application/json", "text/plain", "*/*"))
+            }
+        }
+        GroupNote("导出包含节点凭据，请妥善保管。恢复会新建一份配置，不覆盖现有。")
+        Spacer(Modifier.height(24.dp))
+    }
+}
+
+@Composable
+internal fun RemotePage(onBack: () -> Unit) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var servers by remember { mutableStateOf<List<RemoteServer>>(emptyList()) }
+    var name by remember { mutableStateOf("") }
+    var url by remember { mutableStateOf("") }
+    var secret by remember { mutableStateOf("") }
+    val active by RemoteControlManager.remoteServer.collectAsState()
+    val connected by RemoteControlManager.isConnected.collectAsState()
+    fun reload() {
+        scope.launch {
+            servers = withContext(Dispatchers.IO) {
+                Settings.dataStore.initialize(); RemoteServerManager.list()
+            }
+        }
+    }
+    LaunchedEffect(Unit) { reload() }
+    ListScaffold("远程控制", onBack) {
+        GroupTitle("服务器")
+        StashCard {
+            if (servers.isEmpty()) FormRow("暂无服务器", "")
+            servers.forEachIndexed { index, server ->
+                if (index > 0) Hairline()
+                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 11.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(server.displayName, fontSize = 16.sp, color = StashColors.text)
+                        Text(server.url, fontSize = 12.sp, color = StashColors.secondary,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    if (active?.id == server.id) {
+                        Text(if (connected) "已连接" else "连接中", color = StashColors.green, fontSize = 13.sp)
+                        Text("断开", color = StashColors.blue, fontSize = 14.sp,
+                            modifier = Modifier.clickable { RemoteControlManager.exitRemoteControl() }.padding(8.dp))
+                    } else {
+                        Text("连接", color = StashColors.blue, fontSize = 14.sp,
+                            modifier = Modifier.clickable { scope.launch { RemoteControlManager.enterRemoteControl(server) } }.padding(8.dp))
+                        Text("删除", color = StashColors.red, fontSize = 14.sp,
+                            modifier = Modifier.clickable {
+                                scope.launch(Dispatchers.IO) { RemoteServerManager.delete(server) }
+                                reload()
+                            }.padding(8.dp))
+                    }
+                }
+            }
+        }
+        GroupTitle("添加服务器")
+        StashCard {
+            Column(Modifier.padding(16.dp)) {
+                OutlinedTextField(name, { name = it }, label = { Text("名称") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(url, { url = it }, label = { Text("地址（host:port）") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(secret, { secret = it }, label = { Text("密钥（可选）") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                Spacer(Modifier.height(10.dp))
+                Capsule("添加") {
+                    val error = RemoteServer.validateURL(url)
+                    if (error != null) Toast.makeText(context, error, Toast.LENGTH_SHORT).show()
+                    else scope.launch {
+                        withContext(Dispatchers.IO) {
+                            RemoteServerManager.create(RemoteServer().apply {
+                                this.name = name.trim(); this.url = RemoteServer.normalizeURL(url); this.secret = secret
+                            })
+                        }
+                        name = ""; url = ""; secret = ""; reload()
+                    }
+                }
+            }
+        }
+        Spacer(Modifier.height(24.dp))
+    }
+}
+
+@Composable
+internal fun AboutPage(onBack: () -> Unit) {
+    ListScaffold("关于", onBack) {
+        GroupTitle("Singbox R")
+        StashCard {
+            FormRow("版本", "2.0.0-compose.4")
+            Hairline(); FormRow("内核", "sing-box 1.15.0-beta.1 + reF1nd")
+            Hairline(); FormRow("界面", "Kotlin Compose + Miuix")
+            Hairline(); FormRow("仓库", "github.com/Felixardian/SBR")
+        }
+        GroupNote("sing-box 分支客户端：providers、规则集、network_type、CNS 等 reF1nd 功能，全可视化配置。")
+        Spacer(Modifier.height(24.dp))
+    }
+}
+
+internal fun providerInfoText(info: ProviderInfo?): String {
+    if (info == null) return ""
+    val parts = mutableListOf<String>()
+    if (info.nodeCount >= 0) parts += "${info.nodeCount} 节点"
+    if (info.hasInfo && info.total > 0) {
+        parts += "↑${formatBytes(info.upload)} ↓${formatBytes(info.download)} / ${formatBytes(info.total)}"
+    }
+    if (info.expire > 0) parts += "到期 ${formatExpire(info.expire)}"
+    return parts.joinToString(" · ")
+}
+
+internal fun parseSubscriptionUserinfo(header: String?): ProviderInfo? {
+    if (header.isNullOrBlank()) return null
+    val map = header.split(";").mapNotNull {
+        val parts = it.trim().split("=", limit = 2)
+        if (parts.size == 2) parts[0].trim() to parts[1].trim().toLongOrNull() else null
+    }.toMap()
+    if (map.isEmpty()) return null
+    return ProviderInfo("", upload = map["upload"] ?: 0, download = map["download"] ?: 0,
+        total = map["total"] ?: 0, expire = map["expire"] ?: 0, hasInfo = true)
+}

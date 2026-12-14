@@ -1,0 +1,658 @@
+package io.nekohasekai.sfa.compose
+
+import android.widget.Toast
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import io.nekohasekai.sfa.utils.HTTPClient
+import kotlinx.coroutines.launch
+import org.json.JSONArray
+import org.json.JSONObject
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.UUID
+
+// ---------- internal navigation ----------
+
+/** Sub-pages inside one processing page: root -> category list -> entry form. */
+private sealed interface ProcRoute {
+    data object Root : ProcRoute
+    data class Category(val key: String) : ProcRoute
+    /** category == null is the module form; "limits"/"hosts" are singleton forms. */
+    data class Form(val category: String?, val index: Int?) : ProcRoute
+}
+
+private data class ProcCategory(val key: String, val title: String, val icon: String, val color: Color)
+
+private val rewriteCategories = listOf(
+    ProcCategory("url_rewrite", "URL 改写", "⇄", StashColors.teal),
+    ProcCategory("header_rewrite", "头部改写", "☰", StashColors.purple),
+    ProcCategory("body_rewrite", "正文改写", "✎", StashColors.orange),
+    ProcCategory("map_local", "模拟响应", "▣", StashColors.green),
+    ProcCategory("map_remote", "远程映射", "⤓", StashColors.blue),
+)
+
+private val scriptCategories = listOf(
+    ProcCategory("generic", "通用脚本", "⌘", StashColors.purple),
+    ProcCategory("http", "HTTP 脚本", "◎", StashColors.blue),
+    ProcCategory("stream", "流脚本", "⇋", StashColors.teal),
+    ProcCategory("event", "事件脚本", "⚡", StashColors.orange),
+    ProcCategory("cron", "定时脚本", "◷", StashColors.green),
+)
+
+// ---------- config access / mutation helpers ----------
+
+private fun sectionOf(config: ConfigInfo, section: String): JSONObject? =
+    config.root.optJSONObject("experimental")?.optJSONObject(section)
+
+private fun entriesOf(config: ConfigInfo, section: String, category: String): List<JSONObject> =
+    sectionOf(config, section)?.optJSONArray(category).toObjects()
+
+private fun modulesOf(config: ConfigInfo): List<JSONObject> =
+    config.root.optJSONObject("experimental")?.optJSONArray("modules").toObjects()
+
+/** Deep-copy the root, mutate the copy, hand it to the parent (which reloads). */
+private fun mutate(config: ConfigInfo, onSave: (JSONObject) -> Unit, block: (JSONObject) -> Unit) {
+    val root = config.root.deepCopy()
+    block(root)
+    onSave(root)
+}
+
+private fun setSectionBool(config: ConfigInfo, onSave: (JSONObject) -> Unit, section: String, key: String, value: Boolean) =
+    mutate(config, onSave) { it.ensureObject("experimental").ensureObject(section).put(key, value) }
+
+private fun upsertEntry(
+    config: ConfigInfo, onSave: (JSONObject) -> Unit,
+    section: String, category: String, index: Int?, entry: JSONObject,
+) = mutate(config, onSave) { root ->
+    val array = root.ensureObject("experimental").ensureObject(section).ensureArray(category)
+    if (index != null && index in 0 until array.length()) array.put(index, entry) else array.put(entry)
+}
+
+private fun deleteEntry(
+    config: ConfigInfo, onSave: (JSONObject) -> Unit,
+    section: String, category: String, index: Int,
+) = mutate(config, onSave) { root ->
+    val array = root.optJSONObject("experimental")?.optJSONObject(section)?.optJSONArray(category)
+    if (array != null && index in 0 until array.length()) array.remove(index)
+}
+
+// ---------- small shared widgets ----------
+
+@Composable
+private fun SwitchRow(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(label, fontSize = 16.sp, color = StashColors.text, modifier = Modifier.weight(1f),
+            maxLines = 1, overflow = TextOverflow.Ellipsis)
+        IosSwitch(checked, onChange)
+    }
+}
+
+@Composable
+private fun MultilineField(
+    label: String, value: String, placeholder: String, minLines: Int = 8,
+    onChange: (String) -> Unit,
+) {
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)) {
+        Text(label, fontSize = 16.sp, color = StashColors.text)
+        Spacer(Modifier.height(6.dp))
+        OutlinedTextField(
+            value, onChange,
+            modifier = Modifier.fillMaxWidth(),
+            minLines = minLines,
+            placeholder = { Text(placeholder, color = Color(0xFFC7C7CC), fontSize = 13.sp) },
+            textStyle = LocalTextStyle.current.copy(
+                fontFamily = FontFamily.Monospace, fontSize = 13.sp, color = StashColors.text),
+            colors = OutlinedTextFieldDefaults.colors(
+                focusedContainerColor = StashColors.background,
+                unfocusedContainerColor = StashColors.background,
+                focusedBorderColor = StashColors.separator,
+                unfocusedBorderColor = StashColors.separator,
+            ),
+            shape = RoundedCornerShape(12.dp),
+        )
+    }
+}
+
+// ---------- entry form specs ----------
+
+private data class MultilineSpec(val key: String, val label: String, val placeholder: String, val minLines: Int = 8)
+
+private fun rewriteSpecs(category: String): List<FieldSpec> = buildList {
+    add(FieldSpec("name", "名称"))
+    add(FieldSpec("pattern", "URL 正则", placeholder = "^https?://example\\.com/(.*)"))
+    add(FieldSpec("disabled", "停用", FieldKind.BOOL))
+    when (category) {
+        "url_rewrite" -> {
+            add(FieldSpec("action", "动作", FieldKind.ENUM,
+                listOf("header", "302", "307", "reject", "reject-200", "reject-dict", "reject-tinygif")))
+            add(FieldSpec("replacement", "替换为", placeholder = "https://example.com/\$1"))
+        }
+        "header_rewrite" -> {
+            add(FieldSpec("phase", "阶段", FieldKind.ENUM, listOf("request", "response")))
+            add(FieldSpec("operation", "操作", FieldKind.ENUM, listOf("add", "delete", "replace", "replace_regex")))
+            add(FieldSpec("header", "头部名称", placeholder = "X-Example"))
+            add(FieldSpec("value", "值"))
+            add(FieldSpec("regex", "正则"))
+            add(FieldSpec("replacement", "替换为"))
+        }
+        "body_rewrite" -> {
+            add(FieldSpec("phase", "阶段", FieldKind.ENUM, listOf("request", "response")))
+            add(FieldSpec("regex", "正则"))
+            add(FieldSpec("replacement", "替换为"))
+        }
+        "map_local" -> {
+            add(FieldSpec("status", "状态码", FieldKind.NUMBER, placeholder = "200"))
+            add(FieldSpec("data_type", "数据类型", FieldKind.ENUM, listOf("text", "base64", "tiny-gif", "file")))
+        }
+        "map_remote" -> add(FieldSpec("replacement", "目标 URL", placeholder = "https://example.net/\$1"))
+    }
+}
+
+private fun scriptSpecs(category: String): List<FieldSpec> = buildList {
+    add(FieldSpec("name", "名称", placeholder = "必填"))
+    add(FieldSpec("disabled", "停用", FieldKind.BOOL))
+    when (category) {
+        "http" -> {
+            add(FieldSpec("pattern", "URL 正则", placeholder = "^https?://example\\.com/"))
+            add(FieldSpec("phase", "阶段", FieldKind.ENUM, listOf("request", "response")))
+            add(FieldSpec("requires_body", "需要正文", FieldKind.BOOL))
+        }
+        "stream" -> {
+            add(FieldSpec("type", "类型", FieldKind.ENUM, listOf("websocket", "tcp")))
+            add(FieldSpec("pattern", "URL 正则", placeholder = "^wss?://example\\.com/"))
+            add(FieldSpec("direction", "方向（空为双向）", FieldKind.ENUM, listOf("client", "server")))
+        }
+        "event" -> add(FieldSpec("event", "触发事件", FieldKind.ENUM,
+            listOf("network-changed", "engine-started", "profile-reloaded")))
+        "cron" -> add(FieldSpec("cron", "Cron 表达式", placeholder = "0 2 * * *"))
+    }
+    add(FieldSpec("timeout_ms", "超时 ms", FieldKind.NUMBER, placeholder = "如 5000"))
+}
+
+private fun entryDefaults(kind: String, category: String): Map<String, String> = when {
+    kind == "rewrite" && category == "url_rewrite" -> mapOf("action" to "header")
+    kind == "rewrite" && category == "header_rewrite" -> mapOf("phase" to "request", "operation" to "add")
+    kind == "rewrite" && category == "body_rewrite" -> mapOf("phase" to "response")
+    kind == "rewrite" && category == "map_local" -> mapOf("status" to "200", "data_type" to "text")
+    kind == "scripts" && category == "http" -> mapOf("phase" to "response")
+    kind == "scripts" && category == "stream" -> mapOf("type" to "websocket")
+    kind == "scripts" && category == "event" -> mapOf("event" to "network-changed")
+    kind == "scripts" && category == "cron" -> mapOf("cron" to "0 2 * * *")
+    else -> emptyMap()
+}
+
+private fun entryMultiline(kind: String, category: String): List<MultilineSpec> = when {
+    kind == "rewrite" && category == "map_local" ->
+        listOf(MultilineSpec("data", "响应正文", "{}", minLines = 6))
+    kind == "scripts" ->
+        listOf(MultilineSpec("source", "脚本源码", "\$done({});", minLines = 12))
+    else -> emptyList()
+}
+
+/**
+ * Generic entry form. Unknown keys of an existing entry are preserved: the
+ * form starts from a deep copy and only applies the fields it shows.
+ * [headersArray] edits map_local's `headers: [{name, value}]` array format.
+ */
+@Composable
+private fun EntryForm(
+    title: String,
+    existing: JSONObject?,
+    specs: List<FieldSpec>,
+    defaults: Map<String, String> = emptyMap(),
+    multiline: List<MultilineSpec> = emptyList(),
+    headersArray: Boolean = false,
+    onCancel: () -> Unit,
+    onDone: (JSONObject) -> Unit,
+) {
+    val values = remember { mutableStateMapOf<String, String>() }
+    val bools = remember { mutableStateMapOf<String, Boolean>() }
+    val headers = remember { mutableStateMapOf<String, MutableList<Pair<String, String>>>() }
+    val headerRows = remember {
+        mutableStateListOf<Pair<String, String>>().also { rows ->
+            val raw = existing?.opt("headers")
+            when (raw) {
+                is JSONArray -> raw.toObjects().forEach { rows.add(it.optString("name") to it.optString("value")) }
+                is JSONObject -> raw.keys().forEach { rows.add(it to raw.optString(it)) }
+            }
+        }
+    }
+    LaunchedEffect(Unit) {
+        loadFields(existing ?: JSONObject(), specs, values, bools, headers)
+        multiline.forEach { values[it.key] = existing?.optString(it.key) ?: "" }
+        if (existing == null) defaults.forEach { (key, value) -> values[key] = value }
+    }
+    FormScaffold(title, onCancel, onDone = {
+        val entry = existing?.deepCopy() ?: JSONObject()
+        applyFields(entry, specs, values, bools, headers)
+        multiline.forEach { spec ->
+            val text = values[spec.key].orEmpty()
+            if (text.isBlank()) entry.remove(spec.key) else entry.put(spec.key, text)
+        }
+        if (headersArray) {
+            val rows = headerRows.filter { it.first.isNotBlank() }
+            if (rows.isEmpty()) entry.remove("headers") else entry.put("headers", JSONArray().also { array ->
+                rows.forEach { (name, value) ->
+                    array.put(JSONObject().put("name", name.trim()).put("value", value))
+                }
+            })
+        }
+        onDone(entry)
+    }) {
+        GroupTitle(title)
+        StashCard {
+            FieldRows(specs, values, bools, headers)
+            if (headersArray) {
+                Hairline()
+                HeadersEditor("响应头部", headerRows)
+            }
+            multiline.forEach { spec ->
+                Hairline()
+                MultilineField(spec.label, values[spec.key].orEmpty(), spec.placeholder, spec.minLines) {
+                    values[spec.key] = it
+                }
+            }
+        }
+        GroupNote("空白字段不写入；未在此页显示的已有字段会原样保留。")
+        Spacer(Modifier.height(24.dp))
+    }
+}
+
+// ---------- module form ----------
+
+@Composable
+private fun ModuleForm(
+    existing: JSONObject?,
+    onCancel: () -> Unit,
+    onDone: (JSONObject) -> Unit,
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var name by remember { mutableStateOf(existing?.optString("name") ?: "") }
+    var url by remember { mutableStateOf(existing?.optString("url") ?: "") }
+    var content by remember { mutableStateOf(existing?.optString("content") ?: "") }
+    var enabled by remember { mutableStateOf(existing?.optBoolean("enabled") ?: true) }
+    var fetching by remember { mutableStateOf(false) }
+    var fetchError by remember { mutableStateOf("") }
+    val updatedAt = existing?.optLong("updated_at") ?: 0L
+    FormScaffold(if (existing == null) "新建模块" else "编辑模块", onCancel, onDone = {
+        val entry = existing?.deepCopy() ?: JSONObject()
+        if (entry.optString("id").isEmpty()) entry.put("id", UUID.randomUUID().toString())
+        entry.put("name", name.trim().ifEmpty { "模块" })
+        if (url.trim().isEmpty()) entry.remove("url") else entry.put("url", url.trim())
+        entry.put("content", content)
+        entry.put("enabled", enabled)
+        entry.put("updated_at", System.currentTimeMillis())
+        onDone(entry)
+    }) {
+        GroupTitle("模块")
+        StashCard {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                Text("名称", fontSize = 16.sp, color = StashColors.text, modifier = Modifier.weight(1f))
+                Spacer(Modifier.width(12.dp))
+                BasicField(name, "模块名称", Modifier.weight(1.2f)) { name = it }
+            }
+            Hairline()
+            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                Text("URL", fontSize = 16.sp, color = StashColors.text, modifier = Modifier.weight(1f))
+                Spacer(Modifier.width(12.dp))
+                BasicField(url, "https://…（可选）", Modifier.weight(1.2f)) { url = it }
+            }
+            Hairline()
+            SwitchRow("启用", enabled) { enabled = it }
+            if (updatedAt > 0) {
+                Hairline()
+                FormRow("最后更新",
+                    SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()).format(Date(updatedAt)))
+            }
+        }
+        GroupTitle("内容")
+        StashCard {
+            MultilineField("模块内容", content, "粘贴模块内容，或从 URL 拉取", minLines = 12) { content = it }
+            Hairline()
+            FormRow(
+                if (fetching) "拉取中…" else "从 URL 拉取内容", "",
+                valueColor = StashColors.blue,
+            ) {
+                val target = url.trim()
+                if (!fetching && target.isNotEmpty()) {
+                    fetching = true; fetchError = ""
+                    scope.launch {
+                        runCatching { HTTPClient.getString(target) }
+                            .onSuccess { fetched ->
+                                content = fetched
+                                if (name.isBlank()) {
+                                    name = runCatching { java.net.URI(target).host }.getOrNull() ?: name
+                                }
+                                Toast.makeText(context, "已拉取，点完成保存", Toast.LENGTH_SHORT).show()
+                            }
+                            .onFailure { fetchError = it.message ?: "拉取失败" }
+                        fetching = false
+                    }
+                }
+            }
+        }
+        if (fetchError.isNotEmpty()) {
+            Text(fetchError, color = StashColors.red, fontSize = 13.sp,
+                modifier = Modifier.padding(start = 4.dp, top = 6.dp))
+        }
+        GroupNote("拉取只填充内容，点右上「完成」才写入配置。")
+        Spacer(Modifier.height(24.dp))
+    }
+}
+
+// ---------- MitM hosts form ----------
+
+@Composable
+private fun MitmHostsForm(
+    existing: List<String>,
+    onCancel: () -> Unit,
+    onDone: (List<String>) -> Unit,
+) {
+    var text by remember { mutableStateOf(existing.joinToString("\n")) }
+    FormScaffold("MitM 主机", onCancel, onDone = {
+        onDone(text.split("\n", ",").map { it.trim() }.filter { it.isNotEmpty() }.distinct())
+    }) {
+        GroupTitle("解密域名")
+        StashCard {
+            MultilineField("主机列表", text, "每行一个域名，如 example.com\n*.example.com", minLines = 10) { text = it }
+        }
+        GroupNote("每行一个主机，支持 *.example.com 通配；空白行忽略。")
+        Spacer(Modifier.height(24.dp))
+    }
+}
+
+// ---------- list item labels ----------
+
+private fun rewriteItem(entry: JSONObject, category: String): Pair<String, String> {
+    val label = entry.optString("name").ifEmpty { entry.optString("pattern") }.ifEmpty { "（无 pattern）" }
+    val detail = when (category) {
+        "url_rewrite" -> entry.optString("action")
+        "header_rewrite" -> listOf(entry.optString("phase"), entry.optString("operation"), entry.optString("header"))
+            .filter { it.isNotEmpty() }.joinToString(" · ")
+        "body_rewrite" -> entry.optString("phase")
+        "map_local" -> listOf(
+            if (entry.has("status")) entry.optInt("status").toString() else "",
+            entry.optString("data_type"),
+        ).filter { it.isNotEmpty() }.joinToString(" · ")
+        else -> entry.optString("replacement")
+    }
+    return label to if (entry.optBoolean("disabled")) "已停用" else detail
+}
+
+private fun scriptItem(entry: JSONObject, category: String): Pair<String, String> {
+    val label = entry.optString("name").ifEmpty { "未命名脚本" }
+    val detail = when (category) {
+        "http", "stream" -> entry.optString("pattern")
+        "event" -> entry.optString("event")
+        "cron" -> entry.optString("cron")
+        else -> if (entry.has("timeout_ms")) "${entry.optInt("timeout_ms")}ms" else ""
+    }
+    return label to if (entry.optBoolean("disabled")) "已停用" else detail
+}
+
+// ---------- main entry ----------
+
+/**
+ * Full-screen processing page. [kind] is one of modules/rewrite/mitm/scripts.
+ * Internal stack: category list -> entry list -> entry form. Saving calls
+ * [onSave] with a mutated deep copy of the root and pops one level; the page
+ * itself stays open while the parent reloads [config].
+ */
+@Composable
+internal fun ProcessingPage(
+    kind: String,
+    config: ConfigInfo,
+    onBack: () -> Unit,
+    onSave: (JSONObject) -> Unit,
+) {
+    val stack = remember(kind) { mutableStateListOf<ProcRoute>(ProcRoute.Root) }
+    fun pop() { if (stack.size > 1) stack.removeAt(stack.lastIndex) else onBack() }
+    // Registered inside the page, so it wins over the parent's BackHandler
+    // and walks the internal stack one level at a time.
+    BackHandler { pop() }
+
+    val section = when (kind) {
+        "rewrite" -> "http_rewrite"
+        "mitm" -> "mitm"
+        "scripts" -> "scripts"
+        else -> ""
+    }
+    val categories = when (kind) {
+        "rewrite" -> rewriteCategories
+        "scripts" -> scriptCategories
+        else -> emptyList()
+    }
+
+    when (val route = stack.last()) {
+        ProcRoute.Root -> when (kind) {
+            "modules" -> {
+                val modules = modulesOf(config)
+                ListScaffold("模块", onBack = { pop() }, onAdd = { stack.add(ProcRoute.Form(null, null)) }) {
+                    GroupTitle("模块")
+                    StashCard {
+                        if (modules.isEmpty()) FormRow("暂无模块，点右上 ＋ 添加", "")
+                        modules.forEachIndexed { index, module ->
+                            if (index > 0) Hairline()
+                            Row(
+                                Modifier.fillMaxWidth().clickable { stack.add(ProcRoute.Form(null, index)) }
+                                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(module.optString("name").ifEmpty { "未命名模块" },
+                                        fontSize = 16.sp, color = StashColors.text,
+                                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    val subtitle = module.optString("url")
+                                        .ifEmpty { if (module.optBoolean("enabled")) "本地模块" else "已停用" }
+                                    Text(subtitle, fontSize = 13.sp, color = StashColors.secondary,
+                                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                                Spacer(Modifier.width(8.dp))
+                                IosSwitch(module.optBoolean("enabled")) { value ->
+                                    mutate(config, onSave) { root ->
+                                        root.optJSONObject("experimental")?.optJSONArray("modules")
+                                            ?.optJSONObject(index)?.put("enabled", value)
+                                    }
+                                }
+                                Text("删除", color = StashColors.red, fontSize = 14.sp,
+                                    modifier = Modifier.clickable {
+                                        mutate(config, onSave) { root ->
+                                            root.optJSONObject("experimental")?.optJSONArray("modules")?.remove(index)
+                                        }
+                                    }.padding(start = 12.dp))
+                            }
+                        }
+                    }
+                    GroupNote("点条目编辑名称、URL 与内容；开关直接启用或停用。")
+                    Spacer(Modifier.height(24.dp))
+                }
+            }
+            "rewrite", "scripts" -> {
+                val obj = sectionOf(config, section)
+                ListScaffold(if (kind == "rewrite") "改写" else "脚本", onBack = { pop() }) {
+                    GroupTitle(if (kind == "rewrite") "HTTP 改写" else "脚本")
+                    StashCard {
+                        SwitchRow(if (kind == "rewrite") "启用改写" else "启用脚本",
+                            obj?.optBoolean("enabled") == true) { value ->
+                            setSectionBool(config, onSave, section, "enabled", value)
+                        }
+                        if (kind == "rewrite") {
+                            Hairline()
+                            val hasLimits = obj != null && listOf(
+                                "max_body_bytes", "max_request_body_bytes", "max_response_body_bytes",
+                            ).any { obj.has(it) }
+                            FormRow("正文体积限制", if (hasLimits) "已自定义" else "默认", chevron = true) {
+                                stack.add(ProcRoute.Form("limits", null))
+                            }
+                        }
+                    }
+                    if (kind == "rewrite" && obj?.optBoolean("enabled") == true &&
+                        sectionOf(config, "mitm")?.optBoolean("enabled") != true
+                    ) {
+                        GroupNote("HTTPS 链接需要同时启用 MitM 解密。")
+                    }
+                    GroupTitle(if (kind == "rewrite") "规则" else "分类")
+                    StashCard {
+                        categories.forEachIndexed { index, category ->
+                            if (index > 0) Hairline(58)
+                            IconRow(category.icon, category.color, category.title,
+                                "${entriesOf(config, section, category.key).size}") {
+                                stack.add(ProcRoute.Category(category.key))
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(24.dp))
+                }
+            }
+            "mitm" -> {
+                val obj = sectionOf(config, "mitm")
+                val hosts = obj?.optJSONArray("hosts")?.let { array ->
+                    (0 until array.length()).map { array.optString(it) }.filter { it.isNotEmpty() }
+                } ?: emptyList()
+                ListScaffold("MitM", onBack = { pop() }) {
+                    GroupTitle("解密")
+                    StashCard {
+                        SwitchRow("解密 HTTPS", obj?.optBoolean("enabled") == true) { value ->
+                            setSectionBool(config, onSave, "mitm", "enabled", value)
+                        }
+                        Hairline()
+                        FormRow("主机列表", "${hosts.size}", chevron = true) {
+                            stack.add(ProcRoute.Form("hosts", null))
+                        }
+                    }
+                    GroupTitle("选项")
+                    StashCard {
+                        // h2 / block_quic default to true when the key is absent;
+                        // toggling writes the explicit boolean either way.
+                        SwitchRow("HTTP/2 解密", obj?.optBoolean("h2", true) ?: true) { value ->
+                            setSectionBool(config, onSave, "mitm", "h2", value)
+                        }
+                        Hairline()
+                        SwitchRow("HTTP/3 解密", obj?.optBoolean("h3") == true) { value ->
+                            setSectionBool(config, onSave, "mitm", "h3", value)
+                        }
+                        Hairline()
+                        SwitchRow("跳过服务器证书验证", obj?.optBoolean("skip_server_cert_verify") == true) { value ->
+                            setSectionBool(config, onSave, "mitm", "skip_server_cert_verify", value)
+                        }
+                        Hairline()
+                        SwitchRow("解密 TCP", obj?.optBoolean("tcp") == true) { value ->
+                            setSectionBool(config, onSave, "mitm", "tcp", value)
+                        }
+                        Hairline()
+                        SwitchRow("QUIC 回退 TCP", obj?.optBoolean("block_quic", true) ?: true) { value ->
+                            setSectionBool(config, onSave, "mitm", "block_quic", value)
+                        }
+                    }
+                    if (obj?.optBoolean("h3") == true) {
+                        GroupNote("HTTP/3 解密启用时，QUIC 回退 TCP 不生效。")
+                    }
+                    Spacer(Modifier.height(24.dp))
+                }
+            }
+            else -> ListScaffold("处理", onBack = { pop() }) {
+                GroupTitle("未知页面")
+                StashCard { FormRow("未知类型：$kind", "") }
+            }
+        }
+
+        is ProcRoute.Category -> {
+            val category = categories.firstOrNull { it.key == route.key }
+            val entries = entriesOf(config, section, route.key)
+            EditableList(
+                title = category?.title ?: route.key,
+                items = entries.map {
+                    if (kind == "rewrite") rewriteItem(it, route.key) else scriptItem(it, route.key)
+                },
+                onBack = { pop() },
+                onAdd = { stack.add(ProcRoute.Form(route.key, null)) },
+                onEdit = { stack.add(ProcRoute.Form(route.key, it)) },
+                onDelete = { deleteEntry(config, onSave, section, route.key, it) },
+            )
+        }
+
+        is ProcRoute.Form -> key(route) {
+            when {
+                kind == "modules" -> ModuleForm(
+                    existing = route.index?.let { modulesOf(config).getOrNull(it) },
+                    onCancel = { pop() },
+                    onDone = { entry ->
+                        mutate(config, onSave) { root ->
+                            val array = root.ensureObject("experimental").ensureArray("modules")
+                            val index = route.index
+                            if (index != null && index in 0 until array.length()) array.put(index, entry)
+                            else array.put(entry)
+                        }
+                        pop()
+                    },
+                )
+                route.category == "limits" -> EntryForm(
+                    title = "正文体积限制",
+                    existing = sectionOf(config, "http_rewrite"),
+                    specs = listOf(
+                        FieldSpec("max_body_bytes", "正文上限（字节）", FieldKind.NUMBER, placeholder = "默认"),
+                        FieldSpec("max_request_body_bytes", "请求正文上限（字节）", FieldKind.NUMBER, placeholder = "默认"),
+                        FieldSpec("max_response_body_bytes", "响应正文上限（字节）", FieldKind.NUMBER, placeholder = "默认"),
+                    ),
+                    onCancel = { pop() },
+                    onDone = { entry ->
+                        // entry started as a copy of http_rewrite, so rule arrays survive.
+                        mutate(config, onSave) { root ->
+                            root.ensureObject("experimental").put("http_rewrite", entry)
+                        }
+                        pop()
+                    },
+                )
+                route.category == "hosts" -> MitmHostsForm(
+                    existing = sectionOf(config, "mitm")?.optJSONArray("hosts")?.let { array ->
+                        (0 until array.length()).map { array.optString(it) }.filter { it.isNotEmpty() }
+                    } ?: emptyList(),
+                    onCancel = { pop() },
+                    onDone = { hosts ->
+                        mutate(config, onSave) { root ->
+                            root.ensureObject("experimental").ensureObject("mitm")
+                                .put("hosts", JSONArray().also { array -> hosts.forEach { array.put(it) } })
+                        }
+                        pop()
+                    },
+                )
+                else -> {
+                    val categoryKey = route.category ?: ""
+                    val categoryTitle = categories.firstOrNull { it.key == categoryKey }?.title ?: categoryKey
+                    EntryForm(
+                        title = (if (route.index == null) "新建" else "编辑") + categoryTitle,
+                        existing = route.index?.let { entriesOf(config, section, categoryKey).getOrNull(it) },
+                        specs = if (kind == "rewrite") rewriteSpecs(categoryKey) else scriptSpecs(categoryKey),
+                        defaults = entryDefaults(kind, categoryKey),
+                        multiline = entryMultiline(kind, categoryKey),
+                        headersArray = kind == "rewrite" && categoryKey == "map_local",
+                        onCancel = { pop() },
+                        onDone = { entry ->
+                            upsertEntry(config, onSave, section, categoryKey, route.index, entry)
+                            pop()
+                        },
+                    )
+                }
+            }
+        }
+    }
+}

@@ -5,9 +5,17 @@ import android.net.Uri
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -28,8 +36,8 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -43,6 +51,7 @@ import io.nekohasekai.sfa.database.Profile
 import io.nekohasekai.sfa.database.ProfileManager
 import io.nekohasekai.sfa.database.Settings
 import io.nekohasekai.sfa.flutter.BoxHost
+import io.nekohasekai.sfa.flutter.BoxNodeSubscriptions
 import io.nekohasekai.sfa.flutter.BoxProfiles
 import io.nekohasekai.sfa.utils.HTTPClient
 import kotlinx.coroutines.Dispatchers
@@ -54,6 +63,8 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.theme.darkColorScheme
 import top.yukonga.miuix.kmp.theme.lightColorScheme
 import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -146,11 +157,36 @@ internal fun ruleLabel(rule: JSONObject): String {
     return "${ruleSummary(rule)}  $target"
 }
 
-/** Legacy default profile was created with an English name; show Chinese. */
 private fun displayProfileName(name: String): String =
     if (name == "Profile file") "默认配置" else name
 
-@OptIn(ExperimentalMaterial3Api::class)
+/** Full-screen navigation destinations. One explicit stack for the whole
+ *  app: every page pushes, back (button, gesture, in-page ‹) pops exactly
+ *  one level. Nothing dismisses straight to home. */
+private sealed interface Dest {
+    data object Profiles : Dest
+    data object Editor : Dest
+    data object Theme : Dest
+    data object Nodes : Dest
+    data object Groups : Dest
+    data object Providers : Dest
+    data object Rules : Dest
+    data object RuleSets : Dest
+    data object Dns : Dest
+    data object General : Dest
+    data object JsonEditor : Dest
+    data object Traffic : Dest
+    data object Connections : Dest
+    data object Logs : Dest
+    data class Form(val kind: String, val index: Int?) : Dest
+    data class ProfileInput(val kind: String) : Dest
+    data class NodeImport(val initial: String = "") : Dest
+    data class Qr(val target: String) : Dest
+    data class Tool(val kind: String) : Dest
+    data class Processing(val kind: String) : Dest
+    data class GenericList(val title: String, val items: List<String>) : Dest
+}
+
 @Composable
 private fun App(host: BoxHost) {
     val context = LocalContext.current
@@ -161,18 +197,18 @@ private fun App(host: BoxHost) {
     LaunchedEffect(status) { groupsVm.updateServiceStatus(status) }
     var tab by remember { mutableIntStateOf(0) }
     var profiles by remember { mutableStateOf<List<Profile>>(emptyList()) }
-    // Never read Settings (Room) during composition: the data store is
-    // initialized asynchronously on IO, and a synchronous DAO read on the
-    // main thread throws IllegalStateException, crashing on launch.
     var selectedId by remember { mutableLongStateOf(-1L) }
     var config by remember { mutableStateOf(ConfigInfo()) }
-    var showProfiles by remember { mutableStateOf(false) }
-    var showEditor by remember { mutableStateOf(false) }
-    var listPage by remember { mutableStateOf<Pair<String, List<String>>?>(null) }
-    var page by remember { mutableStateOf<String?>(null) }
-    var form by remember { mutableStateOf<Pair<String, Int?>?>(null) }
+    var providerInfo by remember { mutableStateOf<Map<String, ProviderInfo>>(emptyMap()) }
+    val stack = remember { mutableStateListOf<Dest>() }
+    var lastStackSize by remember { mutableIntStateOf(0) }
+    val forward = stack.size >= lastStackSize
+    SideEffect { lastStackSize = stack.size }
+    fun push(dest: Dest) { stack.add(dest) }
+    fun pop() { if (stack.isNotEmpty()) stack.removeAt(stack.lastIndex) }
     val testingGroups = remember { mutableStateMapOf<String, Long>() }
     val profilesApi = remember { BoxProfiles(applySelected = { host.applyProfile() }) }
+    val subscriptionsApi = remember { BoxNodeSubscriptions(applySelected = { host.applyProfile() }) }
     fun toast(text: String) { Toast.makeText(context, text, Toast.LENGTH_SHORT).show() }
     suspend fun reload() {
         runCatching {
@@ -187,29 +223,93 @@ private fun App(host: BoxHost) {
             }
             val content = list.firstOrNull { it.id == selected }
                 ?.let { runCatching { File(it.typed.path).readText() }.getOrDefault("{}") } ?: "{}"
-            withContext(Dispatchers.Main) { profiles = list; selectedId = selected; config = parseConfig(content) }
+            val info = if (selected == -1L) emptyMap() else runCatching {
+                val result = subscriptionsApi.providers(selected)
+                @Suppress("UNCHECKED_CAST")
+                val rows = result["providers"] as? List<Map<String, Any>> ?: emptyList()
+                rows.associate { row ->
+                    val tag = row["tag"]?.toString() ?: ""
+                    tag to ProviderInfo(
+                        tag = tag,
+                        nodeCount = (row["nodeCount"] as? Number)?.toInt() ?: -1,
+                        upload = (row["upload"] as? Number)?.toLong() ?: 0,
+                        download = (row["download"] as? Number)?.toLong() ?: 0,
+                        total = (row["total"] as? Number)?.toLong() ?: 0,
+                        expire = (row["expire"] as? Number)?.toLong() ?: 0,
+                        updatedAt = (row["updatedAt"] as? Number)?.toLong() ?: 0,
+                        canUpdate = row["canUpdate"] == true,
+                        hasInfo = row["hasSubscriptionInfo"] == true,
+                    )
+                }
+            }.getOrDefault(emptyMap())
+            withContext(Dispatchers.Main) {
+                profiles = list; selectedId = selected; config = parseConfig(content)
+                // Keep locally fetched subscription info when runtime has none.
+                providerInfo = info.mapValues { (tag, fresh) ->
+                    val old = providerInfo[tag]
+                    if (!fresh.hasInfo && old?.hasInfo == true) fresh.copy(
+                        upload = old.upload, download = old.download, total = old.total,
+                        expire = old.expire, hasInfo = true,
+                    ) else fresh
+                }
+            }
           }
         }.onFailure { toast(it.message ?: "加载配置失败") }
     }
-    fun saveRoot(root: JSONObject) {
+    fun saveRoot(root: JSONObject, popAfter: Boolean = false) {
         val profile = profiles.firstOrNull { it.id == selectedId } ?: run { toast("无选中配置"); return }
         scope.launch {
             runCatching { profilesApi.save(mapOf("id" to profile.id, "name" to profile.name, "content" to root.toString())) }
-                .onSuccess { toast("已保存"); form = null; reload() }
+                .onSuccess { toast("已保存"); if (popAfter) pop(); reload() }
                 .onFailure { toast(it.message ?: "保存失败") }
         }
     }
+    fun refreshProvider(tag: String) {
+        val provider = config.providers.firstOrNull { it.optString("tag") == tag }
+        scope.launch {
+            runCatching {
+                if (status == Status.Started) {
+                    subscriptionsApi.updateProvider(selectedId, tag)
+                    kotlinx.coroutines.delay(1200)
+                } else {
+                    val url = provider?.optString("url").orEmpty()
+                    require(url.isNotEmpty()) { "本地代理集无需刷新" }
+                    val info = withContext(Dispatchers.IO) {
+                        val connection = URL(url).openConnection() as HttpURLConnection
+                        connection.connectTimeout = 10000; connection.readTimeout = 15000
+                        connection.setRequestProperty("User-Agent", provider?.optString("user_agent")
+                            ?.ifEmpty { "sing-box" } ?: "sing-box")
+                        try {
+                            val header = connection.getHeaderField("subscription-userinfo")
+                            connection.inputStream.use { it.readBytes() }
+                            parseSubscriptionUserinfo(header)
+                        } finally { connection.disconnect() }
+                    }
+                    if (info != null) providerInfo = providerInfo + (tag to info.copy(tag = tag,
+                        nodeCount = providerInfo[tag]?.nodeCount ?: -1, canUpdate = true))
+                }
+            }.onSuccess { toast("已刷新 $tag"); reload() }
+                .onFailure { toast(it.message ?: "刷新失败") }
+        }
+    }
     LaunchedEffect(Unit) { runCatching { host.initialize() }; reload() }
+    LaunchedEffect(status) { if (status == Status.Started) reload() }
     val selectedProfile = profiles.firstOrNull { it.id == selectedId }
+
+    // System back / edge gesture pops one level; only at the root does the
+    // system handle it (exit). Inner pages with their own stack register a
+    // later BackHandler and win while they have sub-pages.
+    BackHandler(enabled = stack.isNotEmpty()) { pop() }
+
     Box(Modifier.fillMaxSize().background(StashColors.background)) {
         Column(Modifier.fillMaxSize().statusBarsPadding()) {
             Box(Modifier.weight(1f)) {
                 when (tab) {
                     0 -> HomePage(displayProfileName(selectedProfile?.name ?: "配置"), status, config, groupsState.groups,
-                        onProfiles = { showProfiles = true },
+                        onProfiles = { push(Dest.Profiles) },
                         onToggleService = { if (status == Status.Started) host.stopService() else host.startService() },
-                        onOpenList = { t, i -> listPage = t to i },
-                        onOpenPage = { page = it },
+                        onOpenPage = { push(it) },
+                        onGoProxies = { tab = 1 },
                         onToggleSwitch = { title, value ->
                             val root = config.root.deepCopy()
                             val experimental = root.ensureObject("experimental")
@@ -232,7 +332,7 @@ private fun App(host: BoxHost) {
                             root.ensureObject("experimental").ensureObject("clash_api").put("default_mode", mode)
                             saveRoot(root)
                         })
-                    1 -> ProxiesPage(config, groupsState.groups, status,
+                    1 -> ProxiesPage(config, groupsState.groups, status, providerInfo,
                         testingGroups = testingGroups,
                         onTest = { tag ->
                             testingGroups[tag] = System.currentTimeMillis()
@@ -244,16 +344,18 @@ private fun App(host: BoxHost) {
                             }
                         },
                         onEditGroup = { tag ->
-                            form = "group" to config.groups.indexOfFirst { it.optString("tag") == tag }.takeIf { it >= 0 }
+                            push(Dest.Form("group",
+                                config.groups.indexOfFirst { it.optString("tag") == tag }.takeIf { it >= 0 }))
                         },
-                        onEditProvider = { form = "provider" to it },
-                        onAddProvider = { form = "provider" to null }) { group, node ->
+                        onEditProvider = { push(Dest.Form("provider", it)) },
+                        onAddProvider = { push(Dest.Form("provider", null)) },
+                        onRefreshProvider = ::refreshProvider) { group, node ->
                         scope.launch(Dispatchers.IO) {
                             runCatching { Libbox.newStandaloneCommandClient().selectOutbound(group, node) }
                                 .onFailure { withContext(Dispatchers.Main) { toast(it.message ?: "选择失败") } }
                         }
                     }
-                    else -> ToolsPage(onTheme = { page = "theme" }) { t, i -> listPage = t to i }
+                    else -> ToolsPage(onOpenPage = { push(it) })
                 }
             }
             Row(
@@ -274,31 +376,88 @@ private fun App(host: BoxHost) {
                 }
             }
         }
-    }
-    if (showProfiles) {
-        ProfileSheet(profiles, selectedId, profilesApi,
-            onDismiss = { showProfiles = false },
-            onSelect = { id ->
-                scope.launch {
-                    runCatching { profilesApi.select(id) { host.serviceStatus.value } }
-                        .onFailure { toast(it.message ?: "切换失败") }
-                    reload()
+
+        // Full-screen page stack with directional slide (push from right,
+        // pop back to right, matching the edge gesture direction).
+        AnimatedContent(
+            targetState = stack.lastOrNull(),
+            transitionSpec = {
+                if (forward) {
+                    (slideInHorizontally(tween(260)) { it } + fadeIn(tween(260))) togetherWith
+                        (slideOutHorizontally(tween(260)) { -it / 3 } + fadeOut(tween(260)))
+                } else {
+                    (slideInHorizontally(tween(260)) { -it / 3 } + fadeIn(tween(260))) togetherWith
+                        (slideOutHorizontally(tween(260)) { it } + fadeOut(tween(260)))
                 }
             },
-            onChanged = { scope.launch { reload() } },
-            onEditor = { showProfiles = false; showEditor = true },
-            toast = ::toast)
+            label = "nav",
+        ) { dest ->
+            if (dest != null) {
+                Box(Modifier.fillMaxSize().background(StashColors.background)) {
+                    DestinationPage(
+                        dest = dest, config = config, profiles = profiles, selectedId = selectedId,
+                        status = status, providerInfo = providerInfo, profilesApi = profilesApi,
+                        onBack = ::pop, onPush = ::push,
+                        onSaveRoot = { root, popAfter -> saveRoot(root, popAfter) },
+                        onReload = { scope.launch { reload() } },
+                        onSelectProfile = { id ->
+                            scope.launch {
+                                runCatching { profilesApi.select(id) { host.serviceStatus.value } }
+                                    .onFailure { toast(it.message ?: "切换失败") }
+                                reload()
+                            }
+                        },
+                        onRefreshProvider = ::refreshProvider,
+                        applySelected = { host.applyProfile() },
+                        toast = ::toast,
+                    )
+                }
+            }
+        }
     }
-    if (showEditor) {
-        EditorSheet(config, onDismiss = { showEditor = false },
-            onOpenPage = { showEditor = false; page = it }) { t, i -> showEditor = false; listPage = t to i }
-    }
+}
 
-    when (page) {
-        "theme" -> ThemePage { page = null }
-        "nodes" -> EditableList("本地节点", config.nodes.map { it.optString("tag") to it.optString("type") },
-            onBack = { page = null }, onAdd = { form = "node" to null },
-            onEdit = { form = "node" to it },
+@Composable
+private fun DestinationPage(
+    dest: Dest, config: ConfigInfo, profiles: List<Profile>, selectedId: Long,
+    status: Status, providerInfo: Map<String, ProviderInfo>, profilesApi: BoxProfiles,
+    onBack: () -> Unit, onPush: (Dest) -> Unit,
+    onSaveRoot: (JSONObject, Boolean) -> Unit, onReload: () -> Unit,
+    onSelectProfile: (Long) -> Unit, onRefreshProvider: (String) -> Unit,
+    applySelected: suspend (Boolean) -> Unit, toast: (String) -> Unit,
+) {
+    val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+    when (dest) {
+        Dest.Profiles -> ProfilePage(profiles, selectedId, profilesApi,
+            onBack = onBack, onSelect = onSelectProfile, onChanged = onReload,
+            onPush = onPush, toast = toast)
+        Dest.Editor -> EditorPage(config, onBack = onBack, onPush = onPush)
+        Dest.Theme -> ThemePage(onBack = onBack)
+        Dest.General -> GeneralPage(config, onBack = onBack) { onSaveRoot(it, true) }
+        Dest.Dns -> DnsPage(config, onBack = onBack, onSave = { onSaveRoot(it, false) },
+            onEditServer = { onPush(Dest.Form("dns", it)) })
+        Dest.Traffic -> TrafficPage(onBack = onBack)
+        Dest.Connections -> ConnectionsPage(status, onBack = onBack)
+        Dest.Logs -> LogsPage(status, onBack = onBack)
+        Dest.JsonEditor -> {
+            val current = profiles.firstOrNull { it.id == selectedId }
+            JsonEditorPage(
+                initial = current?.let { runCatching { File(it.typed.path).readText() }.getOrDefault("{}") } ?: "{}",
+                onBack = onBack,
+            ) { json ->
+                scope.launch {
+                    runCatching {
+                        val profile = current ?: error("无选中配置")
+                        profilesApi.save(mapOf("id" to profile.id, "name" to profile.name, "content" to json))
+                    }.onSuccess { toast("已保存"); onBack(); onReload() }
+                        .onFailure { toast(it.message ?: "保存失败") }
+                }
+            }
+        }
+        Dest.Nodes -> EditableList("本地节点", config.nodes.map { it.optString("tag") to it.optString("type") },
+            onBack = onBack, onAdd = { onPush(Dest.Form("node", null)) },
+            onEdit = { onPush(Dest.Form("node", it)) },
             onDelete = { index ->
                 val root = config.root.deepCopy()
                 val tag = config.nodes.getOrNull(index)?.optString("tag")
@@ -308,11 +467,15 @@ private fun App(host: BoxHost) {
                         if (outbounds.optJSONObject(i)?.optString("tag") == tag) outbounds.remove(i)
                     }
                 }
-                saveRoot(root)
-            })
-        "groups" -> EditableList("策略组", config.groups.map { it.optString("tag") to it.optString("type") },
-            onBack = { page = null }, onAdd = { form = "group" to null },
-            onEdit = { form = "group" to it },
+                onSaveRoot(root, false)
+            },
+            extraActions = listOf(
+                "导入链接" to { onPush(Dest.NodeImport()) },
+                "扫码" to { onPush(Dest.Qr("node")) },
+            ))
+        Dest.Groups -> EditableList("策略组", config.groups.map { it.optString("tag") to it.optString("type") },
+            onBack = onBack, onAdd = { onPush(Dest.Form("group", null)) },
+            onEdit = { onPush(Dest.Form("group", it)) },
             onDelete = { index ->
                 val root = config.root.deepCopy()
                 val tag = config.groups.getOrNull(index)?.optString("tag")
@@ -322,65 +485,210 @@ private fun App(host: BoxHost) {
                         if (outbounds.optJSONObject(i)?.optString("tag") == tag) outbounds.remove(i)
                     }
                 }
-                saveRoot(root)
+                onSaveRoot(root, false)
             })
-        "providers" -> EditableList("代理集", config.providers.map { it.optString("tag") to it.optString("type") },
-            onBack = { page = null }, onAdd = { form = "provider" to null },
-            onEdit = { form = "provider" to it },
+        Dest.Providers -> EditableList("代理集",
+            config.providers.map { provider ->
+                val info = providerInfoText(providerInfo[provider.optString("tag")])
+                provider.optString("tag") to listOf(provider.optString("type"), info)
+                    .filter { it.isNotEmpty() }.joinToString(" · ")
+            },
+            onBack = onBack, onAdd = { onPush(Dest.Form("provider", null)) },
+            onEdit = { onPush(Dest.Form("provider", it)) },
             onDelete = { index ->
                 val root = config.root.deepCopy()
                 root.optJSONArray("providers")?.remove(index)
-                saveRoot(root)
+                onSaveRoot(root, false)
+            },
+            rowActions = config.providers.map { provider ->
+                "刷新" to { onRefreshProvider(provider.optString("tag")) }
             })
-        "rules" -> EditableList("规则", config.rules.map {
+        Dest.Rules -> EditableList("规则", config.rules.map {
             ruleLabel(it).substringBefore("  ") to ruleLabel(it).substringAfter("  ", "")
-        }, onBack = { page = null }, onAdd = { form = "rule" to null },
-            onEdit = { form = "rule" to it },
+        }, onBack = onBack, onAdd = { onPush(Dest.Form("rule", null)) },
+            onEdit = { onPush(Dest.Form("rule", it)) },
             onDelete = { index ->
                 val root = config.root.deepCopy()
                 root.optJSONObject("route")?.optJSONArray("rules")?.remove(index)
-                saveRoot(root)
+                onSaveRoot(root, false)
             })
-        "rulesets" -> EditableList("规则集", config.ruleSets.map { it.optString("tag") to it.optString("type") },
-            onBack = { page = null }, onAdd = { form = "ruleset" to null },
-            onEdit = { form = "ruleset" to it },
+        Dest.RuleSets -> EditableList("规则集", config.ruleSets.map { it.optString("tag") to it.optString("type") },
+            onBack = onBack, onAdd = { onPush(Dest.Form("ruleset", null)) },
+            onEdit = { onPush(Dest.Form("ruleset", it)) },
             onDelete = { index ->
                 val root = config.root.deepCopy()
                 root.optJSONObject("route")?.optJSONArray("rule_set")?.remove(index)
-                saveRoot(root)
+                onSaveRoot(root, false)
             })
-    }
-    form?.let { (kind, index) ->
-        when (kind) {
-            "node" -> NodeForm(config, index, onClose = { form = null }, onSave = ::saveRoot)
-            "provider" -> ProviderForm(config, index, onClose = { form = null }, onSave = ::saveRoot)
-            "group" -> GroupForm(config, index, onClose = { form = null }, onSave = ::saveRoot)
-            "rule" -> RuleForm(config, index, onClose = { form = null }, onSave = ::saveRoot)
-            else -> RuleSetForm(config, index, onClose = { form = null }, onSave = ::saveRoot)
+        is Dest.Form -> when (dest.kind) {
+            "node" -> NodeForm(config, dest.index, onClose = onBack) { onSaveRoot(it, true) }
+            "provider" -> ProviderForm(config, dest.index, onClose = onBack) { onSaveRoot(it, true) }
+            "group" -> GroupForm(config, dest.index, onClose = onBack) { onSaveRoot(it, true) }
+            "rule" -> RuleForm(config, dest.index, onClose = onBack) { onSaveRoot(it, true) }
+            "dns" -> DnsServerForm(config, dest.index, onClose = onBack) { onSaveRoot(it, true) }
+            else -> RuleSetForm(config, dest.index, onClose = onBack) { onSaveRoot(it, true) }
         }
-    }
-    listPage?.let { (title, items) ->
-        ModalBottomSheet(onDismissRequest = { listPage = null }, containerColor = StashColors.background) {
-            Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 32.dp)) {
-                Text(title, fontSize = 17.sp, fontWeight = FontWeight.Bold, color = StashColors.text,
-                    modifier = Modifier.align(Alignment.CenterHorizontally).padding(bottom = 12.dp))
-                StashCard {
-                    if (items.isEmpty()) FormRow("暂无内容", "")
-                    items.forEachIndexed { index, item ->
-                        if (index > 0) Hairline()
-                        FormRow(item.substringBefore("  "), item.substringAfter("  ", ""))
+        is Dest.ProfileInput -> ProfileInputPage(dest.kind, profilesApi,
+            onBack = onBack, onDone = { onBack(); onReload() }, toast = toast)
+        is Dest.NodeImport -> NodeImportPage(config, dest.initial, onBack = onBack,
+            onScan = { onPush(Dest.Qr("node-import")) }) { onSaveRoot(it, true) }
+        is Dest.Qr -> QrScannerPage(
+            title = if (dest.target == "profile") "扫码导入配置" else "扫码导入节点",
+            onBack = onBack,
+        ) { text ->
+            when (dest.target) {
+                "profile" -> {
+                    // QR content is either a config URL or a subscription link.
+                    scope.launch {
+                        runCatching {
+                            val trimmed = text.trim()
+                            if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) {
+                                val content = HTTPClient.getString(trimmed)
+                                val looksConfig = runCatching { JSONObject(content) }.isSuccess
+                                if (looksConfig) {
+                                    profilesApi.save(mapOf("name" to "扫码配置", "url" to trimmed,
+                                        "content" to content, "autoUpdate" to true))
+                                } else {
+                                    // Node subscription: create config from default
+                                    // template; user adds it as provider in editor.
+                                    profilesApi.save(mapOf("name" to "扫码订阅",
+                                        "content" to Libbox.getUIDefaultConfig().value))
+                                    toast("已创建配置，请在代理集添加订阅链接")
+                                }
+                            } else {
+                                profilesApi.save(mapOf("name" to "扫码配置", "content" to trimmed))
+                            }
+                        }.onSuccess { toast("导入成功"); onBack(); onReload() }
+                            .onFailure { toast(it.message ?: "导入失败") }
                     }
                 }
+                "node-import" -> { onBack(); onPush(Dest.NodeImport(text)) }
+                else -> onPush(Dest.NodeImport(text))
             }
         }
+        is Dest.Tool -> when (dest.kind) {
+            "terminal" -> TerminalPage(onBack = onBack)
+            "warp" -> WarpPage(selectedId, config.root.toString(), applySelected,
+                onBack = onBack, onChanged = onReload)
+            "diagnostics" -> DiagnosticsPage(status, onBack = onBack)
+            "settings" -> SettingsPage(onBack = onBack)
+            "backup" -> BackupPage(
+                displayProfileName(profiles.firstOrNull { it.id == selectedId }?.name ?: "配置"),
+                config.root.toString(2), onBack = onBack,
+            ) { name, content ->
+                scope.launch {
+                    runCatching { profilesApi.save(mapOf("name" to name, "content" to content)) }
+                        .onSuccess { toast("已恢复为新配置"); onReload() }
+                        .onFailure { toast(it.message ?: "恢复失败") }
+                }
+            }
+            "remote" -> RemotePage(onBack = onBack)
+            else -> AboutPage(onBack = onBack)
+        }
+        is Dest.Processing -> ProcessingPage(dest.kind, config, onBack = onBack) { onSaveRoot(it, false) }
+        is Dest.GenericList -> ListScaffold(dest.title, onBack) {
+            Spacer(Modifier.height(12.dp))
+            StashCard {
+                if (dest.items.isEmpty()) FormRow("暂无内容", "")
+                dest.items.forEachIndexed { index, item ->
+                    if (index > 0) Hairline()
+                    FormRow(item.substringBefore("  "), item.substringAfter("  ", ""))
+                }
+            }
+            Spacer(Modifier.height(24.dp))
+        }
+    }
+}
+
+@Composable
+private fun JsonEditorPage(initial: String, onBack: () -> Unit, onSave: (String) -> Unit) {
+    var json by remember(initial) { mutableStateOf(initial) }
+    Box(Modifier.fillMaxSize().background(StashColors.background)) {
+        Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()
+            .padding(horizontal = 16.dp).padding(top = 12.dp, bottom = 16.dp)) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically) {
+                Capsule("取消") { onBack() }
+                Text("编辑 JSON", fontSize = 17.sp, fontWeight = FontWeight.Bold, color = StashColors.text)
+                Box(Modifier.clip(RoundedCornerShape(999.dp)).background(StashColors.blue)
+                    .clickable { onSave(json) }.padding(horizontal = 16.dp, vertical = 8.dp)) {
+                    Text("完成", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                }
+            }
+            Spacer(Modifier.height(12.dp))
+            OutlinedTextField(
+                json, { json = it },
+                modifier = Modifier.fillMaxSize(),
+                textStyle = LocalTextStyle.current.copy(fontFamily = FontFamily.Monospace, fontSize = 13.sp),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedContainerColor = StashColors.card,
+                    unfocusedContainerColor = StashColors.card,
+                    focusedBorderColor = StashColors.separator,
+                    unfocusedBorderColor = StashColors.separator,
+                ),
+                shape = RoundedCornerShape(16.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun ProfileInputPage(kind: String, api: BoxProfiles, onBack: () -> Unit, onDone: () -> Unit, toast: (String) -> Unit) {
+    val scope = rememberCoroutineScope()
+    var name by remember { mutableStateOf("") }
+    var link by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    val title = when (kind) { "url" -> "从 URL 下载"; "subscription" -> "从订阅链接创建"; else -> "空配置" }
+    FormScaffold(title, onBack, onDone = {
+        if (busy) return@FormScaffold
+        busy = true
+        scope.launch {
+            runCatching {
+                val profileName = name.ifBlank { "新配置" }
+                when (kind) {
+                    "empty" -> api.save(mapOf("name" to profileName, "content" to "{}"))
+                    "url" -> {
+                        val content = HTTPClient.getString(link.trim())
+                        api.save(mapOf("name" to profileName, "url" to link.trim(), "content" to content, "autoUpdate" to true))
+                    }
+                    else -> {
+                        // Subscription link: default template + provider entry.
+                        val root = JSONObject(Libbox.getUIDefaultConfig().value)
+                        val providers = root.optJSONArray("providers") ?: JSONArray().also { root.put("providers", it) }
+                        providers.put(JSONObject()
+                            .put("type", "remote").put("tag", profileName)
+                            .put("url", link.trim()).put("update_interval", "6h"))
+                        api.save(mapOf("name" to profileName, "content" to root.toString()))
+                    }
+                }
+            }.onSuccess { toast("已保存"); onDone() }
+                .onFailure { toast(it.message ?: "失败"); busy = false }
+        }
+    }) {
+        GroupTitle(title)
+        StashCard {
+            Column(Modifier.padding(16.dp)) {
+                OutlinedTextField(name, { name = it }, label = { Text("名称") }, singleLine = true,
+                    modifier = Modifier.fillMaxWidth())
+                if (kind == "url" || kind == "subscription") {
+                    Spacer(Modifier.height(10.dp))
+                    OutlinedTextField(link, { link = it }, label = { Text("链接") }, singleLine = true,
+                        modifier = Modifier.fillMaxWidth())
+                }
+                if (busy) Text("处理中…", color = StashColors.secondary, fontSize = 13.sp,
+                    modifier = Modifier.padding(top = 10.dp))
+            }
+        }
+        Spacer(Modifier.height(24.dp))
     }
 }
 
 @Composable
 private fun HomePage(
     profileName: String, status: Status, config: ConfigInfo, runtimeGroups: List<Group>,
-    onProfiles: () -> Unit, onToggleService: () -> Unit, onOpenList: (String, List<String>) -> Unit,
-    onOpenPage: (String) -> Unit, onToggleSwitch: (String, Boolean) -> Unit, onMode: (String) -> Unit,
+    onProfiles: () -> Unit, onToggleService: () -> Unit,
+    onOpenPage: (Dest) -> Unit, onGoProxies: () -> Unit,
+    onToggleSwitch: (String, Boolean) -> Unit, onMode: (String) -> Unit,
 ) {
     var mode by remember {
         mutableStateOf(when (config.root.optJSONObject("experimental")?.optJSONObject("clash_api")
@@ -394,6 +702,7 @@ private fun HomePage(
         "MitM" to (experimental?.optJSONObject("mitm")?.optBoolean("enabled") == true),
         "脚本" to (experimental?.optJSONObject("scripts")?.optBoolean("enabled") == true),
     )
+    val processingKind = mapOf("模块" to "modules", "改写" to "rewrite", "MitM" to "mitm", "脚本" to "scripts")
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(top = 12.dp, bottom = 16.dp)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
             Capsule("▤ $profileName") { onProfiles() }
@@ -445,7 +754,8 @@ private fun HomePage(
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 row.forEach { (title, icon, color) ->
                     SwitchTile(icon, color, title, switches[title] == true,
-                        onToggle = { onToggleSwitch(title, it) }, onOpen = { onOpenList(title, emptyList()) },
+                        onToggle = { onToggleSwitch(title, it) },
+                        onOpen = { onOpenPage(Dest.Processing(processingKind[title] ?: "modules")) },
                         modifier = Modifier.weight(1f))
                 }
             }
@@ -453,26 +763,28 @@ private fun HomePage(
         }
         StashCard {
             FormRow("代理", runtimeGroups.firstOrNull()?.selected ?: "${config.groups.size} 个策略组", chevron = true) {
-                onOpenList("策略组", config.groups.map { "${it.optString("tag")}  ${it.optString("type")}" })
+                onGoProxies()
             }
             Hairline()
-            FormRow("本地节点", "${config.nodes.size}", chevron = true) { onOpenPage("nodes") }
+            FormRow("本地节点", "${config.nodes.size}", chevron = true) { onOpenPage(Dest.Nodes) }
             Hairline()
-            FormRow("网络", if (status == Status.Started) "已连接" else "未连接", chevron = true) { onOpenList("连接", emptyList()) }
+            FormRow("网络", if (status == Status.Started) "已连接" else "未连接", chevron = true) {
+                onOpenPage(Dest.Connections)
+            }
         }
         Spacer(Modifier.height(12.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             InfoTile("规则", "${config.rules.size} 条 · ${config.ruleSets.size} 规则集", Modifier.weight(1f)) {
-                onOpenPage("rules")
+                onOpenPage(Dest.Rules)
             }
             InfoTile("DNS", "${config.dnsServers.size} 个服务器", Modifier.weight(1f)) {
-                onOpenList("DNS", config.dnsServers.map { "${it.optString("tag")}  ${it.optString("type")}" })
+                onOpenPage(Dest.Dns)
             }
         }
         Spacer(Modifier.height(12.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            InfoTile("流量统计", "今天", Modifier.weight(1f)) { onOpenList("流量统计", emptyList()) }
-            InfoTile("日志", "查看", Modifier.weight(1f)) { onOpenList("日志", emptyList()) }
+            InfoTile("流量统计", "今天", Modifier.weight(1f)) { onOpenPage(Dest.Traffic) }
+            InfoTile("日志", "查看", Modifier.weight(1f)) { onOpenPage(Dest.Logs) }
         }
     }
 }
@@ -489,8 +801,10 @@ private fun InfoTile(title: String, subtitle: String, modifier: Modifier, onClic
 @Composable
 private fun ProxiesPage(
     config: ConfigInfo, runtimeGroups: List<Group>, status: Status,
+    providerInfo: Map<String, ProviderInfo>,
     testingGroups: Map<String, Long>, onTest: (String) -> Unit,
     onEditGroup: (String) -> Unit, onEditProvider: (Int) -> Unit, onAddProvider: () -> Unit,
+    onRefreshProvider: (String) -> Unit,
     onSelect: (String, String) -> Unit,
 ) {
     var providerTab by remember { mutableStateOf(false) }
@@ -569,12 +883,45 @@ private fun ProxiesPage(
                 }
                 items(config.providers.size) { index ->
                     val provider = config.providers[index]
+                    val tag = provider.optString("tag")
+                    val info = providerInfo[tag]
                     StashCard {
-                        FormRow(provider.optString("tag"), provider.optString("type"), chevron = true) {
-                            onEditProvider(index)
+                        Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f).clickable { expanded[tag] = expanded[tag] != true }
+                                .padding(vertical = 4.dp)) {
+                                Text(tag, fontSize = 16.sp, color = StashColors.text,
+                                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                val subtitle = providerInfoText(info)
+                                Text(subtitle.ifEmpty { provider.optString("type") },
+                                    fontSize = 12.sp, color = StashColors.secondary,
+                                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                if (info?.hasInfo == true && info.total > 0) {
+                                    Spacer(Modifier.height(6.dp))
+                                    val fraction = ((info.upload + info.download).toFloat() / info.total).coerceIn(0f, 1f)
+                                    Box(Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(999.dp))
+                                        .background(StashColors.separator)) {
+                                        Box(Modifier.fillMaxWidth(fraction).height(5.dp)
+                                            .clip(RoundedCornerShape(999.dp)).background(StashColors.blue))
+                                    }
+                                }
+                            }
+                            Text("刷新", color = StashColors.blue, fontSize = 14.sp,
+                                modifier = Modifier.clickable { onRefreshProvider(tag) }.padding(8.dp))
+                            Text("编辑", color = StashColors.blue, fontSize = 14.sp,
+                                modifier = Modifier.clickable { onEditProvider(index) }.padding(8.dp))
                         }
-                        val url = provider.optString("url")
-                        if (url.isNotEmpty()) { Hairline(32); FormRow("链接", url) }
+                        if (expanded[tag] == true) {
+                            val url = provider.optString("url")
+                            if (url.isNotEmpty()) { Hairline(32); FormRow("链接", url) }
+                            if ((info?.updatedAt ?: 0) > 0) {
+                                Hairline(32)
+                                FormRow("更新于", SimpleDateFormat("MM-dd HH:mm", Locale.getDefault())
+                                    .format(Date(info!!.updatedAt)))
+                            }
+                            Hairline(32)
+                            FormRow(if (status == Status.Started) "节点在代理组内显示" else "启动后显示节点", "")
+                        }
                     }
                 }
             }
@@ -583,45 +930,44 @@ private fun ProxiesPage(
 }
 
 @Composable
-private fun ToolsPage(onTheme: () -> Unit, onOpenList: (String, List<String>) -> Unit) {
+private fun ToolsPage(onOpenPage: (Dest) -> Unit) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(top = 12.dp, bottom = 16.dp)) {
         Text("工具", fontSize = 28.sp, fontWeight = FontWeight.Bold, color = StashColors.text)
         GroupTitle("工具")
         StashCard {
             listOf(
-                Triple("⌘", StashColors.purple, "终端"), Triple("◎", StashColors.teal, "WARP"),
-                Triple("⚕", StashColors.orange, "诊断"), Triple("⇄", StashColors.blue, "远程控制"),
-                Triple("⤓", StashColors.green, "备份与恢复"),
-            ).forEachIndexed { index, (icon, color, label) ->
+                Triple("⌘", StashColors.purple, "终端" to "terminal"),
+                Triple("◎", StashColors.teal, "WARP" to "warp"),
+                Triple("⚕", StashColors.orange, "诊断" to "diagnostics"),
+                Triple("⇄", StashColors.blue, "远程控制" to "remote"),
+                Triple("⤓", StashColors.green, "备份与恢复" to "backup"),
+            ).forEachIndexed { index, (icon, color, labelKind) ->
                 if (index > 0) Hairline(58)
-                IconRow(icon, color, label) { onOpenList(label, emptyList()) }
+                IconRow(icon, color, labelKind.first) { onOpenPage(Dest.Tool(labelKind.second)) }
             }
         }
         GroupTitle("通用")
         StashCard {
-            IconRow("◐", StashColors.purple, "主题", when (ThemeState.mode) { "dark" -> "深色"; "light" -> "浅色"; else -> "跟随系统" }) { onTheme() }
-            Hairline(58)
-            IconRow("⚙", StashColors.secondary, "设置") { onOpenList("设置", listOf("服务模式", "日志级别", "检查更新")) }
-            Hairline(58)
-            IconRow("ⓘ", StashColors.blue, "关于", "2.0.0-compose.3") {
-                onOpenList("关于", listOf("Singbox R  2.0.0-compose.3", "内核  sing-box 1.15.0-beta.1 + reF1nd"))
+            IconRow("◐", StashColors.purple, "主题", when (ThemeState.mode) { "dark" -> "深色"; "light" -> "浅色"; else -> "跟随系统" }) {
+                onOpenPage(Dest.Theme)
             }
+            Hairline(58)
+            IconRow("⚙", StashColors.secondary, "设置") { onOpenPage(Dest.Tool("settings")) }
+            Hairline(58)
+            IconRow("ⓘ", StashColors.blue, "关于", "2.0.0-compose.4") { onOpenPage(Dest.Tool("about")) }
         }
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+/** Configuration list as a full-screen page (Stash sheet), not a bottom sheet. */
 @Composable
-private fun ProfileSheet(
+private fun ProfilePage(
     profiles: List<Profile>, selectedId: Long, api: BoxProfiles,
-    onDismiss: () -> Unit, onSelect: (Long) -> Unit, onChanged: () -> Unit,
-    onEditor: () -> Unit, toast: (String) -> Unit,
+    onBack: () -> Unit, onSelect: (Long) -> Unit, onChanged: () -> Unit,
+    onPush: (Dest) -> Unit, toast: (String) -> Unit,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var dialog by remember { mutableStateOf<String?>(null) }
-    var input by remember { mutableStateOf("") }
-    var nameInput by remember { mutableStateOf("") }
     val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
         if (uri != null) scope.launch {
             runCatching {
@@ -632,10 +978,11 @@ private fun ProfileSheet(
             }.onSuccess { toast("导入成功"); onChanged() }.onFailure { toast(it.message ?: "导入失败") }
         }
     }
-    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = StashColors.background) {
-        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 32.dp)) {
+    Box(Modifier.fillMaxSize().background(StashColors.background)) {
+        Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()
+            .verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(top = 12.dp, bottom = 32.dp)) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Capsule("✕") { onDismiss() }
+                Capsule("✕") { onBack() }
                 Text("配置列表", fontSize = 17.sp, fontWeight = FontWeight.Bold, color = StashColors.text)
                 Capsule("↻") { onChanged() }
             }
@@ -657,23 +1004,27 @@ private fun ProfileSheet(
             }
             GroupTitle("导入")
             StashCard {
-                IconRow("⤓", StashColors.purple, "从 URL 下载", blueLabel = true) { dialog = "url" }
+                IconRow("⤓", StashColors.purple, "从 URL 下载", blueLabel = true) { onPush(Dest.ProfileInput("url")) }
                 Hairline(58)
-                IconRow("▦", StashColors.purple, "从二维码下载", blueLabel = true) { toast("扫码导入下一版接入") }
+                IconRow("▦", StashColors.purple, "从二维码下载", blueLabel = true) { onPush(Dest.Qr("profile")) }
                 Hairline(58)
                 IconRow("⤒", StashColors.purple, "从文件中导入", blueLabel = true) { filePicker.launch(arrayOf("*/*")) }
             }
             GroupTitle("编辑")
             StashCard {
-                IconRow("✎", StashColors.blue, "编辑", blueLabel = true) { dialog = "json" }
+                IconRow("✎", StashColors.blue, "编辑", blueLabel = true) { onPush(Dest.JsonEditor) }
                 Hairline(58)
-                IconRow("☺", StashColors.blue, "可视化编辑器", blueLabel = true) { onEditor() }
+                IconRow("☺", StashColors.blue, "可视化编辑器", blueLabel = true) { onPush(Dest.Editor) }
             }
             GroupTitle("创建")
             StashCard {
-                IconRow("⤓", StashColors.teal, "从服务提供商链接创建", blueLabel = true) { dialog = "subscription" }
+                IconRow("⤓", StashColors.teal, "从服务提供商链接创建", blueLabel = true) {
+                    onPush(Dest.ProfileInput("subscription"))
+                }
                 Hairline(58)
-                IconRow("＋", StashColors.teal, "创建一个空的配置文件", blueLabel = true) { dialog = "empty" }
+                IconRow("＋", StashColors.teal, "创建一个空的配置文件", blueLabel = true) {
+                    onPush(Dest.ProfileInput("empty"))
+                }
                 Hairline(58)
                 IconRow("⧉", StashColors.green, "复制当前配置", blueLabel = true) {
                     val current = profiles.firstOrNull { it.id == selectedId }
@@ -687,142 +1038,91 @@ private fun ProfileSheet(
             }
         }
     }
-    if (dialog == "json") {
-        val current = profiles.firstOrNull { it.id == selectedId }
-        var json by remember(current?.id) {
-            mutableStateOf(current?.let { runCatching { File(it.typed.path).readText() }.getOrDefault("{}") } ?: "{}")
-        }
-        // Full-screen editor with Stash cancel/done capsules, not a small dialog.
-        Box(Modifier.fillMaxSize().background(StashColors.background)) {
-            Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()
-                .padding(horizontal = 16.dp).padding(top = 12.dp, bottom = 16.dp)) {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically) {
-                    Capsule("取消") { dialog = null }
-                    Text("编辑 JSON", fontSize = 17.sp, fontWeight = FontWeight.Bold, color = StashColors.text)
-                    Box(Modifier.clip(RoundedCornerShape(999.dp)).background(StashColors.blue)
-                        .clickable {
-                            scope.launch {
-                                runCatching {
-                                    val profile = current ?: error("无选中配置")
-                                    api.save(mapOf("id" to profile.id, "name" to profile.name, "content" to json))
-                                }.onSuccess { toast("已保存"); dialog = null; onChanged() }
-                                    .onFailure { toast(it.message ?: "失败") }
-                            }
-                        }.padding(horizontal = 16.dp, vertical = 8.dp)) {
-                        Text("完成", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                    }
-                }
-                Spacer(Modifier.height(12.dp))
-                OutlinedTextField(
-                    json, { json = it },
-                    modifier = Modifier.fillMaxSize(),
-                    textStyle = LocalTextStyle.current.copy(fontFamily = FontFamily.Monospace, fontSize = 13.sp),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedContainerColor = StashColors.card,
-                        unfocusedContainerColor = StashColors.card,
-                        focusedBorderColor = StashColors.separator,
-                        unfocusedBorderColor = StashColors.separator,
-                    ),
-                    shape = RoundedCornerShape(16.dp),
-                )
-            }
-        }
-    }
-    dialog?.takeIf { it != "json" }?.let { kind ->
-        AlertDialog(
-            onDismissRequest = { dialog = null },
-            title = { Text(when (kind) { "url" -> "从 URL 下载"; "subscription" -> "从订阅链接创建"; else -> "空配置" }) },
-            text = {
-                Column {
-                    OutlinedTextField(nameInput, { nameInput = it }, label = { Text("名称") }, singleLine = true)
-                    if (kind == "url" || kind == "subscription") {
-                        Spacer(Modifier.height(8.dp))
-                        OutlinedTextField(input, { input = it }, label = { Text("链接") }, singleLine = true)
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    val name = nameInput.ifBlank { "新配置" }
-                    scope.launch {
-                        runCatching {
-                            when (kind) {
-                                "empty" -> api.save(mapOf("name" to name, "content" to "{}"))
-                                "url" -> {
-                                    val content = HTTPClient.getString(input.trim())
-                                    api.save(mapOf("name" to name, "url" to input.trim(), "content" to content, "autoUpdate" to true))
-                                }
-                                else -> api.save(mapOf("name" to name, "content" to Libbox.getUIDefaultConfig().value))
-                            }
-                        }.onSuccess { toast("已保存"); dialog = null; input = ""; nameInput = ""; onChanged() }
-                            .onFailure { toast(it.message ?: "失败") }
-                    }
-                }) { Text("完成", color = StashColors.blue) }
-            },
-            dismissButton = { TextButton(onClick = { dialog = null }) { Text("取消", color = StashColors.blue) } },
-        )
-    }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+/** Visual editor as a full-screen page; rows push sub-pages on the stack. */
 @Composable
-private fun EditorSheet(config: ConfigInfo, onDismiss: () -> Unit, onOpenPage: (String) -> Unit,
-    onOpenList: (String, List<String>) -> Unit) {
-    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = StashColors.background) {
-        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 32.dp)) {
+private fun EditorPage(config: ConfigInfo, onBack: () -> Unit, onPush: (Dest) -> Unit) {
+    val experimental = config.root.optJSONObject("experimental")
+    fun count(section: String, key: String): Int =
+        experimental?.optJSONObject(section)?.optJSONArray(key)?.length() ?: 0
+    val moduleCount = experimental?.optJSONArray("modules")?.length() ?: 0
+    val mitmHosts = experimental?.optJSONObject("mitm")?.optJSONArray("hosts")?.length() ?: 0
+    Box(Modifier.fillMaxSize().background(StashColors.background)) {
+        Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()
+            .verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(top = 12.dp, bottom = 32.dp)) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Capsule("‹") { onDismiss() }
+                Capsule("‹") { onBack() }
                 Text("可视化编辑器", fontSize = 17.sp, fontWeight = FontWeight.Bold, color = StashColors.text)
-                Capsule("{ }") { onOpenList("原始 JSON", listOf(config.root.toString(2).take(2000))) }
+                Capsule("{ }") { onPush(Dest.JsonEditor) }
             }
             GroupTitle("通用")
             StashCard {
-                IconRow("☰", StashColors.secondary, "通用") {
-                    onOpenList("通用", listOf("日志级别  ${config.root.optJSONObject("log")?.optString("level") ?: "info"}"))
-                }
+                IconRow("☰", StashColors.secondary, "通用") { onPush(Dest.General) }
                 Hairline(58)
-                IconRow("◎", StashColors.blue, "DNS", "${config.dnsServers.size}") {
-                    onOpenList("DNS", config.dnsServers.map { "${it.optString("tag")}  ${it.optString("type")}" })
-                }
+                IconRow("◎", StashColors.blue, "DNS", "${config.dnsServers.size}") { onPush(Dest.Dns) }
             }
             GroupNote("日志级别和 DNS 设置。")
             GroupTitle("代理")
             StashCard {
-                IconRow("▤", StashColors.blue, "本地代理", "${config.nodes.size}") { onOpenPage("nodes") }
+                IconRow("▤", StashColors.blue, "本地代理", "${config.nodes.size}") { onPush(Dest.Nodes) }
                 Hairline(58)
-                IconRow("⛓", StashColors.teal, "策略组", "${config.groups.size}") { onOpenPage("groups") }
+                IconRow("⛓", StashColors.teal, "策略组", "${config.groups.size}") { onPush(Dest.Groups) }
                 Hairline(58)
-                IconRow("⤓", StashColors.teal, "代理集", "${config.providers.size}") { onOpenPage("providers") }
+                IconRow("⤓", StashColors.teal, "代理集", "${config.providers.size}") { onPush(Dest.Providers) }
             }
             GroupNote("策略组可以包含单个代理和代理集中的节点。代理集可以加载本地文件，也可以通过 URL 更新。")
             GroupTitle("规则")
             StashCard {
-                IconRow("☷", StashColors.purple, "规则", "${config.rules.size}") { onOpenPage("rules") }
+                IconRow("☷", StashColors.purple, "规则", "${config.rules.size}") { onPush(Dest.Rules) }
                 Hairline(58)
-                IconRow("▤", StashColors.purple, "规则集", "${config.ruleSets.size}") { onOpenPage("rulesets") }
+                IconRow("▤", StashColors.purple, "规则集", "${config.ruleSets.size}") { onPush(Dest.RuleSets) }
             }
             GroupNote("规则决定连接的路由方式。规则集可以汇集大量规则，并可从本地文件或 URL 加载。")
+            GroupTitle("模块")
+            StashCard {
+                IconRow("★", StashColors.purple, "模块", "$moduleCount") { onPush(Dest.Processing("modules")) }
+            }
             GroupTitle("HTTP 引擎")
             StashCard {
-                IconRow("▣", Color(0xFF1C3D5A), "CA 证书", "未配置") { onOpenList("CA 证书", emptyList()) }
+                IconRow("▣", Color(0xFF1C3D5A), "CA 证书 / MitM", "$mitmHosts 主机") {
+                    onPush(Dest.Processing("mitm"))
+                }
                 Hairline(58)
-                IconRow("🔒", StashColors.orange, "MitM 主机", "0") { onOpenList("MitM 主机", emptyList()) }
-                Hairline(58)
-                IconRow("⚡", StashColors.orange, "强制 HTTP 引擎", "0") { onOpenList("强制 HTTP 引擎", emptyList()) }
+                IconRow("🔒", StashColors.orange, "MitM 主机", "$mitmHosts") { onPush(Dest.Processing("mitm")) }
             }
             GroupTitle("HTTP 改写")
             StashCard {
-                listOf("URL 改写", "头部改写", "正文改写", "模拟响应").forEachIndexed { index, label ->
-                    if (index > 0) Hairline(58)
-                    IconRow("✎", StashColors.teal, label, "0") { onOpenList(label, emptyList()) }
+                IconRow("✎", StashColors.teal, "URL 改写", "${count("http_rewrite", "url_rewrite")}") {
+                    onPush(Dest.Processing("rewrite"))
+                }
+                Hairline(58)
+                IconRow("✎", StashColors.teal, "头部改写", "${count("http_rewrite", "header_rewrite")}") {
+                    onPush(Dest.Processing("rewrite"))
+                }
+                Hairline(58)
+                IconRow("✎", StashColors.teal, "正文改写", "${count("http_rewrite", "body_rewrite")}") {
+                    onPush(Dest.Processing("rewrite"))
+                }
+                Hairline(58)
+                IconRow("↩", StashColors.blue, "模拟响应", "${count("http_rewrite", "map_local")}") {
+                    onPush(Dest.Processing("rewrite"))
                 }
             }
             GroupTitle("脚本")
             StashCard {
-                listOf("脚本集", "脚本改写", "面板", "定时脚本").forEachIndexed { index, label ->
-                    if (index > 0) Hairline(58)
-                    IconRow("⌘", StashColors.purple, label, "0") { onOpenList(label, emptyList()) }
+                IconRow("⌘", StashColors.purple, "脚本集", "${count("scripts", "generic")}") {
+                    onPush(Dest.Processing("scripts"))
+                }
+                Hairline(58)
+                IconRow("⌘", StashColors.purple, "脚本改写", "${count("scripts", "http")}") {
+                    onPush(Dest.Processing("scripts"))
+                }
+                Hairline(58)
+                IconRow("▦", StashColors.purple, "面板", "0") { onPush(Dest.Processing("scripts")) }
+                Hairline(58)
+                IconRow("◷", StashColors.red, "定时脚本", "${count("scripts", "cron")}") {
+                    onPush(Dest.Processing("scripts"))
                 }
             }
         }
