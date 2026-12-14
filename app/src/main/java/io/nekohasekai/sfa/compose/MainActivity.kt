@@ -208,7 +208,30 @@ private fun App(host: BoxHost) {
                     0 -> HomePage(displayProfileName(selectedProfile?.name ?: "配置"), status, config, groupsState.groups,
                         onProfiles = { showProfiles = true },
                         onToggleService = { if (status == Status.Started) host.stopService() else host.startService() },
-                        onOpenList = { t, i -> listPage = t to i })
+                        onOpenList = { t, i -> listPage = t to i },
+                        onOpenPage = { page = it },
+                        onToggleSwitch = { title, value ->
+                            val root = config.root.deepCopy()
+                            val experimental = root.ensureObject("experimental")
+                            when (title) {
+                                "模块" -> experimental.optJSONArray("modules").toObjects()
+                                    .forEach { it.put("enabled", value) }
+                                "改写" -> experimental.ensureObject("http_rewrite").put("enabled", value)
+                                "MitM" -> experimental.ensureObject("mitm").put("enabled", value)
+                                else -> experimental.ensureObject("scripts").put("enabled", value)
+                            }
+                            saveRoot(root)
+                        },
+                        onMode = { label ->
+                            val mode = when (label) { "全局" -> "global"; "直连" -> "direct"; else -> "rule" }
+                            if (status == Status.Started) scope.launch(Dispatchers.IO) {
+                                runCatching { Libbox.newStandaloneCommandClient().setClashMode(mode) }
+                                    .onFailure { withContext(Dispatchers.Main) { toast("模式下发失败：${it.message}") } }
+                            }
+                            val root = config.root.deepCopy()
+                            root.ensureObject("experimental").ensureObject("clash_api").put("default_mode", mode)
+                            saveRoot(root)
+                        })
                     1 -> ProxiesPage(config, groupsState.groups, status,
                         testingGroups = testingGroups,
                         onTest = { tag ->
