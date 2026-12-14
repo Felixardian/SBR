@@ -92,7 +92,7 @@ jobs:
           version=$(sed -n 's/^VERSION_NAME=//p' version.properties)
           apk=$(find app/build/outputs/apk -name "*arm64-v8a*.apk" | head -1); test -n "$apk"
           echo "APK: $apk"
-          gh release create "v$version" "$apk" --repo "$GITHUB_REPOSITORY" --title "Singbox R $version" --prerelease --notes "Kotlin + Jetpack Compose + Miuix 新客户端第一版。注意：新签名，与旧版签名不同，不能覆盖升级，需卸载旧版后安装，数据不迁移。" || gh release upload "v$version" "$apk" --repo "$GITHUB_REPOSITORY" --clobber
+          gh release create "v$version" "$apk" --repo "$GITHUB_REPOSITORY" --title "Singbox R $version" --prerelease --notes "Kotlin + Jetpack Compose + Miuix 新客户端。compose.2 修复 compose.1 启动闪退（首帧主线程读 Room）。注意：新签名，与旧版签名不同，不能覆盖升级，需卸载旧版后安装，数据不迁移。" || gh release upload "v$version" "$apk" --repo "$GITHUB_REPOSITORY" --clobber
       - name: Remove signing key
         if: always()
         run: rm -f app/release.keystore

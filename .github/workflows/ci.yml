@@ -70,3 +70,54 @@ jobs:
         run: |
           export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/28.0.13004108"
           ./gradlew --build-cache :app:compileOtherDebugKotlin :app:testOtherDebugUnitTest -Parm64Only=true --no-daemon --console=plain --max-workers=2 '-Dorg.gradle.jvmargs=-Xmx4g -Dfile.encoding=UTF-8' -Pkotlin.compiler.execution.strategy=in-process
+
+  smoke:
+    needs: core
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+        with: { persist-credentials: false }
+      - uses: actions/download-artifact@v5
+        with: { name: libbox-aar-arm64, path: app/libs }
+      - uses: actions/setup-java@v5
+        with: { distribution: temurin, java-version: '21' }
+      - uses: android-actions/setup-android@v3
+        with:
+          log-accepted-android-sdk-licenses: false
+          packages: >-
+            platform-tools
+            platforms;android-36
+            platforms;android-37.1
+            build-tools;36.0.0
+            build-tools;37.0.0
+            ndk;28.0.13004108
+      - name: Cache Gradle dependencies and build cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            /home/runner/.gradle/caches/modules-2
+            /home/runner/.gradle/caches/build-cache-*
+            /home/runner/.gradle/wrapper
+          key: gradle-${{ runner.os }}-${{ hashFiles('**/*.gradle.kts', 'gradle/libs.versions.toml', 'gradle/wrapper/gradle-wrapper.properties') }}
+          restore-keys: |
+            gradle-${{ runner.os }}-
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Launch smoke test on emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: true
+          script: >-
+            ANDROID_NDK_HOME="$ANDROID_HOME/ndk/28.0.13004108"
+            ./gradlew --build-cache :app:connectedOtherDebugAndroidTest
+            --no-daemon --console=plain --max-workers=2
+            '-Dorg.gradle.jvmargs=-Xmx4g -Dfile.encoding=UTF-8'
+            -Pkotlin.compiler.execution.strategy=in-process

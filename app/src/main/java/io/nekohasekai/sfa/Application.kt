@@ -47,7 +47,7 @@ class Application : Application() {
 
     override fun onCreate() {
         super.onCreate()
-        MlKit.initialize(this)
+        runCatching { MlKit.initialize(this) }.onFailure { Log.w("Application", "mlkit init: ${it.message}") }
         AppLifecycleObserver.register(this)
 
 //        Seq.setContext(this)
@@ -63,28 +63,36 @@ class Application : Application() {
 
         @Suppress("OPT_IN_USAGE")
         GlobalScope.launch(Dispatchers.IO) {
-            Settings.dataStore.initialize()
-            PackageQueryManager.registerListeners()
-            WorkManager.getInstance(this@Application).cancelUniqueWork("AutoUpdate")
-            WorkManager.getInstance(this@Application).cancelUniqueWork("UpdateNodes")
+            // An uncaught exception in GlobalScope kills the process; startup
+            // housekeeping must never crash the UI before the first frame.
             runCatching {
-                setupLibbox()
+                Settings.dataStore.initialize()
+                PackageQueryManager.registerListeners()
+                WorkManager.getInstance(this@Application).cancelUniqueWork("AutoUpdate")
+                WorkManager.getInstance(this@Application).cancelUniqueWork("UpdateNodes")
+                runCatching {
+                    setupLibbox()
+                }.onFailure {
+                    Log.w("Application", "setup libbox: ${it.message}")
+                }
+                UpdateProfileWork.reconfigureUpdater()
+                TaildropFiles.cleanCache()
             }.onFailure {
-                Log.w("Application", "setup libbox: ${it.message}")
+                Log.w("Application", "startup init: ${it.message}")
             }
-            UpdateProfileWork.reconfigureUpdater()
-            TaildropFiles.cleanCache()
         }
 
-        registerReceiver(
-            AppChangeReceiver(),
-            IntentFilter().apply {
-                addAction(Intent.ACTION_PACKAGE_ADDED)
-                addAction(Intent.ACTION_PACKAGE_REPLACED)
-                addAction(Intent.ACTION_PACKAGE_REMOVED)
-                addDataScheme("package")
-            },
-        )
+        val appChangeFilter = IntentFilter().apply {
+            addAction(Intent.ACTION_PACKAGE_ADDED)
+            addAction(Intent.ACTION_PACKAGE_REPLACED)
+            addAction(Intent.ACTION_PACKAGE_REMOVED)
+            addDataScheme("package")
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            registerReceiver(AppChangeReceiver(), appChangeFilter, Context.RECEIVER_NOT_EXPORTED)
+        } else {
+            registerReceiver(AppChangeReceiver(), appChangeFilter)
+        }
     }
 
     private fun installWorkingDir(): File? {

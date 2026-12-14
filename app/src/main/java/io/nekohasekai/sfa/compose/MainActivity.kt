@@ -122,7 +122,10 @@ private fun App(host: BoxHost) {
     LaunchedEffect(status) { groupsVm.updateServiceStatus(status) }
     var tab by remember { mutableIntStateOf(0) }
     var profiles by remember { mutableStateOf<List<Profile>>(emptyList()) }
-    var selectedId by remember { mutableLongStateOf(Settings.selectedProfile) }
+    // Never read Settings (Room) during composition: the data store is
+    // initialized asynchronously on IO, and a synchronous DAO read on the
+    // main thread throws IllegalStateException, crashing on launch.
+    var selectedId by remember { mutableLongStateOf(-1L) }
     var config by remember { mutableStateOf(ConfigInfo()) }
     var showProfiles by remember { mutableStateOf(false) }
     var showEditor by remember { mutableStateOf(false) }
@@ -130,7 +133,9 @@ private fun App(host: BoxHost) {
     val profilesApi = remember { BoxProfiles(applySelected = { host.applyProfile() }) }
     fun toast(text: String) { Toast.makeText(context, text, Toast.LENGTH_SHORT).show() }
     suspend fun reload() {
-        withContext(Dispatchers.IO) {
+        runCatching {
+          withContext(Dispatchers.IO) {
+            Settings.dataStore.initialize()
             runCatching { profilesApi.ensureDefault() }
             val list = ProfileManager.list()
             var selected = Settings.selectedProfile
@@ -141,7 +146,8 @@ private fun App(host: BoxHost) {
             val content = list.firstOrNull { it.id == selected }
                 ?.let { runCatching { File(it.typed.path).readText() }.getOrDefault("{}") } ?: "{}"
             withContext(Dispatchers.Main) { profiles = list; selectedId = selected; config = parseConfig(content) }
-        }
+          }
+        }.onFailure { toast(it.message ?: "加载配置失败") }
     }
     LaunchedEffect(Unit) { runCatching { host.initialize() }; reload() }
     val selectedProfile = profiles.firstOrNull { it.id == selectedId }
