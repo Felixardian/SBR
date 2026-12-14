@@ -8,6 +8,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -22,7 +23,12 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -103,13 +109,39 @@ private fun parseConfig(content: String): ConfigInfo {
     )
 }
 
-private fun ruleLabel(rule: JSONObject): String {
-    val type = listOf("domain", "domain_suffix", "domain_keyword", "ip_cidr", "rule_set", "network", "protocol", "inbound", "port", "package_name")
-        .firstOrNull { rule.has(it) } ?: if (rule.optString("type") == "logical") "logical" else "rule"
-    val value = rule.opt(type)?.toString()?.removeSurrounding("[", "]")?.replace("\"", "") ?: ""
-    val target = rule.optString("outbound").ifEmpty { rule.optString("action") }
-    return "${type.uppercase()} $value  $target"
+private val ruleConditionKeys = listOf(
+    "inbound", "ip_version", "network", "auth_user", "protocol", "client",
+    "domain", "domain_suffix", "domain_keyword", "domain_regex",
+    "source_ip_cidr", "source_ip_is_private", "ip_cidr", "ip_is_private",
+    "source_port", "source_port_range", "port", "port_range",
+    "process_name", "process_path", "package_name", "package_name_regex",
+    "clash_mode", "network_type", "network_is_expensive", "wifi_ssid", "wifi_bssid",
+    "preferred_by", "rule_set", "invert",
+)
+
+private fun ruleValueText(value: Any?): String =
+    value?.toString()?.removeSurrounding("[", "]")?.replace("\"", "") ?: ""
+
+private fun ruleSummary(rule: JSONObject): String {
+    if (rule.optString("type") == "logical") {
+        val mode = rule.optString("mode", "and")
+        val subs = rule.optJSONArray("rules").objects()
+        val inner = subs.joinToString("; ") { ruleSummary(it) }
+        return "LOGICAL $mode" + if (inner.isNotEmpty()) " · $inner" else ""
+    }
+    val parts = ruleConditionKeys.filter { rule.has(it) }
+        .map { "${it.uppercase()} ${ruleValueText(rule.opt(it))}" }
+    return if (parts.isEmpty()) "RULE" else parts.joinToString(" · ")
 }
+
+private fun ruleLabel(rule: JSONObject): String {
+    val target = rule.optString("outbound").ifEmpty { rule.optString("action") }
+    return "${ruleSummary(rule)}  $target"
+}
+
+/** Legacy default profile was created with an English name; show Chinese. */
+private fun displayProfileName(name: String): String =
+    if (name == "Profile file") "默认配置" else name
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -155,7 +187,7 @@ private fun App(host: BoxHost) {
         Column(Modifier.fillMaxSize().statusBarsPadding()) {
             Box(Modifier.weight(1f)) {
                 when (tab) {
-                    0 -> HomePage(selectedProfile?.name ?: "配置", status, config, groupsState.groups,
+                    0 -> HomePage(displayProfileName(selectedProfile?.name ?: "配置"), status, config, groupsState.groups,
                         onProfiles = { showProfiles = true },
                         onToggleService = { if (status == Status.Started) host.stopService() else host.startService() },
                         onOpenList = { t, i -> listPage = t to i })
@@ -254,7 +286,21 @@ private fun HomePage(
                 Box(Modifier.size(56.dp).clip(CircleShape)
                     .background(if (status == Status.Started) StashColors.blue else StashColors.separator)
                     .clickable { onToggleService() }, contentAlignment = Alignment.Center) {
-                    Text("⏻", color = Color.White, fontSize = 24.sp)
+                    Canvas(Modifier.size(26.dp)) {
+                        val stroke = 2.6.dp.toPx()
+                        drawArc(
+                            color = Color.White, startAngle = -55f, sweepAngle = 290f, useCenter = false,
+                            topLeft = Offset(stroke, stroke),
+                            size = Size(size.width - stroke * 2, size.height - stroke * 2),
+                            style = Stroke(width = stroke, cap = StrokeCap.Round),
+                        )
+                        drawLine(
+                            color = Color.White,
+                            start = Offset(size.width / 2, stroke / 2),
+                            end = Offset(size.width / 2, size.height * 0.42f),
+                            strokeWidth = stroke, cap = StrokeCap.Round,
+                        )
+                    }
                 }
             }
         }
@@ -275,6 +321,10 @@ private fun HomePage(
         StashCard {
             FormRow("代理", runtimeGroups.firstOrNull()?.selected ?: "${config.groups.size} 个策略组", chevron = true) {
                 onOpenList("策略组", config.groups.map { "${it.optString("tag")}  ${it.optString("type")}" })
+            }
+            Hairline()
+            FormRow("本地节点", "${config.nodes.size}", chevron = true) {
+                onOpenList("本地节点", config.nodes.map { "${it.optString("tag")}  ${it.optString("type")}" })
             }
             Hairline()
             FormRow("网络", if (status == Status.Started) "已连接" else "未连接", chevron = true) { onOpenList("连接", emptyList()) }
@@ -347,13 +397,6 @@ private fun ProxiesPage(config: ConfigInfo, runtimeGroups: List<Group>, status: 
                         }
                     }
                 } else {
-                    item {
-                        StashCard {
-                            FormRow("策略组", "${config.groups.size}", chevron = true)
-                            Hairline(); FormRow("本地节点", "${config.nodes.size}", chevron = true)
-                            if (status != Status.Started) { Hairline(); FormRow("启动后显示节点与延迟", "") }
-                        }
-                    }
                     items(config.groups) { group ->
                         StashCard {
                             FormRow(group.optString("tag"), group.optString("type"), chevron = true) {
@@ -406,8 +449,8 @@ private fun ToolsPage(onOpenList: (String, List<String>) -> Unit) {
         StashCard {
             IconRow("⚙", StashColors.secondary, "设置") { onOpenList("设置", listOf("服务模式", "日志级别", "检查更新")) }
             Hairline(58)
-            IconRow("ⓘ", StashColors.blue, "关于", "2.0.0-compose.1") {
-                onOpenList("关于", listOf("Singbox R  2.0.0-compose.1", "内核  sing-box 1.15.0-beta.1 + reF1nd"))
+            IconRow("ⓘ", StashColors.blue, "关于", "2.0.0-compose.3") {
+                onOpenList("关于", listOf("Singbox R  2.0.0-compose.3", "内核  sing-box 1.15.0-beta.1 + reF1nd"))
             }
         }
     }
@@ -449,7 +492,7 @@ private fun ProfileSheet(
                     Row(Modifier.fillMaxWidth().clickable { onSelect(profile.id) }.padding(horizontal = 16.dp, vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
-                            Text(profile.name, fontSize = 16.sp, color = StashColors.text)
+                            Text(displayProfileName(profile.name), fontSize = 16.sp, color = StashColors.text)
                             Text("最后修改：${SimpleDateFormat("MM-dd HH:mm", Locale.getDefault()).format(Date(profile.typed.lastUpdated.time))}",
                                 fontSize = 13.sp, color = StashColors.secondary)
                         }
@@ -490,27 +533,58 @@ private fun ProfileSheet(
             }
         }
     }
-    dialog?.let { kind ->
-        var json by remember(kind) {
-            mutableStateOf(
-                if (kind == "json") profiles.firstOrNull { it.id == selectedId }
-                    ?.let { runCatching { File(it.typed.path).readText() }.getOrDefault("{}") } ?: "{}" else ""
-            )
+    if (dialog == "json") {
+        val current = profiles.firstOrNull { it.id == selectedId }
+        var json by remember(current?.id) {
+            mutableStateOf(current?.let { runCatching { File(it.typed.path).readText() }.getOrDefault("{}") } ?: "{}")
         }
+        // Full-screen editor with Stash cancel/done capsules, not a small dialog.
+        Box(Modifier.fillMaxSize().background(StashColors.background)) {
+            Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()
+                .padding(horizontal = 16.dp).padding(top = 12.dp, bottom = 16.dp)) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Capsule("取消") { dialog = null }
+                    Text("编辑 JSON", fontSize = 17.sp, fontWeight = FontWeight.Bold, color = StashColors.text)
+                    Box(Modifier.clip(RoundedCornerShape(999.dp)).background(StashColors.blue)
+                        .clickable {
+                            scope.launch {
+                                runCatching {
+                                    val profile = current ?: error("无选中配置")
+                                    api.save(mapOf("id" to profile.id, "name" to profile.name, "content" to json))
+                                }.onSuccess { toast("已保存"); dialog = null; onChanged() }
+                                    .onFailure { toast(it.message ?: "失败") }
+                            }
+                        }.padding(horizontal = 16.dp, vertical = 8.dp)) {
+                        Text("完成", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+                Spacer(Modifier.height(12.dp))
+                OutlinedTextField(
+                    json, { json = it },
+                    modifier = Modifier.fillMaxSize(),
+                    textStyle = LocalTextStyle.current.copy(fontFamily = FontFamily.Monospace, fontSize = 13.sp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedContainerColor = StashColors.card,
+                        unfocusedContainerColor = StashColors.card,
+                        focusedBorderColor = StashColors.separator,
+                        unfocusedBorderColor = StashColors.separator,
+                    ),
+                    shape = RoundedCornerShape(16.dp),
+                )
+            }
+        }
+    }
+    dialog?.takeIf { it != "json" }?.let { kind ->
         AlertDialog(
             onDismissRequest = { dialog = null },
-            title = { Text(when (kind) { "url" -> "从 URL 下载"; "subscription" -> "从订阅链接创建"; "empty" -> "空配置"; else -> "编辑 JSON" }) },
+            title = { Text(when (kind) { "url" -> "从 URL 下载"; "subscription" -> "从订阅链接创建"; else -> "空配置" }) },
             text = {
                 Column {
-                    if (kind != "json") {
-                        OutlinedTextField(nameInput, { nameInput = it }, label = { Text("名称") }, singleLine = true)
-                        Spacer(Modifier.height(8.dp))
-                    }
+                    OutlinedTextField(nameInput, { nameInput = it }, label = { Text("名称") }, singleLine = true)
                     if (kind == "url" || kind == "subscription") {
+                        Spacer(Modifier.height(8.dp))
                         OutlinedTextField(input, { input = it }, label = { Text("链接") }, singleLine = true)
-                    }
-                    if (kind == "json") {
-                        OutlinedTextField(json, { json = it }, modifier = Modifier.height(280.dp))
                     }
                 }
             },
@@ -525,18 +599,14 @@ private fun ProfileSheet(
                                     val content = HTTPClient.getString(input.trim())
                                     api.save(mapOf("name" to name, "url" to input.trim(), "content" to content, "autoUpdate" to true))
                                 }
-                                "subscription" -> api.save(mapOf("name" to name, "content" to Libbox.getUIDefaultConfig().value))
-                                else -> {
-                                    val current = profiles.firstOrNull { it.id == selectedId } ?: error("无选中配置")
-                                    api.save(mapOf("id" to current.id, "name" to current.name, "content" to json))
-                                }
+                                else -> api.save(mapOf("name" to name, "content" to Libbox.getUIDefaultConfig().value))
                             }
                         }.onSuccess { toast("已保存"); dialog = null; input = ""; nameInput = ""; onChanged() }
                             .onFailure { toast(it.message ?: "失败") }
                     }
-                }) { Text("完成") }
+                }) { Text("完成", color = StashColors.blue) }
             },
-            dismissButton = { TextButton(onClick = { dialog = null }) { Text("取消") } },
+            dismissButton = { TextButton(onClick = { dialog = null }) { Text("取消", color = StashColors.blue) } },
         )
     }
 }

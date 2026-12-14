@@ -49,14 +49,14 @@ internal class BoxProfiles(
         mutex.withLock {
             ProfileManager.list().firstOrNull { it.typed.isDefault }?.also { profile ->
                 if (profile.name == "Default profile") {
-                    profile.name = "Profile file"
+                    profile.name = "默认配置"
                     check(ProfileManager.update(profile) == 1) { "Profile no longer exists" }
                 }
             }?.id?.let { return it }
             if (Settings.defaultProfileDeleted) return -1L
         }
         return savePrepared(PreparedSave(
-            id = 0L, name = "Profile file", url = "", interval = 360, autoUpdate = false,
+            id = 0L, name = "默认配置", url = "", interval = 360, autoUpdate = false,
             content = Libbox.getUIDefaultConfig().value, updatedAt = null, expectedRevision = null, isDefault = true,
         ))
     }

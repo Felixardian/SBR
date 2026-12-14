@@ -13,6 +13,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -69,11 +70,12 @@ fun FormRow(
             .padding(horizontal = 16.dp, vertical = 13.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(label, color = StashColors.text, fontSize = 16.sp)
-        Spacer(Modifier.weight(1f))
+        Text(label, color = StashColors.text, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1.4f))
         if (value.isNotEmpty()) {
+            Spacer(Modifier.width(12.dp))
             Text(value, color = valueColor, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f, fill = false))
+                textAlign = TextAlign.End, modifier = Modifier.weight(1f))
         }
         if (menu) Text(" ⇅", color = StashColors.blue, fontSize = 15.sp)
         if (chevron) Text(" ›", color = Color(0xFFC7C7CC), fontSize = 18.sp)
@@ -91,9 +93,13 @@ fun IconRow(icon: String, iconColor: Color, label: String, value: String = "", b
             contentAlignment = Alignment.Center,
         ) { Text(icon, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold) }
         Spacer(Modifier.width(12.dp))
-        Text(label, color = if (blueLabel) StashColors.blue else StashColors.text, fontSize = 16.sp)
-        Spacer(Modifier.weight(1f))
-        if (value.isNotEmpty()) Text(value, color = StashColors.secondary, fontSize = 16.sp)
+        Text(label, color = if (blueLabel) StashColors.blue else StashColors.text, fontSize = 16.sp,
+            maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1.4f))
+        if (value.isNotEmpty()) {
+            Spacer(Modifier.width(12.dp))
+            Text(value, color = StashColors.secondary, fontSize = 16.sp, maxLines = 1,
+                overflow = TextOverflow.Ellipsis, textAlign = TextAlign.End, modifier = Modifier.weight(1f))
+        }
         Text(" ›", color = Color(0xFFC7C7CC), fontSize = 18.sp)
     }
 }
@@ -104,7 +110,7 @@ fun IosSwitch(checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
         checked = checked, onCheckedChange = onCheckedChange,
         colors = SwitchDefaults.colors(
             checkedTrackColor = StashColors.green, checkedThumbColor = Color.White,
-            uncheckedTrackColor = Color(0xFFE9E9EA), uncheckedThumbColor = Color.White,
+            uncheckedTrackColor = if (isSystemInDarkTheme()) Color(0xFF48484A) else Color(0xFFC7C7CC), uncheckedThumbColor = Color.White,
             uncheckedBorderColor = Color.Transparent, checkedBorderColor = Color.Transparent,
         ),
     )

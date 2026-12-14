@@ -574,7 +574,7 @@ internal class BoxNodeSubscriptions(
         val profiles = BoxProfiles(beforeApply = beforeApply, download = download, applySelected = applySelected)
         val createdId = profiles.savePrepared(
             BoxProfiles.PreparedSave(
-                id = 0L, name = "Profile file", url = "", interval = 360, autoUpdate = false,
+                id = 0L, name = "默认配置", url = "", interval = 360, autoUpdate = false,
                 content = Libbox.getUIDefaultConfig().value, updatedAt = null, expectedRevision = null,
             ),
             beforeCommit = beforeCommit,
