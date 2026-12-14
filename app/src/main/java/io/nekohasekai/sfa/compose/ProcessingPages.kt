@@ -92,7 +92,7 @@ private fun deleteEntry(
 // ---------- small shared widgets ----------
 
 @Composable
-private fun SwitchRow(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+private fun ProcSwitchRow(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
     Row(
         Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -308,7 +308,7 @@ private fun ModuleForm(
                 BasicField(url, "https://…（可选）", Modifier.weight(1.2f)) { url = it }
             }
             Hairline()
-            SwitchRow("启用", enabled) { enabled = it }
+            ProcSwitchRow("启用", enabled) { enabled = it }
             if (updatedAt > 0) {
                 Hairline()
                 FormRow("最后更新",
@@ -482,7 +482,7 @@ internal fun ProcessingPage(
                 ListScaffold(if (kind == "rewrite") "改写" else "脚本", onBack = { pop() }) {
                     GroupTitle(if (kind == "rewrite") "HTTP 改写" else "脚本")
                     StashCard {
-                        SwitchRow(if (kind == "rewrite") "启用改写" else "启用脚本",
+                        ProcSwitchRow(if (kind == "rewrite") "启用改写" else "启用脚本",
                             obj?.optBoolean("enabled") == true) { value ->
                             setSectionBool(config, onSave, section, "enabled", value)
                         }
@@ -522,7 +522,7 @@ internal fun ProcessingPage(
                 ListScaffold("MitM", onBack = { pop() }) {
                     GroupTitle("解密")
                     StashCard {
-                        SwitchRow("解密 HTTPS", obj?.optBoolean("enabled") == true) { value ->
+                        ProcSwitchRow("解密 HTTPS", obj?.optBoolean("enabled") == true) { value ->
                             setSectionBool(config, onSave, "mitm", "enabled", value)
                         }
                         Hairline()
@@ -534,23 +534,23 @@ internal fun ProcessingPage(
                     StashCard {
                         // h2 / block_quic default to true when the key is absent;
                         // toggling writes the explicit boolean either way.
-                        SwitchRow("HTTP/2 解密", obj?.optBoolean("h2", true) ?: true) { value ->
+                        ProcSwitchRow("HTTP/2 解密", obj?.optBoolean("h2", true) ?: true) { value ->
                             setSectionBool(config, onSave, "mitm", "h2", value)
                         }
                         Hairline()
-                        SwitchRow("HTTP/3 解密", obj?.optBoolean("h3") == true) { value ->
+                        ProcSwitchRow("HTTP/3 解密", obj?.optBoolean("h3") == true) { value ->
                             setSectionBool(config, onSave, "mitm", "h3", value)
                         }
                         Hairline()
-                        SwitchRow("跳过服务器证书验证", obj?.optBoolean("skip_server_cert_verify") == true) { value ->
+                        ProcSwitchRow("跳过服务器证书验证", obj?.optBoolean("skip_server_cert_verify") == true) { value ->
                             setSectionBool(config, onSave, "mitm", "skip_server_cert_verify", value)
                         }
                         Hairline()
-                        SwitchRow("解密 TCP", obj?.optBoolean("tcp") == true) { value ->
+                        ProcSwitchRow("解密 TCP", obj?.optBoolean("tcp") == true) { value ->
                             setSectionBool(config, onSave, "mitm", "tcp", value)
                         }
                         Hairline()
-                        SwitchRow("QUIC 回退 TCP", obj?.optBoolean("block_quic", true) ?: true) { value ->
+                        ProcSwitchRow("QUIC 回退 TCP", obj?.optBoolean("block_quic", true) ?: true) { value ->
                             setSectionBool(config, onSave, "mitm", "block_quic", value)
                         }
                     }

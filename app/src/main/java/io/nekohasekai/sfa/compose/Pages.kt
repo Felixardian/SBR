@@ -246,7 +246,8 @@ internal fun NodeImportPage(
         StashCard {
             Column(Modifier.padding(16.dp)) {
                 StashTextField(text, { text = it }, modifier = Modifier.fillMaxWidth().height(140.dp),
-                    label = "粘贴 vmess:// vless:// trojan:// ss:// 等链接，或 Base64 订阅",Spacer(Modifier.height(10.dp))
+                    label = "粘贴 vmess:// vless:// trojan:// ss:// 等链接，或 Base64 订阅")
+                Spacer(Modifier.height(10.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     Capsule("解析预览") { parse() }
                     Capsule("扫码导入") { onScan() }
@@ -484,7 +485,8 @@ internal fun TerminalPage(onBack: () -> Unit) {
         Spacer(Modifier.height(10.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
             StashTextField(command, { command = it }, modifier = Modifier.weight(1f), singleLine = true,
-                label = "输入命令，如 id / ping -c1 1.1.1.1",Capsule(if (running) "运行中" else "执行") {
+                label = "输入命令，如 id / ping -c1 1.1.1.1")
+            Capsule(if (running) "运行中" else "执行") {
                 val cmd = command.trim()
                 if (cmd.isNotEmpty() && !running) {
                     running = true; output += "\n$ $cmd\n"; command = ""
