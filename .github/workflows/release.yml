@@ -46,9 +46,9 @@ jobs:
         uses: actions/cache@v4
         with:
           path: |
-            ~/.gradle/caches/modules-2
-            ~/.gradle/caches/build-cache-*
-            ~/.gradle/wrapper
+            /home/runner/.gradle/caches/modules-2
+            /home/runner/.gradle/caches/build-cache-*
+            /home/runner/.gradle/wrapper
           key: gradle-${{ runner.os }}-${{ hashFiles('**/*.gradle.kts', 'gradle/libs.versions.toml', 'gradle/wrapper/gradle-wrapper.properties') }}
           restore-keys: |
             gradle-${{ runner.os }}-
@@ -90,7 +90,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           version=$(sed -n 's/^VERSION_NAME=//p' version.properties)
-          apk=$(ls app/build/outputs/apk/other/release/*-arm64-v8a.apk)
+          apk=$(find app/build/outputs/apk -name "*arm64-v8a*.apk" | head -1); test -n "$apk"
           echo "APK: $apk"
           gh release create "v$version" "$apk" --repo "$GITHUB_REPOSITORY" --title "Singbox R $version" --prerelease --notes "Kotlin + Jetpack Compose + Miuix 新客户端第一版。注意：新签名，与旧版签名不同，不能覆盖升级，需卸载旧版后安装，数据不迁移。" || gh release upload "v$version" "$apk" --repo "$GITHUB_REPOSITORY" --clobber
       - name: Remove signing key
