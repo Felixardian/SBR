@@ -1,0 +1,896 @@
+package io.nekohasekai.sfa.compose
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import org.json.JSONArray
+import org.json.JSONObject
+
+// ---------- JSON helpers ----------
+internal fun JSONObject.deepCopy(): JSONObject = JSONObject(toString())
+internal fun JSONArray?.toObjects(): List<JSONObject> =
+    if (this == null) emptyList() else (0 until length()).mapNotNull { optJSONObject(it) }
+internal fun JSONObject.ensureArray(key: String): JSONArray =
+    optJSONArray(key) ?: JSONArray().also { put(key, it) }
+internal fun JSONObject.ensureObject(key: String): JSONObject =
+    optJSONObject(key) ?: JSONObject().also { put(key, it) }
+internal fun JSONObject.getPath(path: String): Any? {
+    var cur: Any? = this
+    for (part in path.split(".")) cur = (cur as? JSONObject)?.opt(part) ?: return null
+    return cur
+}
+internal fun JSONObject.putPath(path: String, value: Any?) {
+    val parts = path.split(".")
+    var cur = this
+    for (part in parts.dropLast(1)) cur = cur.ensureObject(part)
+    if (value == null) cur.remove(parts.last()) else cur.put(parts.last(), value)
+}
+internal fun JSONObject.removePath(path: String) = putPath(path, null)
+internal fun valueToText(value: Any?): String = when (value) {
+    null, JSONObject.NULL -> ""
+    is JSONArray -> (0 until value.length()).joinToString(", ") { value.opt(it)?.toString() ?: "" }
+    else -> value.toString()
+}
+internal fun textToArray(text: String): JSONArray? {
+    val items = text.split(",", "\n").map { it.trim() }.filter { it.isNotEmpty() }
+    if (items.isEmpty()) return null
+    return JSONArray().also { arr -> items.forEach { arr.put(it) } }
+}
+
+// ---------- form field engine ----------
+internal enum class FieldKind { TEXT, NUMBER, BOOL, ENUM, LIST, HEADERS }
+internal data class FieldSpec(
+    val key: String, val label: String, val kind: FieldKind = FieldKind.TEXT,
+    val options: List<String> = emptyList(), val placeholder: String = "可选",
+)
+
+@Composable
+internal fun FormScaffold(title: String, onCancel: () -> Unit, onDone: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
+    Box(Modifier.fillMaxSize().background(StashColors.background)) {
+        Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()
+            .padding(horizontal = 16.dp).padding(top = 12.dp, bottom = 16.dp)) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Capsule("取消") { onCancel() }
+                Text(title, fontSize = 17.sp, fontWeight = FontWeight.Bold, color = StashColors.text)
+                Box(Modifier.clip(RoundedCornerShape(999.dp)).background(StashColors.blue)
+                    .clickable { onDone() }.padding(horizontal = 16.dp, vertical = 8.dp)) {
+                    Text("完成", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+            Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), content = content)
+        }
+    }
+}
+
+@Composable
+internal fun ListScaffold(title: String, onBack: () -> Unit, onAdd: (() -> Unit)? = null, content: @Composable ColumnScope.() -> Unit) {
+    Box(Modifier.fillMaxSize().background(StashColors.background)) {
+        Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()
+            .padding(horizontal = 16.dp).padding(top = 12.dp, bottom = 16.dp)) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Capsule("‹") { onBack() }
+                Text(title, fontSize = 17.sp, fontWeight = FontWeight.Bold, color = StashColors.text)
+                if (onAdd != null) Capsule("＋") { onAdd() } else Spacer(Modifier.width(44.dp))
+            }
+            Spacer(Modifier.height(8.dp))
+            Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), content = content)
+        }
+    }
+}
+
+@Composable
+internal fun FieldRows(
+    specs: List<FieldSpec>, values: MutableMap<String, String>, bools: MutableMap<String, Boolean>,
+    headers: MutableMap<String, MutableList<Pair<String, String>>>,
+) {
+    specs.forEachIndexed { index, spec ->
+        if (index > 0) Hairline()
+        when (spec.kind) {
+            FieldKind.BOOL -> Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                Text(spec.label, fontSize = 16.sp, color = StashColors.text, modifier = Modifier.weight(1f))
+                IosSwitch(bools[spec.key] == true) { bools[spec.key] = it }
+            }
+            FieldKind.ENUM -> {
+                var open by remember(spec.key) { mutableStateOf(false) }
+                Box {
+                    FormRow(spec.label, values[spec.key].orEmpty().ifEmpty { spec.placeholder },
+                        valueColor = if (values[spec.key].isNullOrEmpty()) StashColors.secondary else StashColors.blue,
+                        menu = true) { open = true }
+                    DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+                        (listOf("") + spec.options).forEach { option ->
+                            DropdownMenuItem(
+                                text = { Text((if (option == values[spec.key].orEmpty()) "✓ " else "") + option.ifEmpty { "未设置" }) },
+                                onClick = { values[spec.key] = option; open = false })
+                        }
+                    }
+                }
+            }
+            FieldKind.HEADERS -> HeadersEditor(spec.label, headers.getOrPut(spec.key) { mutableStateListOf() })
+            else -> Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                Text(spec.label, fontSize = 16.sp, color = StashColors.text, modifier = Modifier.weight(1f),
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Spacer(Modifier.width(12.dp))
+                BasicField(values[spec.key].orEmpty(), spec.placeholder, Modifier.weight(1.2f)) { values[spec.key] = it }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun BasicField(value: String, placeholder: String, modifier: Modifier = Modifier, onChange: (String) -> Unit) {
+    OutlinedTextField(
+        value, onChange, modifier = modifier, singleLine = true,
+        placeholder = { Text(placeholder, color = Color(0xFFC7C7CC), fontSize = 15.sp) },
+        textStyle = LocalTextStyle.current.copy(fontSize = 15.sp, color = StashColors.text),
+        colors = OutlinedTextFieldDefaults.colors(
+            focusedContainerColor = Color.Transparent, unfocusedContainerColor = Color.Transparent,
+            focusedBorderColor = Color.Transparent, unfocusedBorderColor = Color.Transparent,
+        ),
+    )
+}
+
+@Composable
+internal fun HeadersEditor(label: String, rows: MutableList<Pair<String, String>>) {
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)) {
+        Text(label, fontSize = 16.sp, color = StashColors.text)
+        Spacer(Modifier.height(6.dp))
+        rows.forEachIndexed { index, (name, value) ->
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                BasicField(name, "名称", Modifier.weight(1f)) { rows[index] = it to value }
+                BasicField(value, "值", Modifier.weight(1.4f)) { rows[index] = name to it }
+                Text("✕", color = StashColors.red, fontSize = 15.sp,
+                    modifier = Modifier.clickable { rows.removeAt(index) }.padding(6.dp))
+            }
+        }
+        Text("＋ 添加一条", color = StashColors.blue, fontSize = 15.sp,
+            modifier = Modifier.clickable { rows.add("" to "") }.padding(vertical = 6.dp))
+    }
+}
+
+@Composable
+internal fun CheckRows(title: String, options: List<String>, checked: MutableSet<String>) {
+    GroupTitle(title)
+    StashCard {
+        if (options.isEmpty()) FormRow("暂无可选项", "")
+        options.forEachIndexed { index, option ->
+            if (index > 0) Hairline()
+            Row(Modifier.fillMaxWidth().clickable {
+                if (option in checked) checked.remove(option) else checked.add(option)
+            }.padding(horizontal = 16.dp, vertical = 11.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(option, fontSize = 16.sp, color = StashColors.text, modifier = Modifier.weight(1f),
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (option in checked) Text("✓", color = StashColors.blue, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+            }
+        }
+    }
+}
+
+internal fun loadFields(obj: JSONObject, specs: List<FieldSpec>,
+    values: MutableMap<String, String>, bools: MutableMap<String, Boolean>,
+    headers: MutableMap<String, MutableList<Pair<String, String>>>) {
+    specs.forEach { spec ->
+        when (spec.kind) {
+            FieldKind.BOOL -> bools[spec.key] = obj.getPath(spec.key) == true
+            FieldKind.HEADERS -> {
+                val rows = mutableStateListOf<Pair<String, String>>()
+                (obj.getPath(spec.key) as? JSONObject)?.let { map ->
+                    map.keys().forEach { name ->
+                        val v = map.opt(name)
+                        if (v is JSONArray) (0 until v.length()).forEach { rows.add(name to v.optString(it)) }
+                        else rows.add(name to (v?.toString() ?: ""))
+                    }
+                }
+                headers[spec.key] = rows
+            }
+            else -> values[spec.key] = valueToText(obj.getPath(spec.key))
+        }
+    }
+}
+
+internal fun applyFields(obj: JSONObject, specs: List<FieldSpec>,
+    values: Map<String, String>, bools: Map<String, Boolean>,
+    headers: Map<String, List<Pair<String, String>>>) {
+    specs.forEach { spec ->
+        when (spec.kind) {
+            FieldKind.BOOL -> if (bools[spec.key] == true) obj.putPath(spec.key, true) else obj.removePath(spec.key)
+            FieldKind.HEADERS -> {
+                val rows = headers[spec.key].orEmpty().filter { it.first.isNotBlank() }
+                if (rows.isEmpty()) obj.removePath(spec.key) else {
+                    val map = JSONObject()
+                    rows.groupBy { it.first.trim() }.forEach { (name, list) ->
+                        if (list.size == 1) map.put(name, list[0].second)
+                        else map.put(name, JSONArray().also { arr -> list.forEach { arr.put(it.second) } })
+                    }
+                    obj.putPath(spec.key, map)
+                }
+            }
+            FieldKind.LIST -> {
+                val arr = textToArray(values[spec.key].orEmpty())
+                if (arr == null) obj.removePath(spec.key) else obj.putPath(spec.key, arr)
+            }
+            FieldKind.NUMBER -> {
+                val text = values[spec.key].orEmpty().trim()
+                val number = text.toIntOrNull() ?: text.toDoubleOrNull()
+                if (number == null) obj.removePath(spec.key) else obj.putPath(spec.key, number)
+            }
+            else -> {
+                val text = values[spec.key].orEmpty().trim()
+                if (text.isEmpty()) obj.removePath(spec.key) else obj.putPath(spec.key, text)
+            }
+        }
+    }
+}
+
+// ---------- node form (16 protocols) ----------
+internal val nodeProtocols = listOf(
+    "shadowsocks", "snell", "socks", "http", "vmess", "vless", "trojan",
+    "hysteria", "hysteria2", "tuic", "anytls", "shadowtls", "naive", "ssh", "cns", "tor",
+)
+private val tlsRequired = setOf("trojan", "hysteria", "hysteria2", "tuic", "anytls", "shadowtls", "naive")
+private val tlsCapable = tlsRequired + setOf("vmess", "vless", "http")
+private val transportCapable = setOf("vmess", "vless", "trojan")
+
+internal fun protocolFields(type: String): List<FieldSpec> = when (type) {
+    "shadowsocks" -> listOf(
+        FieldSpec("method", "加密方式", FieldKind.ENUM, listOf("2022-blake3-aes-128-gcm", "2022-blake3-aes-256-gcm", "2022-blake3-chacha20-poly1305", "aes-128-gcm", "aes-256-gcm", "chacha20-ietf-poly1305", "none")),
+        FieldSpec("password", "密码"), FieldSpec("plugin", "插件"), FieldSpec("plugin_opts", "插件选项"),
+        FieldSpec("network", "网络", FieldKind.ENUM, listOf("tcp", "udp")),
+        FieldSpec("udp_over_tcp", "UDP over TCP", FieldKind.BOOL))
+    "snell" -> listOf(
+        FieldSpec("version", "版本", FieldKind.NUMBER), FieldSpec("psk", "PSK"), FieldSpec("userkey", "UserKey"),
+        FieldSpec("reuse", "连接复用", FieldKind.BOOL),
+        FieldSpec("obfs_mode", "混淆", FieldKind.ENUM, listOf("http", "tls")), FieldSpec("obfs_host", "混淆 Host"))
+    "socks" -> listOf(
+        FieldSpec("version", "版本", FieldKind.ENUM, listOf("4", "4a", "5")),
+        FieldSpec("username", "用户名"), FieldSpec("password", "密码"))
+    "http" -> listOf(
+        FieldSpec("username", "用户名"), FieldSpec("password", "密码"), FieldSpec("path", "路径"),
+        FieldSpec("headers", "Headers", FieldKind.HEADERS))
+    "vmess" -> listOf(
+        FieldSpec("uuid", "UUID"), FieldSpec("security", "加密", FieldKind.ENUM, listOf("auto", "none", "zero", "aes-128-gcm", "chacha20-poly1305")),
+        FieldSpec("alter_id", "AlterId", FieldKind.NUMBER), FieldSpec("packet_encoding", "包编码", FieldKind.ENUM, listOf("packetaddr", "xudp")),
+        FieldSpec("global_padding", "全局填充", FieldKind.BOOL), FieldSpec("authenticated_length", "认证长度", FieldKind.BOOL),
+        FieldSpec("network", "网络", FieldKind.ENUM, listOf("tcp", "udp")))
+    "vless" -> listOf(
+        FieldSpec("uuid", "UUID"), FieldSpec("flow", "Flow", FieldKind.ENUM, listOf("xtls-rprx-vision")),
+        FieldSpec("packet_encoding", "包编码", FieldKind.ENUM, listOf("packetaddr", "xudp")),
+        FieldSpec("network", "网络", FieldKind.ENUM, listOf("tcp", "udp")))
+    "trojan" -> listOf(FieldSpec("password", "密码"), FieldSpec("network", "网络", FieldKind.ENUM, listOf("tcp", "udp")))
+    "hysteria" -> listOf(
+        FieldSpec("version", "版本", FieldKind.NUMBER), FieldSpec("auth_str", "认证字符串"),
+        FieldSpec("up_mbps", "上行 Mbps", FieldKind.NUMBER), FieldSpec("down_mbps", "下行 Mbps", FieldKind.NUMBER),
+        FieldSpec("obfs", "混淆密码"), FieldSpec("network", "网络", FieldKind.ENUM, listOf("tcp", "udp")))
+    "hysteria2" -> listOf(
+        FieldSpec("password", "密码"), FieldSpec("up_mbps", "上行 Mbps", FieldKind.NUMBER),
+        FieldSpec("down_mbps", "下行 Mbps", FieldKind.NUMBER),
+        FieldSpec("obfs.type", "混淆类型", FieldKind.ENUM, listOf("salamander", "gecko")), FieldSpec("obfs.password", "混淆密码"),
+        FieldSpec("network", "网络", FieldKind.ENUM, listOf("tcp", "udp")))
+    "tuic" -> listOf(
+        FieldSpec("uuid", "UUID"), FieldSpec("password", "密码"),
+        FieldSpec("congestion_control", "拥塞控制", FieldKind.ENUM, listOf("cubic", "new_reno", "bbr")),
+        FieldSpec("udp_relay_mode", "UDP 中继", FieldKind.ENUM, listOf("native", "quic")),
+        FieldSpec("zero_rtt_handshake", "0-RTT", FieldKind.BOOL), FieldSpec("heartbeat", "心跳"),
+        FieldSpec("network", "网络", FieldKind.ENUM, listOf("tcp", "udp")))
+    "anytls" -> listOf(
+        FieldSpec("password", "密码"), FieldSpec("idle_session_check_interval", "空闲检查间隔"),
+        FieldSpec("idle_session_timeout", "空闲超时"), FieldSpec("min_idle_session", "最小空闲会话", FieldKind.NUMBER))
+    "shadowtls" -> listOf(
+        FieldSpec("version", "版本", FieldKind.NUMBER), FieldSpec("password", "密码"),
+        FieldSpec("handshake_detour", "握手前置代理"))
+    "naive" -> listOf(
+        FieldSpec("username", "用户名"), FieldSpec("password", "密码"),
+        FieldSpec("extra_headers", "额外 Headers", FieldKind.HEADERS),
+        FieldSpec("insecure_concurrency", "不安全并发", FieldKind.NUMBER))
+    "ssh" -> listOf(
+        FieldSpec("user", "用户"), FieldSpec("password", "密码"), FieldSpec("private_key", "私钥"),
+        FieldSpec("private_key_passphrase", "私钥口令"), FieldSpec("host_key", "Host Key", FieldKind.LIST),
+        FieldSpec("client_version", "客户端版本"))
+    "cns" -> listOf(
+        FieldSpec("key", "Key（目标地址头名）"), FieldSpec("password", "密码（XOR）"),
+        FieldSpec("flag", "UDP 标记"), FieldSpec("network", "网络", FieldKind.ENUM, listOf("tcp", "udp")),
+        FieldSpec("headers", "Headers", FieldKind.HEADERS))
+    else -> listOf(FieldSpec("executable_path", "可执行文件路径"), FieldSpec("extra_args", "额外参数", FieldKind.LIST))
+}
+
+private fun tlsFields(type: String): List<FieldSpec> = buildList {
+    add(FieldSpec("tls.server_name", "SNI"))
+    add(FieldSpec("tls.insecure", "跳过证书验证", FieldKind.BOOL))
+    add(FieldSpec("tls.alpn", "ALPN", FieldKind.LIST))
+    add(FieldSpec("tls.utls.fingerprint", "uTLS 指纹", FieldKind.ENUM,
+        listOf("chrome", "firefox", "edge", "safari", "360", "qq", "ios", "android", "random", "randomized")))
+    if (type == "vless") {
+        add(FieldSpec("tls.reality.enabled", "Reality", FieldKind.BOOL))
+        add(FieldSpec("tls.reality.public_key", "Reality 公钥"))
+        add(FieldSpec("tls.reality.short_id", "Reality ShortId"))
+    }
+}
+
+private fun transportFields(): List<FieldSpec> = listOf(
+    FieldSpec("transport.type", "传输类型", FieldKind.ENUM, listOf("ws", "grpc", "http", "httpupgrade", "quic", "xhttp")),
+    FieldSpec("transport.path", "路径"), FieldSpec("transport.host", "Host", FieldKind.LIST),
+    FieldSpec("transport.service_name", "gRPC 服务名"), FieldSpec("transport.headers", "Headers", FieldKind.HEADERS),
+)
+
+@Composable
+internal fun NodeForm(config: ConfigInfo, index: Int?, onClose: () -> Unit, onSave: (JSONObject) -> Unit) {
+    val existing = index?.let { config.nodes.getOrNull(it) }
+    var type by remember { mutableStateOf(existing?.optString("type")?.ifEmpty { "vless" } ?: "vless") }
+    val values = remember { mutableStateMapOf<String, String>() }
+    val bools = remember { mutableStateMapOf<String, Boolean>() }
+    val headers = remember { mutableStateMapOf<String, MutableList<Pair<String, String>>>() }
+    var tlsOn by remember { mutableStateOf(existing?.optJSONObject("tls")?.optBoolean("enabled") ?: (type in tlsRequired)) }
+    val joinGroups = remember {
+        mutableStateListOf<String>().also { list ->
+            val tag = existing?.optString("tag") ?: ""
+            config.groups.forEach { group ->
+                val members = group.optJSONArray("outbounds")
+                if (tag.isNotEmpty() && members != null && (0 until members.length()).any { members.optString(it) == tag }) {
+                    list.add(group.optString("tag"))
+                }
+            }
+        }
+    }
+    LaunchedEffect(Unit) {
+        val base = existing ?: JSONObject()
+        values["tag"] = base.optString("tag"); values["server"] = base.optString("server")
+        values["server_port"] = if (base.has("server_port")) base.optInt("server_port").toString()
+            else if (type == "ssh") "22" else "443"
+        values["detour"] = base.optString("detour")
+        val specs = protocolFields(type) + tlsFields(type) + transportFields()
+        loadFields(base, specs, values, bools, headers)
+        if (existing != null && type == "vmess" && !base.has("security")) values["security"] = ""
+    }
+    FormScaffold(if (existing == null) "新建节点" else "编辑节点", onClose, onDone = {
+        val root = config.root.deepCopy()
+        val outbounds = root.ensureArray("outbounds")
+        val node = existing?.deepCopy() ?: JSONObject()
+        // Drop fields of other protocols so switching type leaves no stale keys.
+        val keep = setOf("tag", "type", "server", "server_port", "detour")
+        val known = nodeProtocols.flatMap { protocolFields(it) }.map { it.key.substringBefore(".") }.toSet() +
+            setOf("tls", "transport", "domain_resolver", "bind_interface", "routing_mark", "reuse_addr", "connect_timeout", "tcp_fast_open", "tcp_multi_path", "udp_fragment", "network_strategy", "network_type", "fallback_network_type", "fallback_delay")
+        known.filter { it !in keep }.forEach { node.remove(it) }
+        node.put("type", type)
+        node.put("tag", values["tag"].orEmpty().trim())
+        node.put("server", values["server"].orEmpty().trim())
+        node.put("server_port", values["server_port"].orEmpty().trim().toIntOrNull() ?: 443)
+        val detour = values["detour"].orEmpty().trim()
+        if (detour.isEmpty()) node.remove("detour") else node.put("detour", detour)
+        applyFields(node, protocolFields(type), values, bools, headers)
+        if (type in tlsCapable && tlsOn) {
+            node.ensureObject("tls").put("enabled", true)
+            applyFields(node, tlsFields(type), values, bools, headers)
+            if (bools["tls.reality.enabled"] == true) node.optJSONObject("tls")?.ensureObject("reality")?.put("enabled", true)
+        } else node.remove("tls")
+        if (type in transportCapable && values["transport.type"].orEmpty().isNotEmpty()) {
+            applyFields(node, transportFields(), values, bools, headers)
+        } else node.remove("transport")
+        if (existing == null) outbounds.put(node) else {
+            val tag = existing.optString("tag")
+            for (i in 0 until outbounds.length()) {
+                if (outbounds.optJSONObject(i)?.optString("tag") == tag) { outbounds.put(i, node); break }
+            }
+        }
+        // Join-group checkboxes: only checked groups gain the node, unchecked lose it.
+        val newTag = node.optString("tag")
+        root.optJSONArray("outbounds").toObjects()
+            .filter { it.optString("type") in setOf("selector", "urltest", "loadbalance") }
+            .forEach { group ->
+                val members = group.ensureArray("outbounds")
+                val current = (0 until members.length()).map { members.optString(it) }.toMutableList()
+                current.remove(existing?.optString("tag") ?: newTag)
+                if (group.optString("tag") in joinGroups && newTag !in current) current.add(newTag)
+                group.put("outbounds", JSONArray().also { arr -> current.forEach { arr.put(it) } })
+            }
+        onSave(root)
+    }) {
+        GroupTitle("节点")
+        StashCard {
+            var typeOpen by remember { mutableStateOf(false) }
+            Box {
+                FormRow("协议", type, valueColor = StashColors.blue, menu = true) { typeOpen = true }
+                DropdownMenu(expanded = typeOpen, onDismissRequest = { typeOpen = false }) {
+                    nodeProtocols.forEach { protocol ->
+                        DropdownMenuItem(text = { Text((if (protocol == type) "✓ " else "") + protocol) },
+                            onClick = {
+                                type = protocol; typeOpen = false
+                                tlsOn = protocol in tlsRequired
+                                if (protocol == "ssh" && values["server_port"].isNullOrEmpty()) values["server_port"] = "22"
+                            })
+                    }
+                }
+            }
+            Hairline()
+            FieldRows(listOf(
+                FieldSpec("tag", "名称", placeholder = "必填"),
+                FieldSpec("server", "服务器", placeholder = "必填"),
+                FieldSpec("server_port", "端口", FieldKind.NUMBER, placeholder = "必填"),
+            ), values, bools, headers)
+        }
+        GroupTitle("协议")
+        StashCard { FieldRows(protocolFields(type), values, bools, headers) }
+        if (type in tlsCapable) {
+            GroupTitle("TLS")
+            StashCard {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("启用 TLS", fontSize = 16.sp, color = StashColors.text, modifier = Modifier.weight(1f))
+                    IosSwitch(tlsOn) { tlsOn = it }
+                }
+                if (tlsOn) { Hairline(); FieldRows(tlsFields(type), values, bools, headers) }
+            }
+        }
+        if (type in transportCapable) {
+            GroupTitle("传输")
+            StashCard { FieldRows(transportFields(), values, bools, headers) }
+        }
+        GroupTitle("路由")
+        StashCard {
+            val detourOptions = (config.nodes + config.groups).map { it.optString("tag") }
+                .filter { it.isNotEmpty() && it != values["tag"] } + listOf("direct")
+            FieldRows(listOf(FieldSpec("detour", "前置代理", FieldKind.ENUM, detourOptions)), values, bools, headers)
+        }
+        CheckRows("加入策略组", config.groups.map { it.optString("tag") }, joinGroups.toMutableSet().also {
+            // bridge snapshot set back into observable list on toggle via recomposition key
+            LaunchedEffect(it.toList()) { }
+        }.let { snapshot ->
+            remember(snapshot) { object : MutableSet<String> by snapshot {
+                override fun add(element: String): Boolean { joinGroups.add(element); return snapshot.add(element) }
+                override fun remove(element: String): Boolean { joinGroups.remove(element); return snapshot.remove(element) }
+            } }
+        })
+        Spacer(Modifier.height(24.dp))
+    }
+}
+
+// ---------- provider / subscription form ----------
+internal fun providerFields(type: String): List<FieldSpec> = buildList {
+    if (type == "remote") {
+        add(FieldSpec("url", "订阅链接", placeholder = "https://…"))
+        add(FieldSpec("user_agent", "User-Agent"))
+        add(FieldSpec("update_interval", "自动更新间隔", placeholder = "如 6h，-1s 关闭"))
+        add(FieldSpec("include", "包含关键词（正则）"))
+        add(FieldSpec("exclude", "排除关键词（正则）"))
+    }
+    add(FieldSpec("path", if (type == "local") "文件路径" else "缓存路径"))
+    add(FieldSpec("download_detour", "下载前置代理"))
+    add(FieldSpec("health_check.enabled", "健康检查", FieldKind.BOOL))
+    add(FieldSpec("health_check.interval", "检查间隔", placeholder = "如 5m"))
+    add(FieldSpec("health_check.url", "检查链接"))
+}
+
+@Composable
+internal fun ProviderForm(config: ConfigInfo, index: Int?, onClose: () -> Unit, onSave: (JSONObject) -> Unit) {
+    val existing = index?.let { config.providers.getOrNull(it) }
+    var type by remember { mutableStateOf(existing?.optString("type")?.ifEmpty { "remote" } ?: "remote") }
+    val values = remember { mutableStateMapOf<String, String>() }
+    val bools = remember { mutableStateMapOf<String, Boolean>() }
+    val headers = remember { mutableStateMapOf<String, MutableList<Pair<String, String>>>() }
+    val joinGroups = remember {
+        mutableStateListOf<String>().also { list ->
+            val tag = existing?.optString("tag") ?: ""
+            config.groups.forEach { group ->
+                val refs = group.optJSONArray("providers")
+                if (tag.isNotEmpty() && refs != null && (0 until refs.length()).any { refs.optString(it) == tag }) {
+                    list.add(group.optString("tag"))
+                }
+            }
+        }
+    }
+    LaunchedEffect(Unit) {
+        val base = existing ?: JSONObject()
+        values["tag"] = base.optString("tag")
+        loadFields(base, providerFields("remote") + providerFields("local"), values, bools, headers)
+    }
+    FormScaffold(if (existing == null) "新建代理集" else "编辑代理集", onClose, onDone = {
+        val root = config.root.deepCopy()
+        val providers = root.ensureArray("providers")
+        val provider = existing?.deepCopy() ?: JSONObject()
+        provider.put("type", type)
+        provider.put("tag", values["tag"].orEmpty().trim())
+        applyFields(provider, providerFields(type), values, bools, headers)
+        if (type != "remote") listOf("url", "user_agent", "update_interval", "include", "exclude").forEach { provider.remove(it) }
+        if (existing == null) providers.put(provider) else providers.put(index, provider)
+        val newTag = provider.optString("tag")
+        root.optJSONArray("outbounds").toObjects()
+            .filter { it.optString("type") in setOf("selector", "urltest", "loadbalance") }
+            .forEach { group ->
+                val refs = group.ensureArray("providers")
+                val current = (0 until refs.length()).map { refs.optString(it) }.toMutableList()
+                current.remove(existing?.optString("tag") ?: newTag)
+                if (group.optString("tag") in joinGroups && newTag !in current) current.add(newTag)
+                if (current.isEmpty()) group.remove("providers")
+                else group.put("providers", JSONArray().also { arr -> current.forEach { arr.put(it) } })
+            }
+        onSave(root)
+    }) {
+        GroupTitle("代理集")
+        StashCard {
+            var typeOpen by remember { mutableStateOf(false) }
+            Box {
+                FormRow("类型", if (type == "remote") "订阅链接" else "本地文件", valueColor = StashColors.blue, menu = true) { typeOpen = true }
+                DropdownMenu(expanded = typeOpen, onDismissRequest = { typeOpen = false }) {
+                    listOf("remote" to "订阅链接", "local" to "本地文件").forEach { (value, label) ->
+                        DropdownMenuItem(text = { Text((if (value == type) "✓ " else "") + label) },
+                            onClick = { type = value; typeOpen = false })
+                    }
+                }
+            }
+            Hairline()
+            FieldRows(listOf(FieldSpec("tag", "名称", placeholder = "必填")), values, bools, headers)
+        }
+        GroupTitle("订阅")
+        StashCard { FieldRows(providerFields(type), values, bools, headers) }
+        GroupNote("所有字段可选，空白不写入。")
+        CheckRows("加入策略组", config.groups.map { it.optString("tag") }, joinGroups.toMutableSet().let { snapshot ->
+            remember(snapshot) { object : MutableSet<String> by snapshot {
+                override fun add(element: String): Boolean { joinGroups.add(element); return snapshot.add(element) }
+                override fun remove(element: String): Boolean { joinGroups.remove(element); return snapshot.remove(element) }
+            } }
+        })
+        Spacer(Modifier.height(24.dp))
+    }
+}
+
+// ---------- group form ----------
+@Composable
+internal fun GroupForm(config: ConfigInfo, index: Int?, onClose: () -> Unit, onSave: (JSONObject) -> Unit) {
+    val existing = index?.let { config.groups.getOrNull(it) }
+    var type by remember { mutableStateOf(existing?.optString("type")?.ifEmpty { "selector" } ?: "selector") }
+    val values = remember { mutableStateMapOf<String, String>() }
+    val bools = remember { mutableStateMapOf<String, Boolean>() }
+    val headers = remember { mutableStateMapOf<String, MutableList<Pair<String, String>>>() }
+    val members = remember {
+        mutableStateListOf<String>().also { list ->
+            existing?.optJSONArray("outbounds")?.let { arr -> (0 until arr.length()).forEach { list.add(arr.optString(it)) } }
+        }
+    }
+    val providerRefs = remember {
+        mutableStateListOf<String>().also { list ->
+            existing?.optJSONArray("providers")?.let { arr -> (0 until arr.length()).forEach { list.add(arr.optString(it)) } }
+        }
+    }
+    val specs = listOf(
+        FieldSpec("default", "默认节点"), FieldSpec("url", "测速链接"),
+        FieldSpec("interval", "测速间隔", placeholder = "如 3m"), FieldSpec("tolerance", "容差 ms", FieldKind.NUMBER),
+        FieldSpec("idle_timeout", "空闲超时"), FieldSpec("interrupt_exist_connections", "切换断开连接", FieldKind.BOOL),
+        FieldSpec("use_all_providers", "引用全部代理集", FieldKind.BOOL),
+    )
+    LaunchedEffect(Unit) {
+        values["tag"] = existing?.optString("tag") ?: ""
+        loadFields(existing ?: JSONObject(), specs, values, bools, headers)
+    }
+    FormScaffold(if (existing == null) "新建策略组" else "编辑策略组", onClose, onDone = {
+        val root = config.root.deepCopy()
+        val outbounds = root.ensureArray("outbounds")
+        val group = existing?.deepCopy() ?: JSONObject()
+        group.put("type", type)
+        group.put("tag", values["tag"].orEmpty().trim())
+        group.put("outbounds", JSONArray().also { arr -> members.forEach { arr.put(it) } })
+        if (providerRefs.isEmpty()) group.remove("providers")
+        else group.put("providers", JSONArray().also { arr -> providerRefs.forEach { arr.put(it) } })
+        applyFields(group, specs, values, bools, headers)
+        if (existing == null) outbounds.put(group) else {
+            val tag = existing.optString("tag")
+            for (i in 0 until outbounds.length()) {
+                if (outbounds.optJSONObject(i)?.optString("tag") == tag) { outbounds.put(i, group); break }
+            }
+        }
+        onSave(root)
+    }) {
+        GroupTitle("策略组")
+        StashCard {
+            var typeOpen by remember { mutableStateOf(false) }
+            Box {
+                FormRow("类型", type, valueColor = StashColors.blue, menu = true) { typeOpen = true }
+                DropdownMenu(expanded = typeOpen, onDismissRequest = { typeOpen = false }) {
+                    listOf("selector", "urltest", "loadbalance").forEach { option ->
+                        DropdownMenuItem(text = { Text((if (option == type) "✓ " else "") + option) },
+                            onClick = { type = option; typeOpen = false })
+                    }
+                }
+            }
+            Hairline()
+            FieldRows(listOf(FieldSpec("tag", "名称", placeholder = "必填")), values, bools, headers)
+        }
+        val memberOptions = (config.nodes.map { it.optString("tag") } +
+            config.groups.map { it.optString("tag") }.filter { it != values["tag"] } +
+            listOf("direct", "block")).filter { it.isNotEmpty() }.distinct()
+        CheckRows("成员节点", memberOptions, members.toMutableSet().let { snapshot ->
+            remember(snapshot) { object : MutableSet<String> by snapshot {
+                override fun add(element: String): Boolean { members.add(element); return snapshot.add(element) }
+                override fun remove(element: String): Boolean { members.remove(element); return snapshot.remove(element) }
+            } }
+        })
+        CheckRows("代理集", config.providers.map { it.optString("tag") }, providerRefs.toMutableSet().let { snapshot ->
+            remember(snapshot) { object : MutableSet<String> by snapshot {
+                override fun add(element: String): Boolean { providerRefs.add(element); return snapshot.add(element) }
+                override fun remove(element: String): Boolean { providerRefs.remove(element); return snapshot.remove(element) }
+            } }
+        })
+        GroupTitle("选项")
+        StashCard { FieldRows(specs, values, bools, headers) }
+        Spacer(Modifier.height(24.dp))
+    }
+}
+
+// ---------- rule form ----------
+internal val ruleConditionTypes = listOf(
+    "domain", "domain_suffix", "domain_keyword", "domain_regex", "ip_cidr", "source_ip_cidr",
+    "port", "port_range", "source_port", "source_port_range", "inbound", "network", "protocol",
+    "client", "ip_version", "ip_is_private", "source_ip_is_private", "package_name", "package_name_regex",
+    "auth_user", "clash_mode", "network_type", "network_is_expensive", "wifi_ssid", "wifi_bssid",
+    "preferred_by", "rule_set", "logical",
+)
+internal val ruleActions = listOf("route", "reject", "sniff", "hijack-dns", "resolve")
+
+@Composable
+internal fun RuleForm(config: ConfigInfo, index: Int?, onClose: () -> Unit, onSave: (JSONObject) -> Unit) {
+    val existing = index?.let { config.rules.getOrNull(it) }
+    var condition by remember {
+        mutableStateOf(when {
+            existing == null -> "domain_suffix"
+            existing.optString("type") == "logical" -> "logical"
+            else -> ruleConditionTypes.firstOrNull { existing.has(it) } ?: "domain_suffix"
+        })
+    }
+    var action by remember { mutableStateOf(existing?.optString("action")?.ifEmpty { "route" } ?: "route") }
+    val values = remember { mutableStateMapOf<String, String>() }
+    val bools = remember { mutableStateMapOf<String, Boolean>() }
+    val headers = remember { mutableStateMapOf<String, MutableList<Pair<String, String>>>() }
+    val subRules = remember {
+        mutableStateListOf<Pair<String, String>>().also { list ->
+            existing?.optJSONArray("rules").toObjects().forEach { sub ->
+                val key = ruleConditionTypes.firstOrNull { sub.has(it) } ?: "domain_suffix"
+                list.add(key to valueToText(sub.opt(key)))
+            }
+        }
+    }
+    LaunchedEffect(Unit) {
+        values["value"] = if (condition == "logical") "" else valueToText(existing?.opt(condition))
+        values["outbound"] = existing?.optString("outbound") ?: ""
+        values["timeout"] = existing?.optString("timeout") ?: ""
+        values["mode"] = existing?.optString("mode")?.ifEmpty { "and" } ?: "and"
+        bools["invert"] = existing?.optBoolean("invert") == true
+    }
+    FormScaffold(if (existing == null) "新建规则" else "编辑规则", onClose, onDone = {
+        val root = config.root.deepCopy()
+        val rules = root.ensureObject("route").ensureArray("rules")
+        val rule = existing?.deepCopy() ?: JSONObject()
+        ruleConditionTypes.filter { it != "logical" }.forEach { rule.remove(it) }
+        rule.remove("type"); rule.remove("mode"); rule.remove("rules")
+        if (condition == "logical") {
+            rule.put("type", "logical")
+            rule.put("mode", values["mode"].orEmpty().ifEmpty { "and" })
+            rule.put("rules", JSONArray().also { arr ->
+                subRules.filter { it.second.isNotBlank() }.forEach { (key, value) ->
+                    arr.put(JSONObject().put(key, textToArray(value) ?: JSONArray().put(value)))
+                }
+            })
+        } else if (condition in setOf("ip_is_private", "source_ip_is_private", "network_is_expensive")) {
+            rule.put(condition, values["value"].orEmpty().trim() != "false")
+        } else if (condition == "ip_version") {
+            rule.put(condition, values["value"].orEmpty().trim().toIntOrNull() ?: 4)
+        } else if (condition in setOf("port", "source_port")) {
+            val ports = values["value"].orEmpty().split(",", "\n").mapNotNull { it.trim().toIntOrNull() }
+            rule.put(condition, JSONArray().also { arr -> ports.forEach { arr.put(it) } })
+        } else {
+            rule.put(condition, textToArray(values["value"].orEmpty()) ?: JSONArray())
+        }
+        rule.put("action", action)
+        if (action == "route") {
+            val outbound = values["outbound"].orEmpty().trim()
+            if (outbound.isEmpty()) rule.remove("outbound") else rule.put("outbound", outbound)
+        } else rule.remove("outbound")
+        val timeout = values["timeout"].orEmpty().trim()
+        if (timeout.isEmpty()) rule.remove("timeout") else rule.put("timeout", timeout)
+        if (bools["invert"] == true) rule.put("invert", true) else rule.remove("invert")
+        if (existing == null) rules.put(rule) else rules.put(index, rule)
+        onSave(root)
+    }) {
+        GroupTitle("规则")
+        StashCard {
+            var conditionOpen by remember { mutableStateOf(false) }
+            Box {
+                FormRow("类型", condition, valueColor = StashColors.blue, menu = true) { conditionOpen = true }
+                DropdownMenu(expanded = conditionOpen, onDismissRequest = { conditionOpen = false }) {
+                    ruleConditionTypes.forEach { option ->
+                        DropdownMenuItem(text = { Text((if (option == condition) "✓ " else "") + option) },
+                            onClick = { condition = option; conditionOpen = false })
+                    }
+                }
+            }
+            if (condition == "logical") {
+                Hairline()
+                FieldRows(listOf(FieldSpec("mode", "逻辑", FieldKind.ENUM, listOf("and", "or"))), values, bools, headers)
+                subRules.forEachIndexed { subIndex, (key, value) ->
+                    Hairline()
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        var subOpen by remember(subIndex) { mutableStateOf(false) }
+                        Box(Modifier.weight(1f)) {
+                            Text("$key ⇅", color = StashColors.blue, fontSize = 15.sp,
+                                modifier = Modifier.clickable { subOpen = true }.padding(vertical = 10.dp))
+                            DropdownMenu(expanded = subOpen, onDismissRequest = { subOpen = false }) {
+                                ruleConditionTypes.filter { it != "logical" }.forEach { option ->
+                                    DropdownMenuItem(text = { Text(option) },
+                                        onClick = { subRules[subIndex] = option to value; subOpen = false })
+                                }
+                            }
+                        }
+                        BasicField(value, "值，逗号分隔", Modifier.weight(1.2f)) { subRules[subIndex] = key to it }
+                        Text("✕", color = StashColors.red, fontSize = 15.sp,
+                            modifier = Modifier.clickable { subRules.removeAt(subIndex) }.padding(6.dp))
+                    }
+                }
+                Hairline()
+                FormRow("＋ 添加条件", "", valueColor = StashColors.blue) { subRules.add("domain_suffix" to "") }
+            } else {
+                Hairline()
+                FieldRows(listOf(FieldSpec("value", "值", placeholder = "逗号分隔多值")), values, bools, headers)
+            }
+            Hairline()
+            FieldRows(listOf(FieldSpec("invert", "反选 invert", FieldKind.BOOL)), values, bools, headers)
+        }
+        GroupTitle("动作")
+        StashCard {
+            var actionOpen by remember { mutableStateOf(false) }
+            Box {
+                FormRow("动作", action, valueColor = StashColors.blue, menu = true) { actionOpen = true }
+                DropdownMenu(expanded = actionOpen, onDismissRequest = { actionOpen = false }) {
+                    ruleActions.forEach { option ->
+                        DropdownMenuItem(text = { Text((if (option == action) "✓ " else "") + option) },
+                            onClick = { action = option; actionOpen = false })
+                    }
+                }
+            }
+            if (action == "route") {
+                Hairline()
+                val outboundOptions = (config.groups + config.nodes).map { it.optString("tag") } + listOf("direct", "block")
+                FieldRows(listOf(FieldSpec("outbound", "目标出站", FieldKind.ENUM, outboundOptions.distinct())), values, bools, headers)
+            }
+            if (action == "sniff" || action == "resolve") {
+                Hairline()
+                FieldRows(listOf(FieldSpec("timeout", "超时", placeholder = "如 1s")), values, bools, headers)
+            }
+        }
+        Spacer(Modifier.height(24.dp))
+    }
+}
+
+// ---------- rule-set form (Stash style) ----------
+@Composable
+internal fun RuleSetForm(config: ConfigInfo, index: Int?, onClose: () -> Unit, onSave: (JSONObject) -> Unit) {
+    val existing = index?.let { config.ruleSets.getOrNull(it) }
+    var type by remember { mutableStateOf(existing?.optString("type")?.ifEmpty { "remote" } ?: "remote") }
+    val values = remember { mutableStateMapOf<String, String>() }
+    val bools = remember { mutableStateMapOf<String, Boolean>() }
+    val headers = remember { mutableStateMapOf<String, MutableList<Pair<String, String>>>() }
+    val specs = listOf(
+        FieldSpec("format", "文件格式", FieldKind.ENUM, listOf("source", "binary")),
+        FieldSpec("url", "链接", placeholder = "https://example.com/rules.yaml"),
+        FieldSpec("path", "文件路径"),
+        FieldSpec("update_interval", "更新间隔", placeholder = "如 24h"),
+        FieldSpec("download_detour", "下载前置代理"),
+    )
+    LaunchedEffect(Unit) {
+        values["tag"] = existing?.optString("tag") ?: ""
+        loadFields(existing ?: JSONObject(), specs, values, bools, headers)
+    }
+    FormScaffold(if (existing == null) "添加规则集" else "编辑规则集", onClose, onDone = {
+        val root = config.root.deepCopy()
+        val ruleSets = root.ensureObject("route").ensureArray("rule_set")
+        val ruleSet = existing?.deepCopy() ?: JSONObject()
+        ruleSet.put("type", type)
+        ruleSet.put("tag", values["tag"].orEmpty().trim())
+        applyFields(ruleSet, specs, values, bools, headers)
+        if (type != "remote") { ruleSet.remove("url"); ruleSet.remove("update_interval"); ruleSet.remove("download_detour") }
+        if (existing == null) ruleSets.put(ruleSet) else ruleSets.put(index, ruleSet)
+        onSave(root)
+    }) {
+        GroupTitle("规则集")
+        StashCard {
+            FieldRows(listOf(FieldSpec("tag", "名称", placeholder = "必填")), values, bools, headers)
+            Hairline()
+            var typeOpen by remember { mutableStateOf(false) }
+            Box {
+                FormRow("类型", when (type) { "remote" -> "链接"; "local" -> "文件"; else -> "直接写入" },
+                    valueColor = StashColors.blue, menu = true) { typeOpen = true }
+                DropdownMenu(expanded = typeOpen, onDismissRequest = { typeOpen = false }) {
+                    listOf("remote" to "链接", "local" to "文件", "inline" to "直接写入").forEach { (value, label) ->
+                        DropdownMenuItem(text = { Text((if (value == type) "✓ " else "") + label) },
+                            onClick = { type = value; typeOpen = false })
+                    }
+                }
+            }
+            Hairline()
+            FieldRows(specs.filter {
+                when (it.key) {
+                    "url", "update_interval", "download_detour" -> type == "remote"
+                    "path" -> type != "inline"
+                    else -> true
+                }
+            }, values, bools, headers)
+        }
+        Spacer(Modifier.height(24.dp))
+    }
+}
+
+// ---------- editable list pages ----------
+@Composable
+internal fun EditableList(
+    title: String, items: List<Pair<String, String>>, onBack: () -> Unit,
+    onAdd: () -> Unit, onEdit: (Int) -> Unit, onDelete: (Int) -> Unit,
+) {
+    ListScaffold(title, onBack, onAdd) {
+        Spacer(Modifier.height(12.dp))
+        StashCard {
+            if (items.isEmpty()) FormRow("暂无内容，点右上 ＋ 添加", "")
+            items.forEachIndexed { index, (label, value) ->
+                if (index > 0) Hairline()
+                Row(Modifier.fillMaxWidth().clickable { onEdit(index) }
+                    .padding(horizontal = 16.dp, vertical = 13.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(label, fontSize = 16.sp, color = StashColors.text, modifier = Modifier.weight(1.4f),
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (value.isNotEmpty()) {
+                        Spacer(Modifier.width(12.dp))
+                        Text(value, fontSize = 15.sp, color = StashColors.secondary, modifier = Modifier.weight(1f),
+                            maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            textAlign = androidx.compose.ui.text.style.TextAlign.End)
+                    }
+                    Text("  ›", color = Color(0xFFC7C7CC), fontSize = 18.sp)
+                    Text("删除", color = StashColors.red, fontSize = 14.sp,
+                        modifier = Modifier.clickable { onDelete(index) }.padding(start = 12.dp))
+                }
+            }
+        }
+        Spacer(Modifier.height(24.dp))
+    }
+}
+
+// ---------- theme page ----------
+@Composable
+internal fun ThemePage(onBack: () -> Unit) {
+    ListScaffold("主题", onBack) {
+        GroupTitle("外观")
+        StashCard {
+            listOf("system" to "跟随系统", "light" to "浅色", "dark" to "深色").forEachIndexed { index, (value, label) ->
+                if (index > 0) Hairline()
+                Row(Modifier.fillMaxWidth().clickable { ThemeState.setMode(value) }
+                    .padding(horizontal = 16.dp, vertical = 13.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(label, fontSize = 16.sp, color = StashColors.text, modifier = Modifier.weight(1f))
+                    if (ThemeState.mode == value) Text("✓", color = StashColors.blue, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+        GroupTitle("主题色")
+        StashCard {
+            ThemeState.accents.forEachIndexed { index, (label, color) ->
+                if (index > 0) Hairline()
+                Row(Modifier.fillMaxWidth().clickable { ThemeState.setAccent(index) }
+                    .padding(horizontal = 16.dp, vertical = 11.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.size(26.dp).clip(CircleShape).background(color))
+                    Spacer(Modifier.width(12.dp))
+                    Text(label, fontSize = 16.sp, color = StashColors.text, modifier = Modifier.weight(1f))
+                    if (ThemeState.accentIndex == index) Text("✓", color = StashColors.blue, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+        GroupNote("选择立即生效并保存。")
+        Spacer(Modifier.height(24.dp))
+    }
+}

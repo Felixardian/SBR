@@ -7,7 +7,12 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
+import android.content.Context
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -18,13 +23,38 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
+/** Persisted theme choice: mode system/light/dark plus Miuix accent preset. */
+object ThemeState {
+    var mode by mutableStateOf("system")
+        private set
+    var accentIndex by mutableIntStateOf(0)
+        private set
+    private var prefs: android.content.SharedPreferences? = null
+    val accents = listOf(
+        "Miuix 蓝" to Color(0xFF3482FF), "iOS 蓝" to Color(0xFF0A84FF),
+        "紫" to Color(0xFF5856D6), "绿" to Color(0xFF34C759),
+        "橙" to Color(0xFFFF9500), "红" to Color(0xFFFF3B30), "青" to Color(0xFF30B0C7),
+    )
+    val accent: Color get() = accents[accentIndex.coerceIn(accents.indices)].second
+    fun load(context: Context) {
+        prefs = context.getSharedPreferences("sbr_theme", Context.MODE_PRIVATE)
+        mode = prefs?.getString("mode", "system") ?: "system"
+        accentIndex = prefs?.getInt("accent", 0) ?: 0
+    }
+    fun setMode(value: String) { mode = value; prefs?.edit()?.putString("mode", value)?.apply() }
+    fun setAccent(index: Int) { accentIndex = index; prefs?.edit()?.putInt("accent", index)?.apply() }
+}
+
 object StashColors {
-    val background: Color @Composable get() = if (isSystemInDarkTheme()) Color.Black else Color(0xFFF2F2F7)
-    val card: Color @Composable get() = if (isSystemInDarkTheme()) Color(0xFF1C1C1E) else Color.White
-    val text: Color @Composable get() = if (isSystemInDarkTheme()) Color.White else Color.Black
+    val dark: Boolean @Composable get() = when (ThemeState.mode) {
+        "dark" -> true; "light" -> false; else -> isSystemInDarkTheme()
+    }
+    val background: Color @Composable get() = if (dark) Color.Black else Color(0xFFF2F2F7)
+    val card: Color @Composable get() = if (dark) Color(0xFF1C1C1E) else Color.White
+    val text: Color @Composable get() = if (dark) Color.White else Color.Black
     val secondary = Color(0xFF8E8E93)
-    val separator: Color @Composable get() = if (isSystemInDarkTheme()) Color(0xFF38383A) else Color(0xFFE5E5EA)
-    val blue = Color(0xFF0A84FF)
+    val separator: Color @Composable get() = if (dark) Color(0xFF38383A) else Color(0xFFE5E5EA)
+    val blue: Color get() = ThemeState.accent
     val green = Color(0xFF34C759)
     val orange = Color(0xFFFF9500)
     val red = Color(0xFFFF3B30)
@@ -110,7 +140,7 @@ fun IosSwitch(checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
         checked = checked, onCheckedChange = onCheckedChange,
         colors = SwitchDefaults.colors(
             checkedTrackColor = StashColors.green, checkedThumbColor = Color.White,
-            uncheckedTrackColor = if (isSystemInDarkTheme()) Color(0xFF48484A) else Color(0xFFC7C7CC), uncheckedThumbColor = Color.White,
+            uncheckedTrackColor = if (StashColors.dark) Color(0xFF48484A) else Color(0xFFC7C7CC), uncheckedThumbColor = Color.White,
             uncheckedBorderColor = Color.Transparent, checkedBorderColor = Color.Transparent,
         ),
     )
