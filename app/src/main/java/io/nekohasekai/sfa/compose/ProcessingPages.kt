@@ -111,20 +111,11 @@ private fun MultilineField(
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)) {
         Text(label, fontSize = 16.sp, color = StashColors.text)
         Spacer(Modifier.height(6.dp))
-        OutlinedTextField(
+        StashTextField(
             value, onChange,
             modifier = Modifier.fillMaxWidth(),
             minLines = minLines,
-            placeholder = { Text(placeholder, color = Color(0xFFC7C7CC), fontSize = 13.sp) },
-            textStyle = LocalTextStyle.current.copy(
-                fontFamily = FontFamily.Monospace, fontSize = 13.sp, color = StashColors.text),
-            colors = OutlinedTextFieldDefaults.colors(
-                focusedContainerColor = StashColors.background,
-                unfocusedContainerColor = StashColors.background,
-                focusedBorderColor = StashColors.separator,
-                unfocusedBorderColor = StashColors.separator,
-            ),
-            shape = RoundedCornerShape(12.dp),
+            label = placeholder,
         )
     }
 }

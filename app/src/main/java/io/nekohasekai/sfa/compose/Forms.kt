@@ -8,6 +8,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
+import top.yukonga.miuix.kmp.basic.SmallTopAppBar
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -63,14 +64,13 @@ internal fun FormScaffold(title: String, onCancel: () -> Unit, onDone: () -> Uni
     Box(Modifier.fillMaxSize().background(StashColors.background)) {
         Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()
             .padding(horizontal = 16.dp).padding(top = 12.dp, bottom = 16.dp)) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Capsule("取消") { onCancel() }
-                Text(title, fontSize = 17.sp, fontWeight = FontWeight.Bold, color = StashColors.text)
-                Box(Modifier.clip(RoundedCornerShape(999.dp)).background(StashColors.blue)
-                    .clickable { onDone() }.padding(horizontal = 16.dp, vertical = 8.dp)) {
-                    Text("完成", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                }
-            }
+            // Miuix SmallTopAppBar, Stash capsule actions.
+            SmallTopAppBar(
+                title = title, color = StashColors.background, titleColor = StashColors.text,
+                defaultWindowInsetsPadding = false,
+                navigationIcon = { Capsule("取消") { onCancel() } },
+                actions = { PrimaryButton("完成") { onDone() } },
+            )
             Spacer(Modifier.height(8.dp))
             Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), content = content)
         }
@@ -82,11 +82,12 @@ internal fun ListScaffold(title: String, onBack: () -> Unit, onAdd: (() -> Unit)
     Box(Modifier.fillMaxSize().background(StashColors.background)) {
         Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()
             .padding(horizontal = 16.dp).padding(top = 12.dp, bottom = 16.dp)) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Capsule("‹") { onBack() }
-                Text(title, fontSize = 17.sp, fontWeight = FontWeight.Bold, color = StashColors.text)
-                if (onAdd != null) Capsule("＋") { onAdd() } else Spacer(Modifier.width(44.dp))
-            }
+            SmallTopAppBar(
+                title = title, color = StashColors.background, titleColor = StashColors.text,
+                defaultWindowInsetsPadding = false,
+                navigationIcon = { Capsule("‹") { onBack() } },
+                actions = { if (onAdd != null) Capsule("＋") { onAdd() } },
+            )
             Spacer(Modifier.height(8.dp))
             Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), content = content)
         }
@@ -135,14 +136,9 @@ internal fun FieldRows(
 
 @Composable
 internal fun BasicField(value: String, placeholder: String, modifier: Modifier = Modifier, onChange: (String) -> Unit) {
-    OutlinedTextField(
+    StashTextField(
         value, onChange, modifier = modifier, singleLine = true,
-        placeholder = { Text(placeholder, color = Color(0xFFC7C7CC), fontSize = 15.sp) },
-        textStyle = LocalTextStyle.current.copy(fontSize = 15.sp, color = StashColors.text),
-        colors = OutlinedTextFieldDefaults.colors(
-            focusedContainerColor = Color.Transparent, unfocusedContainerColor = Color.Transparent,
-            focusedBorderColor = Color.Transparent, unfocusedBorderColor = Color.Transparent,
-        ),
+        label = placeholder,
     )
 }
 

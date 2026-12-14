@@ -72,16 +72,11 @@ internal fun formatExpire(epochSeconds: Long): String =
 
 @Composable
 internal fun Segmented(options: List<String>, selected: Int, onSelect: (Int) -> Unit) {
-    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
-        .background(StashColors.separator.copy(alpha = 0.5f)).padding(3.dp)) {
-        options.forEachIndexed { index, label ->
-            Box(Modifier.weight(1f).clip(RoundedCornerShape(8.dp))
-                .background(if (selected == index) StashColors.card else Color.Transparent)
-                .clickable { onSelect(index) }.padding(vertical = 7.dp), contentAlignment = Alignment.Center) {
-                Text(label, fontSize = 14.sp, color = StashColors.text)
-            }
-        }
-    }
+    // Miuix TabRowWithContour as Stash segmented control.
+    top.yukonga.miuix.kmp.basic.TabRowWithContour(
+        tabs = options, selectedTabIndex = selected, onTabSelected = onSelect,
+        modifier = Modifier.fillMaxWidth(), cornerRadius = 10.dp,
+    )
 }
 
 // ---------- general / DNS ----------
@@ -250,14 +245,8 @@ internal fun NodeImportPage(
         GroupTitle("链接 / 订阅内容")
         StashCard {
             Column(Modifier.padding(16.dp)) {
-                OutlinedTextField(text, { text = it }, modifier = Modifier.fillMaxWidth().height(140.dp),
-                    placeholder = { Text("粘贴 vmess:// vless:// trojan:// ss:// 等链接，或 Base64 订阅", color = StashColors.secondary) },
-                    textStyle = LocalTextStyle.current.copy(fontSize = 13.sp, fontFamily = FontFamily.Monospace, color = StashColors.text),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedContainerColor = StashColors.background, unfocusedContainerColor = StashColors.background,
-                        focusedBorderColor = StashColors.separator, unfocusedBorderColor = StashColors.separator),
-                    shape = RoundedCornerShape(12.dp))
-                Spacer(Modifier.height(10.dp))
+                StashTextField(text, { text = it }, modifier = Modifier.fillMaxWidth().height(140.dp),
+                    label = "粘贴 vmess:// vless:// trojan:// ss:// 等链接，或 Base64 订阅",Spacer(Modifier.height(10.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     Capsule("解析预览") { parse() }
                     Capsule("扫码导入") { onScan() }
@@ -414,12 +403,8 @@ internal fun ConnectionsPage(status: Status, onBack: () -> Unit) {
         .sortedByDescending { it.createdAt }
     ListScaffold("连接", onBack) {
         Spacer(Modifier.height(12.dp))
-        OutlinedTextField(query, { query = it }, modifier = Modifier.fillMaxWidth(), singleLine = true,
-            placeholder = { Text("搜索主机 / 出站", color = StashColors.secondary) },
-            colors = OutlinedTextFieldDefaults.colors(
-                focusedContainerColor = StashColors.card, unfocusedContainerColor = StashColors.card,
-                focusedBorderColor = StashColors.separator, unfocusedBorderColor = StashColors.separator),
-            shape = RoundedCornerShape(12.dp))
+        StashTextField(query, { query = it }, modifier = Modifier.fillMaxWidth(), singleLine = true,
+            label = "搜索主机 / 出站",)
         GroupTitle("活动连接（${connections.size}）")
         StashCard {
             if (status != Status.Started) FormRow("服务未运行", "")
@@ -459,12 +444,8 @@ internal fun LogsPage(status: Status, onBack: () -> Unit) {
     ListScaffold("日志", onBack) {
         Spacer(Modifier.height(12.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-            OutlinedTextField(query, { query = it }, modifier = Modifier.weight(1f), singleLine = true,
-                placeholder = { Text("搜索日志", color = StashColors.secondary) },
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedContainerColor = StashColors.card, unfocusedContainerColor = StashColors.card,
-                    focusedBorderColor = StashColors.separator, unfocusedBorderColor = StashColors.separator),
-                shape = RoundedCornerShape(12.dp))
+            StashTextField(query, { query = it }, modifier = Modifier.weight(1f), singleLine = true,
+                label = "搜索日志",)
             Capsule(if (paused) "继续" else "暂停") { paused = !paused }
             Capsule("清空") { vm.requestClearLogs(); snapshot = emptyList() }
         }
@@ -502,14 +483,8 @@ internal fun TerminalPage(onBack: () -> Unit) {
         }
         Spacer(Modifier.height(10.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-            OutlinedTextField(command, { command = it }, modifier = Modifier.weight(1f), singleLine = true,
-                placeholder = { Text("输入命令，如 id / ping -c1 1.1.1.1", color = StashColors.secondary) },
-                textStyle = LocalTextStyle.current.copy(fontFamily = FontFamily.Monospace, fontSize = 13.sp, color = StashColors.text),
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedContainerColor = StashColors.card, unfocusedContainerColor = StashColors.card,
-                    focusedBorderColor = StashColors.separator, unfocusedBorderColor = StashColors.separator),
-                shape = RoundedCornerShape(12.dp))
-            Capsule(if (running) "运行中" else "执行") {
+            StashTextField(command, { command = it }, modifier = Modifier.weight(1f), singleLine = true,
+                label = "输入命令，如 id / ping -c1 1.1.1.1",Capsule(if (running) "运行中" else "执行") {
                 val cmd = command.trim()
                 if (cmd.isNotEmpty() && !running) {
                     running = true; output += "\n$ $cmd\n"; command = ""
@@ -549,7 +524,7 @@ internal fun WarpPage(
         GroupTitle("注册 WARP 节点")
         StashCard {
             Column(Modifier.padding(16.dp)) {
-                OutlinedTextField(name, { name = it }, label = { Text("节点名称") }, singleLine = true,
+                StashTextField(name, { name = it }, label = "节点名称", singleLine = true,
                     modifier = Modifier.fillMaxWidth())
                 Spacer(Modifier.height(10.dp))
                 Segmented(listOf("WireGuard", "HTTP/2", "HTTP/3"), transport) { transport = it }
@@ -624,7 +599,7 @@ internal fun DiagnosticsPage(status: Status, onBack: () -> Unit) {
         GroupTitle("路由匹配 / DNS 查询")
         StashCard {
             Column(Modifier.padding(16.dp)) {
-                OutlinedTextField(target, { target = it }, label = { Text("目标（域名或 IP）") },
+                StashTextField(target, { target = it }, label = "目标（域名或 IP）",
                     singleLine = true, modifier = Modifier.fillMaxWidth())
                 Spacer(Modifier.height(8.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -642,7 +617,7 @@ internal fun DiagnosticsPage(status: Status, onBack: () -> Unit) {
                     }
                 }
                 Spacer(Modifier.height(12.dp))
-                OutlinedTextField(domain, { domain = it }, label = { Text("DNS 查询域名") },
+                StashTextField(domain, { domain = it }, label = "DNS 查询域名",
                     singleLine = true, modifier = Modifier.fillMaxWidth())
                 Spacer(Modifier.height(8.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -821,11 +796,11 @@ internal fun RemotePage(onBack: () -> Unit) {
         GroupTitle("添加服务器")
         StashCard {
             Column(Modifier.padding(16.dp)) {
-                OutlinedTextField(name, { name = it }, label = { Text("名称") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                StashTextField(name, { name = it }, label = "名称", singleLine = true, modifier = Modifier.fillMaxWidth())
                 Spacer(Modifier.height(8.dp))
-                OutlinedTextField(url, { url = it }, label = { Text("地址（host:port）") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                StashTextField(url, { url = it }, label = "地址（host:port）", singleLine = true, modifier = Modifier.fillMaxWidth())
                 Spacer(Modifier.height(8.dp))
-                OutlinedTextField(secret, { secret = it }, label = { Text("密钥（可选）") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                StashTextField(secret, { secret = it }, label = "密钥（可选）", singleLine = true, modifier = Modifier.fillMaxWidth())
                 Spacer(Modifier.height(10.dp))
                 Capsule("添加") {
                     val error = RemoteServer.validateURL(url)

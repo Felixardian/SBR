@@ -6,7 +6,19 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.*
+import androidx.compose.material3.Text
+import top.yukonga.miuix.kmp.basic.BasicComponent
+import top.yukonga.miuix.kmp.basic.BasicComponentDefaults
+import top.yukonga.miuix.kmp.basic.Button
+import top.yukonga.miuix.kmp.basic.ButtonDefaults
+import top.yukonga.miuix.kmp.basic.Card
+import top.yukonga.miuix.kmp.basic.CardDefaults
+import top.yukonga.miuix.kmp.basic.HorizontalDivider
+import top.yukonga.miuix.kmp.basic.Switch
+import top.yukonga.miuix.kmp.basic.SwitchDefaults
+import top.yukonga.miuix.kmp.basic.TextButton
+import top.yukonga.miuix.kmp.basic.TextField
+import top.yukonga.miuix.kmp.basic.TextFieldDefaults
 import android.content.Context
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -74,8 +86,12 @@ fun GroupNote(text: String) {
 
 @Composable
 fun StashCard(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
-    Column(
-        modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(StashColors.card),
+    // Miuix Card with Stash metrics: white/deep-grey, 20dp radius, no inner margin.
+    Card(
+        modifier = modifier.fillMaxWidth(),
+        cornerRadius = 20.dp,
+        insideMargin = PaddingValues(0.dp),
+        colors = CardDefaults.defaultColors(color = StashColors.card, contentColor = StashColors.text),
         content = content,
     )
 }
@@ -85,7 +101,7 @@ fun Hairline(inset: Int = 16) {
     HorizontalDivider(Modifier.padding(start = inset.dp), thickness = 0.5.dp, color = StashColors.separator)
 }
 
-/** Grouped form row: label left, value right-aligned. */
+/** Grouped form row: Miuix BasicComponent, label left, value right-aligned. */
 @Composable
 fun FormRow(
     label: String,
@@ -95,63 +111,97 @@ fun FormRow(
     menu: Boolean = false,
     onClick: (() -> Unit)? = null,
 ) {
-    Row(
-        Modifier.fillMaxWidth().then(if (onClick != null) Modifier.clickable { onClick() } else Modifier)
-            .padding(horizontal = 16.dp, vertical = 13.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(label, color = StashColors.text, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1.4f))
-        if (value.isNotEmpty()) {
-            Spacer(Modifier.width(12.dp))
-            Text(value, color = valueColor, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                textAlign = TextAlign.End, modifier = Modifier.weight(1f))
-        }
-        if (menu) Text(" ⇅", color = StashColors.blue, fontSize = 15.sp)
-        if (chevron) Text(" ›", color = Color(0xFFC7C7CC), fontSize = 18.sp)
-    }
+    BasicComponent(
+        title = label,
+        titleColor = BasicComponentDefaults.titleColor(color = StashColors.text),
+        insideMargin = PaddingValues(horizontal = 16.dp, vertical = 13.dp),
+        onClick = onClick,
+        endActions = {
+            if (value.isNotEmpty()) {
+                Text(value, color = valueColor, fontSize = 16.sp, maxLines = 1,
+                    overflow = TextOverflow.Ellipsis, textAlign = TextAlign.End)
+            }
+            if (menu) Text(" \u21c5", color = StashColors.blue, fontSize = 15.sp)
+            if (chevron) Text(" \u203a", color = Color(0xFFC7C7CC), fontSize = 18.sp)
+        },
+    )
 }
 
 @Composable
 fun IconRow(icon: String, iconColor: Color, label: String, value: String = "", blueLabel: Boolean = false, onClick: () -> Unit) {
-    Row(
-        Modifier.fillMaxWidth().clickable { onClick() }.padding(horizontal = 16.dp, vertical = 11.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Box(
-            Modifier.size(30.dp).clip(RoundedCornerShape(8.dp)).background(iconColor),
-            contentAlignment = Alignment.Center,
-        ) { Text(icon, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold) }
-        Spacer(Modifier.width(12.dp))
-        Text(label, color = if (blueLabel) StashColors.blue else StashColors.text, fontSize = 16.sp,
-            maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1.4f))
-        if (value.isNotEmpty()) {
+    BasicComponent(
+        title = label,
+        titleColor = BasicComponentDefaults.titleColor(
+            color = if (blueLabel) StashColors.blue else StashColors.text),
+        insideMargin = PaddingValues(horizontal = 16.dp, vertical = 11.dp),
+        onClick = onClick,
+        startAction = {
+            Box(
+                Modifier.size(30.dp).clip(RoundedCornerShape(8.dp)).background(iconColor),
+                contentAlignment = Alignment.Center,
+            ) { Text(icon, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold) }
             Spacer(Modifier.width(12.dp))
-            Text(value, color = StashColors.secondary, fontSize = 16.sp, maxLines = 1,
-                overflow = TextOverflow.Ellipsis, textAlign = TextAlign.End, modifier = Modifier.weight(1f))
-        }
-        Text(" ›", color = Color(0xFFC7C7CC), fontSize = 18.sp)
-    }
+        },
+        endActions = {
+            if (value.isNotEmpty()) {
+                Text(value, color = StashColors.secondary, fontSize = 16.sp, maxLines = 1,
+                    overflow = TextOverflow.Ellipsis, textAlign = TextAlign.End)
+            }
+            Text(" \u203a", color = Color(0xFFC7C7CC), fontSize = 18.sp)
+        },
+    )
 }
 
 @Composable
 fun IosSwitch(checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
+    // Miuix Switch, iOS-green checked track per Stash spec.
     Switch(
         checked = checked, onCheckedChange = onCheckedChange,
-        colors = SwitchDefaults.colors(
+        colors = SwitchDefaults.switchColors(
             checkedTrackColor = StashColors.green, checkedThumbColor = Color.White,
-            uncheckedTrackColor = if (StashColors.dark) Color(0xFF48484A) else Color(0xFFC7C7CC), uncheckedThumbColor = Color.White,
-            uncheckedBorderColor = Color.Transparent, checkedBorderColor = Color.Transparent,
+            uncheckedTrackColor = if (StashColors.dark) Color(0xFF48484A) else Color(0xFFC7C7CC),
+            uncheckedThumbColor = Color.White,
         ),
     )
 }
 
 @Composable
 fun Capsule(text: String, onClick: () -> Unit) {
-    Box(
-        Modifier.clip(RoundedCornerShape(999.dp)).background(StashColors.card)
-            .clickable { onClick() }.padding(horizontal = 14.dp, vertical = 8.dp),
-    ) { Text(text, color = StashColors.text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold) }
+    // Miuix TextButton as Stash top capsule.
+    TextButton(
+        text = text, onClick = onClick, cornerRadius = 999.dp,
+        minWidth = 0.dp, minHeight = 36.dp,
+        insideMargin = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+        colors = ButtonDefaults.textButtonColors(
+            color = StashColors.card, textColor = StashColors.text),
+    )
+}
+
+/** Primary filled action: Miuix Button. */
+@Composable
+fun PrimaryButton(text: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    Button(
+        onClick = onClick, modifier = modifier, cornerRadius = 999.dp,
+        colors = ButtonDefaults.buttonColors(
+            color = StashColors.blue, contentColor = Color.White),
+    ) { Text(text, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold) }
+}
+
+/** Text input: Miuix TextField with Stash card fill. */
+@Composable
+fun StashTextField(
+    value: String, onValueChange: (String) -> Unit,
+    modifier: Modifier = Modifier, label: String = "",
+    singleLine: Boolean = false, minLines: Int = 1,
+) {
+    TextField(
+        value = value, onValueChange = onValueChange, modifier = modifier,
+        label = label, useLabelAsPlaceholder = label.isNotEmpty(),
+        cornerRadius = 14.dp,
+        colors = TextFieldDefaults.textFieldColors(
+            backgroundColor = if (StashColors.dark) Color(0xFF2C2C2E) else Color(0xFFF2F2F7),
+            labelColor = StashColors.secondary, borderColor = StashColors.blue),
+    )
 }
 
 @Composable
@@ -165,17 +215,21 @@ fun DelayChip(delay: Int) {
 
 @Composable
 fun SwitchTile(icon: String, iconColor: Color, title: String, checked: Boolean, onToggle: (Boolean) -> Unit, onOpen: () -> Unit, modifier: Modifier = Modifier) {
-    Column(
-        modifier.height(104.dp).clip(RoundedCornerShape(20.dp)).background(StashColors.card)
-            .clickable { onOpen() }.padding(16.dp),
-        verticalArrangement = Arrangement.SpaceBetween,
+    // Miuix Card (clickable) + Miuix Switch, Stash tile layout.
+    Card(
+        modifier = modifier.height(104.dp), cornerRadius = 20.dp,
+        insideMargin = PaddingValues(16.dp),
+        colors = CardDefaults.defaultColors(color = StashColors.card, contentColor = StashColors.text),
+        onClick = onOpen,
     ) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(34.dp).clip(CircleShape).background(iconColor), contentAlignment = Alignment.Center) {
-                Text(icon, color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+        Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.SpaceBetween) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(34.dp).clip(CircleShape).background(iconColor), contentAlignment = Alignment.Center) {
+                    Text(icon, color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                }
+                IosSwitch(checked, onToggle)
             }
-            IosSwitch(checked, onToggle)
+            Text(title, color = StashColors.text, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
         }
-        Text(title, color = StashColors.text, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
     }
 }

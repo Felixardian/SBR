@@ -59,6 +59,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
+import top.yukonga.miuix.kmp.basic.FloatingNavigationBar
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.theme.darkColorScheme
 import top.yukonga.miuix.kmp.theme.lightColorScheme
@@ -358,20 +359,24 @@ private fun App(host: BoxHost) {
                     else -> ToolsPage(onOpenPage = { push(it) })
                 }
             }
-            Row(
-                Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 48.dp, vertical = 10.dp)
-                    .clip(RoundedCornerShape(999.dp)).background(StashColors.card).padding(6.dp),
-                horizontalArrangement = Arrangement.SpaceEvenly,
+            // Miuix FloatingNavigationBar, Stash capsule layout.
+            FloatingNavigationBar(
+                modifier = Modifier.fillMaxWidth().navigationBarsPadding()
+                    .padding(horizontal = 48.dp, vertical = 10.dp),
+                color = StashColors.card, cornerRadius = 999.dp,
+                defaultWindowInsetsPadding = false,
             ) {
-                listOf("首页" to "▦", "代理" to "◎", "工具" to "⚒").forEachIndexed { index, (label, icon) ->
-                    Column(
-                        Modifier.weight(1f).clip(RoundedCornerShape(999.dp))
-                            .background(if (tab == index) StashColors.blue.copy(alpha = 0.12f) else Color.Transparent)
-                            .clickable { tab = index }.padding(vertical = 6.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                    ) {
-                        Text(icon, color = if (tab == index) StashColors.blue else StashColors.secondary, fontSize = 18.sp)
-                        Text(label, color = if (tab == index) StashColors.blue else StashColors.secondary, fontSize = 12.sp)
+                Row(Modifier.fillMaxWidth().padding(6.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
+                    listOf("首页" to "▦", "代理" to "◎", "工具" to "⚒").forEachIndexed { index, (label, icon) ->
+                        Column(
+                            Modifier.weight(1f).clip(RoundedCornerShape(999.dp))
+                                .background(if (tab == index) StashColors.blue.copy(alpha = 0.12f) else Color.Transparent)
+                                .clickable { tab = index }.padding(vertical = 6.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                        ) {
+                            Text(icon, color = if (tab == index) StashColors.blue else StashColors.secondary, fontSize = 18.sp)
+                            Text(label, color = if (tab == index) StashColors.blue else StashColors.secondary, fontSize = 12.sp)
+                        }
                     }
                 }
             }
@@ -616,17 +621,9 @@ private fun JsonEditorPage(initial: String, onBack: () -> Unit, onSave: (String)
                 }
             }
             Spacer(Modifier.height(12.dp))
-            OutlinedTextField(
+            StashTextField(
                 json, { json = it },
                 modifier = Modifier.fillMaxSize(),
-                textStyle = LocalTextStyle.current.copy(fontFamily = FontFamily.Monospace, fontSize = 13.sp),
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedContainerColor = StashColors.card,
-                    unfocusedContainerColor = StashColors.card,
-                    focusedBorderColor = StashColors.separator,
-                    unfocusedBorderColor = StashColors.separator,
-                ),
-                shape = RoundedCornerShape(16.dp),
             )
         }
     }
@@ -668,11 +665,11 @@ private fun ProfileInputPage(kind: String, api: BoxProfiles, onBack: () -> Unit,
         GroupTitle(title)
         StashCard {
             Column(Modifier.padding(16.dp)) {
-                OutlinedTextField(name, { name = it }, label = { Text("名称") }, singleLine = true,
+                StashTextField(name, { name = it }, label = "名称", singleLine = true,
                     modifier = Modifier.fillMaxWidth())
                 if (kind == "url" || kind == "subscription") {
                     Spacer(Modifier.height(10.dp))
-                    OutlinedTextField(link, { link = it }, label = { Text("链接") }, singleLine = true,
+                    StashTextField(link, { link = it }, label = "链接", singleLine = true,
                         modifier = Modifier.fillMaxWidth())
                 }
                 if (busy) Text("处理中…", color = StashColors.secondary, fontSize = 13.sp,
@@ -812,15 +809,7 @@ private fun ProxiesPage(
     Column(Modifier.fillMaxSize().padding(horizontal = 16.dp).padding(top = 12.dp)) {
         Text("代理", fontSize = 28.sp, fontWeight = FontWeight.Bold, color = StashColors.text)
         Spacer(Modifier.height(10.dp))
-        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(StashColors.separator.copy(alpha = 0.5f)).padding(3.dp)) {
-            listOf(false to "代理", true to "提供商").forEach { (value, label) ->
-                Box(Modifier.weight(1f).clip(RoundedCornerShape(8.dp))
-                    .background(if (providerTab == value) StashColors.card else Color.Transparent)
-                    .clickable { providerTab = value }.padding(vertical = 7.dp), contentAlignment = Alignment.Center) {
-                    Text(label, fontSize = 15.sp, color = StashColors.text)
-                }
-            }
-        }
+        Segmented(listOf("代理", "提供商"), if (providerTab) 1 else 0) { providerTab = it == 1 }
         Spacer(Modifier.height(12.dp))
         LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(bottom = 16.dp)) {
             if (!providerTab) {
