@@ -870,7 +870,7 @@ internal fun ThemePage(onBack: () -> Unit) {
         StashCard {
             listOf("system" to "跟随系统", "light" to "浅色", "dark" to "深色").forEachIndexed { index, (value, label) ->
                 if (index > 0) Hairline()
-                Row(Modifier.fillMaxWidth().clickable { ThemeState.setMode(value) }
+                Row(Modifier.fillMaxWidth().clickable { ThemeState.updateMode(value) }
                     .padding(horizontal = 16.dp, vertical = 13.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text(label, fontSize = 16.sp, color = StashColors.text, modifier = Modifier.weight(1f))
                     if (ThemeState.mode == value) Text("✓", color = StashColors.blue, fontSize = 18.sp, fontWeight = FontWeight.Bold)

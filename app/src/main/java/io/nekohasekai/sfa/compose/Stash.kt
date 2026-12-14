@@ -41,7 +41,7 @@ object ThemeState {
         mode = prefs?.getString("mode", "system") ?: "system"
         accentIndex = prefs?.getInt("accent", 0) ?: 0
     }
-    fun setMode(value: String) { mode = value; prefs?.edit()?.putString("mode", value)?.apply() }
+    fun updateMode(value: String) { mode = value; prefs?.edit()?.putString("mode", value)?.apply() }
     fun setAccent(index: Int) { accentIndex = index; prefs?.edit()?.putInt("accent", index)?.apply() }
 }
 
