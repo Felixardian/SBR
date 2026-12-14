@@ -190,3 +190,12 @@ dependencies {
 tasks.withType<KotlinCompile>().configureEach {
     compilerOptions { jvmTarget.set(JvmTarget.JVM_17) }
 }
+
+// ui-test-junit4 locks concurrent-futures 1.1.0 while work-testing needs
+// 1.2.0; force the newer one for androidTest configurations only.
+configurations.matching { it.name.contains("AndroidTest") }.configureEach {
+    resolutionStrategy.force(
+        "androidx.concurrent:concurrent-futures:1.2.0",
+        "androidx.concurrent:concurrent-futures-ktx:1.2.0",
+    )
+}
