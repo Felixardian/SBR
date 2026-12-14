@@ -862,14 +862,14 @@ internal fun ThemePage(onBack: () -> Unit) {
             )
             Hairline()
             SwitchPreference(
-                checked = ThemeState.monet, onCheckedChange = { ThemeState.setMonet(it) },
+                checked = ThemeState.monet, onCheckedChange = { ThemeState.updateMonet(it) },
                 title = "使用 Monet 取色",
                 summary = "按系统壁纸生成配色",
                 insideMargin = PaddingValues(horizontal = 16.dp, vertical = 13.dp),
             )
             Hairline()
             SwitchPreference(
-                checked = ThemeState.pureBlack, onCheckedChange = { ThemeState.setPureBlack(it) },
+                checked = ThemeState.pureBlack, onCheckedChange = { ThemeState.updatePureBlack(it) },
                 title = "深色使用纯黑背景",
                 insideMargin = PaddingValues(horizontal = 16.dp, vertical = 13.dp),
             )
@@ -895,7 +895,7 @@ internal fun ThemePage(onBack: () -> Unit) {
                 selectedIndex = ThemeState.haptic.coerceIn(0, 2),
                 title = "触觉反馈",
                 insideMargin = PaddingValues(horizontal = 16.dp, vertical = 13.dp),
-                onSelectedIndexChange = { ThemeState.setHaptic(it) },
+                onSelectedIndexChange = { ThemeState.updateHaptic(it) },
             )
         }
         GroupNote("选择立即生效并保存。")

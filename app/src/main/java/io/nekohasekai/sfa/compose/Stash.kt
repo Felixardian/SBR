@@ -75,9 +75,9 @@ object ThemeState {
     }
     fun updateMode(value: String) { mode = value; prefs?.edit()?.putString("mode", value)?.apply() }
     fun setAccent(index: Int) { accentIndex = index; prefs?.edit()?.putInt("accent", index)?.apply() }
-    fun setMonet(value: Boolean) { monet = value; prefs?.edit()?.putBoolean("monet", value)?.apply() }
-    fun setPureBlack(value: Boolean) { pureBlack = value; prefs?.edit()?.putBoolean("pure_black", value)?.apply() }
-    fun setHaptic(value: Int) { haptic = value; prefs?.edit()?.putInt("haptic", value)?.apply() }
+    fun updateMonet(value: Boolean) { monet = value; prefs?.edit()?.putBoolean("monet", value)?.apply() }
+    fun updatePureBlack(value: Boolean) { pureBlack = value; prefs?.edit()?.putBoolean("pure_black", value)?.apply() }
+    fun updateHaptic(value: Int) { haptic = value; prefs?.edit()?.putInt("haptic", value)?.apply() }
 }
 
 object StashColors {
