@@ -1,0 +1,7 @@
+.gradle/
+build/
+app/build/
+app/libs/*.aar
+app/release.keystore
+local.properties
+*.iml
