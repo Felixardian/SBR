@@ -1043,16 +1043,12 @@ private fun App(host: BoxHost, externalIntents: MutableStateFlow<Intent?>) {
                             // The capsule label derives from saved config,
                             // so a failed save/dispatch never shows the
                             // new mode as if it took effect.
-                            val mode = when (label) { "全局" -> "Global"; "直连" -> "Direct"; else -> "Rule" }
+                            val mode = label
                             val base = config
                             scope.launch(Dispatchers.Default) {
                                 val root = base.root.deepCopy()
-                                val globalOutbound = base.groups
-                                    .firstOrNull { it.optString("type") == "selector" }
-                                    ?.optString("tag")?.ifEmpty { null }
-                                    ?: base.groups.firstOrNull()?.optString("tag")?.ifEmpty { null }
-                                if (!ensureClashModeRules(root, globalOutbound)) {
-                                    withContext(Dispatchers.Main) { toast("无策略组，无法切换全局模式") }
+                                if (mode !in clashModeValues(root)) {
+                                    withContext(Dispatchers.Main) { toast("配置无 clash_mode=$mode 规则，未切换") }
                                 } else {
                                     root.ensureObject("experimental").ensureObject("clash_api")
                                         .put("default_mode", mode)
@@ -1063,7 +1059,7 @@ private fun App(host: BoxHost, externalIntents: MutableStateFlow<Intent?>) {
                                                 // rules/default; dispatch again so the
                                                 // running mode and its cache agree.
                                                 runCatching { Libbox.newStandaloneCommandClient().setClashMode(mode) }
-                                                    .onSuccess { withContext(Dispatchers.Main) { toast("已切换到${label}模式") } }
+                                                    .onSuccess { withContext(Dispatchers.Main) { toast("已切换到 $label 模式") } }
                                                     .onFailure { error ->
                                                         // Revert default_mode so the
                                                         // capsule does not claim a
@@ -1074,7 +1070,7 @@ private fun App(host: BoxHost, externalIntents: MutableStateFlow<Intent?>) {
                                                         }
                                                     }
                                             } else {
-                                                toast("已切换到${label}模式，启动后生效")
+                                                toast("已切换到 $label 模式，启动后生效")
                                             }
                                         }
                                     }
@@ -1693,8 +1689,12 @@ private fun HomePage(
     // Derived from saved config only: tapping a mode does not relabel
     // the capsule until the save (and core dispatch) actually succeeds,
     // so a failure never displays the new mode as active.
-    val mode = when (config.root.optJSONObject("experimental")?.optJSONObject("clash_api")
-        ?.optString("default_mode")?.lowercase()) { "global" -> "全局"; "direct" -> "直连"; else -> "规则" }
+    // Menu follows the config: only clash_mode values actually present
+    // in route/DNS rules are offered; nothing is injected or hardcoded.
+    val clashModes = clashModeValues(config.root)
+    val mode = config.root.optJSONObject("experimental")?.optJSONObject("clash_api")
+        ?.optString("default_mode")?.ifEmpty { null }
+        ?: clashModes.firstOrNull() ?: "规则"
     val context = LocalContext.current
     var networkLabel by remember { mutableStateOf("检测中") }
     var todayTraffic by remember { mutableStateOf<String?>(null) }
@@ -1765,7 +1765,13 @@ private fun HomePage(
                                 .background(StashColors.card)
                                 .padding(vertical = 6.dp),
                         ) {
-                            listOf("规则", "全局", "直连").forEachIndexed { index, item ->
+                            if (clashModes.isEmpty()) {
+                                Text("配置无 clash_mode 规则", color = StashColors.secondary,
+                                    fontSize = 14.sp,
+                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp))
+                                Hairline()
+                            }
+                            (clashModes.ifEmpty { listOf(mode) }).forEachIndexed { index, item ->
                                 if (index > 0) Hairline()
                                 Row(
                                     Modifier.fillMaxWidth().height(44.dp)
@@ -2521,4 +2527,26 @@ private fun EditorPage(config: ConfigInfo, onBack: () -> Unit, onPush: (Dest) ->
             }
         }
     }
+}
+
+/** All clash_mode values defined by route/DNS rules (recursive). */
+internal fun clashModeValues(root: JSONObject): List<String> {
+    val values = LinkedHashSet<String>()
+    fun walk(rule: JSONObject) {
+        when (val v = rule.opt("clash_mode")) {
+            is String -> if (v.isNotEmpty()) values.add(v)
+            is org.json.JSONArray -> for (i in 0 until v.length()) {
+                v.optString(i).takeIf { it.isNotEmpty() }?.let { values.add(it) }
+            }
+        }
+        rule.optJSONArray("rules")?.let { sub ->
+            for (i in 0 until sub.length()) sub.optJSONObject(i)?.let { walk(it) }
+        }
+    }
+    listOf("route", "dns").forEach { section ->
+        root.optJSONObject(section)?.optJSONArray("rules")?.let { rules ->
+            for (i in 0 until rules.length()) rules.optJSONObject(i)?.let { walk(it) }
+        }
+    }
+    return values.toList()
 }

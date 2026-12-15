@@ -111,7 +111,7 @@ internal fun GeneralPage(config: ConfigInfo, onBack: () -> Unit, onSave: (JSONOb
         FieldSpec("route.final", "最终出站", FieldKind.ENUM, outboundRefOptions(config)),
         FieldSpec("route.auto_detect_interface", "自动检测接口", FieldKind.BOOL),
         FieldSpec("route.default_domain_resolver", "默认域名解析器", FieldKind.ENUM, dnsRefOptions(config)),
-        FieldSpec("experimental.clash_api.default_mode", "默认模式", FieldKind.ENUM, listOf("Rule", "Global", "Direct")),
+        FieldSpec("experimental.clash_api.default_mode", "默认模式", FieldKind.ENUM, clashModeValues(config.root)),
         FieldSpec("experimental.cache_file.enabled", "缓存文件", FieldKind.BOOL),
         FieldSpec("experimental.cache_file.store_fakeip", "保存 FakeIP", FieldKind.BOOL),
         FieldSpec("experimental.cache_file.store_rdrc", "保存 RDRC", FieldKind.BOOL),
@@ -123,12 +123,7 @@ internal fun GeneralPage(config: ConfigInfo, onBack: () -> Unit, onSave: (JSONOb
     }
     LaunchedEffect(Unit) {
         loadFields(config.root, specs, values, bools, headers)
-        // Normalize a legacy lowercase default_mode for display/save.
-        val modeKey = "experimental.clash_api.default_mode"
-        values[modeKey] = when (values[modeKey]?.lowercase()) {
-            "global" -> "Global"; "direct" -> "Direct"; "rule" -> "Rule"
-            else -> values[modeKey].orEmpty()
-        }
+
     }
     FormScaffold("通用", onBack, onDone = {
         val base = config
@@ -142,29 +137,22 @@ internal fun GeneralPage(config: ConfigInfo, onBack: () -> Unit, onSave: (JSONOb
             ) {
                 root.optJSONObject("route")?.put("default_domain_resolver", rawResolver)
             }
-            // A default_mode without clash_mode rules does nothing in
-            // the kernel: inject the Global/Direct rules like the home
-            // capsule does, or refuse Global with no group to route to.
+            // default_mode only takes effect when clash_mode rules
+            // define it; never inject rules the user did not write.
             val mode = root.optJSONObject("experimental")?.optJSONObject("clash_api")
                 ?.optString("default_mode").orEmpty()
-            if (mode.isNotEmpty()) {
-                val globalOutbound = base.groups
-                    .firstOrNull { it.optString("type") == "selector" }
-                    ?.optString("tag")?.ifEmpty { null }
-                    ?: base.groups.firstOrNull()?.optString("tag")?.ifEmpty { null }
-                if (!ensureClashModeRules(root, globalOutbound) && mode == "Global") {
-                    withContext(Dispatchers.Main) {
-                        Snack.show("无策略组，无法把默认模式设为 Global，未保存")
-                    }
-                    return@launch
+            if (mode.isNotEmpty() && mode !in clashModeValues(root)) {
+                withContext(Dispatchers.Main) {
+                    Snack.show("配置无 clash_mode=$mode 规则，默认模式不会生效，未保存")
                 }
+                return@launch
             }
             withContext(Dispatchers.Main) { onSave(root) }
         }
     }) {
         GroupTitle("通用")
         StashCard { FieldRows(specs, values, bools, headers) }
-        GroupNote("默认模式为 Rule/Global/Direct，保存时自动补齐 clash_mode 规则；保存后重启服务生效。")
+        GroupNote("默认模式只能选配置 clash_mode 规则里已有的值，不会自动注入规则；保存后重启服务生效。")
         Spacer(Modifier.height(24.dp))
     }
 }
