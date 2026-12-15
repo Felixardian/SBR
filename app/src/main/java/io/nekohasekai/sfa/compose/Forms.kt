@@ -1965,11 +1965,11 @@ private fun ConditionPage(
         )
     }
     when (val target = childTarget) {
-        is CondPageTarget.EditNode -> ConditionPage(target.state, options, false, refs, refs,
+        is CondPageTarget.EditNode -> ConditionPage(target.state, options, false, refs,
             onDismiss = { childTarget = null },
             onConfirm = { edited -> target.state.restore(edited.toData()); childTarget = null })
         is CondPageTarget.AddNode -> ConditionPage(
-            CondState(RuleCondData("domain_suffix")), options, true, refs, refs,
+            CondState(RuleCondData("domain_suffix")), options, true, refs,
             onDismiss = { childTarget = null },
             onConfirm = { added -> target.parent?.children?.add(added); childTarget = null })
         is CondPageTarget.EditExtra -> ExtraConditionPage(target.entry, options, false, refs,
@@ -1980,7 +1980,7 @@ private fun ConditionPage(
                 childTarget = null
             })
         is CondPageTarget.AddExtra -> ExtraConditionPage(
-            CondEntryState(CondEntry("domain_suffix", "")), options, true, refs, refs,
+            CondEntryState(CondEntry("domain_suffix", "")), options, true, refs,
             onDismiss = { childTarget = null },
             onConfirm = { added -> target.parent.extraEntries.add(added); childTarget = null })
         null -> Unit
@@ -2139,27 +2139,68 @@ private fun RulePageScaffold(
     var showRootTypePicker by remember { mutableStateOf(false) }
     var pageTarget by remember { mutableStateOf<CondPageTarget?>(null) }
     if (showRootTypePicker) {
-        val rootOptions = listOf("同时满足多个条件", "任一条件命中")
+        // Root type = every kernel condition type plus and/or logical.
+        // A single-condition rule can switch to any type here, not
+        // only between and/or.
+        val leafKeys = options.filter { it != "logical" }
+        val rootKeys = listOf("logical:and", "logical:or") + leafKeys + "none"
         FullScreenPicker(
-            title = "类型", options = rootOptions,
-            descriptions = listOf("仅当列出的每个条件都匹配时命中。", "任一条件命中时命中。"),
-            selectedIndex = if (cond.key == "logical" && cond.mode == "or") 1 else 0,
+            title = "类型",
+            options = rootKeys.map {
+                when (it) {
+                    "logical:and" -> "同时满足多个条件"
+                    "logical:or" -> "任一条件命中"
+                    else -> condTypeLabel(it)
+                }
+            },
+            descriptions = rootKeys.map {
+                when (it) {
+                    "logical:and" -> "logical and · 仅当列出的每个条件都匹配时命中。"
+                    "logical:or" -> "logical or · 任一条件命中时命中。"
+                    else -> conditionMeta[it]?.third.orEmpty()
+                }
+            },
+            groups = rootKeys.map {
+                if (it.startsWith("logical:")) "组合"
+                else conditionMeta[it]?.first.orEmpty()
+            },
+            selectedIndex = rootKeys.indexOf(
+                if (cond.key == "logical") "logical:${cond.mode}" else cond.key),
             onDismiss = { showRootTypePicker = false },
             onSelect = { index ->
                 showRootTypePicker = false
-                val mode = if (index == 1) "or" else "and"
-                if (cond.key == "logical") {
-                    cond.mode = mode
-                } else {
-                    // Wrap the current single condition into a logical.
-                    // The child inherits the preserved unknown fields;
-                    // the wrapper must not keep a second copy.
-                    val child = CondState(cond.toData())
-                    cond.clearRawExtra()
-                    cond.key = "logical"; cond.mode = mode; cond.value = ""
-                    cond.invert = false; cond.extraEntries.clear()
-                    cond.children.clear()
-                    if (child.key != "none") cond.children.add(child)
+                val picked = rootKeys[index]
+                when {
+                    picked.startsWith("logical:") -> {
+                        val mode = picked.substringAfter(":")
+                        if (cond.key == "logical") {
+                            cond.mode = mode
+                        } else {
+                            // Wrap the current single condition into a
+                            // logical; the child inherits preserved
+                            // unknown fields, wrapper keeps no copy.
+                            val child = CondState(cond.toData())
+                            cond.clearRawExtra()
+                            cond.key = "logical"; cond.mode = mode; cond.value = ""
+                            cond.invert = false; cond.extraEntries.clear()
+                            cond.children.clear()
+                            if (child.key != "none") cond.children.add(child)
+                        }
+                    }
+                    picked == cond.key -> Unit
+                    else -> {
+                        // Switch to a single condition type. Keep the
+                        // typed value when coming from another leaf so
+                        // it can be edited in place; from logical/none
+                        // start blank (enum types get their first value).
+                        val keepValue = cond.key != "logical" && cond.key != "none"
+                        cond.key = picked
+                        cond.value = if (keepValue) cond.value
+                            else condEnumOptions[picked]?.firstOrNull() ?: ""
+                        cond.scalar = false
+                        cond.children.clear()
+                        if (picked == "none") cond.extraEntries.clear()
+                    }
                 }
             },
         )
