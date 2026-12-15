@@ -783,9 +783,12 @@ internal fun protocolFields(type: String): List<FieldSpec> = when (type) {
         FieldSpec("obfs_mode", "混淆", FieldKind.ENUM, listOf("http", "tls")), FieldSpec("obfs_host", "混淆 Host"))
     "socks" -> listOf(
         FieldSpec("version", "版本", FieldKind.ENUM, listOf("4", "4a", "5")),
-        FieldSpec("username", "用户名"), FieldSpec("password", "密码"))
+        FieldSpec("username", "用户名"), FieldSpec("password", "密码"),
+        FieldSpec("network", "网络", FieldKind.ENUM, listOf("tcp", "udp")),
+        FieldSpec("udp_over_tcp", "UDP over TCP", FieldKind.BOOL))
     "http" -> listOf(
         FieldSpec("username", "用户名"), FieldSpec("password", "密码"), FieldSpec("path", "路径"),
+        FieldSpec("version", "HTTP 版本", FieldKind.ENUM, listOf("1", "2", "3")),
         FieldSpec("headers", "Headers", FieldKind.HEADERS))
     "vmess" -> listOf(
         FieldSpec("uuid", "UUID"), FieldSpec("security", "加密", FieldKind.ENUM, listOf("auto", "none", "zero", "aes-128-gcm", "chacha20-poly1305")),
@@ -798,7 +801,7 @@ internal fun protocolFields(type: String): List<FieldSpec> = when (type) {
         FieldSpec("network", "网络", FieldKind.ENUM, listOf("tcp", "udp")))
     "trojan" -> listOf(FieldSpec("password", "密码"), FieldSpec("network", "网络", FieldKind.ENUM, listOf("tcp", "udp")))
     "hysteria" -> listOf(
-        FieldSpec("version", "版本", FieldKind.NUMBER), FieldSpec("auth_str", "认证字符串"),
+        FieldSpec("auth_str", "认证字符串"),
         FieldSpec("up_mbps", "上行 Mbps", FieldKind.NUMBER), FieldSpec("down_mbps", "下行 Mbps", FieldKind.NUMBER),
         FieldSpec("obfs", "混淆密码"), FieldSpec("network", "网络", FieldKind.ENUM, listOf("tcp", "udp")))
     "hysteria2" -> listOf(
@@ -814,14 +817,16 @@ internal fun protocolFields(type: String): List<FieldSpec> = when (type) {
         FieldSpec("network", "网络", FieldKind.ENUM, listOf("tcp", "udp")))
     "anytls" -> listOf(
         FieldSpec("password", "密码"), FieldSpec("idle_session_check_interval", "空闲检查间隔"),
-        FieldSpec("idle_session_timeout", "空闲超时"), FieldSpec("min_idle_session", "最小空闲会话", FieldKind.NUMBER))
+        FieldSpec("idle_session_timeout", "空闲超时"), FieldSpec("min_idle_session", "最小空闲会话", FieldKind.NUMBER),
+        FieldSpec("disable_reuse", "禁用复用", FieldKind.BOOL), FieldSpec("client_metadata", "客户端标识"))
     "shadowtls" -> listOf(
-        FieldSpec("version", "版本", FieldKind.NUMBER), FieldSpec("password", "密码"),
-        FieldSpec("handshake_detour", "握手前置代理"))
+        FieldSpec("version", "版本", FieldKind.ENUM, listOf("1", "2", "3")), FieldSpec("password", "密码"))
     "naive" -> listOf(
         FieldSpec("username", "用户名"), FieldSpec("password", "密码"),
         FieldSpec("extra_headers", "额外 Headers", FieldKind.HEADERS),
-        FieldSpec("insecure_concurrency", "不安全并发", FieldKind.NUMBER))
+        FieldSpec("insecure_concurrency", "不安全并发", FieldKind.NUMBER),
+        FieldSpec("quic", "QUIC", FieldKind.BOOL),
+        FieldSpec("quic_congestion_control", "QUIC 拥塞控制", FieldKind.ENUM, listOf("bbr", "bbr2", "cubic", "reno")))
     "ssh" -> listOf(
         FieldSpec("user", "用户"), FieldSpec("password", "密码"), FieldSpec("private_key", "私钥"),
         FieldSpec("private_key_passphrase", "私钥口令"), FieldSpec("host_key", "Host Key", FieldKind.LIST),
@@ -840,8 +845,10 @@ private fun tlsFields(type: String): List<FieldSpec> = buildList {
     add(FieldSpec("tls.server_name", "SNI"))
     add(FieldSpec("tls.insecure", "跳过证书验证", FieldKind.BOOL))
     add(FieldSpec("tls.alpn", "ALPN", FieldKind.LIST))
-    add(FieldSpec("tls.utls.fingerprint", "uTLS 指纹", FieldKind.ENUM,
-        listOf("chrome", "firefox", "edge", "safari", "360", "qq", "ios", "android", "random", "randomized")))
+    if (type !in setOf("hysteria", "hysteria2", "tuic", "naive")) {
+        add(FieldSpec("tls.utls.fingerprint", "uTLS 指纹", FieldKind.ENUM,
+            listOf("chrome", "firefox", "edge", "safari", "360", "qq", "ios", "android", "random", "randomized")))
+    }
     if (type == "vless") {
         add(FieldSpec("tls.reality.enabled", "Reality", FieldKind.BOOL))
         add(FieldSpec("tls.reality.public_key", "Reality 公钥"))
@@ -849,11 +856,31 @@ private fun tlsFields(type: String): List<FieldSpec> = buildList {
     }
 }
 
-private fun transportFields(): List<FieldSpec> = listOf(
-    FieldSpec("transport.type", "传输类型", FieldKind.ENUM, listOf("ws", "grpc", "http", "httpupgrade", "quic", "xhttp")),
-    FieldSpec("transport.path", "路径"), FieldSpec("transport.host", "Host", FieldKind.LIST),
-    FieldSpec("transport.service_name", "gRPC 服务名"), FieldSpec("transport.headers", "Headers", FieldKind.HEADERS),
-)
+/**
+ * Transport fields per kernel V2Ray transport type: only fields the
+ * selected type supports are shown. There is no separate Host row —
+ * Host lives in Headers (one place); a legacy transport.host list is
+ * folded into Headers on save.
+ */
+private fun transportFields(transportType: String = ""): List<FieldSpec> = buildList {
+    add(FieldSpec("transport.type", "传输类型", FieldKind.ENUM,
+        listOf("ws", "grpc", "http", "httpupgrade", "quic", "xhttp")))
+    when (transportType) {
+        "grpc" -> add(FieldSpec("transport.service_name", "gRPC 服务名"))
+        "quic" -> Unit
+        "ws", "http", "httpupgrade", "xhttp" -> {
+            add(FieldSpec("transport.path", "路径"))
+            add(FieldSpec("transport.headers", "Headers（含 Host）", FieldKind.HEADERS))
+        }
+        // No type picked yet: show nothing type-specific.
+        else -> Unit
+    }
+}
+
+/** Union of every transport type's fields, for load/apply only. */
+private fun allTransportFields(): List<FieldSpec> =
+    listOf("ws", "grpc", "http", "httpupgrade", "quic", "xhttp")
+        .flatMap { transportFields(it) }.distinctBy { it.key }
 
 // ---------- rename / group-membership synchronisation ----------
 internal val groupOutboundTypes = setOf("selector", "urltest", "loadbalance")
@@ -1059,7 +1086,7 @@ internal fun NodeForm(config: ConfigInfo, index: Int?, onClose: () -> Unit, onSa
         }
         values["detour"] = base.optString("detour")
         if (!unknownProtocol) {
-            val specs = protocolFields(type) + tlsFields(type) + transportFields()
+            val specs = protocolFields(type) + tlsFields(type) + allTransportFields()
             loadFields(base, specs, values, bools, headers)
             if (existing != null && type == "vmess" && !base.has("security")) values["security"] = ""
         }
@@ -1120,8 +1147,21 @@ internal fun NodeForm(config: ConfigInfo, index: Int?, onClose: () -> Unit, onSa
                 val hadTransportType = existing?.optJSONObject("transport")
                     ?.optString("type").orEmpty().isNotEmpty()
                 when {
-                    transportType.isNotEmpty() ->
-                        applyFields(node, transportFields(), values, bools, headers)
+                    transportType.isNotEmpty() -> {
+                        applyFields(node, allTransportFields(), values, bools, headers)
+                        // Host lives in Headers only: fold a legacy
+                        // transport.host list into it and drop the dup.
+                        val transport = node.optJSONObject("transport")
+                        val legacyHosts = transport?.optJSONArray("host")
+                        if (transport != null && legacyHosts != null && legacyHosts.length() > 0) {
+                            val hdrs = transport.optJSONObject("headers") ?: JSONObject()
+                            if (!hdrs.has("Host") && !hdrs.has("host")) {
+                                hdrs.put("Host", legacyHosts.optString(0))
+                                transport.put("headers", hdrs)
+                            }
+                            transport.remove("host")
+                        }
+                    }
                     // The user explicitly cleared the transport type.
                     hadTransportType -> node.remove("transport")
                     // A transport object without a type was never shown
@@ -1162,7 +1202,7 @@ internal fun NodeForm(config: ConfigInfo, index: Int?, onClose: () -> Unit, onSa
                         val loadedHeaders =
                             mutableMapOf<String, MutableList<Pair<String, String>>>()
                         loadFields(existing ?: JSONObject(),
-                            protocolFields(newType) + tlsFields(newType) + transportFields(),
+                            protocolFields(newType) + tlsFields(newType) + allTransportFields(),
                             loadedValues, loadedBools, loadedHeaders)
                         loadedValues.forEach { (key, value) ->
                             if (key !in values) values[key] = value
@@ -1196,7 +1236,11 @@ internal fun NodeForm(config: ConfigInfo, index: Int?, onClose: () -> Unit, onSa
         } else {
             GroupTitle("协议")
             StashCard {
-                val specs = protocolFields(type)
+                val specs = protocolFields(type).filter { spec ->
+                    // Snell obfs exists only in v1-v5 (v6 dropped it).
+                    !(type == "snell" && spec.key.startsWith("obfs_") &&
+                        values["version"] == "6")
+                }
                 specs.forEachIndexed { specIndex, spec ->
                     if (specIndex > 0) Hairline()
                     if (spec.key == "handshake_detour") {
@@ -1221,7 +1265,7 @@ internal fun NodeForm(config: ConfigInfo, index: Int?, onClose: () -> Unit, onSa
             }
             if (type in transportCapable) {
                 GroupTitle("传输")
-                StashCard { FieldRows(transportFields(), values, bools, headers) }
+                StashCard { FieldRows(transportFields(values["transport.type"].orEmpty()), values, bools, headers) }
             }
         }
         GroupTitle("路由")
