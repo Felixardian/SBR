@@ -1,7 +1,10 @@
 package io.nekohasekai.sfa.compose
 
+import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -35,7 +38,11 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.lifecycleScope
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -53,12 +60,16 @@ import io.nekohasekai.sfa.flutter.BoxHost
 import io.nekohasekai.sfa.flutter.BoxNodeSubscriptions
 import io.nekohasekai.sfa.flutter.BoxProfiles
 import io.nekohasekai.sfa.utils.HTTPClient
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import top.yukonga.miuix.kmp.basic.FloatingNavigationBar
+import top.yukonga.miuix.kmp.basic.NavigationBar
+import top.yukonga.miuix.kmp.blur.LayerBackdrop
+import top.yukonga.miuix.kmp.blur.layerBackdrop
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.SnackbarHost
@@ -105,14 +116,99 @@ import java.util.Locale
 
 class MainActivity : ComponentActivity() {
     internal lateinit var host: BoxHost
-    override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState)
-        host = BoxHost(applicationContext) { method, arg ->
-            if (method == "permission.vpn" || method == "activity.start") {
-                (arg as? Intent)?.let { startActivity(it) }
+
+    // Permission / activity-result launchers, registered as properties so
+    // they exist before STARTED. Each requestUi call parks on a
+    // CompletableDeferred that the launcher callback completes with the
+    // real result; BoxHost awaits it before deciding to start or fail.
+    private var notificationDeferred: CompletableDeferred<Boolean>? = null
+    private val notificationLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        notificationDeferred?.complete(granted)
+        notificationDeferred = null
+    }
+    private var locationDeferred: CompletableDeferred<Boolean>? = null
+    private val locationLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions(),
+    ) { result ->
+        locationDeferred?.complete(result.values.any { it })
+        locationDeferred = null
+    }
+    private var vpnDeferred: CompletableDeferred<Boolean>? = null
+    private val vpnLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult(),
+    ) { result ->
+        vpnDeferred?.complete(result.resultCode == RESULT_OK)
+        vpnDeferred = null
+    }
+
+    private fun hasPermission(permission: String): Boolean =
+        ContextCompat.checkSelfPermission(this, permission) == PackageManager.PERMISSION_GRANTED
+
+    /** Real UI bridge for BoxHost: permissions are actually requested and awaited. */
+    private suspend fun handleRequestUi(method: String, arg: Any?): Any? = when (method) {
+        "permission.notification" -> when {
+            Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU -> true
+            hasPermission(Manifest.permission.POST_NOTIFICATIONS) -> true
+            else -> {
+                val deferred = CompletableDeferred<Boolean>()
+                notificationDeferred = deferred
+                notificationLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                deferred.await()
+            }
+        }
+        "permission.location" -> when {
+            hasPermission(Manifest.permission.ACCESS_FINE_LOCATION) ||
+                hasPermission(Manifest.permission.ACCESS_COARSE_LOCATION) -> true
+            else -> {
+                val deferred = CompletableDeferred<Boolean>()
+                locationDeferred = deferred
+                locationLauncher.launch(
+                    arrayOf(
+                        Manifest.permission.ACCESS_FINE_LOCATION,
+                        Manifest.permission.ACCESS_COARSE_LOCATION,
+                    ),
+                )
+                deferred.await()
+            }
+        }
+        "permission.vpn" -> {
+            val intent = arg as? Intent
+            if (intent == null) {
+                false
+            } else {
+                val deferred = CompletableDeferred<Boolean>()
+                vpnDeferred = deferred
+                vpnLauncher.launch(intent)
+                deferred.await()
+            }
+        }
+        "permission.battery" -> {
+            runCatching {
+                startActivity(
+                    Intent(
+                        android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                        Uri.parse("package:$packageName"),
+                    ),
+                )
             }
             true
         }
+        "activity.start" -> {
+            (arg as? Intent)?.let { startActivity(it) }
+            true
+        }
+        else -> false
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        Snack.scope = lifecycleScope
+        host = BoxHost(applicationContext) { method, arg -> handleRequestUi(method, arg) }
+        // Every start failure (permission, empty config, service alert)
+        // must be visible; without this the power button looked dead.
+        host.reportError = { message -> Snack.show(message) }
         host.updateForeground(true)
         ThemeState.load(applicationContext)
         setContent {
@@ -372,16 +468,30 @@ private fun App(host: BoxHost) {
         containerColor = StashColors.background,
         contentWindowInsets = WindowInsets(0),
         snackbarHost = {
-            SnackbarHost(Snack.state, modifier = Modifier.padding(bottom = 84.dp))
+            // Keep the Snackbar above the overlay bottom bar on tab pages;
+            // full-screen stack pages have no bottom bar.
+            SnackbarHost(
+                Snack.state,
+                modifier = Modifier.padding(bottom = if (stack.isEmpty()) 128.dp else 24.dp),
+            )
         },
     ) {
     Box(Modifier.fillMaxSize().background(StashColors.background)) {
-        Column(Modifier.fillMaxSize().statusBarsPadding()) {
-            Box(Modifier.weight(1f)) {
+        // Tab content extends behind the bottom bar and is captured as
+        // its glass backdrop (null = opaque bar: blur off, floating
+        // style, or API < 33). Tab pages reserve ~116dp at the bottom
+        // so the overlay bar never hides the last item.
+        val bottomBackdrop = rememberGlassBackdrop(
+            ThemeState.blurEnabled && ThemeState.bottomBarStyle != "floating",
+        )
+        Box(
+            Modifier.fillMaxSize().statusBarsPadding()
+                .then(if (bottomBackdrop != null) Modifier.layerBackdrop(bottomBackdrop) else Modifier),
+        ) {
                 when (tab) {
                     0 -> HomePage(displayProfileName(selectedProfile?.name ?: "配置"), status, config, groupsState.groups,
                         onProfiles = { push(Dest.Profiles) },
-                        onToggleService = { if (status == Status.Started) host.stopService() else host.startService() },
+                        onToggleService = { if (status == Status.Started || status == Status.Starting) host.stopService() else host.startService() },
                         onOpenPage = { push(it) },
                         onGoProxies = { tab = 1 },
                         onToggleSwitch = { title, value ->
@@ -431,34 +541,8 @@ private fun App(host: BoxHost) {
                     }
                     else -> ToolsPage(onOpenPage = { push(it) })
                 }
-            }
-            // Miuix FloatingNavigationBar, Stash capsule layout.
-            FloatingNavigationBar(
-                modifier = Modifier.fillMaxWidth().navigationBarsPadding()
-                    .padding(horizontal = 64.dp, vertical = 8.dp),
-                color = StashColors.card, cornerRadius = 999.dp,
-                defaultWindowInsetsPadding = false,
-            ) {
-                Row(Modifier.fillMaxWidth().padding(4.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
-                    listOf(
-                        "首页" to MiuixIcons.Home,
-                        "代理" to MiuixIcons.Layers,
-                        "工具" to MiuixIcons.Tune,
-                    ).forEachIndexed { index, (label, icon) ->
-                        Column(
-                            Modifier.weight(1f).clip(RoundedCornerShape(999.dp))
-                                .background(if (tab == index) StashColors.blue.copy(alpha = 0.12f) else Color.Transparent)
-                                .clickable { tab = index }.padding(vertical = 4.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                        ) {
-                            Icon(icon, contentDescription = label, modifier = Modifier.size(20.dp),
-                                tint = if (tab == index) StashColors.blue else StashColors.secondary)
-                            Text(label, color = if (tab == index) StashColors.blue else StashColors.secondary, fontSize = 11.sp)
-                        }
-                    }
-                }
-            }
         }
+        BottomBar(tab = tab, backdrop = bottomBackdrop) { tab = it }
 
         // Full-screen page stack with directional slide (push from right,
         // pop back to right, matching the edge gesture direction).
@@ -498,6 +582,68 @@ private fun App(host: BoxHost) {
             }
         }
     }
+    }
+}
+
+/**
+ * Bottom bar in three styles: floating opaque capsule, glass capsule
+ * (blurred backdrop + glass stroke), or edge-to-edge full-width bar
+ * (blurred when blur is on). Falls back to opaque when [backdrop] is
+ * null. Capsule aligns with the 16dp card margin.
+ */
+@Composable
+private fun BoxScope.BottomBar(tab: Int, backdrop: LayerBackdrop?, onSelect: (Int) -> Unit) {
+    val highlight = glassHighlight()
+    if (ThemeState.bottomBarStyle == "edge") {
+        NavigationBar(
+            modifier = Modifier.align(Alignment.BottomCenter)
+                .glassBlur(backdrop, RectangleShape, StashColors.card.copy(alpha = 0.8f)),
+            color = if (backdrop != null) Color.Transparent else StashColors.card,
+            showDivider = true,
+        ) {
+            BottomBarItems(tab, onSelect)
+        }
+    } else {
+        Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth()) {
+            FloatingNavigationBar(
+                modifier = Modifier.fillMaxWidth().navigationBarsPadding()
+                    .padding(horizontal = 16.dp, vertical = 10.dp)
+                    .glassBlur(
+                        backdrop, RoundedCornerShape(999.dp),
+                        StashColors.card.copy(alpha = 0.6f), highlight = highlight,
+                    ),
+                color = if (backdrop != null) Color.Transparent else StashColors.card,
+                cornerRadius = 999.dp,
+                // The glass highlight replaces the drop shadow; the
+                // shadow shape would be wider than the blurred capsule.
+                shadowElevation = if (backdrop != null) 0.dp else 1.dp,
+                defaultWindowInsetsPadding = false,
+            ) {
+                Row(Modifier.fillMaxWidth().padding(4.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
+                    BottomBarItems(tab, onSelect)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun RowScope.BottomBarItems(tab: Int, onSelect: (Int) -> Unit) {
+    listOf(
+        "首页" to MiuixIcons.Home,
+        "代理" to MiuixIcons.Layers,
+        "工具" to MiuixIcons.Tune,
+    ).forEachIndexed { index, (label, icon) ->
+        Column(
+            Modifier.weight(1f).clip(RoundedCornerShape(999.dp))
+                .background(if (tab == index) StashColors.blue.copy(alpha = 0.12f) else Color.Transparent)
+                .clickable { onSelect(index) }.padding(vertical = 6.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Icon(icon, contentDescription = label, modifier = Modifier.size(22.dp),
+                tint = if (tab == index) StashColors.blue else StashColors.secondary)
+            Text(label, color = if (tab == index) StashColors.blue else StashColors.secondary, fontSize = 12.sp)
+        }
     }
 }
 
@@ -778,7 +924,7 @@ private fun HomePage(
         "脚本" to (experimental?.optJSONObject("scripts")?.optBoolean("enabled") == true),
     )
     val processingKind = mapOf("模块" to "modules", "改写" to "rewrite", "MitM" to "mitm", "脚本" to "scripts")
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(top = 12.dp, bottom = 16.dp)) {
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(top = 12.dp, bottom = 116.dp)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
             Capsule(profileName) { onProfiles() }
             OverlayIconDropdownMenu(
@@ -804,11 +950,12 @@ private fun HomePage(
             Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text(when (status) { Status.Started -> "运行中"; Status.Starting -> "启动中"; Status.Stopping -> "停止中"; else -> "未连接" },
-                        fontSize = 20.sp, fontWeight = FontWeight.Bold, color = StashColors.text)
+                        fontSize = 20.sp, fontWeight = FontWeight.Bold, color = StashColors.text,
+                        modifier = Modifier.testTag("service-status"))
                     Text(runtimeGroups.firstOrNull()?.let { "${it.tag} → ${it.selected}" } ?: "轻点连接",
                         color = StashColors.secondary, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
-                Box(Modifier.size(56.dp).clip(CircleShape)
+                Box(Modifier.size(56.dp).testTag("service-power").clip(CircleShape)
                     .background(if (status == Status.Started) StashColors.blue else StashColors.separator)
                     .clickable { onToggleService() }, contentAlignment = Alignment.Center) {
                     Canvas(Modifier.size(26.dp)) {
@@ -897,7 +1044,7 @@ private fun ProxiesPage(
         Spacer(Modifier.height(10.dp))
         Segmented(listOf("代理", "提供商"), if (providerTab) 1 else 0) { providerTab = it == 1 }
         Spacer(Modifier.height(12.dp))
-        LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(bottom = 16.dp)) {
+        LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(bottom = 116.dp)) {
             if (!providerTab) {
                 if (runtimeGroups.isNotEmpty()) {
                     items(runtimeGroups) { group ->
@@ -1006,7 +1153,7 @@ private fun ProxiesPage(
 
 @Composable
 private fun ToolsPage(onOpenPage: (Dest) -> Unit) {
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(top = 12.dp, bottom = 16.dp)) {
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(top = 12.dp, bottom = 116.dp)) {
         Text("工具", fontSize = 28.sp, fontWeight = FontWeight.Bold, color = StashColors.text)
         GroupTitle("工具")
         StashCard {
@@ -1029,7 +1176,7 @@ private fun ToolsPage(onOpenPage: (Dest) -> Unit) {
             Hairline(58)
             IconRow(MiuixIcons.Settings, StashColors.secondary, "设置") { onOpenPage(Dest.Tool("settings")) }
             Hairline(58)
-            IconRow(MiuixIcons.Info, StashColors.blue, "关于", "2.0.0-compose.5") { onOpenPage(Dest.Tool("about")) }
+            IconRow(MiuixIcons.Info, StashColors.blue, "关于", "2.0.0-compose.6") { onOpenPage(Dest.Tool("about")) }
         }
     }
 }

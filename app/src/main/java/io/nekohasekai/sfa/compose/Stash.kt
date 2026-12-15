@@ -25,7 +25,17 @@ import top.yukonga.miuix.kmp.basic.SnackbarHostState
 import top.yukonga.miuix.kmp.preference.OverlayDropdownPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.graphics.Shape
+import top.yukonga.miuix.kmp.blur.BlendColorEntry
+import top.yukonga.miuix.kmp.blur.BlurColors
+import top.yukonga.miuix.kmp.blur.LayerBackdrop
+import top.yukonga.miuix.kmp.blur.highlight.Highlight
+import top.yukonga.miuix.kmp.blur.isRuntimeShaderSupported
+import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
+import top.yukonga.miuix.kmp.blur.textureBlur
 import android.content.Context
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -58,6 +68,15 @@ object ThemeState {
     /** 0 = off, 1 = standard, 2 = strong. */
     var haptic by mutableIntStateOf(1)
         private set
+    /** Master blur switch for the glass top/bottom bars (API 33+ only). */
+    var blurEnabled by mutableStateOf(true)
+        private set
+    /** "glass" or "opaque". */
+    var topBarStyle by mutableStateOf("glass")
+        private set
+    /** "floating" (opaque capsule), "glass" (blurred capsule) or "edge" (full-width bar). */
+    var bottomBarStyle by mutableStateOf("glass")
+        private set
     private var prefs: android.content.SharedPreferences? = null
     val accents = listOf(
         "Miuix 蓝" to Color(0xFF3482FF), "iOS 蓝" to Color(0xFF0A84FF),
@@ -72,12 +91,18 @@ object ThemeState {
         monet = prefs?.getBoolean("monet", false) ?: false
         pureBlack = prefs?.getBoolean("pure_black", true) ?: true
         haptic = prefs?.getInt("haptic", 1) ?: 1
+        blurEnabled = prefs?.getBoolean("blur_enabled", true) ?: true
+        topBarStyle = prefs?.getString("top_bar_style", "glass") ?: "glass"
+        bottomBarStyle = prefs?.getString("bottom_bar_style", "glass") ?: "glass"
     }
     fun updateMode(value: String) { mode = value; prefs?.edit()?.putString("mode", value)?.apply() }
     fun setAccent(index: Int) { accentIndex = index; prefs?.edit()?.putInt("accent", index)?.apply() }
     fun updateMonet(value: Boolean) { monet = value; prefs?.edit()?.putBoolean("monet", value)?.apply() }
     fun updatePureBlack(value: Boolean) { pureBlack = value; prefs?.edit()?.putBoolean("pure_black", value)?.apply() }
     fun updateHaptic(value: Int) { haptic = value; prefs?.edit()?.putInt("haptic", value)?.apply() }
+    fun updateBlurEnabled(value: Boolean) { blurEnabled = value; prefs?.edit()?.putBoolean("blur_enabled", value)?.apply() }
+    fun updateTopBarStyle(value: String) { topBarStyle = value; prefs?.edit()?.putString("top_bar_style", value)?.apply() }
+    fun updateBottomBarStyle(value: String) { bottomBarStyle = value; prefs?.edit()?.putString("bottom_bar_style", value)?.apply() }
 }
 
 object StashColors {
@@ -105,9 +130,51 @@ object Snack {
     val state = SnackbarHostState()
     var scope: CoroutineScope? = null
     fun show(message: String) {
-        scope?.launch { runCatching { state.showSnackbar(message) } }
+        if (message.isBlank()) return
+        // Never drop a message just because no composition bound a scope
+        // yet (e.g. a service start failure during startup): fall back to
+        // a Main-dispatcher scope so the error is always surfaced.
+        val target = scope ?: CoroutineScope(Dispatchers.Main)
+        target.launch { runCatching { state.showSnackbar(message) } }
     }
 }
+
+/**
+ * Glass-bar backdrop: captures the page content behind a bar for
+ * [textureBlur]. Returns null when blur is off or the device lacks
+ * runtime-shader support (API < 33); callers then draw the bar opaque.
+ * Follows the miuix 0.9.4 example (rememberBlurBackdrop / BlurredBar).
+ */
+@Composable
+fun rememberGlassBackdrop(active: Boolean): LayerBackdrop? {
+    if (!active || !isRuntimeShaderSupported()) return null
+    val background = StashColors.background
+    return rememberLayerBackdrop {
+        drawRect(background)
+        drawContent()
+    }
+}
+
+/** True when the device can render the glass blur at all (API 33+). */
+fun glassBlurSupported(): Boolean = isRuntimeShaderSupported()
+
+/** Applies the glass blur when [backdrop] exists; no-op (opaque) otherwise. */
+fun Modifier.glassBlur(
+    backdrop: LayerBackdrop?,
+    shape: Shape = RectangleShape,
+    blend: Color,
+    highlight: Highlight? = null,
+): Modifier = if (backdrop == null) this else textureBlur(
+    backdrop = backdrop,
+    shape = shape,
+    blurRadius = 25f,
+    colors = BlurColors(blendColors = listOf(BlendColorEntry(color = blend))),
+    highlight = highlight,
+)
+
+@Composable
+fun glassHighlight(): Highlight =
+    if (StashColors.dark) Highlight.GlassStrokeMiddleDark else Highlight.GlassStrokeMiddleLight
 
 @Composable
 fun GroupTitle(title: String, modifier: Modifier = Modifier) {

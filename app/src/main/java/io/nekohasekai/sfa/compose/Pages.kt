@@ -816,7 +816,7 @@ internal fun AboutPage(onBack: () -> Unit) {
     ListScaffold("关于", onBack) {
         GroupTitle("Singbox R")
         StashCard {
-            FormRow("版本", "2.0.0-compose.4")
+            FormRow("版本", "2.0.0-compose.6")
             Hairline(); FormRow("内核", "sing-box 1.15.0-beta.1 + reF1nd")
             Hairline(); FormRow("界面", "Kotlin Compose + Miuix")
             Hairline(); FormRow("仓库", "github.com/Felixardian/SBR")

@@ -21,6 +21,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
+import top.yukonga.miuix.kmp.blur.layerBackdrop
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -66,39 +70,73 @@ internal data class FieldSpec(
     val options: List<String> = emptyList(), val placeholder: String = "可选",
 )
 
+/**
+ * Full-screen page scaffold with an overlay top bar. The scroll content
+ * extends behind the bar and is captured as the glass backdrop, so with
+ * blur on (API 33+) the bar shows the blurred content scrolling under
+ * it; with blur off / unsupported / opaque style the bar is solid and
+ * the layout is identical to the pre-glass version. The content top
+ * reserve is the measured bar height, so GroupTitle spacing is kept.
+ */
 @Composable
-internal fun FormScaffold(title: String, onCancel: () -> Unit, onDone: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
+private fun GlassTopScaffold(
+    title: String,
+    navigationIcon: @Composable () -> Unit,
+    actions: @Composable RowScope.() -> Unit,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    val backdrop = rememberGlassBackdrop(
+        ThemeState.blurEnabled && ThemeState.topBarStyle == "glass",
+    )
+    val density = LocalDensity.current
+    var barHeight by remember { mutableStateOf(96.dp) }
     Box(Modifier.fillMaxSize().background(StashColors.background)) {
-        Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()
-            .padding(horizontal = 16.dp).padding(top = 12.dp, bottom = 16.dp)) {
-            // Miuix SmallTopAppBar, Stash capsule actions.
+        Column(
+            Modifier.fillMaxSize()
+                .then(if (backdrop != null) Modifier.layerBackdrop(backdrop) else Modifier)
+                .navigationBarsPadding()
+                .padding(horizontal = 16.dp).padding(bottom = 16.dp)
+                .verticalScroll(rememberScrollState()),
+        ) {
+            Spacer(Modifier.height(barHeight))
+            content()
+        }
+        Box(
+            Modifier.fillMaxWidth()
+                .glassBlur(backdrop, RectangleShape, StashColors.background.copy(alpha = 0.8f))
+                .then(if (backdrop == null) Modifier.background(StashColors.background) else Modifier)
+                .onSizeChanged { barHeight = with(density) { it.height.toDp() } }
+                .statusBarsPadding()
+                .padding(horizontal = 16.dp).padding(top = 12.dp, bottom = 8.dp),
+        ) {
             SmallTopAppBar(
-                title = title, color = StashColors.background, titleColor = StashColors.text,
+                title = title, color = Color.Transparent, titleColor = StashColors.text,
                 defaultWindowInsetsPadding = false,
-                navigationIcon = { Capsule("取消") { onCancel() } },
-                actions = { PrimaryButton("完成") { onDone() } },
+                navigationIcon = navigationIcon,
+                actions = actions,
             )
-            Spacer(Modifier.height(8.dp))
-            Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), content = content)
         }
     }
 }
 
 @Composable
+internal fun FormScaffold(title: String, onCancel: () -> Unit, onDone: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
+    GlassTopScaffold(
+        title = title,
+        navigationIcon = { Capsule("取消") { onCancel() } },
+        actions = { PrimaryButton("完成") { onDone() } },
+        content = content,
+    )
+}
+
+@Composable
 internal fun ListScaffold(title: String, onBack: () -> Unit, onAdd: (() -> Unit)? = null, content: @Composable ColumnScope.() -> Unit) {
-    Box(Modifier.fillMaxSize().background(StashColors.background)) {
-        Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()
-            .padding(horizontal = 16.dp).padding(top = 12.dp, bottom = 16.dp)) {
-            SmallTopAppBar(
-                title = title, color = StashColors.background, titleColor = StashColors.text,
-                defaultWindowInsetsPadding = false,
-                navigationIcon = { IconCapsule(MiuixIcons.Back, "返回") { onBack() } },
-                actions = { if (onAdd != null) IconCapsule(MiuixIcons.Add, "添加") { onAdd() } },
-            )
-            Spacer(Modifier.height(8.dp))
-            Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), content = content)
-        }
-    }
+    GlassTopScaffold(
+        title = title,
+        navigationIcon = { IconCapsule(MiuixIcons.Back, "返回") { onBack() } },
+        actions = { if (onAdd != null) IconCapsule(MiuixIcons.Add, "添加") { onAdd() } },
+        content = content,
+    )
 }
 
 @Composable
@@ -888,6 +926,34 @@ internal fun ThemePage(onBack: () -> Unit) {
             }
         }
         if (ThemeState.monet) GroupNote("Monet 开启时配色来自系统壁纸，主题色不生效。")
+        GroupTitle("玻璃栏")
+        StashCard {
+            SwitchPreference(
+                checked = ThemeState.blurEnabled, onCheckedChange = { ThemeState.updateBlurEnabled(it) },
+                title = "模糊",
+                summary = "顶栏与底栏透出背景内容",
+                insideMargin = PaddingValues(horizontal = 16.dp, vertical = 13.dp),
+            )
+            Hairline()
+            val topStyles = listOf("glass" to "玻璃", "opaque" to "不透明")
+            OverlayDropdownPreference(
+                items = topStyles.map { it.second },
+                selectedIndex = topStyles.indexOfFirst { it.first == ThemeState.topBarStyle }.coerceAtLeast(0),
+                title = "顶栏样式",
+                insideMargin = PaddingValues(horizontal = 16.dp, vertical = 13.dp),
+                onSelectedIndexChange = { ThemeState.updateTopBarStyle(topStyles[it].first) },
+            )
+            Hairline()
+            val bottomStyles = listOf("floating" to "浮动", "glass" to "玻璃", "edge" to "贴边")
+            OverlayDropdownPreference(
+                items = bottomStyles.map { it.second },
+                selectedIndex = bottomStyles.indexOfFirst { it.first == ThemeState.bottomBarStyle }.coerceAtLeast(0),
+                title = "底栏样式",
+                insideMargin = PaddingValues(horizontal = 16.dp, vertical = 13.dp),
+                onSelectedIndexChange = { ThemeState.updateBottomBarStyle(bottomStyles[it].first) },
+            )
+        }
+        if (!glassBlurSupported()) GroupNote("当前系统版本不支持模糊（需 Android 13+），栏自动不透明。")
         GroupTitle("触觉反馈")
         StashCard {
             OverlayDropdownPreference(

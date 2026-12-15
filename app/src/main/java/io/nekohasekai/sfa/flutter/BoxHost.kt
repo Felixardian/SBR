@@ -67,7 +67,7 @@ internal class BoxHost(
     private val startResult = ServiceStartResult()
     private var startJob: Job? = null
     private var permissionJob: Job? = null
-    private var notificationPermissionRequested = false
+    private var serviceLaunched = false
     private var closing = false
     private var closeInitiated = false
     private var preparingExit = false
@@ -213,15 +213,18 @@ internal class BoxHost(
     fun startService() {
         if (closing || startJob?.isActive == true || permissionJob?.isActive == true) return
         if (serviceStatus.value != Status.Stopped) return
+        // Immediate feedback: the power button must react on tap, before
+        // any permission prompt or service hand-off. failStart() resets
+        // this to Stopped (and reports the error) on every failure path.
+        serviceStatus.value = Status.Starting
         startJob = lifecycleScope.launch {
             try {
                 initialize()
                 require(Settings.selectedProfile != -1L) { getString(R.string.error_empty_configuration) }
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !ServiceNotification.checkPermission()) {
-                    if (!notificationPermissionRequested) {
-                        notificationPermissionRequested = true
-                        requestUi("permission.notification", null)
-                    }
+                    // Ask on every attempt: a previous denial must not make
+                    // later taps fail without ever showing the prompt again.
+                    requestUi("permission.notification", null)
                     if (!ServiceNotification.checkPermission() && Settings.dynamicNotification) {
                         failStart(getString(R.string.notification_permission_required_description))
                         return@launch
@@ -235,22 +238,35 @@ internal class BoxHost(
                         return@launch
                     }
                 }
-                serviceStatus.value = Status.Starting
+                serviceLaunched = true
                 ContextCompat.startForegroundService(this@BoxHost, Intent(this@BoxHost, Settings.serviceClass()))
                 Settings.startedByUser = true
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                if (!serviceLaunched && serviceStatus.value == Status.Starting) {
+                    serviceStatus.value = Status.Stopped
+                }
                 throw cancelled
             } catch (error: Exception) {
-                serviceStatus.value = Status.Stopped
                 failStart(error.message ?: error.toString())
             }
         }
     }
 
     fun stopService() {
+        val wasLaunched = serviceLaunched
         startJob?.cancel()
         permissionJob?.cancel()
         startResult.failed(IllegalStateException("Service start cancelled"))
+        // Immediate feedback on tap. If the foreground service was never
+        // launched (still waiting on a permission), no status callback
+        // will arrive, so settle straight back to Stopped instead of
+        // being stuck in Stopping.
+        serviceStatus.value = when {
+            serviceStatus.value == Status.Started -> Status.Stopping
+            serviceStatus.value == Status.Starting && wasLaunched -> Status.Stopping
+            serviceStatus.value == Status.Starting -> Status.Stopped
+            else -> serviceStatus.value
+        }
         BoxService.stop()
     }
 
@@ -287,6 +303,7 @@ internal class BoxHost(
     }
 
     override fun onServiceStatusChanged(status: Status) {
+        if (status == Status.Stopped) serviceLaunched = false
         serviceStatus.value = status
         connected.complete(Unit)
         if (status == Status.Started) startResult.started()
@@ -305,7 +322,15 @@ internal class BoxHost(
                 try {
                     val granted = requestUi("permission.location", null) == true
                     permissionJob = null
-                    if (granted) startService() else failStart(getString(R.string.location_permission_description))
+                    if (granted) {
+                        // The alerting service instance stops itself; wait
+                        // for Stopped so startService()'s guard cannot
+                        // silently swallow the restart.
+                        runCatching {
+                            withTimeout(5_000) { serviceStatus.first { it == Status.Stopped } }
+                        }
+                        startService()
+                    } else failStart(getString(R.string.location_permission_description))
                 } catch (cancelled: kotlinx.coroutines.CancellationException) {
                     throw cancelled
                 } catch (error: Exception) {
@@ -325,6 +350,10 @@ internal class BoxHost(
     }
 
     private fun failStart(message: String) {
+        serviceLaunched = false
+        // A failed start must not leave the UI stuck in Starting; a
+        // service that already reached Started keeps its live status.
+        if (serviceStatus.value != Status.Started) serviceStatus.value = Status.Stopped
         startResult.failed(IllegalStateException(message))
         reportError(message)
     }
