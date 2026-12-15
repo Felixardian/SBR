@@ -14,7 +14,16 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeLeft
+import androidx.compose.ui.test.swipe
 import androidx.compose.ui.test.swipeRight
+import androidx.compose.ui.geometry.Offset
+import io.nekohasekai.sfa.compose.liquid.IosLiquidGlassNavigationBar
+import top.yukonga.miuix.kmp.basic.NavigationItem
+import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
+import top.yukonga.miuix.kmp.icon.MiuixIcons
+import top.yukonga.miuix.kmp.icon.extended.Home
+import top.yukonga.miuix.kmp.icon.extended.Layers
+import top.yukonga.miuix.kmp.icon.extended.Tune
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import org.junit.Assert.assertEquals
@@ -100,5 +109,41 @@ class Compose10Test {
         composeRule.waitForIdle()
         assertNull(state.openKey)
         assertEquals(0, edited)
+    }
+
+    /**
+     * Liquid-glass bar: press-drag the capsule across tabs and release;
+     * it must follow and snap, firing onItemClick with the target tab.
+     * Regression: compose.8 consumed gesture changes in one detector,
+     * cancelling the other, so the capsule never dragged on device.
+     */
+    @Test
+    fun liquidBarDragSnapsToTab() {
+        var clicked = -1
+        composeRule.setContent {
+            MiuixTheme(colors = lightColorScheme()) {
+                val backdrop = rememberLayerBackdrop()
+                IosLiquidGlassNavigationBar(
+                    items = listOf(
+                        NavigationItem("首页", MiuixIcons.Home),
+                        NavigationItem("代理", MiuixIcons.Layers),
+                        NavigationItem("工具", MiuixIcons.Tune),
+                    ),
+                    selectedIndex = 2,
+                    onItemClick = { clicked = it },
+                    backdrop = backdrop,
+                    isBlurActive = true,
+                )
+            }
+        }
+        composeRule.onNodeWithText("工具").performTouchInput {
+            swipe(
+                start = Offset(center.x, center.y),
+                end = Offset(center.x - width * 2f, center.y),
+                durationMillis = 400,
+            )
+        }
+        composeRule.waitForIdle()
+        assertEquals(0, clicked)
     }
 }

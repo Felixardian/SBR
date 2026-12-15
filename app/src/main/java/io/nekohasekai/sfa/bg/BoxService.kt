@@ -42,12 +42,15 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.GlobalScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -76,6 +79,11 @@ class BoxService(private val service: Service, private val platformInterface: Pl
         private val _dashboardConfig = MutableStateFlow<DashboardConfig?>(null)
         internal val dashboardConfig = _dashboardConfig.asStateFlow()
         private const val TAG = "BoxService"
+        // Core start blocks on provider/rule-set downloads, DNS and TUN
+        // setup inside a native call; without a watchdog an unreachable
+        // subscription leaves the UI/notification in Starting forever.
+        private const val START_TIMEOUT_MS = 60_000L
+        private const val STOP_JOIN_TIMEOUT_MS = 5_000L
 
         @OptIn(DelicateCoroutinesApi::class)
         fun start() = GlobalScope.launch(Dispatchers.Main.immediate) {
@@ -153,6 +161,8 @@ class BoxService(private val service: Service, private val platformInterface: Pl
 
     private var lastProfileName = ""
     private var startupJob: Job? = null
+    private var watchdogJob: Job? = null
+    @Volatile private var startStage = "读取配置"
     @Volatile private var stopRequested = false
     @Volatile private var serviceGeneration = 0L
     private val profileApplications = AtomicInteger()
@@ -179,7 +189,7 @@ class BoxService(private val service: Service, private val platformInterface: Pl
             }
 
             DefaultNetworkMonitor.start()
-
+            startStage = "启动内核（订阅/规则集下载、DNS、TUN 建立）"
             try {
                 startOrReloadCore(content, generation, File(profile.typed.path).parent.orEmpty())
             } catch (e: Exception) {
@@ -187,6 +197,7 @@ class BoxService(private val service: Service, private val platformInterface: Pl
                 return
             }
 
+            startStage = "检查 Wi-Fi 定位权限"
             if (commandServer.needWIFIState()) {
                 val wifiPermission =
                     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
@@ -342,6 +353,7 @@ class BoxService(private val service: Service, private val platformInterface: Pl
     // failure can wake the UI's recovery while error handling is still running.
     private fun stopService(alert: Pair<Alert, String?>? = null) {
         if (stopRequested) return
+        watchdogJob?.cancel()
         if (status.value != Status.Started && status.value != Status.Starting) return
         stopRequested = true
         updateStatus(Status.Stopping)
@@ -351,7 +363,12 @@ class BoxService(private val service: Service, private val platformInterface: Pl
         }
         notification.close()
         GlobalScope.launch(Dispatchers.IO) {
-            startupJob?.join()
+            // A native core start stuck on downloads must not wedge the
+            // stop path in Stopping forever: give it a bounded join,
+            // then tear down anyway.
+            if (withTimeoutOrNull(STOP_JOIN_TIMEOUT_MS) { startupJob?.join() } == null) {
+                Log.w(TAG, "Startup still running after ${STOP_JOIN_TIMEOUT_MS}ms; forcing teardown")
+            }
             val pfd = fileDescriptor
             if (pfd != null) {
                 pfd.close()
@@ -359,12 +376,16 @@ class BoxService(private val service: Service, private val platformInterface: Pl
             }
             DefaultNetworkMonitor.stop()
             if (::commandServer.isInitialized) {
-                closeService()
-                // After the core closes its connections, so final CLOSED
-                // remainders are booked before the flush; before the command
-                // server closes, so the accounting stream is still up.
+                // Native close can block behind a stuck start; run it
+                // aside with a bound so Stopped is always reached.
+                val closing = async(Dispatchers.IO) {
+                    closeService()
+                    runCatching { commandServer.close() }
+                }
+                if (withTimeoutOrNull(STOP_JOIN_TIMEOUT_MS) { closing.await() } == null) {
+                    Log.w(TAG, "Core close timed out; continuing teardown")
+                }
                 trafficRecorder.stop()
-                runCatching { commandServer.close() }
             }
             Libbox.discardPowerReportDraft()
             PowerReportManager.refresh()
@@ -429,6 +450,7 @@ class BoxService(private val service: Service, private val platformInterface: Pl
             receiverRegistered = true
         }
 
+        startStage = "初始化内核"
         startupJob = GlobalScope.launch(Dispatchers.IO) {
             Settings.startedByUser = true
             try {
@@ -439,6 +461,20 @@ class BoxService(private val service: Service, private val platformInterface: Pl
                 return@launch
             }
             startService(generation)
+        }
+        watchdogJob?.cancel()
+        watchdogJob = GlobalScope.launch(Dispatchers.IO) {
+            delay(START_TIMEOUT_MS)
+            if (generation == serviceGeneration && !stopRequested &&
+                lastStatus == Status.Starting
+            ) {
+                Log.e(TAG, "Start timed out at stage: $startStage")
+                stopAndAlert(
+                    generation, Alert.StartService,
+                    "启动超时（${START_TIMEOUT_MS / 1000}秒），卡在「$startStage」。" +
+                        "多为订阅/规则集下载或 DNS 不可达，请检查网络（Wi-Fi/移动数据）后重试",
+                )
+            }
         }
         return Service.START_NOT_STICKY
     }

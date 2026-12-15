@@ -36,7 +36,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.changedToDown
-import androidx.compose.ui.input.pointer.changedToUpOrCanceled
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.IntOffset
@@ -237,7 +236,7 @@ fun SwipeDeleteRow(
                         if ((change.position - downPosition).getDistance() >
                             viewConfiguration.touchSlop
                         ) moved = true
-                        if (change.changedToUpOrCanceled()) {
+                        if (!change.pressed) {
                             if (wasOpen && !moved) {
                                 val onDeleteButton = state.openKey == key &&
                                     downPosition.x > size.width - revealPx

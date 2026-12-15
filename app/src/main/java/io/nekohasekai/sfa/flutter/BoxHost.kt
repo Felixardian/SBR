@@ -36,6 +36,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
@@ -66,6 +67,7 @@ internal class BoxHost(
     private var intentStateToken: String? = null
     private val startResult = ServiceStartResult()
     private var startJob: Job? = null
+    private var startWatchdogJob: Job? = null
     private var permissionJob: Job? = null
     private var serviceLaunched = false
     private var closing = false
@@ -245,6 +247,17 @@ internal class BoxHost(
                 serviceLaunched = true
                 ContextCompat.startForegroundService(this@BoxHost, Intent(this@BoxHost, Settings.serviceClass()))
                 Settings.startedByUser = true
+                // Second-layer watchdog (the service has its own 60s one):
+                // if no Started/alert callback ever arrives, fail loudly
+                // and stop instead of sitting in Starting forever.
+                startWatchdogJob?.cancel()
+                startWatchdogJob = lifecycleScope.launch {
+                    delay(75_000)
+                    if (serviceStatus.value == Status.Starting) {
+                        BoxService.stop()
+                        failStart("启动超时：服务无响应，可能卡在订阅/规则集下载或 DNS，请检查网络后重试")
+                    }
+                }
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
                 if (!serviceLaunched && serviceStatus.value == Status.Starting) {
                     serviceStatus.value = Status.Stopped
@@ -261,6 +274,7 @@ internal class BoxHost(
 
     fun stopService() {
         val wasLaunched = serviceLaunched
+        startWatchdogJob?.cancel()
         startJob?.cancel()
         permissionJob?.cancel()
         startResult.failed(IllegalStateException("Service start cancelled"))
@@ -311,6 +325,10 @@ internal class BoxHost(
     }
 
     override fun onServiceStatusChanged(status: Status) {
+        if (status == Status.Started || status == Status.Stopped) {
+            startWatchdogJob?.cancel()
+            startWatchdogJob = null
+        }
         if (status == Status.Stopped) serviceLaunched = false
         serviceStatus.value = status
         connected.complete(Unit)
