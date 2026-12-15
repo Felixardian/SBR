@@ -19,6 +19,9 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -711,7 +714,8 @@ internal fun LogsPage(status: Status, onBack: () -> Unit) {
             Capsule(if (paused) "继续" else "暂停") { paused = !paused }
             Capsule("清空") { vm.requestClearLogs(); snapshot = emptyList() }
         }
-        GroupTitle(if (status == Status.Started) "日志（${logs.size}）" else "服务未运行")
+        GroupTitle(if (status == Status.Started) "日志（${logs.size}）" +
+            (state.defaultLogLevel?.let { " · 级别 ${it.label.lowercase()}" } ?: "") else "服务未运行")
         StashCard {
             if (logs.isEmpty()) FormRow("暂无日志", "")
             logs.forEachIndexed { index, log ->
@@ -728,13 +732,108 @@ internal fun LogsPage(status: Status, onBack: () -> Unit) {
 }
 
 // ---------- tools ----------
+/** Index of the first tailscale endpoint in the raw endpoints array, -1 when absent. */
+internal fun tailscaleEndpointIndex(root: JSONObject): Int {
+    val array = root.optJSONArray("endpoints") ?: return -1
+    for (i in 0 until array.length()) {
+        if (array.optJSONObject(i)?.optString("type") == "tailscale") return i
+    }
+    return -1
+}
+
+internal fun tailscaleEndpointCount(root: JSONObject): Int {
+    val array = root.optJSONArray("endpoints") ?: return 0
+    return (0 until array.length()).count {
+        array.optJSONObject(it)?.optString("type") == "tailscale"
+    }
+}
+
 /**
- * Tailscale tool page (replaces the old local-shell terminal entry).
- * Configuration side: lists/adds/removes `endpoints` entries of type
- * tailscale in the selected profile. Runtime side: when the service is
- * running, subscribes to the core Tailscale status stream and shows
- * backend state, auth URL, self peer and peers. Nothing is faked:
- * stopped service shows config only and says so.
+ * Enable/disable Tailscale on a deep-copied root. Disabling removes the
+ * endpoint and returns it as the stash so re-enabling restores the exact
+ * original values; enabling inserts the stash (or a minimal default).
+ */
+internal fun setTailscaleEnabled(
+    root: JSONObject, enabled: Boolean, stash: JSONObject?,
+): JSONObject? {
+    val index = tailscaleEndpointIndex(root)
+    if (enabled) {
+        if (index >= 0) return null
+        val endpoint = stash?.let { JSONObject(it.toString()) }
+            ?: JSONObject().put("type", "tailscale").put("tag", "tailscale")
+        if (endpoint.optString("type") != "tailscale") endpoint.put("type", "tailscale")
+        if (endpoint.optString("tag").isEmpty()) endpoint.put("tag", "tailscale")
+        root.ensureArray("endpoints").put(endpoint)
+        return null
+    }
+    if (index < 0) return stash
+    val removed = root.optJSONArray("endpoints")!!.optJSONObject(index)
+    root.optJSONArray("endpoints")!!.remove(index)
+    if (root.optJSONArray("endpoints")?.length() == 0) root.remove("endpoints")
+    return removed?.let { JSONObject(it.toString()) }
+}
+
+/** Set one field on the managed endpoint; blank/false removes the key. */
+internal fun updateTailscaleField(root: JSONObject, key: String, value: Any?) {
+    val index = tailscaleEndpointIndex(root)
+    if (index < 0) return
+    val endpoint = root.optJSONArray("endpoints")!!.optJSONObject(index) ?: return
+    when {
+        value == null || value == false || (value is String && value.isBlank()) ->
+            endpoint.remove(key)
+        value is String -> endpoint.put(key, value.trim())
+        else -> endpoint.put(key, value)
+    }
+}
+
+/** Full-screen single-value editor (no half-screen sheets). */
+@Composable
+private fun TailscaleTextEditPage(
+    title: String, initial: String, placeholder: String, note: String,
+    onDismiss: () -> Unit, onDone: (String) -> Unit,
+) {
+    var text by remember { mutableStateOf(initial) }
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        Box(Modifier.fillMaxSize().background(StashColors.background)) {
+            Column(
+                Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()
+                    .padding(horizontal = 16.dp).padding(top = 12.dp, bottom = 16.dp),
+            ) {
+                Row(
+                    Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Capsule("取消") { onDismiss() }
+                    Text(title, fontSize = 17.sp, fontWeight = FontWeight.Bold,
+                        color = StashColors.text)
+                    PrimaryButton("完成") { onDone(text) }
+                }
+                Spacer(Modifier.height(20.dp))
+                StashCard {
+                    Column(Modifier.padding(16.dp)) {
+                        StashTextField(text, { text = it }, label = placeholder,
+                            singleLine = true, modifier = Modifier.fillMaxWidth())
+                    }
+                }
+                GroupNote(note)
+            }
+        }
+    }
+}
+
+/**
+ * Tailscale settings, reference layout: enable switch, front proxy
+ * (detour), this device (hostname/ephemeral), routes (accept_routes,
+ * exit_node_allow_lan_access, advertise_exit_node), login (control
+ * server official/custom, auth key or browser login). The switch
+ * writes/removes the tailscale endpoint in the current config; the
+ * removed endpoint is stashed locally so re-enabling restores it.
+ * Only the first tailscale endpoint is managed here; extra endpoints
+ * stay untouched (edit them in raw JSON). Runtime status below shows
+ * the core stream when running; nothing is faked when stopped.
  */
 @Composable
 internal fun TailscalePage(
@@ -742,25 +841,55 @@ internal fun TailscalePage(
     onSave: (JSONObject) -> Unit,
 ) {
     val context = LocalContext.current
-    val endpoints = remember(config.revision) {
-        val array = config.root.optJSONArray("endpoints")
-        buildList {
-            if (array != null) for (i in 0 until array.length()) {
-                val item = array.optJSONObject(i) ?: continue
-                if (item.optString("type") == "tailscale") add(i to item)
+    val scope = rememberCoroutineScope()
+    val prefs = remember {
+        context.getSharedPreferences("sbr_tailscale", android.content.Context.MODE_PRIVATE)
+    }
+    var stash by remember(config.revision) {
+        mutableStateOf(prefs.getString("endpoint_stash", null)?.let {
+            runCatching { JSONObject(it) }.getOrNull()
+        })
+    }
+    val index = tailscaleEndpointIndex(config.root)
+    val endpoint = if (index >= 0) {
+        config.root.optJSONArray("endpoints")?.optJSONObject(index)
+    } else null
+    val enabled = endpoint != null
+    // Values shown come from the live endpoint, or the stash while off.
+    val shown = endpoint ?: stash
+    val extraCount = (tailscaleEndpointCount(config.root) - 1).coerceAtLeast(0)
+    var editing by remember { mutableStateOf<String?>(null) }
+    var formError by remember { mutableStateOf("") }
+
+    fun saveRoot(transform: (JSONObject) -> Unit) {
+        val base = config
+        scope.launch(Dispatchers.Default) {
+            val root = base.root.deepCopy()
+            transform(root)
+            withContext(Dispatchers.Main) { onSave(root) }
+        }
+    }
+    fun setEnabled(value: Boolean) {
+        formError = ""
+        val base = config
+        val currentStash = stash
+        scope.launch(Dispatchers.Default) {
+            val root = base.root.deepCopy()
+            val newStash = setTailscaleEnabled(root, value, currentStash)
+            withContext(Dispatchers.Main) {
+                if (!value) {
+                    stash = newStash
+                    prefs.edit().putString("endpoint_stash", newStash?.toString()).apply()
+                }
+                onSave(root)
             }
         }
     }
-    var tag by remember { mutableStateOf("tailscale") }
-    var hostname by remember { mutableStateOf("") }
-    var authKey by remember { mutableStateOf("") }
-    var controlUrl by remember { mutableStateOf("") }
-    var acceptRoutes by remember { mutableStateOf(false) }
-    var advertiseExitNode by remember { mutableStateOf(false) }
-    var ephemeral by remember { mutableStateOf(false) }
-    var formError by remember { mutableStateOf("") }
-    val swipeState = rememberSwipeDeleteState()
-    val scope = rememberCoroutineScope()
+    fun setField(key: String, value: Any?) {
+        if (!enabled) return
+        formError = ""
+        saveRoot { updateTailscaleField(it, key, value) }
+    }
 
     val statusVm: TailscaleStatusViewModel = viewModel()
     val runtime by statusVm.uiState.collectAsState()
@@ -769,139 +898,113 @@ internal fun TailscalePage(
         onDispose { statusVm.cancel() }
     }
 
-    ListScaffold("Tailscale", onBack) {
-        GroupTitle("已配置的 Endpoint")
+    ListScaffold("Tailscale 设置", onBack) {
+        Spacer(Modifier.height(12.dp))
         StashCard {
-            if (endpoints.isEmpty()) {
-                FormRow("暂无 Tailscale endpoint", "在下方添加")
+            SwitchRow("启用 Tailscale", enabled) { setEnabled(it) }
+        }
+        GroupNote(
+            "endpoint 写入当前配置（tag ${shown?.optString("tag")?.ifEmpty { "tailscale" } ?: "tailscale"}），" +
+                "重启服务后生效；关闭时原值保留，重新开启恢复。" +
+                if (extraCount > 0) "另有 $extraCount 个 tailscale endpoint 未在此页管理，可在原始 JSON 编辑。" else ""
+        )
+
+        // Disabled state greys the sections out, like the reference.
+        val sectionAlpha = if (enabled) 1f else 0.45f
+        Column(Modifier.alpha(sectionAlpha)) {
+            Spacer(Modifier.height(8.dp))
+            StashCard {
+                SingleRefRow(
+                    "前置代理", shown?.optString("detour").orEmpty(),
+                    outboundSelectorOptions(config), emptyLabel = "直连",
+                ) { setField("detour", it) }
             }
-            endpoints.forEachIndexed { position, (index, endpoint) ->
-                if (position > 0) Hairline()
-                SwipeDeleteRow(swipeState, key = index, onDelete = {
-                    val snapshot = config.root
-                    val base = config
-                    // index is already the raw endpoints index here.
-                    scope.launch(Dispatchers.Default) {
-                        val root = base.root.deepCopy()
-                        root.optJSONArray("endpoints")?.remove(index)
-                        withContext(Dispatchers.Main) { onSave(root) }
-                    }
-                    Snack.showUndo("已删除") { onSave(snapshot); Snack.show("已恢复") }
-                }) {
-                    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
-                        Text(endpoint.optString("tag").ifEmpty { "tailscale" },
-                            fontSize = 16.sp, color = StashColors.text)
-                        Text(
-                            listOf(
-                                endpoint.optString("hostname").takeIf { it.isNotEmpty() }?.let { "主机名 $it" },
-                                endpoint.optString("control_url").takeIf { it.isNotEmpty() },
-                                if (endpoint.optString("auth_key").isNotEmpty()) "auth_key 已设置" else "auth_key 未设置（启动后浏览器授权）",
-                                if (endpoint.optBoolean("accept_routes")) "接受路由" else null,
-                                if (endpoint.optBoolean("advertise_exit_node")) "宣告为出口节点" else null,
-                            ).filterNotNull().joinToString(" · "),
-                            fontSize = 13.sp, color = StashColors.secondary,
-                            maxLines = 2, overflow = TextOverflow.Ellipsis,
-                        )
-                    }
+            if (!enabled) GroupNote("开启 Tailscale 后可设置")
+
+            GroupTitle("本机")
+            StashCard {
+                FormRow(
+                    "设备名称",
+                    shown?.optString("hostname")?.ifEmpty { "未设置" } ?: "未设置",
+                    chevron = true,
+                ) { if (enabled) editing = "hostname" }
+                Hairline()
+                SwitchRow("临时设备", shown?.optBoolean("ephemeral") == true) {
+                    setField("ephemeral", it)
                 }
             }
-        }
-        GroupNote("左滑删除。endpoint 保存到当前配置，重启服务后生效；在规则/出站里用它的 tag 引用。")
 
-        GroupTitle("添加 Endpoint")
-        StashCard {
-            Column(Modifier.padding(16.dp)) {
-                StashTextField(tag, { tag = it }, label = "标签 tag", singleLine = true,
-                    modifier = Modifier.fillMaxWidth())
-                Spacer(Modifier.height(10.dp))
-                StashTextField(hostname, { hostname = it }, label = "主机名 hostname（可选）", singleLine = true,
-                    modifier = Modifier.fillMaxWidth())
-                Spacer(Modifier.height(10.dp))
-                StashTextField(authKey, { authKey = it }, label = "auth_key（可选，留空则浏览器授权）", singleLine = true,
-                    modifier = Modifier.fillMaxWidth())
-                Spacer(Modifier.height(10.dp))
-                StashTextField(controlUrl, { controlUrl = it }, label = "control_url（可选，自建 Headscale 填）", singleLine = true,
-                    modifier = Modifier.fillMaxWidth())
-            }
-            Hairline()
-            SwitchRow("接受路由 accept_routes", acceptRoutes) { acceptRoutes = it }
-            Hairline()
-            SwitchRow("宣告为出口节点 advertise_exit_node", advertiseExitNode) { advertiseExitNode = it }
-            Hairline()
-            SwitchRow("临时节点 ephemeral", ephemeral) { ephemeral = it }
-            if (formError.isNotEmpty()) {
+            GroupTitle("路由")
+            StashCard {
+                SwitchRow("接受子网路由", shown?.optBoolean("accept_routes") == true) {
+                    setField("accept_routes", it)
+                }
                 Hairline()
-                Text(formError, color = Color(0xFFFF3B30), fontSize = 13.sp,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp))
+                SwitchRow(
+                    "使用出口节点时允许访问局域网",
+                    shown?.optBoolean("exit_node_allow_lan_access") == true,
+                ) { setField("exit_node_allow_lan_access", it) }
+                Hairline()
+                SwitchRow("宣告为出口节点", shown?.optBoolean("advertise_exit_node") == true) {
+                    setField("advertise_exit_node", it)
+                }
             }
-            Box(Modifier.fillMaxWidth().padding(16.dp).clip(RoundedCornerShape(14.dp))
-                .background(StashColors.blue)
-                .clickable {
-                    val name = tag.trim()
-                    when {
-                        name.isEmpty() -> formError = "请填写标签 tag"
-                        endpoints.any { it.second.optString("tag") == name } ->
-                            formError = "标签 $name 已存在"
-                        controlUrl.isNotBlank() &&
-                            !controlUrl.trim().startsWith("http://") &&
-                            !controlUrl.trim().startsWith("https://") ->
-                            formError = "control_url 需要 http/https 链接"
-                        else -> {
-                            formError = ""
-                            val base = config
-                            val endpoint = JSONObject().put("type", "tailscale").put("tag", name)
-                            if (hostname.isNotBlank()) endpoint.put("hostname", hostname.trim())
-                            if (authKey.isNotBlank()) endpoint.put("auth_key", authKey.trim())
-                            if (controlUrl.isNotBlank()) endpoint.put("control_url", controlUrl.trim())
-                            if (acceptRoutes) endpoint.put("accept_routes", true)
-                            if (advertiseExitNode) endpoint.put("advertise_exit_node", true)
-                            if (ephemeral) endpoint.put("ephemeral", true)
-                            authKey = ""
-                            scope.launch(Dispatchers.Default) {
-                                val root = base.root.deepCopy()
-                                root.ensureArray("endpoints").put(endpoint)
-                                withContext(Dispatchers.Main) { onSave(root) }
-                            }
-                        }
-                    }
-                }.padding(vertical = 13.dp), contentAlignment = Alignment.Center) {
-                Text("添加到当前配置", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+
+            GroupTitle("登录")
+            StashCard {
+                FormRow(
+                    "控制服务器",
+                    shown?.optString("control_url")?.ifEmpty { "Tailscale 官方" }
+                        ?: "Tailscale 官方",
+                    chevron = true,
+                ) { if (enabled) editing = "control_url" }
+                Hairline()
+                FormRow(
+                    "认证密钥",
+                    if (shown?.optString("auth_key").isNullOrEmpty()) "使用浏览器登录"
+                    else "已设置",
+                    chevron = true,
+                ) { if (enabled) editing = "auth_key" }
             }
+            GroupNote("控制服务器留空用 Tailscale 官方，自建 Headscale 填地址；认证密钥留空则启动后浏览器授权，密钥只写入配置不在本页回显。")
         }
-        GroupNote("空白字段不写入配置。auth_key 只写入配置，不在本页回显。")
+        if (formError.isNotEmpty()) {
+            Text(formError, color = Color(0xFFFF3B30), fontSize = 13.sp,
+                modifier = Modifier.padding(start = 4.dp, top = 6.dp))
+        }
 
         GroupTitle("运行状态")
         StashCard {
             when {
                 status != Status.Started ->
                     FormRow("服务未运行", "启动后显示状态与节点")
-                endpoints.isEmpty() ->
-                    FormRow("未配置 endpoint", "添加并重启服务")
+                !enabled ->
+                    FormRow("未启用", "开启并重启服务")
                 runtime.endpoints.isEmpty() ->
                     FormRow("等待内核状态…", "")
-                else -> runtime.endpoints.forEachIndexed { position, endpoint ->
+                else -> runtime.endpoints.forEachIndexed { position, runtimeEndpoint ->
                     if (position > 0) Hairline()
                     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
-                        Text(endpoint.endpointTag, fontSize = 16.sp, color = StashColors.text)
+                        Text(runtimeEndpoint.endpointTag, fontSize = 16.sp, color = StashColors.text)
                         Text(
-                            listOf(endpoint.stateText.ifEmpty { endpoint.backendState },
-                                endpoint.networkName, endpoint.magicDNSSuffix)
+                            listOf(runtimeEndpoint.stateText.ifEmpty { runtimeEndpoint.backendState },
+                                runtimeEndpoint.networkName, runtimeEndpoint.magicDNSSuffix)
                                 .filter { it.isNotEmpty() }.joinToString(" · "),
                             fontSize = 13.sp, color = StashColors.secondary)
-                        endpoint.selfPeer?.let { self ->
+                        runtimeEndpoint.selfPeer?.let { self ->
                             Text("本机 ${self.displayName} · ${self.tailscaleIPs.joinToString(", ")}",
                                 fontSize = 13.sp, color = StashColors.secondary)
                         }
-                        if (endpoint.authURL.isNotEmpty()) {
+                        if (runtimeEndpoint.authURL.isNotEmpty()) {
                             Text("打开授权链接", color = StashColors.blue, fontSize = 15.sp,
                                 modifier = Modifier.padding(top = 6.dp).clickable {
                                     runCatching {
                                         context.startActivity(
-                                            Intent(Intent.ACTION_VIEW, Uri.parse(endpoint.authURL)))
+                                            Intent(Intent.ACTION_VIEW, Uri.parse(runtimeEndpoint.authURL)))
                                     }.onFailure { Snack.show("无法打开授权链接") }
                                 })
                         }
-                        val peers = endpoint.userGroups.flatMap { it.peers }
+                        val peers = runtimeEndpoint.userGroups.flatMap { it.peers }
                         if (peers.isNotEmpty()) {
                             Spacer(Modifier.height(8.dp))
                             peers.forEach { peer ->
@@ -929,6 +1032,36 @@ internal fun TailscalePage(
             }
         }
         Spacer(Modifier.height(24.dp))
+    }
+
+    when (editing) {
+        "hostname" -> TailscaleTextEditPage(
+            "设备名称", shown?.optString("hostname").orEmpty(),
+            "hostname（留空用默认）", "设备在 Tailscale 网络中的名称，重启服务后生效。",
+            onDismiss = { editing = null },
+        ) { editing = null; setField("hostname", it) }
+        "control_url" -> TailscaleTextEditPage(
+            "控制服务器", shown?.optString("control_url").orEmpty(),
+            "control_url（留空用 Tailscale 官方）",
+            "自建 Headscale 时填 http/https 地址，留空使用 Tailscale 官方。",
+            onDismiss = { editing = null },
+        ) { value ->
+            val trimmed = value.trim()
+            if (trimmed.isNotEmpty() && !trimmed.startsWith("http://") &&
+                !trimmed.startsWith("https://")
+            ) {
+                formError = "control_url 需要 http/https 链接"
+                editing = null
+            } else {
+                editing = null; setField("control_url", trimmed)
+            }
+        }
+        "auth_key" -> TailscaleTextEditPage(
+            "认证密钥", "",
+            "auth_key（留空则浏览器登录）",
+            "填入后替换现有密钥；留空完成则清除密钥，改用浏览器登录。现有密钥不在此回显。",
+            onDismiss = { editing = null },
+        ) { editing = null; setField("auth_key", it) }
     }
 }
 

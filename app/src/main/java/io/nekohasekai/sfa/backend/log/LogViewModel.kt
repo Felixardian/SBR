@@ -66,7 +66,14 @@ class LogViewModel :
     fun updateServiceStatus(status: Status) { serviceStatusFlow.value = status }
 
     override fun setDefaultLogLevel(level: Int) {
-        updateState { copy(defaultLogLevel = LogLevel.from(level)) }
+        // The level the core reports is the config log.level; the log
+        // stream itself carries every level, so filter here instead of
+        // showing trace for a config that never asked for it.
+        val configured = LogLevel.from(level)
+        viewModelScope.launch(Dispatchers.Main) {
+            buffer.retainMaxPriority(configured.priority)
+            updateState { copy(defaultLogLevel = configured, logs = buffer.snapshot()) }
+        }
     }
 
     override fun clearLogs() {
@@ -95,7 +102,10 @@ class LogViewModel :
     override fun appendLogs(message: List<LogEntry>) {
         val entries = message.map { LogEntryData(LogLevel.from(it.level), it.message) }
         viewModelScope.launch(Dispatchers.Main) {
-            buffer.append(entries)
+            // Read the configured level on Main so it is ordered after
+            // setDefaultLogLevel's update on the same queue.
+            val configured = uiState.value.defaultLogLevel
+            buffer.append(entries.filter { configured == null || configured.allows(it.level) })
             updateState { copy(logs = buffer.snapshot()) }
         }
     }

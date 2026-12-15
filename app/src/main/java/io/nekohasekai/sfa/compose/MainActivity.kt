@@ -1019,7 +1019,7 @@ private fun App(host: BoxHost, externalIntents: MutableStateFlow<Intent?>) {
         // style, or API < 33). Tab pages reserve ~116dp at the bottom
         // so the overlay bar never hides the last item.
         val bottomBackdrop = rememberGlassBackdrop(
-            ThemeState.blurEnabled && ThemeState.bottomBarStyle in setOf("glass", "edge", "liquid"),
+            ThemeState.blurEnabled && ThemeState.bottomBarStyle in setOf("edge", "liquid"),
         )
         Box(
             Modifier.fillMaxSize().statusBarsPadding()
@@ -1211,8 +1211,8 @@ private fun App(host: BoxHost, externalIntents: MutableStateFlow<Intent?>) {
 }
 
 /**
- * Bottom bar in three styles: floating opaque capsule, glass capsule
- * (blurred backdrop + glass stroke), or edge-to-edge full-width bar
+ * Bottom bar in three styles: floating classic capsule, liquid-glass
+ * capsule, or edge-to-edge full-width bar
  * (blurred when blur is on). Falls back to opaque when [backdrop] is
  * null. Capsule aligns with the 16dp card margin.
  */

@@ -14,6 +14,9 @@ enum class LogLevel(val label: String, val priority: Int) {
     companion object {
         fun from(priority: Int) = entries.firstOrNull { it.priority == priority } ?: Default
     }
+
+    /** True when [level] is at or above this configured level. */
+    fun allows(level: LogLevel): Boolean = level.priority <= priority
 }
 
 /** Bounded, unfiltered records. Filtering and pause snapshots belong to Flutter. */
@@ -29,6 +32,11 @@ internal class LogBuffer(private val limit: Int = 3000, private val now: () -> L
             if (records.size == limit) records.removeFirst()
             records.addLast(ProcessedLogEntry(++nextId, entry.copy(message = entry.message.replace(ansi, "")), now()))
         }
+    }
+
+    /** Drop records more verbose than [maxPriority] (config level). */
+    fun retainMaxPriority(maxPriority: Int) {
+        records.removeAll { it.entry.level.priority > maxPriority }
     }
 
     fun clear() = records.clear()

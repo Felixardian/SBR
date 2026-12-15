@@ -30,7 +30,11 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import android.content.Context
 import java.security.MessageDigest
+import top.yukonga.miuix.kmp.blur.blur
+import top.yukonga.miuix.kmp.blur.drawBackdrop
 import top.yukonga.miuix.kmp.blur.layerBackdrop
+import io.nekohasekai.sfa.compose.liquid.lens
+import io.nekohasekai.sfa.compose.liquid.vibrancy
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -207,7 +211,7 @@ private fun GlassTopScaffold(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val backdrop = rememberGlassBackdrop(
-        ThemeState.blurEnabled && ThemeState.topBarStyle == "glass",
+        ThemeState.blurEnabled && ThemeState.topBarStyle == "liquid",
     )
     val density = LocalDensity.current
     var barHeight by remember { mutableStateOf(96.dp) }
@@ -222,10 +226,32 @@ private fun GlassTopScaffold(
             Spacer(Modifier.height(barHeight))
             content()
         }
+        val topShape = RoundedCornerShape(bottomStart = 24.dp, bottomEnd = 24.dp)
+        val topBlend = StashColors.background.copy(alpha = 0.55f)
+        val topHighlight = if (backdrop != null) glassHighlight() else null
         Box(
             Modifier.fillMaxWidth()
-                .glassBlur(backdrop, RectangleShape, StashColors.background.copy(alpha = 0.8f))
-                .then(if (backdrop == null) Modifier.background(StashColors.background) else Modifier)
+                .then(
+                    if (backdrop != null) {
+                        // Liquid glass top bar: same vibrancy + blur + lens
+                        // refraction + highlight as the liquid bottom bar.
+                        Modifier.drawBackdrop(
+                            backdrop = backdrop,
+                            shape = { topShape },
+                            effects = {
+                                padding = maxOf(padding, 24.dp.toPx())
+                                vibrancy()
+                                blur(4.dp.toPx(), 4.dp.toPx())
+                                lens(
+                                    refractionHeight = 16.dp.toPx(),
+                                    refractionAmount = 16.dp.toPx(),
+                                )
+                            },
+                            highlight = { topHighlight!! },
+                            onDrawSurface = { drawRect(topBlend) },
+                        )
+                    } else Modifier.background(StashColors.background)
+                )
                 .onSizeChanged { barHeight = with(density) { it.height.toDp() } }
                 .statusBarsPadding()
                 .padding(horizontal = 16.dp).padding(top = 12.dp, bottom = 8.dp),
@@ -419,18 +445,19 @@ private fun withLegacyRefs(options: List<RefOption>, referenced: Collection<Stri
 @Composable
 internal fun SingleRefRow(
     label: String, value: String, options: List<RefOption>,
-    allowEmpty: Boolean = true, onChange: (String) -> Unit,
+    allowEmpty: Boolean = true, emptyLabel: String = "未设置",
+    onChange: (String) -> Unit,
 ) {
     var showPicker by remember { mutableStateOf(false) }
-    FormRow(label, value.ifEmpty { "未设置" }, valueColor = StashColors.blue, menu = true) {
+    FormRow(label, value.ifEmpty { emptyLabel }, valueColor = StashColors.blue, menu = true) {
         showPicker = true
     }
     if (showPicker) {
         val refs = withLegacyRefs(options, listOf(value))
-        val pickerOptions = (if (allowEmpty) listOf(RefOption("", "未设置")) else emptyList()) + refs
+        val pickerOptions = (if (allowEmpty) listOf(RefOption("", emptyLabel)) else emptyList()) + refs
         FullScreenPicker(
             title = label,
-            options = pickerOptions.map { it.tag.ifEmpty { "未设置" } },
+            options = pickerOptions.map { it.tag.ifEmpty { emptyLabel } },
             descriptions = pickerOptions.map { it.description },
             groups = pickerOptions.map { it.group },
             selectedIndex = pickerOptions.indexOfFirst { it.tag == value }.coerceAtLeast(0),
@@ -3071,7 +3098,7 @@ internal fun ThemePage(onBack: () -> Unit) {
                 IosSwitch(ThemeState.blurEnabled) { ThemeState.updateBlurEnabled(it) }
             }
             Hairline()
-            val topStyles = listOf("glass" to "玻璃", "opaque" to "不透明")
+            val topStyles = listOf("liquid" to "液态玻璃", "opaque" to "不透明")
             OverlayDropdownPreference(
                 items = topStyles.map { it.second },
                 selectedIndex = topStyles.indexOfFirst { it.first == ThemeState.topBarStyle }.coerceAtLeast(0),
@@ -3080,7 +3107,7 @@ internal fun ThemePage(onBack: () -> Unit) {
                 onSelectedIndexChange = { ThemeState.updateTopBarStyle(topStyles[it].first) },
             )
             Hairline()
-            val bottomStyles = listOf("floating" to "经典", "glass" to "玻璃",
+            val bottomStyles = listOf("floating" to "经典",
                 "liquid" to "液态玻璃", "edge" to "贴边")
             OverlayDropdownPreference(
                 items = bottomStyles.map { it.second },
@@ -3090,7 +3117,7 @@ internal fun ThemePage(onBack: () -> Unit) {
                 onSelectedIndexChange = { ThemeState.updateBottomBarStyle(bottomStyles[it].first) },
             )
         }
-        if (!glassBlurSupported()) GroupNote("当前系统版本不支持模糊（需 Android 13+），玻璃/液态玻璃底栏自动回退经典。")
+        if (!glassBlurSupported()) GroupNote("当前系统版本不支持模糊（需 Android 13+），液态玻璃栏自动回退不透明/经典。")
         GroupTitle("开关")
         StashCard {
             val switchStyles = listOf("normal" to "普通", "liquid" to "液态玻璃")

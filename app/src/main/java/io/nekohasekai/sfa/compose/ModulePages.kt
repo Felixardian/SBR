@@ -2,9 +2,6 @@ package io.nekohasekai.sfa.compose
 
 import android.content.Intent
 import android.net.Uri
-import android.os.Build
-import android.provider.Settings as AndroidSettings
-import android.security.KeyChain
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -28,7 +25,6 @@ import androidx.compose.ui.window.Dialog
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.extended.Lock
 import io.nekohasekai.sfa.flutter.MitmCertificate
-import io.nekohasekai.sfa.flutter.MitmCertificateModule
 import io.nekohasekai.sfa.flutter.RootCaInstaller
 import io.nekohasekai.sfa.utils.HTTPClient
 import kotlinx.coroutines.Dispatchers
@@ -674,7 +670,7 @@ private fun InstallCaDialog(
 /**
  * CA options card, FlClash-style: "SBR CA <fingerprint short code>" with
  * trust status, red regenerate row, install-to-system confirmation.
- * Root install/uninstall and manual export stay available below.
+ * No export/uninstall entries (compose.18); install stays here.
  */
 @Composable
 internal fun MitmCaSection() {
@@ -711,22 +707,6 @@ internal fun MitmCaSection() {
                     } ?: error("无法写入")
                 }
             }.onSuccess { Snack.show("已导出 CA 证书，请在系统设置安装为 CA 证书") }
-                .onFailure { error = friendlyError(it, "导出失败") }
-        }
-    }
-    val exportModule = rememberLauncherForActivityResult(
-        ActivityResultContracts.CreateDocument("application/zip")) { uri: Uri? ->
-        if (uri != null) scope.launch {
-            runCatching {
-                withContext(Dispatchers.IO) {
-                    val cert = MitmCertificate(context)
-                    val revision = cert.snapshot()["revision"] as String
-                    val ca = cert.publicCertificate(revision)
-                    context.contentResolver.openOutputStream(uri, "wt")?.use {
-                        MitmCertificateModule.write(context, it, ca)
-                    } ?: error("无法写入")
-                }
-            }.onSuccess { Snack.show("已导出系统证书模块") }
                 .onFailure { error = friendlyError(it, "导出失败") }
         }
     }
@@ -775,47 +755,6 @@ internal fun MitmCaSection() {
         }
     }
 
-    fun rootUninstall() {
-        if (rootBusy) return
-        rootBusy = true; error = ""; rootMessage = ""
-        scope.launch {
-            runCatching {
-                withContext(Dispatchers.IO) {
-                    val cert = MitmCertificate(context)
-                    val ca = runCatching {
-                        cert.publicCertificate(cert.snapshot()["revision"] as String)
-                    }.getOrNull()
-                    RootCaInstaller.uninstall(context, ca)
-                }
-            }.onSuccess { result ->
-                if (result.ok) {
-                    Snack.show("已卸载系统 CA")
-                    rootMessage = result.message
-                    refresh()
-                } else error = result.message
-            }.onFailure { error = friendlyError(it, "Root 卸载失败") }
-            rootBusy = false
-        }
-    }
-
-    fun openSecuritySettings() {
-        scope.launch {
-            runCatching {
-                val intent = if (Build.VERSION.SDK_INT >= 30) {
-                    Intent(AndroidSettings.ACTION_SECURITY_SETTINGS)
-                } else {
-                    val cert = withContext(Dispatchers.IO) {
-                        val c = MitmCertificate(context)
-                        c.publicCertificate(c.snapshot()["revision"] as String)
-                    }
-                    KeyChain.createInstallIntent()
-                        .putExtra(KeyChain.EXTRA_CERTIFICATE, cert.encoded)
-                        .putExtra(KeyChain.EXTRA_NAME, cert.subjectX500Principal.name)
-                }
-                context.startActivity(intent)
-            }.onFailure { error = friendlyError(it, "无法打开系统设置") }
-        }
-    }
 
     val snap = snapshot
     val exists = snap?.get("exists") == true
@@ -891,39 +830,6 @@ internal fun MitmCaSection() {
                 "其他应用访问列出的主机机会失败，请不要列出它们的主机。"
         }
     )
-    if (exists) {
-        GroupTitle("导出与卸载")
-        StashCard {
-            FormRow("导出证书（.crt）", "", labelColor = StashColors.blue) {
-                exportCrt.launch("SBR-MITM-CA.crt")
-            }
-            Hairline()
-            FormRow("导出系统证书模块（Root/Magisk）", "", labelColor = StashColors.blue) {
-                exportModule.launch("SBR-MITM-CA-module.zip")
-            }
-            Hairline()
-            FormRow("Root 管理器", rootManager?.label ?: "未检测到")
-            Hairline()
-            FormRow(
-                if (rootBusy) "Root 操作中…" else "一键卸载系统 CA（Root）", "",
-                labelColor = StashColors.red,
-            ) { rootUninstall() }
-            Hairline()
-            FormRow("打开系统安全设置安装", "", labelColor = StashColors.blue) {
-                openSecuritySettings()
-            }
-        }
-    } else if (snap != null) {
-        GroupTitle("导出与卸载")
-        StashCard {
-            FormRow("Root 管理器", rootManager?.label ?: "未检测到")
-            Hairline()
-            FormRow(
-                if (rootBusy) "Root 操作中…" else "一键卸载系统 CA（Root）", "",
-                labelColor = StashColors.red,
-            ) { rootUninstall() }
-        }
-    }
     if (rootMessage.isNotEmpty()) {
         Text(rootMessage, color = StashColors.green, fontSize = 13.sp,
             modifier = Modifier.padding(start = 4.dp, top = 6.dp))
@@ -934,8 +840,8 @@ internal fun MitmCaSection() {
     }
     GroupNote(
         "私钥只留在本机密钥库，不出私有目录。重新生成后旧 CA 失效，需重新安装；" +
-            "生成/更换 CA 前请先停止服务。无 Root 手动安装：导出 .crt 到系统设置" +
-            "「加密与凭据 → 安装证书 → CA 证书」。"
+            "生成/更换 CA 前请先停止服务。无 Root 时点「安装到系统」导出证书，" +
+            "再到系统设置「加密与凭据 → 安装证书 → CA 证书」手动安装。"
     )
     if (showInstallConfirm) {
         InstallCaDialog(

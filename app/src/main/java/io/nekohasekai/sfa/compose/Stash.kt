@@ -102,11 +102,11 @@ object ThemeState {
     /** Master blur switch for the glass top/bottom bars (API 33+ only). */
     var blurEnabled by mutableStateOf(true)
         private set
-    /** "glass" or "opaque". */
-    var topBarStyle by mutableStateOf("glass")
+    /** "liquid" (liquid glass) or "opaque". Old "glass" migrates. */
+    var topBarStyle by mutableStateOf("liquid")
         private set
-    /** "floating" (classic opaque capsule), "glass" (blurred capsule),
-     *  "liquid" (liquid-glass capsule, API 33+ else classic) or "edge". */
+    /** "floating" (classic), "liquid" (liquid-glass capsule,
+     *  API 33+ else classic) or "edge". Old "glass" migrates to liquid. */
     var bottomBarStyle by mutableStateOf("liquid")
         private set
     /** "normal" (Miuix Switch) or "liquid" (self-made glass switch;
@@ -128,8 +128,15 @@ object ThemeState {
         pureBlack = prefs?.getBoolean("pure_black", true) ?: true
         haptic = prefs?.getInt("haptic", 1) ?: 1
         blurEnabled = prefs?.getBoolean("blur_enabled", true) ?: true
-        topBarStyle = prefs?.getString("top_bar_style", "glass") ?: "glass"
-        bottomBarStyle = prefs?.getString("bottom_bar_style", "liquid") ?: "liquid"
+        // compose.18: glass bars became liquid glass; migrate old values.
+        topBarStyle = when (prefs?.getString("top_bar_style", "liquid")) {
+            "opaque" -> "opaque"; else -> "liquid"
+        }
+        bottomBarStyle = when (val saved = prefs?.getString("bottom_bar_style", "liquid")) {
+            "floating", "edge" -> saved; else -> "liquid"
+        }
+        prefs?.edit()?.putString("top_bar_style", topBarStyle)
+            ?.putString("bottom_bar_style", bottomBarStyle)?.apply()
         switchStyle = prefs?.getString("switch_style", "normal") ?: "normal"
     }
     fun updateMode(value: String) { mode = value; prefs?.edit()?.putString("mode", value)?.apply() }
@@ -138,8 +145,8 @@ object ThemeState {
     fun updatePureBlack(value: Boolean) { pureBlack = value; prefs?.edit()?.putBoolean("pure_black", value)?.apply() }
     fun updateHaptic(value: Int) { haptic = value; prefs?.edit()?.putInt("haptic", value)?.apply() }
     fun updateBlurEnabled(value: Boolean) { blurEnabled = value; prefs?.edit()?.putBoolean("blur_enabled", value)?.apply() }
-    fun updateTopBarStyle(value: String) { topBarStyle = value; prefs?.edit()?.putString("top_bar_style", value)?.apply() }
-    fun updateBottomBarStyle(value: String) { bottomBarStyle = value; prefs?.edit()?.putString("bottom_bar_style", value)?.apply() }
+    fun updateTopBarStyle(value: String) { topBarStyle = if (value == "opaque") value else "liquid"; prefs?.edit()?.putString("top_bar_style", topBarStyle)?.apply() }
+    fun updateBottomBarStyle(value: String) { bottomBarStyle = if (value in setOf("floating", "edge")) value else "liquid"; prefs?.edit()?.putString("bottom_bar_style", bottomBarStyle)?.apply() }
     fun updateSwitchStyle(value: String) { switchStyle = value; prefs?.edit()?.putString("switch_style", value)?.apply() }
 }
 
