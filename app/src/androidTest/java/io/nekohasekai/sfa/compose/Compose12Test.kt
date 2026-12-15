@@ -70,7 +70,7 @@ class Compose12Test {
     }
 
     @Test
-    fun tailscalePageShowsConfigAndAddForm() {
+    fun tailscalePageShowsSettings() {
         val config = parseConfig(
             """{"outbounds":[{"type":"direct","tag":"direct"}],
                "endpoints":[{"type":"tailscale","tag":"ts-home","hostname":"phone",
@@ -81,11 +81,13 @@ class Compose12Test {
                 TailscalePage(config, Status.Stopped, onBack = {}, onSave = {})
             }
         }
-        composeRule.onNodeWithText("Tailscale").assertIsDisplayed()
-        composeRule.onNodeWithText("ts-home").assertIsDisplayed()
+        // compose.18 reference layout: enable switch + grouped settings.
+        composeRule.onNodeWithText("Tailscale 设置").assertIsDisplayed()
+        composeRule.onNodeWithText("启用 Tailscale").assertIsDisplayed()
+        composeRule.onNodeWithText("前置代理").assertIsDisplayed()
+        composeRule.onNodeWithText("phone").assertExists()
         // auth_key is never echoed back.
         composeRule.onNodeWithText("tskey-secret").assertDoesNotExist()
-        composeRule.onNodeWithText("添加 Endpoint").assertIsDisplayed()
         // Runtime section is below the fold in the scrolling page.
         composeRule.onNodeWithText("服务未运行").assertExists()
     }
