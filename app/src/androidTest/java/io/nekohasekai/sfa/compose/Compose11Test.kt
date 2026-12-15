@@ -69,7 +69,8 @@ class Compose11Test {
         // 网络协议 is below the fold in the grouped list; search for it.
         composeRule.onAllNodes(hasSetTextAction()).let { it[it.fetchSemanticsNodes().lastIndex] }.performTextInput("网络协议")
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("网络协议").performClick()
+        composeRule.onAllNodesWithText("网络协议")
+            .let { it[it.fetchSemanticsNodes().lastIndex] }.performClick()
         composeRule.waitForIdle()
         // Back on page 2, default value tcp; confirm with 添加.
         composeRule.onNodeWithText("tcp").assertIsDisplayed()
