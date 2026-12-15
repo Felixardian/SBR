@@ -693,7 +693,7 @@ private class ModuleTextConverter(
             "DOMAIN", "DOMAIN-SUFFIX", "DOMAIN-KEYWORD", "DOMAIN-REGEX",
             "IP-CIDR", "IP-CIDR6", "SRC-IP", "SRC-IP-CIDR", "DST-PORT",
             "DEST-PORT", "SRC-PORT", "PROCESS-NAME", "PACKAGE-NAME",
-            "RULE-SET", "DOMAIN-SET", "NETWORK", "INBOUND", "CLASH-MODE",
+            "RULE-SET", "DOMAIN-SET", "NETWORK", "PROTOCOL", "INBOUND", "CLASH-MODE",
             "AUTH-USER", "GEOIP", "GEOSITE", "AND", "OR", "NOT",
             "FINAL", "MATCH",
         )
@@ -730,6 +730,27 @@ private class ModuleTextConverter(
             if (ports.any { (it.toIntOrNull() ?: -1) !in 1..65535 }) {
                 throw IllegalArgumentException(
                     "逻辑子条件 $type 的端口值「$value」无效（应为 1-65535 的端口，多个用 / 分隔，暂不支持端口范围）",
+                )
+            }
+        }
+        // Surge/Loon write the transport as PROTOCOL,UDP; Clash writes
+        // NETWORK,UDP. Both are sing-box `network`. PROTOCOL with a
+        // sniffed value (HTTP/TLS/QUIC/…) is sing-box `protocol` instead.
+        if (type == "PROTOCOL") {
+            val values = value.split("/").map { it.trim().lowercase() }
+            val sniffed = setOf(
+                "tls", "http", "quic", "dns", "stun", "bittorrent",
+                "dtls", "ssh", "rdp", "ntp",
+            )
+            when {
+                values.all { it in setOf("tcp", "udp", "icmp") } -> type = "NETWORK"
+                values.all { it in sniffed } -> return JSONObject().put(
+                    "protocol",
+                    JSONArray().also { array -> values.forEach { array.put(it) } },
+                )
+                else -> throw IllegalArgumentException(
+                    "逻辑子条件 PROTOCOL 的值「$value」无效" +
+                        "（应为 TCP、UDP、ICMP 或 HTTP、TLS、QUIC 等探测协议）",
                 )
             }
         }

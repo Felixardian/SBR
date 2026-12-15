@@ -674,7 +674,7 @@ internal fun parseRuleLines(text: String): Pair<List<JSONObject>, List<String>> 
         "SRC-IP-CIDR" to "source_ip_cidr", "DST-PORT" to "port",
         "SRC-PORT" to "source_port", "PROCESS-NAME" to "process_name",
         "PACKAGE-NAME" to "package_name", "RULE-SET" to "rule_set",
-        "NETWORK" to "network", "INBOUND" to "inbound",
+        "NETWORK" to "network", "PROTOCOL" to "network", "INBOUND" to "inbound",
         "CLASH-MODE" to "clash_mode", "AUTH-USER" to "auth_user",
     )
     val rules = mutableListOf<JSONObject>()
@@ -702,14 +702,34 @@ internal fun parseRuleLines(text: String): Pair<List<JSONObject>, List<String>> 
                 }
                 else -> {
                     val type = line.substringBefore(",").trim().uppercase()
-                    val key = clashTypes[type]
+                    var key = clashTypes[type]
                         ?: error(if (type in setOf("GEOIP", "GEOSITE", "SRC-GEOIP"))
                             "$type 不支持，请改用规则集" else "未知规则类型 $type")
                     val rest = line.substringAfter(",")
                     val value = rest.substringBeforeLast(",").trim()
                     val target = rest.substringAfterLast(",", "").trim()
                     require(value.isNotEmpty() && target.isNotEmpty()) { "格式应为 类型,值,目标" }
-                    val normalized = if (key == "network") value.lowercase() else value
+                    // Surge PROTOCOL,UDP is transport (network);
+                    // PROTOCOL,HTTP/TLS/QUIC is the sniffed protocol.
+                    if (type == "PROTOCOL") {
+                        val lowered = value.lowercase()
+                        key = when (lowered) {
+                            "tcp", "udp", "icmp" -> "network"
+                            "tls", "http", "quic", "dns", "stun", "bittorrent",
+                            "dtls", "ssh", "rdp", "ntp" -> "protocol"
+                            else -> error(
+                                "PROTOCOL 的值「$value」无效" +
+                                    "（应为 TCP、UDP、ICMP 或 HTTP、TLS、QUIC 等探测协议）",
+                            )
+                        }
+                    }
+                    if (type == "NETWORK") {
+                        require(value.lowercase() in setOf("tcp", "udp", "icmp")) {
+                            "NETWORK 的值「$value」无效（应为 TCP、UDP 或 ICMP）"
+                        }
+                    }
+                    val normalized =
+                        if (key == "network" || key == "protocol") value.lowercase() else value
                     rules.add(ruleWithTarget(JSONObject().put(key, ruleValue(key, normalized)), target))
                 }
             }
