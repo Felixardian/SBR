@@ -17,6 +17,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.nekohasekai.sfa.flutter.MitmCertificate
 import io.nekohasekai.sfa.flutter.MitmCertificateModule
+import io.nekohasekai.sfa.flutter.RootCaInstaller
 import io.nekohasekai.sfa.utils.HTTPClient
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -326,6 +327,31 @@ internal fun ModuleDetailPage(
     }
 }
 
+/** Root one-click install/uninstall rows. su is requested only on tap. */
+@Composable
+private fun RootCaRows(
+    exists: Boolean,
+    rootManager: RootCaInstaller.Manager?,
+    rootBusy: Boolean,
+    onInstall: () -> Unit,
+    onUninstall: () -> Unit,
+) {
+    Hairline()
+    FormRow("Root 管理器", rootManager?.label ?: "未检测到")
+    if (exists) {
+        Hairline()
+        FormRow(
+            if (rootBusy) "Root 操作中…" else "一键安装到系统证书库（Root）", "",
+            labelColor = StashColors.blue,
+        ) { if (!rootBusy) onInstall() }
+    }
+    Hairline()
+    FormRow(
+        if (rootBusy) "Root 操作中…" else "一键卸载系统 CA（Root）", "",
+        labelColor = StashColors.red,
+    ) { if (!rootBusy) onUninstall() }
+}
+
 /** CA status / generate / export / install guide for the MitM page. */
 @Composable
 internal fun MitmCaSection() {
@@ -333,7 +359,11 @@ internal fun MitmCaSection() {
     val scope = rememberCoroutineScope()
     var snapshot by remember { mutableStateOf<Map<String, Any?>?>(null) }
     var busy by remember { mutableStateOf(false) }
+    var rootBusy by remember { mutableStateOf(false) }
+    var rootMessage by remember { mutableStateOf("") }
     var error by remember { mutableStateOf("") }
+    // Detection only: looking for the manager app never requests su.
+    val rootManager = remember { RootCaInstaller.detectManager(context) }
 
     fun refresh() {
         scope.launch {
@@ -425,6 +455,47 @@ internal fun MitmCaSection() {
             FormRow("导出系统证书模块（Root/Magisk）", "", labelColor = StashColors.blue) {
                 exportModule.launch("SBR-MITM-CA-module.zip")
             }
+            RootCaRows(exists, rootManager, rootBusy,
+                onInstall = {
+                    rootBusy = true; error = ""; rootMessage = ""
+                    scope.launch {
+                        runCatching {
+                            withContext(Dispatchers.IO) {
+                                val cert = MitmCertificate(context)
+                                val revision = cert.snapshot()["revision"] as String
+                                RootCaInstaller.install(context, cert.publicCertificate(revision))
+                            }
+                        }.onSuccess { result ->
+                            if (result.ok) {
+                                Snack.show("已安装到系统证书库")
+                                rootMessage = result.message
+                                refresh()
+                            } else error = result.message
+                        }.onFailure { error = friendlyError(it, "Root 安装失败") }
+                        rootBusy = false
+                    }
+                },
+                onUninstall = {
+                    rootBusy = true; error = ""; rootMessage = ""
+                    scope.launch {
+                        runCatching {
+                            withContext(Dispatchers.IO) {
+                                val cert = MitmCertificate(context)
+                                val ca = runCatching {
+                                    cert.publicCertificate(cert.snapshot()["revision"] as String)
+                                }.getOrNull()
+                                RootCaInstaller.uninstall(context, ca)
+                            }
+                        }.onSuccess { result ->
+                            if (result.ok) {
+                                Snack.show("已卸载系统 CA")
+                                rootMessage = result.message
+                                refresh()
+                            } else error = result.message
+                        }.onFailure { error = friendlyError(it, "Root 卸载失败") }
+                        rootBusy = false
+                    }
+                })
             Hairline()
             FormRow("打开系统安全设置安装", "", labelColor = StashColors.blue) {
                 scope.launch {
@@ -444,14 +515,36 @@ internal fun MitmCaSection() {
                     }.onFailure { error = friendlyError(it, "无法打开系统设置") }
                 }
             }
+        } else {
+            RootCaRows(false, rootManager, rootBusy, onInstall = {}, onUninstall = {
+                rootBusy = true; error = ""; rootMessage = ""
+                scope.launch {
+                    runCatching {
+                        withContext(Dispatchers.IO) { RootCaInstaller.uninstall(context, null) }
+                    }.onSuccess { result ->
+                        if (result.ok) {
+                            Snack.show("已卸载系统 CA")
+                            rootMessage = result.message
+                            refresh()
+                        } else error = result.message
+                    }.onFailure { error = friendlyError(it, "Root 卸载失败") }
+                    rootBusy = false
+                }
+            })
         }
+    }
+    if (rootMessage.isNotEmpty()) {
+        Text(rootMessage, color = StashColors.green, fontSize = 13.sp,
+            modifier = Modifier.padding(start = 4.dp, top = 6.dp))
     }
     if (error.isNotEmpty()) {
         Text(error, color = StashColors.red, fontSize = 13.sp,
             modifier = Modifier.padding(start = 4.dp, top = 6.dp))
     }
     GroupNote(
-        "HTTPS 解密需要受信任的 CA：先生成，再导出 .crt 到系统设置「加密与凭据 → 安装证书 → CA 证书」安装（用户证书，部分应用不信任用户 CA）；" +
-            "有 Root 可用系统证书模块刷入系统信任。重新生成后旧 CA 失效，需重新安装。生成/更换 CA 前请先停止服务。"
+        "有 Root（Magisk/KernelSU/APatch）：点「一键安装」才会请求 su，把 CA 公钥装入系统/APEX 证书库并生成开机重挂载模块；" +
+            "私钥只留在本机密钥库，不出私有目录。点「一键卸载」恢复原证书库。" +
+            "无 Root 手动引导：导出 .crt 到系统设置「加密与凭据 → 安装证书 → CA 证书」安装（用户证书，部分应用不信任用户 CA）。" +
+            "重新生成后旧 CA 失效，需重新安装。生成/更换 CA 前请先停止服务。"
     )
 }

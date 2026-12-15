@@ -11,6 +11,15 @@ has_certificate() {
   return 1
 }
 
+count_certificates() {
+  total=0
+  for candidate in "$1"/*; do
+    [ -f "$candidate" ] || continue
+    total=$((total + 1))
+  done
+  printf '%s\n' "$total"
+}
+
 install_store() (
   target=$1
   cert=$2
@@ -41,9 +50,16 @@ install_store() (
     count=$((count + 1))
   done
   [ "$count" -gt 0 ] || { printf 'pending: %s is empty\n' "$target"; exit 2; }
+  original_count=$count
   index=0
   while [ -e "$stage/$hash.$index" ]; do index=$((index + 1)); done
   cp "$cert" "$stage/$hash.$index" || exit 1
+  staged_count=$(count_certificates "$stage")
+  if [ "$staged_count" -ne $((original_count + 1)) ]; then
+    printf 'count-mismatch: %s original=%s staged=%s expected=%s\n' \
+      "$target" "$original_count" "$staged_count" "$((original_count + 1))"
+    exit 20
+  fi
   chown -R 0:0 "$stage" || exit 1
   chmod 644 "$stage"/* || exit 1
   # Read the SELinux label, not a filename list; both targets are fixed paths.
@@ -56,11 +72,15 @@ install_store() (
     *) exit 1 ;;
   esac
   mount --bind "$stage" "$target" || exit 1
-  if ! has_certificate "$target" "$cert" "$hash"; then
-    umount "$target"
-    exit 1
+  mounted_count=$(count_certificates "$target")
+  if [ "$mounted_count" -ne $((original_count + 1)) ] ||
+    ! has_certificate "$target" "$cert" "$hash"; then
+    printf 'count-mismatch: %s original=%s mounted=%s expected=%s\n' \
+      "$target" "$original_count" "$mounted_count" "$((original_count + 1))"
+    umount "$target" || printf 'rollback-failed: %s\n' "$target"
+    exit 20
   fi
-  printf 'mounted: %s\n' "$target"
+  printf 'mounted: %s certificates=%s\n' "$target" "$mounted_count"
 )
 
 # This entry also runs through /proc/self/fd/8 after nsenter. It must not read
@@ -83,6 +103,7 @@ if [ "$1" = --local ]; then
     case $code in
       0) ;;
       2) [ "$result" = 0 ] && result=11 ;;
+      20) printf 'failed: %s count mismatch, rolled back\n' "$target"; result=20 ;;
       *) printf 'failed: %s\n' "$target"; result=10 ;;
     esac
   done
@@ -127,6 +148,7 @@ ready=0
 pending=0
 failed=0
 skipped=0
+count_failed=0
 visit_namespace() {
   pid=$1
   namespace=$2
@@ -167,6 +189,8 @@ visit_namespace() {
     0) ready=$((ready + 1)) ;;
     11) pending=$((pending + 1)) ;;
     12) skipped=$((skipped + 1)) ;;
+    20) failed=$((failed + 1)); count_failed=$((count_failed + 1));
+      printf 'failed: namespace %s pid %s certificate count mismatch\n' "$namespace" "$pid" ;;
     *) failed=$((failed + 1)); printf 'failed: namespace %s pid %s exit %s\n' "$namespace" "$pid" "$code" ;;
   esac
 }
@@ -206,6 +230,8 @@ if [ "$mode" = --apps ]; then
 $namespaces
 EOF
 fi
-printf 'summary: ready=%s pending=%s failed=%s skipped=%s\n' "$ready" "$pending" "$failed" "$skipped"
+printf 'summary: ready=%s pending=%s failed=%s skipped=%s count_failed=%s\n' \
+  "$ready" "$pending" "$failed" "$skipped" "$count_failed"
+[ "$count_failed" -eq 0 ] || exit 20
 [ "$failed" -eq 0 ] || exit 1
 [ "$pending" -eq 0 ] || exit 2

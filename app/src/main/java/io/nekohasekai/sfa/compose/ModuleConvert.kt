@@ -371,30 +371,34 @@ private class ModuleTextConverter(
 
     // -- rules ----------------------------------------------------------------
 
-    private fun parseRule(rawLine: String) {
-        var line = rawLine.trim()
-        // Trailing Surge/Loon rule options have no sing-box equivalent here.
-        val options = listOf(
-            "no-resolve", "extended-matching", "dns-failed", "force-remote-dns",
-            "pre-matching", "enhanced-mode",
+    /** Trailing Surge/Loon rule options have no sing-box equivalent here. */
+    private val ruleOptions = listOf(
+        "no-resolve", "extended-matching", "dns-failed", "force-remote-dns",
+        "pre-matching", "enhanced-mode",
+    )
+
+    /** Removes trailing `,no-resolve`-style options (spaces tolerated). */
+    private fun stripTrailingRuleOptions(text: String): String {
+        var result = text.trim()
+        val pattern = Regex(
+            """\s*,\s*(?:${ruleOptions.joinToString("|") { Regex.escape(it) }})\s*$""",
+            RegexOption.IGNORE_CASE,
         )
-        var stripped = true
-        while (stripped) {
-            stripped = false
-            for (option in options) {
-                if (line.endsWith(",$option", ignoreCase = true)) {
-                    line = line.dropLast(option.length + 1).trim()
-                    stripped = true
-                }
-            }
+        while (true) {
+            val match = pattern.find(result) ?: return result
+            result = result.substring(0, match.range.first).trim()
         }
+    }
+
+    private fun parseRule(rawLine: String) {
+        var line = stripTrailingRuleOptions(rawLine)
         val type = line.substringBefore(",").trim().uppercase()
         when {
             type == "FINAL" -> line = "MATCH" + line.substringAfter(",", "").let {
                 if (it.isEmpty()) "" else ",$it"
             }
             type in setOf("AND", "OR", "NOT") -> {
-                unsupported.add("[Rule] $type 逻辑规则暂不支持转换：${rawLine.truncate()}")
+                parseLogicalRule(line, rawLine)
                 return
             }
             type in setOf("RULE-SET", "DOMAIN-SET") &&
@@ -425,6 +429,360 @@ private class ModuleTextConverter(
             applyPolicyMap(rule, policyMap)
             rules.add(rule)
         }
+    }
+
+    // -- logical rules (AND / OR / NOT) ---------------------------------------
+    //
+    // Surge/Loon spelling:
+    //   AND,((DOMAIN-SUFFIX,example.com),(NETWORK,UDP)),DIRECT
+    //   OR,((DOMAIN,a.example.com),(DOMAIN-KEYWORD,b)),Proxy
+    //   NOT,((DOMAIN-SUFFIX,ads.com)),REJECT
+    // Sub-conditions are parenthesised, may nest AND/OR/NOT, and carry no
+    // policy of their own; the policy (spaces / Chinese allowed) follows
+    // the closing parenthesis. Output is the sing-box logical rule
+    // {type:"logical", mode:"and"/"or", rules:[...], action/outbound};
+    // NOT becomes a logical-and wrapper with invert:true around its single
+    // sub-condition (the rule model already round-trips invert on logical
+    // nodes, see parseRuleCond/buildRuleCond). A malformed line lands in
+    // unsupported with a Chinese reason; the rest of the module converts.
+
+    private fun parseLogicalRule(line: String, rawLine: String) {
+        try {
+            val (rule, end) = parseLogicalAt(line, 0, depth = 0)
+            val rest = line.substring(end).trim()
+            if (rest.isEmpty()) {
+                throw IllegalArgumentException("逻辑规则缺少策略，格式应为 AND,((子条件),(子条件)),策略")
+            }
+            if (!rest.startsWith(",")) {
+                throw IllegalArgumentException("逻辑规则括号后应为 ,策略，实际为「${rest.truncate()}」")
+            }
+            // Everything after the closing parenthesis is the policy, so
+            // spaces and Chinese in policy names survive intact.
+            val policy = unquote(rest.substring(1).trim())
+            if (policy.isEmpty()) {
+                throw IllegalArgumentException("逻辑规则缺少策略，格式应为 AND,((子条件),(子条件)),策略")
+            }
+            rules.add(ruleForPolicy(rule, policy))
+        } catch (error: IllegalArgumentException) {
+            unsupported.add("[Rule] ${rawLine.trim().truncate()}（${error.message ?: "逻辑规则解析失败"}）")
+        }
+    }
+
+    /** AND/OR/NOT keyword at [start], or null. Word-boundary checked so a
+     *  leaf type like NOTIFY is not mistaken for NOT. */
+    private fun logicalKeywordAt(text: String, start: Int): String? {
+        val match = Regex("""(AND|OR|NOT)(?=[\s,(])""", RegexOption.IGNORE_CASE)
+            .matchAt(text, start) ?: return null
+        return match.groupValues[1].uppercase()
+    }
+
+    /** Index of the ')' matching the '(' at [open], or -1. Escaped
+     *  parentheses (DOMAIN-REGEX `\(`) do not count. */
+    private fun matchingParen(text: String, open: Int): Int {
+        var depth = 0
+        var index = open
+        while (index < text.length) {
+            when (text[index]) {
+                '\\' -> index++
+                '(' -> depth++
+                ')' -> {
+                    depth--
+                    if (depth == 0) return index
+                }
+            }
+            index++
+        }
+        return -1
+    }
+
+    /**
+     * Parses `AND,((...),(...))` starting at [start]; returns the logical
+     * rule object (no action/outbound) and the index just past its closing
+     * parenthesis. The caller decides what may follow (policy at the top
+     * level, a comma inside a sub-condition list, nothing inside parens).
+     */
+    private fun parseLogicalAt(text: String, start: Int, depth: Int): Pair<JSONObject, Int> {
+        if (depth > 16) throw IllegalArgumentException("逻辑规则嵌套过深（超过 16 层）")
+        val keyword = logicalKeywordAt(text, start)
+            ?: throw IllegalArgumentException("逻辑规则应以 AND、OR 或 NOT 开头")
+        val head = Regex("""$keyword\s*,\s*\(""", RegexOption.IGNORE_CASE)
+            .matchAt(text, start)
+            ?: throw IllegalArgumentException(
+                "$keyword 逻辑规则格式应为 $keyword,((子条件),(子条件)),策略",
+            )
+        val open = head.range.last
+        val close = matchingParen(text, open)
+        if (close < 0) throw IllegalArgumentException("$keyword 逻辑规则括号不匹配，缺少右括号")
+        val children = parseConditionList(text.substring(open + 1, close), depth + 1)
+        if (children.isEmpty()) {
+            throw IllegalArgumentException("$keyword 逻辑规则缺少子条件")
+        }
+        val rule = JSONObject().put("type", "logical")
+        when (keyword) {
+            "NOT" -> {
+                if (children.size != 1) {
+                    throw IllegalArgumentException(
+                        "NOT 只支持单个子条件，实际有 ${children.size} 个；多个条件请改用 AND/OR 组合后再取反",
+                    )
+                }
+                rule.put("mode", "and").put("invert", true)
+            }
+            else -> rule.put("mode", keyword.lowercase())
+        }
+        rule.put("rules", JSONArray().also { array -> children.forEach { array.put(it) } })
+        return rule to close + 1
+    }
+
+    /** Parses the inside of a logical group: `(子条件),(子条件)` — bare
+     *  `类型,值,类型,值` and unwrapped nested `AND,((...))` are also
+     *  accepted, since modules in the wild spell all three. */
+    private fun parseConditionList(content: String, depth: Int): List<JSONObject> {
+        val children = mutableListOf<JSONObject>()
+        var index = 0
+        fun skipSpaces() {
+            while (index < content.length && content[index].isWhitespace()) index++
+        }
+        skipSpaces()
+        if (index >= content.length) return children
+        while (true) {
+            if (content[index] == ',') {
+                throw IllegalArgumentException("逻辑子条件为空（连续逗号或逗号开头），每个子条件应写成 (类型,值)")
+            }
+            val (child, end) = parseConditionAt(content, index, depth)
+            children.add(child)
+            index = end
+            skipSpaces()
+            if (index >= content.length) return children
+            if (content[index] != ',') {
+                throw IllegalArgumentException(
+                    "逻辑子条件之间应以逗号分隔，实际为「${content.substring(index).trim().truncate()}」",
+                )
+            }
+            index++
+            skipSpaces()
+            if (index >= content.length) {
+                throw IllegalArgumentException("逻辑子条件列表以逗号结尾，缺少最后一个子条件")
+            }
+        }
+    }
+
+    /** One sub-condition at [start] inside a list; returns it plus the
+     *  index just past it. */
+    private fun parseConditionAt(
+        content: String,
+        start: Int,
+        depth: Int,
+    ): Pair<JSONObject, Int> {
+        if (depth > 16) throw IllegalArgumentException("逻辑规则嵌套过深（超过 16 层）")
+        return when {
+            content[start] == '(' -> {
+                val close = matchingParen(content, start)
+                if (close < 0) throw IllegalArgumentException("逻辑子条件括号不匹配，缺少右括号")
+                val inner = content.substring(start + 1, close)
+                if (inner.isBlank()) throw IllegalArgumentException("逻辑子条件为空，应写成 (类型,值)")
+                parseConditionText(inner, depth) to close + 1
+            }
+            logicalKeywordAt(content, start) != null ->
+                parseLogicalAt(content, start, depth)
+            else -> {
+                val end = bareLeafEnd(content, start)
+                parseLeafCondition(content.substring(start, end)) to end
+            }
+        }
+    }
+
+    /** End of a bare `类型,值` leaf in a list: the comma before the next
+     *  sub-condition. Trailing options (`类型,值,no-resolve`) belong to
+     *  the leaf; commas inside parentheses (regex) do not split it. */
+    private fun bareLeafEnd(content: String, start: Int): Int {
+        var depth = 0
+        var index = start
+        var commas = 0
+        while (index < content.length) {
+            when (content[index]) {
+                '\\' -> index++
+                '(' -> depth++
+                ')' -> depth--
+                ',' -> if (depth == 0) {
+                    commas++
+                    if (commas == 2) {
+                        // Second comma starts either a trailing option of
+                        // this leaf or the next sub-condition.
+                        val tokenEnd = content.indexOf(',', index + 1)
+                            .let { if (it < 0) content.length else it }
+                        val token = content.substring(index + 1, tokenEnd).trim()
+                        if (token.lowercase() !in ruleOptions) return index
+                        commas = 1
+                    }
+                }
+            }
+            index++
+        }
+        return content.length
+    }
+
+    /** A whole sub-condition text (the inside of one pair of parentheses):
+     *  a leaf, a nested logical rule, or a redundantly parenthesised one. */
+    private fun parseConditionText(text: String, depth: Int): JSONObject {
+        if (depth > 16) throw IllegalArgumentException("逻辑规则嵌套过深（超过 16 层）")
+        val trimmed = text.trim()
+        if (trimmed.isEmpty()) throw IllegalArgumentException("逻辑子条件为空，应写成 (类型,值)")
+        if (trimmed.startsWith("(")) {
+            val close = matchingParen(trimmed, 0)
+            if (close < 0) throw IllegalArgumentException("逻辑子条件括号不匹配，缺少右括号")
+            if (close != trimmed.length - 1) {
+                throw IllegalArgumentException(
+                    "逻辑子条件括号后有多余内容「${trimmed.substring(close + 1).trim().truncate()}」，" +
+                        "多个子条件请用 AND/OR 组合",
+                )
+            }
+            return parseConditionText(trimmed.substring(1, close), depth + 1)
+        }
+        if (logicalKeywordAt(trimmed, 0) != null) {
+            val (rule, end) = parseLogicalAt(trimmed, 0, depth)
+            val rest = trimmed.substring(end).trim()
+            if (rest.isNotEmpty()) {
+                throw IllegalArgumentException(
+                    if (rest.startsWith(",")) {
+                        "逻辑子条件不能带策略，策略只能写在最外层逻辑规则之后"
+                    } else {
+                        "逻辑子条件后有多余内容「${rest.truncate()}」"
+                    },
+                )
+            }
+            return rule
+        }
+        return parseLeafCondition(trimmed)
+    }
+
+    /**
+     * One leaf sub-condition `类型,值` (no policy). Reuses the existing
+     * Clash-style mapping in parseRuleLines via a placeholder target that
+     * is stripped afterwards, so children never carry action/outbound.
+     * DEST-PORT/SRC-IP aliases and bare-IP prefixes match the top-level
+     * rule handling.
+     */
+    private fun parseLeafCondition(text: String): JSONObject {
+        val comma = text.indexOf(',')
+        if (comma < 0) {
+            val type = text.trim().uppercase()
+            throw IllegalArgumentException(
+                if (type in setOf("FINAL", "MATCH")) {
+                    "$type 是兜底规则，不能作为逻辑子条件"
+                } else {
+                    "逻辑子条件「${text.trim().truncate()}」格式应为 类型,值"
+                },
+            )
+        }
+        var type = text.substring(0, comma).trim().uppercase()
+        if (type in setOf("FINAL", "MATCH")) {
+            throw IllegalArgumentException("$type 是兜底规则，不能作为逻辑子条件")
+        }
+        if (type in setOf("AND", "OR", "NOT")) {
+            throw IllegalArgumentException(
+                "$type 逻辑规则格式应为 $type,((子条件),(子条件)),策略",
+            )
+        }
+        var value = stripTrailingRuleOptions(text.substring(comma + 1))
+        value = unquote(value)
+        if (value.isEmpty()) throw IllegalArgumentException("逻辑子条件 $type 缺少值")
+        // (DOMAIN-SUFFIX,x,NETWORK,UDP) or (DOMAIN-SUFFIX,x,DIRECT): a
+        // second condition or a policy smuggled into one pair of parens
+        // would otherwise be silently swallowed into the value.
+        val knownTypes = listOf(
+            "DOMAIN", "DOMAIN-SUFFIX", "DOMAIN-KEYWORD", "DOMAIN-REGEX",
+            "IP-CIDR", "IP-CIDR6", "SRC-IP", "SRC-IP-CIDR", "DST-PORT",
+            "DEST-PORT", "SRC-PORT", "PROCESS-NAME", "PACKAGE-NAME",
+            "RULE-SET", "DOMAIN-SET", "NETWORK", "INBOUND", "CLASH-MODE",
+            "AUTH-USER", "GEOIP", "GEOSITE", "AND", "OR", "NOT",
+            "FINAL", "MATCH",
+        )
+        if (Regex(""",\s*(?:${knownTypes.joinToString("|")})\s*,""", RegexOption.IGNORE_CASE)
+                .containsMatchIn(value)
+        ) {
+            throw IllegalArgumentException(
+                "逻辑子条件 $type 的值中混入了另一个子条件，每个子条件需单独用括号包裹，如 (DOMAIN-SUFFIX,example.com)",
+            )
+        }
+        val trailing = value.substringAfterLast(",", "").trim()
+        if (value.contains(",") &&
+            (trailing.equals("DIRECT", true) || trailing.equals("REJECT", true) ||
+                trailing.equals("BLOCK", true) || trailing in knownOutbounds)
+        ) {
+            throw IllegalArgumentException(
+                "逻辑子条件不能带策略「$trailing」，策略只能写在最外层逻辑规则之后",
+            )
+        }
+        when (type) {
+            "DEST-PORT" -> type = "DST-PORT"
+            "SRC-IP" -> type = "SRC-IP-CIDR"
+        }
+        if (type in setOf("RULE-SET", "DOMAIN-SET") &&
+            value.startsWith("http", ignoreCase = true)
+        ) {
+            throw IllegalArgumentException("$type 远程规则集暂不支持转换")
+        }
+        if (type in setOf("IP-CIDR", "IP-CIDR6", "SRC-IP-CIDR")) {
+            value = normalizeIpCidr(type, value)
+        }
+        if (type in setOf("DST-PORT", "SRC-PORT")) {
+            val ports = value.split("/").map { it.trim() }
+            if (ports.any { (it.toIntOrNull() ?: -1) !in 1..65535 }) {
+                throw IllegalArgumentException(
+                    "逻辑子条件 $type 的端口值「$value」无效（应为 1-65535 的端口，多个用 / 分隔，暂不支持端口范围）",
+                )
+            }
+        }
+        if (type == "NETWORK") {
+            val networks = value.split("/").map { it.trim().lowercase() }
+            if (networks.any { it !in setOf("tcp", "udp", "icmp") }) {
+                throw IllegalArgumentException(
+                    "逻辑子条件 NETWORK 的值「$value」无效（应为 TCP、UDP 或 ICMP）",
+                )
+            }
+            if (networks.size > 1) {
+                return JSONObject().put(
+                    "network",
+                    JSONArray().also { array -> networks.forEach { array.put(it) } },
+                )
+            }
+        }
+        val (parsed, errors) = parseRuleLines("$type,$value,DIRECT")
+        val rule = parsed.firstOrNull() ?: throw IllegalArgumentException(
+            "逻辑子条件（${text.trim().truncate()}）转换失败：" +
+                (errors.firstOrNull()?.replace(Regex("""^第 \d+ 行："""), "") ?: "解析失败"),
+        )
+        rule.remove("action")
+        rule.remove("outbound")
+        if (rule.length() == 0) {
+            throw IllegalArgumentException("逻辑子条件（${text.trim().truncate()}）转换失败：没有可用的条件")
+        }
+        return rule
+    }
+
+    /** Bare IPs get a host prefix; malformed addresses fail the line
+     *  instead of producing a rule the kernel would reject wholesale. */
+    private fun normalizeIpCidr(type: String, value: String): String {
+        val address = value.substringBefore("/").trim()
+        val prefix = value.substringAfter("/", "").trim()
+        val isV6 = type == "IP-CIDR6" || address.contains(":")
+        val validAddress = if (isV6) {
+            address.contains(":") &&
+                address.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' || it == ':' || it == '.' }
+        } else {
+            val octets = address.split(".")
+            octets.size == 4 && octets.all { octet ->
+                octet.isNotEmpty() && octet.all { it.isDigit() } &&
+                    (octet.toIntOrNull() ?: -1) in 0..255
+            }
+        }
+        val maxPrefix = if (isV6) 128 else 32
+        val validPrefix = prefix.isEmpty() ||
+            (prefix.toIntOrNull() ?: -1) in 0..maxPrefix
+        if (!validAddress || !validPrefix) {
+            throw IllegalArgumentException("逻辑子条件 $type 的 IP 地址「$value」无效")
+        }
+        return if (prefix.isEmpty()) "$address/$maxPrefix" else "$address/$prefix"
     }
 
     private fun parseQxFilter(line: String, label: String) {
