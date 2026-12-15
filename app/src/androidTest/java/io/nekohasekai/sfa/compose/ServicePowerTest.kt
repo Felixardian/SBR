@@ -32,7 +32,7 @@ class ServicePowerTest {
     }.getOrNull()
 
     private fun snackbarShown(): Boolean =
-        listOf("权限", "失败", "错误", "配置", "permission", "configuration", "error", "failed").any { keyword ->
+        listOf("权限", "失败", "错误", "配置", "permission", "configuration", "error", "failed", "libbox").any { keyword ->
             composeRule.onAllNodes(hasText(keyword, substring = true, ignoreCase = true))
                 .fetchSemanticsNodes().isNotEmpty()
         }

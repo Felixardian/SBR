@@ -246,7 +246,10 @@ internal class BoxHost(
                     serviceStatus.value = Status.Stopped
                 }
                 throw cancelled
-            } catch (error: Exception) {
+            } catch (error: Throwable) {
+                // Throwable, not Exception: a native-library load failure
+                // (UnsatisfiedLinkError / NoClassDefFoundError) must also
+                // surface as a start error instead of crashing silently.
                 failStart(error.message ?: error.toString())
             }
         }
@@ -333,7 +336,7 @@ internal class BoxHost(
                     } else failStart(getString(R.string.location_permission_description))
                 } catch (cancelled: kotlinx.coroutines.CancellationException) {
                     throw cancelled
-                } catch (error: Exception) {
+                } catch (error: Throwable) {
                     failStart(error.message ?: error.toString())
                 }
             }
