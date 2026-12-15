@@ -414,14 +414,17 @@ private fun App(host: BoxHost) {
                 }
             }
           }
-        }.onFailure { toast(it.message ?: "加载配置失败") }
+        }.onFailure { toast(friendlyError(it, "加载配置失败")) }
     }
     fun saveRoot(root: JSONObject, popAfter: Boolean = false) {
         val profile = profiles.firstOrNull { it.id == selectedId } ?: run { toast("无选中配置"); return }
         scope.launch {
-            runCatching { profilesApi.save(mapOf("id" to profile.id, "name" to profile.name, "content" to root.toString())) }
-                .onSuccess { toast("已保存"); if (popAfter) pop(); reload() }
-                .onFailure { toast(it.message ?: "保存失败") }
+            runCatching {
+                withContext(Dispatchers.IO) {
+                    profilesApi.save(mapOf("id" to profile.id, "name" to profile.name, "content" to root.toString()))
+                }
+            }.onSuccess { toast("已保存"); if (popAfter) pop(); reload() }
+                .onFailure { toast(friendlyError(it, "保存失败")) }
         }
     }
     fun refreshProvider(tag: String) {
@@ -429,7 +432,7 @@ private fun App(host: BoxHost) {
         scope.launch {
             runCatching {
                 if (status == Status.Started) {
-                    subscriptionsApi.updateProvider(selectedId, tag)
+                    withContext(Dispatchers.IO) { subscriptionsApi.updateProvider(selectedId, tag) }
                     kotlinx.coroutines.delay(1200)
                 } else {
                     val url = provider?.optString("url").orEmpty()
@@ -449,7 +452,7 @@ private fun App(host: BoxHost) {
                         nodeCount = providerInfo[tag]?.nodeCount ?: -1, canUpdate = true))
                 }
             }.onSuccess { toast("已刷新 $tag"); reload() }
-                .onFailure { toast(it.message ?: "刷新失败") }
+                .onFailure { toast(friendlyError(it, "刷新失败")) }
         }
     }
     LaunchedEffect(Unit) { runCatching { host.initialize() }; reload() }
@@ -569,8 +572,9 @@ private fun App(host: BoxHost) {
                         onReload = { scope.launch { reload() } },
                         onSelectProfile = { id ->
                             scope.launch {
-                                runCatching { profilesApi.select(id) { host.serviceStatus.value } }
-                                    .onFailure { toast(it.message ?: "切换失败") }
+                                runCatching {
+                                    withContext(Dispatchers.IO) { profilesApi.select(id) { host.serviceStatus.value } }
+                                }.onFailure { toast(friendlyError(it, "切换失败")) }
                                 reload()
                             }
                         },
@@ -680,9 +684,11 @@ private fun DestinationPage(
                 scope.launch {
                     runCatching {
                         val profile = current ?: error("无选中配置")
-                        profilesApi.save(mapOf("id" to profile.id, "name" to profile.name, "content" to json))
+                        withContext(Dispatchers.IO) {
+                            profilesApi.save(mapOf("id" to profile.id, "name" to profile.name, "content" to json))
+                        }
                     }.onSuccess { toast("已保存"); onBack(); onReload() }
-                        .onFailure { toast(it.message ?: "保存失败") }
+                        .onFailure { toast(friendlyError(it, "保存失败")) }
                 }
             }
         }
@@ -772,6 +778,7 @@ private fun DestinationPage(
                     // QR content is either a config URL or a subscription link.
                     scope.launch {
                         runCatching {
+                          withContext(Dispatchers.IO) {
                             val trimmed = text.trim()
                             if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) {
                                 val content = HTTPClient.getString(trimmed)
@@ -789,8 +796,9 @@ private fun DestinationPage(
                             } else {
                                 profilesApi.save(mapOf("name" to "扫码配置", "content" to trimmed))
                             }
+                          }
                         }.onSuccess { toast("导入成功"); onBack(); onReload() }
-                            .onFailure { toast(it.message ?: "导入失败") }
+                            .onFailure { toast(friendlyError(it, "扫码导入失败")) }
                     }
                 }
                 "node-import" -> { onBack(); onPush(Dest.NodeImport(text)) }
@@ -808,9 +816,10 @@ private fun DestinationPage(
                 config.root.toString(2), onBack = onBack,
             ) { name, content ->
                 scope.launch {
-                    runCatching { profilesApi.save(mapOf("name" to name, "content" to content)) }
-                        .onSuccess { toast("已恢复为新配置"); onReload() }
-                        .onFailure { toast(it.message ?: "恢复失败") }
+                    runCatching {
+                        withContext(Dispatchers.IO) { profilesApi.save(mapOf("name" to name, "content" to content)) }
+                    }.onSuccess { toast("已恢复为新配置"); onReload() }
+                        .onFailure { toast(friendlyError(it, "恢复失败")) }
                 }
             }
             "remote" -> RemotePage(onBack = onBack)
@@ -867,6 +876,7 @@ private fun ProfileInputPage(kind: String, api: BoxProfiles, onBack: () -> Unit,
         busy = true
         scope.launch {
             runCatching {
+              withContext(Dispatchers.IO) {
                 val profileName = name.ifBlank { "新配置" }
                 when (kind) {
                     "empty" -> api.save(mapOf("name" to profileName, "content" to "{}"))
@@ -884,8 +894,9 @@ private fun ProfileInputPage(kind: String, api: BoxProfiles, onBack: () -> Unit,
                         api.save(mapOf("name" to profileName, "content" to root.toString()))
                     }
                 }
+              }
             }.onSuccess { toast("已保存"); onDone() }
-                .onFailure { toast(it.message ?: "失败"); busy = false }
+                .onFailure { toast(friendlyError(it, "保存失败")); busy = false }
         }
     }) {
         GroupTitle(title)
@@ -1197,8 +1208,11 @@ private fun ProfilePage(
                 val content = withContext(Dispatchers.IO) {
                     context.contentResolver.openInputStream(uri)?.bufferedReader()?.readText() ?: error("无法读取文件")
                 }
-                api.save(mapOf("name" to (uri.lastPathSegment ?: "导入配置"), "content" to content))
-            }.onSuccess { toast("导入成功"); onChanged() }.onFailure { toast(it.message ?: "导入失败") }
+                withContext(Dispatchers.IO) {
+                    api.save(mapOf("name" to (uri.lastPathSegment ?: "导入配置"), "content" to content))
+                }
+            }.onSuccess { toast("导入成功"); onChanged() }
+                .onFailure { toast(friendlyError(it, "文件导入失败")) }
         }
     }
     Box(Modifier.fillMaxSize().background(StashColors.background)) {
@@ -1254,8 +1268,11 @@ private fun ProfilePage(
                     if (current != null) scope.launch {
                         runCatching {
                             val content = withContext(Dispatchers.IO) { File(current.typed.path).readText() }
-                            api.save(mapOf("name" to "${current.name} 副本", "content" to content))
-                        }.onSuccess { toast("已复制"); onChanged() }.onFailure { toast(it.message ?: "复制失败") }
+                            withContext(Dispatchers.IO) {
+                                api.save(mapOf("name" to "${current.name} 副本", "content" to content))
+                            }
+                        }.onSuccess { toast("已复制"); onChanged() }
+                            .onFailure { toast(friendlyError(it, "复制失败")) }
                     }
                 }
             }

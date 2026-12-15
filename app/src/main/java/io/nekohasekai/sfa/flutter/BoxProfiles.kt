@@ -46,6 +46,7 @@ internal class BoxProfiles(
      * default profile; the deletion is remembered in Settings.
      */
     suspend fun ensureDefault(): Long {
+        Settings.dataStore.initialize()
         mutex.withLock {
             ProfileManager.list().firstOrNull { it.typed.isDefault }?.also { profile ->
                 if (profile.name == "Default profile") {
@@ -264,7 +265,9 @@ internal class BoxProfiles(
         return configLocked(id)
     }
 
-    suspend fun select(id: Long, serviceStatus: () -> Status) = mutex.withLock {
+    suspend fun select(id: Long, serviceStatus: () -> Status): Unit {
+        Settings.dataStore.initialize()
+        mutex.withLock {
         get(id)
         ProfileContent.requireStableService(serviceStatus())
         val previous = Settings.selectedProfile
@@ -282,6 +285,7 @@ internal class BoxProfiles(
             restoreBarrier = { work -> ProfileContent.snapshotMutex.withLock { work() } },
             applyService = applySelected,
         )
+        }
     }
 
     internal data class PreparedSave(
@@ -312,7 +316,11 @@ internal class BoxProfiles(
 
     suspend fun save(args: Map<String, Any?>): Long = savePrepared(prepareSave(args))
 
-    suspend fun savePrepared(request: PreparedSave, beforeCommit: () -> Unit = {}): Long = mutex.withLock {
+    suspend fun savePrepared(request: PreparedSave, beforeCommit: () -> Unit = {}): Long {
+        // Settings getters read a Room-backed cache whose first load must
+        // not happen on the caller's (possibly main) thread.
+        Settings.dataStore.initialize()
+        return mutex.withLock {
         beforeCommit()
         val id = request.id
         if (request.isDefault) {
@@ -383,6 +391,7 @@ internal class BoxProfiles(
         )
         if (request.isDefault) Settings.saveDefaultProfileDeleted(false)
         profile.id
+        }
     }
 
     suspend fun prepareUpdate(id: Long): ProfileSubscription = mutex.withLock {
@@ -412,7 +421,9 @@ internal class BoxProfiles(
      * cannot be deleted, and at least one profile must remain, so there is
      * never a zero-profile state.
      */
-    suspend fun delete(id: Long) = mutex.withLock {
+    suspend fun delete(id: Long): Unit {
+        Settings.dataStore.initialize()
+        mutex.withLock {
         val profile = get(id)
         require(id != Settings.selectedProfile) { "The selected profile cannot be deleted" }
         require(ProfileManager.list().size > 1) { "At least one profile must remain" }
@@ -438,6 +449,7 @@ internal class BoxProfiles(
             applyService = {},
         )
         cleanupOrphanResources(profileFile.parentFile)
+        }
     }
 
     private suspend fun cleanupOrphanResources(directory: File?) {

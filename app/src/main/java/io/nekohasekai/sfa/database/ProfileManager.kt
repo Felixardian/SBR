@@ -6,8 +6,10 @@ import io.nekohasekai.sfa.Application
 import io.nekohasekai.sfa.bg.UpdateProfileWork
 import io.nekohasekai.sfa.constant.Path
 import kotlinx.coroutines.DelicateCoroutinesApi
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.GlobalScope
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @Suppress("RedundantSuspendModifier")
 object ProfileManager {
@@ -37,51 +39,63 @@ object ProfileManager {
             .build()
     }
 
-    suspend fun nextOrder(): Long = instance.profileDao().nextOrder() ?: 0
+    // The DAO methods are blocking (non-suspend), so every entry point
+    // here switches to IO itself: callers on the main thread (Compose
+    // import/save/select paths) can never hit Room's
+    // "Cannot access database on the main thread" again.
+    suspend fun nextOrder(): Long = withContext(Dispatchers.IO) {
+        instance.profileDao().nextOrder() ?: 0
+    }
 
-    suspend fun nextFileID(): Long = instance.profileDao().nextFileID() ?: 1
+    suspend fun nextFileID(): Long = withContext(Dispatchers.IO) {
+        instance.profileDao().nextFileID() ?: 1
+    }
 
-    suspend fun get(id: Long): Profile? = instance.profileDao().get(id)
+    suspend fun get(id: Long): Profile? = withContext(Dispatchers.IO) {
+        instance.profileDao().get(id)
+    }
 
-    suspend fun create(profile: Profile): Profile {
+    suspend fun create(profile: Profile): Profile = withContext(Dispatchers.IO) {
         profile.id = instance.profileDao().insert(profile)
         onProfilesChanged()
-        return profile
+        profile
     }
 
-    suspend fun update(profile: Profile): Int {
+    suspend fun update(profile: Profile): Int = withContext(Dispatchers.IO) {
         try {
-            return instance.profileDao().update(profile)
+            instance.profileDao().update(profile)
         } finally {
             onProfilesChanged()
         }
     }
 
-    suspend fun update(profiles: List<Profile>): Int {
+    suspend fun update(profiles: List<Profile>): Int = withContext(Dispatchers.IO) {
         try {
-            return instance.profileDao().update(profiles)
+            instance.profileDao().update(profiles)
         } finally {
             onProfilesChanged()
         }
     }
 
-    suspend fun delete(profile: Profile): Int {
+    suspend fun delete(profile: Profile): Int = withContext(Dispatchers.IO) {
         try {
-            return instance.profileDao().delete(profile)
+            instance.profileDao().delete(profile)
         } finally {
             onProfilesChanged()
         }
     }
 
-    suspend fun delete(profiles: List<Profile>): Int {
+    suspend fun delete(profiles: List<Profile>): Int = withContext(Dispatchers.IO) {
         try {
-            return instance.profileDao().delete(profiles)
+            instance.profileDao().delete(profiles)
         } finally {
             onProfilesChanged()
         }
     }
 
-    suspend fun list(): List<Profile> = instance.profileDao().list()
+    suspend fun list(): List<Profile> = withContext(Dispatchers.IO) {
+        instance.profileDao().list()
+    }
 
     private suspend fun onProfilesChanged() {
         UpdateProfileWork.reconfigureUpdater()
@@ -90,7 +104,8 @@ object ProfileManager {
         }
     }
 
-    internal suspend fun <T> transaction(block: suspend () -> T): T = instance.withTransaction(block)
+    internal suspend fun <T> transaction(block: suspend () -> T): T =
+        withContext(Dispatchers.IO) { instance.withTransaction(block) }
 
     fun remoteServerDao(): RemoteServer.Dao = instance.remoteServerDao()
 }

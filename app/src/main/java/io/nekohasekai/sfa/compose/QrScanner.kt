@@ -8,6 +8,8 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.provider.Settings
+import android.util.Log
+import android.view.View
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.core.CameraSelector
@@ -270,7 +272,8 @@ private fun CameraPreview(
     val scanner = scannerResult.getOrNull()
     LaunchedEffect(scannerResult) {
         scannerResult.exceptionOrNull()?.let {
-            currentOnError(it.message ?: "扫码组件初始化失败")
+            Log.e("QrScanner", "scanner init", it)
+            currentOnError("扫码组件初始化失败，请重试。")
         }
     }
 
@@ -297,7 +300,11 @@ private fun CameraPreview(
             PreviewView(viewContext).apply {
                 scaleType = PreviewView.ScaleType.FILL_CENTER
                 implementationMode = PreviewView.ImplementationMode.COMPATIBLE
-                bindCamera(
+                // Bind after attach: binding a detached PreviewView can
+                // leave the surface provider without a surface on some
+                // devices and fail inside CameraX.
+                val startBind = {
+                    if (!binding.disposed.get()) bindCamera(
                     context = context,
                     previewView = this,
                     lifecycleOwner = lifecycleOwner,
@@ -308,11 +315,24 @@ private fun CameraPreview(
                         }
                     },
                     analysisExecutor = analysisExecutor,
-                    onError = { message -> currentOnError(message) },
-                )
+                        onError = { message -> currentOnError(message) },
+                    )
+                }
+                if (isAttachedToWindow) {
+                    startBind()
+                } else {
+                    addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+                        override fun onViewAttachedToWindow(view: View) {
+                            removeOnAttachStateChangeListener(this)
+                            startBind()
+                        }
+                        override fun onViewDetachedFromWindow(view: View) = Unit
+                    })
+                }
             }
             }.getOrElse { error ->
-                currentOnError(error.message ?: "相机预览创建失败")
+                Log.e("QrScanner", "preview create", error)
+                currentOnError("相机预览创建失败，请重试。")
                 android.view.View(viewContext)
             }
         },
@@ -328,10 +348,11 @@ private fun bindCamera(
     analysisExecutor: java.util.concurrent.ExecutorService,
     onError: (String) -> Unit,
 ) {
-    val providerFuture = runCatching { ProcessCameraProvider.getInstance(context) }
+    val providerFuture = runCatching { ProcessCameraProvider.getInstance(context.applicationContext) }
         .getOrElse { error ->
             if (!binding.disposed.get()) {
-                onError(error.message?.takeIf { it.isNotBlank() } ?: "相机初始化失败，请重试。")
+                Log.e("QrScanner", "camera init", error)
+                onError("相机初始化失败，请重试。")
             }
             return
         }
@@ -358,9 +379,10 @@ private fun bindCamera(
                     preview,
                     analysis,
                 )
-            } catch (e: Exception) {
+            } catch (e: Throwable) {
                 if (!binding.disposed.get()) {
-                    onError(e.message?.takeIf { it.isNotBlank() } ?: "相机绑定失败，请重试。")
+                    Log.e("QrScanner", "camera bind", e)
+                    onError("相机启动失败，请确认相机未被其他应用占用后重试。")
                 }
             }
         },
@@ -368,7 +390,8 @@ private fun bindCamera(
     )
     }.onFailure { error ->
         if (!binding.disposed.get()) {
-            onError(error.message?.takeIf { it.isNotBlank() } ?: "相机初始化失败，请重试。")
+            Log.e("QrScanner", "camera init", error)
+                onError("相机初始化失败，请重试。")
         }
     }
 }

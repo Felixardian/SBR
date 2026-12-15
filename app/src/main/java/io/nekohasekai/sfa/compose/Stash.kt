@@ -367,3 +367,36 @@ fun SwitchTile(icon: ImageVector, iconColor: Color, title: String, checked: Bool
         }
     }
 }
+
+/**
+ * User-facing error text: always Chinese and actionable, never a raw
+ * exception message / obfuscated stack fragment. [fallback] is the
+ * operation-specific message (e.g. "导入失败").
+ */
+fun friendlyError(error: Throwable, fallback: String): String {
+    val message = error.message.orEmpty()
+    return when {
+        message.contains("main thread", ignoreCase = true) ->
+            "$fallback：内部线程错误，请重试"
+        error is java.net.UnknownHostException || error is java.net.ConnectException ||
+            error is java.net.SocketTimeoutException ->
+            "$fallback：网络连接失败，请检查网络后重试"
+        message.contains("permission", ignoreCase = true) ->
+            "$fallback：缺少所需权限"
+        message.contains("no longer exists", ignoreCase = true) ->
+            "$fallback：配置已不存在，请刷新后重试"
+        message.contains("changed; reload", ignoreCase = true) ->
+            "$fallback：配置已被修改，请重新打开后重试"
+        message.contains("selected profile cannot be deleted", ignoreCase = true) ->
+            "当前选中的配置不能删除，请先切换到其他配置"
+        message.contains("at least one profile", ignoreCase = true) ->
+            "至少保留一个配置"
+        message.contains("profile name is required", ignoreCase = true) ->
+            "$fallback：请填写配置名称"
+        message.contains("HTTP or HTTPS URL", ignoreCase = true) ->
+            "$fallback：链接格式不正确，需要 http/https 链接"
+        // Already-Chinese messages from our own code pass through.
+        message.any { it in '\u4e00'..'\u9fff' } && message.length <= 60 -> message
+        else -> fallback
+    }
+}

@@ -260,7 +260,9 @@ internal class BoxNodeSubscriptions(
     }
 
     /** Providers of a profile from its JSON, merged with runtime state when running. */
-    suspend fun providers(profileId: Long): Map<String, Any> = ProfileContent.mutex.withLock {
+    suspend fun providers(profileId: Long): Map<String, Any> {
+        Settings.dataStore.initialize()
+        return ProfileContent.mutex.withLock {
         val profile = profile(profileId)
         val content = File(profile.typed.path).readText()
         val listed = JSONObject(Libbox.listUIConfigProviders(content))
@@ -336,10 +338,12 @@ internal class BoxNodeSubscriptions(
                 )
             },
         )
+        }
     }
 
     /** Manual refresh of one provider in the running core. */
     suspend fun updateProvider(profileId: Long, tag: String): Boolean {
+        Settings.dataStore.initialize()
         require(profileId == Settings.selectedProfile) { "Select this profile to refresh its providers" }
         val server = BoxService.dashboardServer ?: error("Start the service to refresh providers")
         server.updateUIProvider(tag)
