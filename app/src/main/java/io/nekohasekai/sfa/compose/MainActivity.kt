@@ -20,7 +20,9 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -66,6 +68,11 @@ import io.nekohasekai.sfa.database.Settings
 import io.nekohasekai.sfa.flutter.BoxHost
 import io.nekohasekai.sfa.flutter.BoxNodeSubscriptions
 import io.nekohasekai.sfa.flutter.BoxProfiles
+import io.nekohasekai.sfa.flutter.BoxRuleSets
+import io.nekohasekai.sfa.flutter.RuleSetUpdateRequest
+import io.nekohasekai.sfa.flutter.prepareProfileRuleSetUpdate
+import io.nekohasekai.sfa.flutter.validateProfileRuleSetUpdate
+import io.nekohasekai.sfa.utils.CommandTarget
 import io.nekohasekai.sfa.utils.HTTPClient
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
@@ -540,6 +547,28 @@ private fun App(host: BoxHost) {
             }
         }
     }
+    val ruleSetsApi = remember {
+        BoxRuleSets(
+            prepare = { request, created ->
+                prepareProfileRuleSetUpdate(request, CommandTarget.localSession(), created)
+            },
+            validate = ::validateProfileRuleSetUpdate,
+        )
+    }
+    fun refreshRuleSet(tag: String) {
+        val ruleSet = config.ruleSets.firstOrNull { it.optString("tag") == tag }
+        if (ruleSet?.optString("type") != "remote") { toast("本地/直接写入规则集无需更新"); return }
+        if (status != Status.Started) { toast("启动服务后可更新规则集"); return }
+        toast("更新规则集 $tag 中…")
+        scope.launch {
+            runCatching {
+                withContext(Dispatchers.IO) {
+                    ruleSetsApi.update(RuleSetUpdateRequest(selectedId, config.revision, tag))
+                }
+            }.onSuccess { toast("规则集 $tag 已更新") }
+                .onFailure { toast(friendlyError(it, "规则集更新失败")) }
+        }
+    }
     fun refreshProvider(tag: String) {
         val provider = config.providers.firstOrNull { it.optString("tag") == tag }
         scope.launch {
@@ -657,7 +686,17 @@ private fun App(host: BoxHost) {
                         },
                         onEditProvider = { push(Dest.Form("provider", it)) },
                         onAddProvider = { push(Dest.Form("provider", null)) },
-                        onRefreshProvider = ::refreshProvider) { group, node ->
+                        onRefreshProvider = ::refreshProvider,
+                        onSelectDefault = { group, node ->
+                            val root = config.root.deepCopy()
+                            root.optJSONArray("outbounds")?.let { outbounds ->
+                                for (i in 0 until outbounds.length()) {
+                                    val outbound = outbounds.optJSONObject(i) ?: continue
+                                    if (outbound.optString("tag") == group) outbound.put("default", node)
+                                }
+                            }
+                            saveRoot(root)
+                        }) { group, node ->
                         scope.launch(Dispatchers.IO) {
                             runCatching { Libbox.newStandaloneCommandClient().selectOutbound(group, node) }
                                 .onFailure { withContext(Dispatchers.Main) { toast(it.message ?: "选择失败") } }
@@ -700,6 +739,7 @@ private fun App(host: BoxHost) {
                             }
                         },
                         onRefreshProvider = ::refreshProvider,
+                        onRefreshRuleSet = ::refreshRuleSet,
                         applySelected = { host.applyProfile() },
                         toast = ::toast,
                     )
@@ -802,6 +842,7 @@ private fun DestinationPage(
     onBack: () -> Unit, onPush: (Dest) -> Unit,
     onSaveRoot: (JSONObject, Boolean) -> Unit, onReload: () -> Unit,
     onSelectProfile: (Long) -> Unit, onRefreshProvider: (String) -> Unit,
+    onRefreshRuleSet: (String) -> Unit,
     applySelected: suspend (Boolean) -> Unit, toast: (String) -> Unit,
 ) {
     val scope = rememberCoroutineScope()
@@ -914,7 +955,10 @@ private fun DestinationPage(
                 root.optJSONObject("route")?.optJSONArray("rules")?.remove(index)
                 onSaveRoot(root, false)
             },
-            extraActions = listOf("粘贴导入多条规则" to { onPush(Dest.RuleImport) }))
+            extraActions = listOf(
+                "规则集" to { onPush(Dest.RuleSets) },
+                "粘贴导入多条规则" to { onPush(Dest.RuleImport) },
+            ))
         Dest.RuleSets -> EditableList("规则集", config.ruleSets.map { it.optString("tag") to it.optString("type") },
             onBack = onBack, onAdd = { onPush(Dest.Form("ruleset", null)) },
             onEdit = { onPush(Dest.Form("ruleset", it)) },
@@ -922,6 +966,9 @@ private fun DestinationPage(
                 val root = config.root.deepCopy()
                 root.optJSONObject("route")?.optJSONArray("rule_set")?.remove(index)
                 onSaveRoot(root, false)
+            },
+            rowActions = config.ruleSets.map { ruleSet ->
+                "更新" to { onRefreshRuleSet(ruleSet.optString("tag")) }
             })
         is Dest.Form -> when (dest.kind) {
             "node" -> NodeForm(config, dest.index, onClose = onBack) { onSaveRoot(it, true) }
@@ -1276,6 +1323,7 @@ private fun InfoTile(title: String, subtitle: String, modifier: Modifier, onClic
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun ProxiesPage(
     config: ConfigInfo, runtimeGroups: List<Group>, status: Status,
@@ -1283,6 +1331,7 @@ private fun ProxiesPage(
     testingGroups: Map<String, Long>, onTest: (String) -> Unit,
     onEditGroup: (String) -> Unit, onEditProvider: (Int) -> Unit, onAddProvider: () -> Unit,
     onRefreshProvider: (String) -> Unit,
+    onSelectDefault: (String, String) -> Unit,
     onSelect: (String, String) -> Unit,
 ) {
     var providerTab by remember { mutableStateOf(false) }
@@ -1299,7 +1348,11 @@ private fun ProxiesPage(
                         StashCard {
                             Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
                                 verticalAlignment = Alignment.CenterVertically) {
-                                Column(Modifier.weight(1f).clickable { expanded[group.tag] = expanded[group.tag] != true }
+                                Column(Modifier.weight(1f)
+                                    .combinedClickable(
+                                        onClick = { expanded[group.tag] = expanded[group.tag] != true },
+                                        onLongClick = { onEditGroup(group.tag) },
+                                    )
                                     .padding(vertical = 7.dp)) {
                                     Text(group.tag, fontSize = 16.sp, color = StashColors.text,
                                         maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -1309,7 +1362,7 @@ private fun ProxiesPage(
                                 Text(if (testingGroups.containsKey(group.tag)) "测速中…" else "测速",
                                     color = StashColors.blue, fontSize = 14.sp,
                                     modifier = Modifier.clickable { onTest(group.tag) }.padding(8.dp))
-                                Text("编辑", color = StashColors.blue, fontSize = 14.sp,
+                                Text("⋯", color = StashColors.blue, fontSize = 18.sp,
                                     modifier = Modifier.clickable { onEditGroup(group.tag) }.padding(8.dp))
                             }
                             if (expanded[group.tag] == true) {
@@ -1317,9 +1370,9 @@ private fun ProxiesPage(
                                     Hairline(32)
                                     Row(Modifier.fillMaxWidth().clickable { onSelect(group.tag, item.tag) }
                                         .padding(horizontal = 16.dp, vertical = 11.dp), verticalAlignment = Alignment.CenterVertically) {
-                                        Text(if (item.tag == group.selected) "●" else "○",
-                                            color = if (item.tag == group.selected) StashColors.blue else StashColors.secondary, fontSize = 12.sp)
-                                        Spacer(Modifier.width(10.dp))
+                                        Text(if (item.tag == group.selected) "✓" else "",
+                                            color = StashColors.blue, fontSize = 15.sp, fontWeight = FontWeight.Bold,
+                                            modifier = Modifier.width(20.dp))
                                         Column(Modifier.weight(1f)) {
                                             Text(item.tag, fontSize = 15.sp, color = StashColors.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                             Text(item.displayType, fontSize = 12.sp, color = StashColors.secondary)
@@ -1333,15 +1386,68 @@ private fun ProxiesPage(
                         }
                     }
                 } else {
+                    // Service stopped: tapping a group expands its members
+                    // (tap a member to set it as default); editing is the
+                    // ⋯ button or long-press, never the plain tap.
                     items(config.groups) { group ->
+                        val tag = group.optString("tag")
+                        val members = group.optJSONArray("outbounds")
+                            ?.let { array -> (0 until array.length()).map { array.optString(it) } }
+                            ?: emptyList()
+                        val providerRefs = group.optJSONArray("providers")
+                            ?.let { array -> (0 until array.length()).map { array.optString(it) } }
+                            ?: emptyList()
+                        val default = group.optString("default")
                         StashCard {
-                            FormRow(group.optString("tag"), group.optString("type"), chevron = true) {
-                                onEditGroup(group.optString("tag"))
+                            Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically) {
+                                Column(Modifier.weight(1f)
+                                    .combinedClickable(
+                                        onClick = { expanded[tag] = expanded[tag] != true },
+                                        onLongClick = { onEditGroup(tag) },
+                                    )
+                                    .padding(vertical = 7.dp)) {
+                                    Text(tag, fontSize = 16.sp, color = StashColors.text,
+                                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(
+                                        listOf(group.optString("type"), default)
+                                            .filter { it.isNotEmpty() }.joinToString(" · "),
+                                        fontSize = 13.sp, color = StashColors.secondary,
+                                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                                Text(if (expanded[tag] == true) "⌃" else "⌄",
+                                    color = StashColors.secondary, fontSize = 16.sp,
+                                    modifier = Modifier.clickable { expanded[tag] = expanded[tag] != true }.padding(8.dp))
+                                Text("⋯", color = StashColors.blue, fontSize = 18.sp,
+                                    modifier = Modifier.clickable { onEditGroup(tag) }.padding(8.dp))
                             }
-                            if (expanded[group.optString("tag")] == true) {
-                                val array = group.optJSONArray("outbounds")
-                                (0 until (array?.length() ?: 0)).forEach { index ->
-                                    Hairline(32); FormRow(array?.optString(index) ?: "", "")
+                            if (expanded[tag] == true) {
+                                if (members.isEmpty() && providerRefs.isEmpty() &&
+                                    group.optBoolean("use_all_providers") != true) {
+                                    Hairline(32); FormRow("暂无成员，点 ⋯ 编辑添加", "")
+                                }
+                                members.forEach { member ->
+                                    Hairline(32)
+                                    Row(Modifier.fillMaxWidth()
+                                        .clickable { onSelectDefault(tag, member) }
+                                        .padding(horizontal = 16.dp, vertical = 11.dp),
+                                        verticalAlignment = Alignment.CenterVertically) {
+                                        Text(if (member == default) "✓" else "",
+                                            color = StashColors.blue, fontSize = 15.sp, fontWeight = FontWeight.Bold,
+                                            modifier = Modifier.width(20.dp))
+                                        Text(member, fontSize = 15.sp, color = StashColors.text,
+                                            modifier = Modifier.weight(1f),
+                                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Text("设为默认", color = StashColors.secondary, fontSize = 12.sp)
+                                    }
+                                }
+                                providerRefs.forEach { ref ->
+                                    Hairline(32)
+                                    FormRow(ref, "代理集 · 启动后显示节点")
+                                }
+                                if (group.optBoolean("use_all_providers") == true) {
+                                    Hairline(32)
+                                    FormRow("全部代理集", "启动后显示节点")
                                 }
                             }
                         }
@@ -1355,10 +1461,19 @@ private fun ProxiesPage(
                     val provider = config.providers[index]
                     val tag = provider.optString("tag")
                     val info = providerInfo[tag]
+                    // Provider nodes surface inside groups as "tag/node".
+                    val nodes = runtimeGroups.flatMap { group ->
+                        group.items.filter { it.tag.startsWith("$tag/") }
+                            .map { group to it }
+                    }.distinctBy { it.second.tag }
                     StashCard {
                         Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
                             verticalAlignment = Alignment.CenterVertically) {
-                            Column(Modifier.weight(1f).clickable { expanded[tag] = expanded[tag] != true }
+                            Column(Modifier.weight(1f)
+                                .combinedClickable(
+                                    onClick = { expanded[tag] = expanded[tag] != true },
+                                    onLongClick = { onEditProvider(index) },
+                                )
                                 .padding(vertical = 4.dp)) {
                                 Text(tag, fontSize = 16.sp, color = StashColors.text,
                                     maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -1378,19 +1493,43 @@ private fun ProxiesPage(
                             }
                             Text("刷新", color = StashColors.blue, fontSize = 14.sp,
                                 modifier = Modifier.clickable { onRefreshProvider(tag) }.padding(8.dp))
-                            Text("编辑", color = StashColors.blue, fontSize = 14.sp,
+                            Text("⋯", color = StashColors.blue, fontSize = 18.sp,
                                 modifier = Modifier.clickable { onEditProvider(index) }.padding(8.dp))
                         }
                         if (expanded[tag] == true) {
-                            val url = provider.optString("url")
-                            if (url.isNotEmpty()) { Hairline(32); FormRow("链接", url) }
-                            if ((info?.updatedAt ?: 0) > 0) {
+                            if (nodes.isNotEmpty()) {
+                                nodes.forEach { (group, item) ->
+                                    Hairline(32)
+                                    Row(Modifier.fillMaxWidth()
+                                        .clickable { onSelect(group.tag, item.tag) }
+                                        .padding(horizontal = 16.dp, vertical = 11.dp),
+                                        verticalAlignment = Alignment.CenterVertically) {
+                                        Text(if (item.tag == group.selected) "✓" else "",
+                                            color = StashColors.blue, fontSize = 15.sp, fontWeight = FontWeight.Bold,
+                                            modifier = Modifier.width(20.dp))
+                                        Column(Modifier.weight(1f)) {
+                                            Text(item.tag.removePrefix("$tag/"), fontSize = 15.sp,
+                                                color = StashColors.text, maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis)
+                                            Text("${group.tag} · ${item.displayType}", fontSize = 12.sp,
+                                                color = StashColors.secondary)
+                                        }
+                                        if (testingGroups.containsKey(group.tag) && item.urlTestDelay <= 0) {
+                                            Text("测速中", color = StashColors.secondary, fontSize = 12.sp)
+                                        } else DelayChip(item.urlTestDelay)
+                                    }
+                                }
+                            } else {
+                                val url = provider.optString("url")
+                                if (url.isNotEmpty()) { Hairline(32); FormRow("链接", url) }
+                                if ((info?.updatedAt ?: 0) > 0) {
+                                    Hairline(32)
+                                    FormRow("更新于", SimpleDateFormat("MM-dd HH:mm", Locale.getDefault())
+                                        .format(Date(info!!.updatedAt)))
+                                }
                                 Hairline(32)
-                                FormRow("更新于", SimpleDateFormat("MM-dd HH:mm", Locale.getDefault())
-                                    .format(Date(info!!.updatedAt)))
+                                FormRow(if (status == Status.Started) "节点在代理组内显示" else "启动后显示节点", "")
                             }
-                            Hairline(32)
-                            FormRow(if (status == Status.Started) "节点在代理组内显示" else "启动后显示节点", "")
                         }
                     }
                 }
@@ -1424,7 +1563,7 @@ private fun ToolsPage(onOpenPage: (Dest) -> Unit) {
             Hairline(58)
             IconRow(MiuixIcons.Settings, StashColors.secondary, "设置") { onOpenPage(Dest.Tool("settings")) }
             Hairline(58)
-            IconRow(MiuixIcons.Info, StashColors.blue, "关于", "2.0.0-compose.6") { onOpenPage(Dest.Tool("about")) }
+            IconRow(MiuixIcons.Info, StashColors.blue, "关于", "2.0.0-compose.9") { onOpenPage(Dest.Tool("about")) }
         }
     }
 }

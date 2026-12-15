@@ -640,6 +640,212 @@ internal fun GroupForm(config: ConfigInfo, index: Int?, onClose: () -> Unit, onS
     }
 }
 
+
+// ---------- recursive rule condition tree ----------
+// A rule condition is a tree: a leaf holds one (or several parallel)
+// condition keys, a logical node holds mode + child conditions, and
+// children may themselves be logical. The old form flattened one level,
+// so and[wifi, or[keyword, rule_set]] lost the inner or entirely.
+internal data class CondEntry(val key: String, val value: String, val scalar: Boolean = false)
+
+internal data class RuleCondData(
+    val key: String,
+    val mode: String = "and",
+    val value: String = "",
+    val scalar: Boolean = false,
+    val invert: Boolean = false,
+    val children: List<RuleCondData> = emptyList(),
+    val extraEntries: List<CondEntry> = emptyList(),
+    val rawExtra: JSONObject? = null,
+)
+
+private val boolCondKeys = setOf(
+    "ip_is_private", "source_ip_is_private", "network_is_expensive", "network_is_constrained",
+)
+
+internal fun parseRuleCond(obj: JSONObject, conditionTypes: List<String>): RuleCondData {
+    val raw = obj.deepCopy()
+    val invert = obj.optBoolean("invert")
+    raw.remove("type"); raw.remove("mode"); raw.remove("rules"); raw.remove("invert")
+    if (obj.optString("type") == "logical") {
+        return RuleCondData(
+            key = "logical",
+            mode = obj.optString("mode").ifEmpty { "and" },
+            invert = invert,
+            children = obj.optJSONArray("rules").toObjects().map { parseRuleCond(it, conditionTypes) },
+            rawExtra = raw.takeIf { it.length() > 0 },
+        )
+    }
+    val present = conditionTypes.filter { it != "logical" && obj.has(it) }
+    present.forEach { raw.remove(it) }
+    fun entry(key: String): CondEntry {
+        val value = obj.opt(key)
+        val scalar = value !is JSONArray && key !in boolCondKeys && key != "ip_version"
+        return CondEntry(key, valueToText(value), scalar)
+    }
+    if (present.isEmpty()) {
+        return RuleCondData(key = "none", invert = invert,
+            rawExtra = raw.takeIf { it.length() > 0 })
+    }
+    val first = entry(present.first())
+    return RuleCondData(
+        key = first.key, value = first.value, scalar = first.scalar, invert = invert,
+        extraEntries = present.drop(1).map { entry(it) },
+        rawExtra = raw.takeIf { it.length() > 0 },
+    )
+}
+
+private fun condValueJson(entry: CondEntry): Any? = when {
+    entry.value.isBlank() && entry.key !in boolCondKeys -> null
+    entry.key in boolCondKeys -> entry.value.trim() != "false"
+    entry.key == "ip_version" -> entry.value.trim().toIntOrNull() ?: 4
+    entry.key in setOf("port", "source_port", "query_type") -> {
+        val items = entry.value.split(",", "\n").map { it.trim() }.filter { it.isNotEmpty() }
+        JSONArray().also { arr ->
+            items.forEach { item -> item.toIntOrNull()?.let { arr.put(it) } ?: arr.put(item) }
+        }
+    }
+    entry.scalar -> entry.value.trim()
+    else -> textToArray(entry.value)
+}
+
+internal fun buildRuleCond(data: RuleCondData): JSONObject {
+    val obj = data.rawExtra?.deepCopy() ?: JSONObject()
+    if (data.key == "logical") {
+        obj.put("type", "logical")
+        obj.put("mode", data.mode.ifEmpty { "and" })
+        obj.put("rules", JSONArray().also { arr ->
+            data.children.forEach { arr.put(buildRuleCond(it)) }
+        })
+    } else if (data.key != "none") {
+        (listOf(CondEntry(data.key, data.value, data.scalar)) + data.extraEntries).forEach { entry ->
+            condValueJson(entry)?.let { obj.put(entry.key, it) }
+        }
+    }
+    if (data.invert) obj.put("invert", true)
+    return obj
+}
+
+internal class CondEntryState(entry: CondEntry) {
+    var key by mutableStateOf(entry.key)
+    var value by mutableStateOf(entry.value)
+    var scalar = entry.scalar
+    fun toEntry() = CondEntry(key, value, scalar)
+}
+
+internal class CondState(data: RuleCondData) {
+    var key by mutableStateOf(data.key)
+    var mode by mutableStateOf(data.mode)
+    var value by mutableStateOf(data.value)
+    var scalar = data.scalar
+    var invert by mutableStateOf(data.invert)
+    val children = mutableStateListOf<CondState>().also { list ->
+        data.children.forEach { list.add(CondState(it)) }
+    }
+    val extraEntries = mutableStateListOf<CondEntryState>().also { list ->
+        data.extraEntries.forEach { list.add(CondEntryState(it)) }
+    }
+    private val rawExtra = data.rawExtra
+    fun toData(): RuleCondData = RuleCondData(
+        key = key, mode = mode, value = value, scalar = scalar, invert = invert,
+        children = children.map { it.toData() },
+        extraEntries = extraEntries.map { it.toEntry() },
+        rawExtra = rawExtra,
+    )
+}
+
+@Composable
+internal fun CondEditor(
+    state: CondState, options: List<String>, depth: Int, onDelete: (() -> Unit)?,
+) {
+    val allOptions = if (depth == 0) options + "none" else options
+    fun label(key: String) = when (key) {
+        "none" -> "无条件"
+        "logical" -> "logical（组合）"
+        else -> key
+    }
+    Column(Modifier.padding(start = if (depth > 0) 14.dp else 0.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.weight(1f)) {
+                DropdownRow(
+                    if (depth == 0) "类型" else "条件",
+                    allOptions.map { label(it) },
+                    allOptions.indexOf(state.key).coerceAtLeast(0),
+                ) {
+                    state.key = allOptions[it]
+                    if (state.key == "logical" && state.children.isEmpty()) {
+                        state.children.add(CondState(RuleCondData("domain_suffix")))
+                        state.children.add(CondState(RuleCondData("domain_suffix")))
+                    }
+                }
+            }
+            if (onDelete != null) {
+                Text("✕", color = StashColors.red, fontSize = 15.sp,
+                    modifier = Modifier.clickable { onDelete() }.padding(horizontal = 10.dp, vertical = 6.dp))
+            }
+        }
+        when {
+            state.key == "logical" -> {
+                Hairline()
+                DropdownRow("逻辑", listOf("and", "or"),
+                    listOf("and", "or").indexOf(state.mode).coerceAtLeast(0)) {
+                    state.mode = listOf("and", "or")[it]
+                }
+                state.children.forEachIndexed { childIndex, child ->
+                    Hairline()
+                    CondEditor(child, options, depth + 1) { state.children.removeAt(childIndex) }
+                }
+                Hairline()
+                FormRow("＋ 添加条件", "", valueColor = StashColors.blue) {
+                    state.children.add(CondState(RuleCondData("domain_suffix")))
+                }
+                Hairline()
+                FormRow("＋ 添加组合（logical）", "", valueColor = StashColors.blue) {
+                    state.children.add(CondState(RuleCondData(
+                        "logical",
+                        children = listOf(RuleCondData("domain_suffix"), RuleCondData("domain_suffix")),
+                    )))
+                }
+            }
+            state.key != "none" -> {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    BasicField(state.value, "值，逗号分隔", Modifier.weight(1f)) { state.value = it }
+                }
+                state.extraEntries.forEachIndexed { entryIndex, entry ->
+                    Hairline()
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.weight(1f)) {
+                            val leafOptions = options.filter { it != "logical" }
+                            DropdownRow("并列条件", leafOptions,
+                                leafOptions.indexOf(entry.key).coerceAtLeast(0)) {
+                                entry.key = leafOptions[it]
+                            }
+                        }
+                        Text("✕", color = StashColors.red, fontSize = 15.sp,
+                            modifier = Modifier.clickable { state.extraEntries.removeAt(entryIndex) }
+                                .padding(horizontal = 10.dp, vertical = 6.dp))
+                    }
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        BasicField(entry.value, "值，逗号分隔", Modifier.weight(1f)) { entry.value = it }
+                    }
+                }
+                Hairline()
+                FormRow("＋ 添加并列条件", "", valueColor = StashColors.blue) {
+                    state.extraEntries.add(CondEntryState(CondEntry("domain_suffix", "")))
+                }
+            }
+        }
+        Hairline()
+        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            Text("反选 invert", fontSize = 16.sp, color = StashColors.text, modifier = Modifier.weight(1f))
+            IosSwitch(state.invert) { state.invert = it }
+        }
+    }
+}
+
 // ---------- rule form ----------
 internal val ruleConditionTypes = listOf(
     "domain", "domain_suffix", "domain_keyword", "domain_regex", "ip_cidr", "source_ip_cidr",
@@ -653,56 +859,26 @@ internal val ruleActions = listOf("route", "reject", "sniff", "hijack-dns", "res
 @Composable
 internal fun RuleForm(config: ConfigInfo, index: Int?, onClose: () -> Unit, onSave: (JSONObject) -> Unit) {
     val existing = index?.let { config.rules.getOrNull(it) }
-    var condition by remember {
-        mutableStateOf(when {
-            existing == null -> "domain_suffix"
-            existing.optString("type") == "logical" -> "logical"
-            else -> ruleConditionTypes.firstOrNull { existing.has(it) } ?: "domain_suffix"
-        })
+    val cond = remember {
+        CondState(if (existing == null) RuleCondData("domain_suffix")
+            else parseRuleCond(existing, ruleConditionTypes))
     }
     var action by remember { mutableStateOf(existing?.optString("action")?.ifEmpty { "route" } ?: "route") }
     val values = remember { mutableStateMapOf<String, String>() }
     val bools = remember { mutableStateMapOf<String, Boolean>() }
     val headers = remember { mutableStateMapOf<String, MutableList<Pair<String, String>>>() }
-    val subRules = remember {
-        mutableStateListOf<Pair<String, String>>().also { list ->
-            existing?.optJSONArray("rules").toObjects().forEach { sub ->
-                val key = ruleConditionTypes.firstOrNull { sub.has(it) } ?: "domain_suffix"
-                list.add(key to valueToText(sub.opt(key)))
-            }
-        }
-    }
     LaunchedEffect(Unit) {
-        values["value"] = if (condition == "logical") "" else valueToText(existing?.opt(condition))
         values["outbound"] = existing?.optString("outbound") ?: ""
         values["timeout"] = existing?.optString("timeout") ?: ""
-        values["mode"] = existing?.optString("mode")?.ifEmpty { "and" } ?: "and"
-        bools["invert"] = existing?.optBoolean("invert") == true
     }
     FormScaffold(if (existing == null) "新建规则" else "编辑规则", onClose, onDone = {
         val root = config.root.deepCopy()
         val rules = root.ensureObject("route").ensureArray("rules")
         val rule = existing?.deepCopy() ?: JSONObject()
         ruleConditionTypes.filter { it != "logical" }.forEach { rule.remove(it) }
-        rule.remove("type"); rule.remove("mode"); rule.remove("rules")
-        if (condition == "logical") {
-            rule.put("type", "logical")
-            rule.put("mode", values["mode"].orEmpty().ifEmpty { "and" })
-            rule.put("rules", JSONArray().also { arr ->
-                subRules.filter { it.second.isNotBlank() }.forEach { (key, value) ->
-                    arr.put(JSONObject().put(key, textToArray(value) ?: JSONArray().put(value)))
-                }
-            })
-        } else if (condition in setOf("ip_is_private", "source_ip_is_private", "network_is_expensive")) {
-            rule.put(condition, values["value"].orEmpty().trim() != "false")
-        } else if (condition == "ip_version") {
-            rule.put(condition, values["value"].orEmpty().trim().toIntOrNull() ?: 4)
-        } else if (condition in setOf("port", "source_port")) {
-            val ports = values["value"].orEmpty().split(",", "\n").mapNotNull { it.trim().toIntOrNull() }
-            rule.put(condition, JSONArray().also { arr -> ports.forEach { arr.put(it) } })
-        } else {
-            rule.put(condition, textToArray(values["value"].orEmpty()) ?: JSONArray())
-        }
+        rule.remove("type"); rule.remove("mode"); rule.remove("rules"); rule.remove("invert")
+        val built = buildRuleCond(cond.toData())
+        built.keys().forEach { rule.put(it, built.opt(it)) }
         rule.put("action", action)
         if (action == "route") {
             val outbound = values["outbound"].orEmpty().trim()
@@ -710,43 +886,11 @@ internal fun RuleForm(config: ConfigInfo, index: Int?, onClose: () -> Unit, onSa
         } else rule.remove("outbound")
         val timeout = values["timeout"].orEmpty().trim()
         if (timeout.isEmpty()) rule.remove("timeout") else rule.put("timeout", timeout)
-        if (bools["invert"] == true) rule.put("invert", true) else rule.remove("invert")
         if (existing == null) rules.put(rule) else rules.put(index, rule)
         onSave(root)
     }) {
         GroupTitle("规则")
-        StashCard {
-            DropdownRow("类型", ruleConditionTypes,
-                ruleConditionTypes.indexOf(condition).coerceAtLeast(0)) {
-                condition = ruleConditionTypes[it]
-            }
-            if (condition == "logical") {
-                Hairline()
-                FieldRows(listOf(FieldSpec("mode", "逻辑", FieldKind.ENUM, listOf("and", "or"))), values, bools, headers)
-                subRules.forEachIndexed { subIndex, (key, value) ->
-                    Hairline()
-                    Column {
-                        val subOptions = ruleConditionTypes.filter { it != "logical" }
-                        DropdownRow("条件", subOptions, subOptions.indexOf(key).coerceAtLeast(0)) {
-                            subRules[subIndex] = subOptions[it] to value
-                        }
-                        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically) {
-                            BasicField(value, "值，逗号分隔", Modifier.weight(1f)) { subRules[subIndex] = key to it }
-                            Text("✕", color = StashColors.red, fontSize = 15.sp,
-                                modifier = Modifier.clickable { subRules.removeAt(subIndex) }.padding(6.dp))
-                        }
-                    }
-                }
-                Hairline()
-                FormRow("＋ 添加条件", "", valueColor = StashColors.blue) { subRules.add("domain_suffix" to "") }
-            } else {
-                Hairline()
-                FieldRows(listOf(FieldSpec("value", "值", placeholder = "逗号分隔多值")), values, bools, headers)
-            }
-            Hairline()
-            FieldRows(listOf(FieldSpec("invert", "反选 invert", FieldKind.BOOL)), values, bools, headers)
-        }
+        StashCard { CondEditor(cond, ruleConditionTypes, 0, null) }
         GroupTitle("动作")
         StashCard {
             DropdownRow("动作", ruleActions, ruleActions.indexOf(action).coerceAtLeast(0)) {
@@ -780,12 +924,9 @@ internal val dnsRuleActions = listOf("route", "reject", "predefined", "route-opt
 @Composable
 internal fun DnsRuleForm(config: ConfigInfo, index: Int?, onClose: () -> Unit, onSave: (JSONObject) -> Unit) {
     val existing = index?.let { config.dnsRules.getOrNull(it) }
-    var condition by remember {
-        mutableStateOf(when {
-            existing == null -> "domain_suffix"
-            existing.optString("type") == "logical" -> "logical"
-            else -> dnsRuleConditionTypes.firstOrNull { existing.has(it) } ?: "domain_suffix"
-        })
+    val cond = remember {
+        CondState(if (existing == null) RuleCondData("domain_suffix")
+            else parseRuleCond(existing, dnsRuleConditionTypes))
     }
     // Legacy rules carry server/outbound with no action; keep editing them
     // as route and write server (unknown fields survive via deepCopy).
@@ -795,22 +936,11 @@ internal fun DnsRuleForm(config: ConfigInfo, index: Int?, onClose: () -> Unit, o
     val values = remember { mutableStateMapOf<String, String>() }
     val bools = remember { mutableStateMapOf<String, Boolean>() }
     val headers = remember { mutableStateMapOf<String, MutableList<Pair<String, String>>>() }
-    val subRules = remember {
-        mutableStateListOf<Pair<String, String>>().also { list ->
-            existing?.optJSONArray("rules").toObjects().forEach { sub ->
-                val key = dnsRuleConditionTypes.firstOrNull { sub.has(it) } ?: "domain_suffix"
-                list.add(key to valueToText(sub.opt(key)))
-            }
-        }
-    }
     LaunchedEffect(Unit) {
-        values["value"] = if (condition == "logical") "" else valueToText(existing?.opt(condition))
         values["server"] = existing?.optString("server")?.ifEmpty { existing.optString("outbound") } ?: ""
-        values["mode"] = existing?.optString("mode")?.ifEmpty { "and" } ?: "and"
         values["rcode"] = existing?.optString("rcode") ?: ""
         values["rewrite_ttl"] = existing?.optString("rewrite_ttl") ?: ""
         values["client_subnet"] = existing?.optString("client_subnet") ?: ""
-        bools["invert"] = existing?.optBoolean("invert") == true
         bools["disable_cache"] = existing?.optBoolean("disable_cache") == true
     }
     FormScaffold(if (existing == null) "新建 DNS 规则" else "编辑 DNS 规则", onClose, onDone = {
@@ -818,25 +948,9 @@ internal fun DnsRuleForm(config: ConfigInfo, index: Int?, onClose: () -> Unit, o
         val rules = root.ensureObject("dns").ensureArray("rules")
         val rule = existing?.deepCopy() ?: JSONObject()
         dnsRuleConditionTypes.filter { it != "logical" }.forEach { rule.remove(it) }
-        rule.remove("type"); rule.remove("mode"); rule.remove("rules")
-        if (condition == "logical") {
-            rule.put("type", "logical")
-            rule.put("mode", values["mode"].orEmpty().ifEmpty { "and" })
-            rule.put("rules", JSONArray().also { arr ->
-                subRules.filter { it.second.isNotBlank() }.forEach { (key, value) ->
-                    arr.put(JSONObject().put(key, textToArray(value) ?: JSONArray().put(value)))
-                }
-            })
-        } else if (condition in setOf("ip_is_private", "source_ip_is_private", "network_is_expensive")) {
-            rule.put(condition, values["value"].orEmpty().trim() != "false")
-        } else if (condition == "ip_version") {
-            rule.put(condition, values["value"].orEmpty().trim().toIntOrNull() ?: 4)
-        } else if (condition in setOf("port", "source_port")) {
-            val ports = values["value"].orEmpty().split(",", "\n").mapNotNull { it.trim().toIntOrNull() }
-            rule.put(condition, JSONArray().also { arr -> ports.forEach { arr.put(it) } })
-        } else {
-            rule.put(condition, textToArray(values["value"].orEmpty()) ?: JSONArray())
-        }
+        rule.remove("type"); rule.remove("mode"); rule.remove("rules"); rule.remove("invert")
+        val built = buildRuleCond(cond.toData())
+        built.keys().forEach { rule.put(it, built.opt(it)) }
         rule.put("action", action)
         rule.remove("outbound")
         if (action == "route" || action == "evaluate") {
@@ -852,43 +966,11 @@ internal fun DnsRuleForm(config: ConfigInfo, index: Int?, onClose: () -> Unit, o
         val subnet = values["client_subnet"].orEmpty().trim()
         if (subnet.isEmpty()) rule.remove("client_subnet") else rule.put("client_subnet", subnet)
         if (bools["disable_cache"] == true) rule.put("disable_cache", true) else rule.remove("disable_cache")
-        if (bools["invert"] == true) rule.put("invert", true) else rule.remove("invert")
         if (existing == null) rules.put(rule) else rules.put(index, rule)
         onSave(root)
     }) {
         GroupTitle("DNS 规则")
-        StashCard {
-            DropdownRow("类型", dnsRuleConditionTypes,
-                dnsRuleConditionTypes.indexOf(condition).coerceAtLeast(0)) {
-                condition = dnsRuleConditionTypes[it]
-            }
-            if (condition == "logical") {
-                Hairline()
-                FieldRows(listOf(FieldSpec("mode", "逻辑", FieldKind.ENUM, listOf("and", "or"))), values, bools, headers)
-                subRules.forEachIndexed { subIndex, (key, value) ->
-                    Hairline()
-                    Column {
-                        val subOptions = dnsRuleConditionTypes.filter { it != "logical" }
-                        DropdownRow("条件", subOptions, subOptions.indexOf(key).coerceAtLeast(0)) {
-                            subRules[subIndex] = subOptions[it] to value
-                        }
-                        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically) {
-                            BasicField(value, "值，逗号分隔", Modifier.weight(1f)) { subRules[subIndex] = key to it }
-                            Text("✕", color = StashColors.red, fontSize = 15.sp,
-                                modifier = Modifier.clickable { subRules.removeAt(subIndex) }.padding(6.dp))
-                        }
-                    }
-                }
-                Hairline()
-                FormRow("＋ 添加条件", "", valueColor = StashColors.blue) { subRules.add("domain_suffix" to "") }
-            } else {
-                Hairline()
-                FieldRows(listOf(FieldSpec("value", "值", placeholder = "逗号分隔多值")), values, bools, headers)
-            }
-            Hairline()
-            FieldRows(listOf(FieldSpec("invert", "反选 invert", FieldKind.BOOL)), values, bools, headers)
-        }
+        StashCard { CondEditor(cond, dnsRuleConditionTypes, 0, null) }
         GroupTitle("动作")
         StashCard {
             DropdownRow("动作", dnsRuleActions, dnsRuleActions.indexOf(action).coerceAtLeast(0)) {
@@ -913,6 +995,7 @@ internal fun DnsRuleForm(config: ConfigInfo, index: Int?, onClose: () -> Unit, o
         Spacer(Modifier.height(24.dp))
     }
 }
+
 
 // ---------- rule-set form (Stash style) ----------
 @Composable
