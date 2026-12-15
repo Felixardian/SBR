@@ -1,7 +1,7 @@
 # Singbox R
 
 Kotlin + Jetpack Compose + Miuix (0.9.4, pinned) Android client for sing-box,
-using the reF1nd core fork (Felixardian/sing-box, branch `b-box-refind`):
+using the reF1nd core fork (Felixardian/sing-box, branch `SBR`, fork of SagerNet/sing-box):
 providers, rule-provider, pre-match, urltest fallback, loadbalance,
 network_type, MASQUE, CNS.
 
