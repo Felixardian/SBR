@@ -271,6 +271,70 @@ internal fun applyFields(obj: JSONObject, specs: List<FieldSpec>,
     }
 }
 
+// ---------- picker metadata (group / Chinese label / description) ----------
+/** key -> (group, Chinese label, description) for rule condition types. */
+internal val conditionMeta: Map<String, Triple<String, String, String>> = mapOf(
+    "domain" to Triple("域名", "域名", "domain · 精确匹配完整域名"),
+    "domain_suffix" to Triple("域名", "域名后缀", "domain_suffix · 匹配域名及其子域名"),
+    "domain_keyword" to Triple("域名", "域名关键词", "domain_keyword · 域名包含关键词"),
+    "domain_regex" to Triple("域名", "域名正则", "domain_regex · 正则匹配域名"),
+    "query_type" to Triple("域名", "查询类型", "query_type · DNS 查询类型，如 A / AAAA"),
+    "ip_cidr" to Triple("IP 与端口", "目标 IP 段", "ip_cidr · 目标 IP 属于该网段"),
+    "source_ip_cidr" to Triple("IP 与端口", "来源 IP 段", "source_ip_cidr · 来源 IP 属于该网段"),
+    "ip_is_private" to Triple("IP 与端口", "目标为私有 IP", "ip_is_private · 目标是局域网地址"),
+    "source_ip_is_private" to Triple("IP 与端口", "来源为私有 IP", "source_ip_is_private · 来源是局域网地址"),
+    "ip_version" to Triple("IP 与端口", "IP 版本", "ip_version · 4 或 6"),
+    "port" to Triple("IP 与端口", "目标端口", "port · 目标端口号"),
+    "port_range" to Triple("IP 与端口", "目标端口范围", "port_range · 如 1000:2000"),
+    "source_port" to Triple("IP 与端口", "来源端口", "source_port · 来源端口号"),
+    "source_port_range" to Triple("IP 与端口", "来源端口范围", "source_port_range · 如 1000:2000"),
+    "inbound" to Triple("入站与协议", "入站", "inbound · 入站标签，如 tun-in / mixed-in"),
+    "network" to Triple("入站与协议", "网络协议", "network · tcp / udp / icmp"),
+    "protocol" to Triple("入站与协议", "探测协议", "protocol · 嗅探出的 tls / http / quic"),
+    "client" to Triple("入站与协议", "客户端", "client · 探测到的客户端类型"),
+    "auth_user" to Triple("入站与协议", "认证用户", "auth_user · 入站认证用户名"),
+    "package_name" to Triple("应用", "应用包名", "package_name · Android 应用包名"),
+    "package_name_regex" to Triple("应用", "包名正则", "package_name_regex · 正则匹配包名"),
+    "clash_mode" to Triple("网络", "Clash 模式", "clash_mode · Rule / Global / Direct"),
+    "network_type" to Triple("网络", "网络类型", "network_type · wifi / cellular / ethernet"),
+    "network_is_expensive" to Triple("网络", "计费网络", "network_is_expensive · 当前网络计费"),
+    "wifi_ssid" to Triple("网络", "Wi-Fi 名称", "wifi_ssid · 当前 Wi-Fi 的 SSID"),
+    "wifi_bssid" to Triple("网络", "Wi-Fi BSSID", "wifi_bssid · 当前 Wi-Fi 的 BSSID"),
+    "preferred_by" to Triple("网络", "优先出站", "preferred_by · 该出站被优先选择时"),
+    "rule_set" to Triple("规则集与组合", "规则集", "rule_set · 命中指定规则集"),
+    "logical" to Triple("规则集与组合", "逻辑组合", "logical · and / or 组合多个条件"),
+    "none" to Triple("规则集与组合", "无条件", "无条件 · 匹配全部流量"),
+)
+
+internal val protocolMeta: Map<String, String> = mapOf(
+    "shadowsocks" to "Shadowsocks · 经典加密代理",
+    "snell" to "Snell · Surge 系协议",
+    "socks" to "SOCKS · SOCKS5 代理",
+    "http" to "HTTP · HTTP 代理",
+    "vmess" to "VMess · V2Ray 协议",
+    "vless" to "VLESS · Xray 轻量协议",
+    "trojan" to "Trojan · TLS 伪装协议",
+    "hysteria" to "Hysteria · UDP 加速协议",
+    "hysteria2" to "Hysteria2 · UDP 加速协议二代",
+    "tuic" to "TUIC · 基于 QUIC 的协议",
+    "anytls" to "AnyTLS · TLS 隧道协议",
+    "shadowtls" to "ShadowTLS · TLS 伪装握手",
+    "naive" to "NaiveProxy · Chromium 网络栈",
+    "ssh" to "SSH · SSH 隧道",
+    "cns" to "CNS · 弱 XOR 混淆（非加密）",
+    "tor" to "Tor · 洋葱路由",
+)
+
+internal val actionMeta: Map<String, Pair<String, String>> = mapOf(
+    "route" to ("路由" to "route · 转发到目标出站"),
+    "reject" to ("拒绝" to "reject · 拒绝连接"),
+    "sniff" to ("嗅探" to "sniff · 探测协议与域名"),
+    "hijack-dns" to ("劫持 DNS" to "hijack-dns · 接管 DNS 查询"),
+    "resolve" to ("解析" to "resolve · 先解析域名再匹配"),
+    "predefined" to ("预定义响应" to "predefined · 返回预设 DNS 响应"),
+    "route-options" to ("路由选项" to "route-options · 只设置 DNS 路由选项"),
+)
+
 // ---------- node form (16 protocols) ----------
 internal val nodeProtocols = listOf(
     "shadowsocks", "snell", "socks", "http", "vmess", "vless", "trojan",
@@ -435,7 +499,8 @@ internal fun NodeForm(config: ConfigInfo, index: Int?, onClose: () -> Unit, onSa
     }) {
         GroupTitle("节点")
         StashCard {
-            DropdownRow("协议", nodeProtocols, nodeProtocols.indexOf(type).coerceAtLeast(0)) { index ->
+            DropdownRow("协议", nodeProtocols, nodeProtocols.indexOf(type).coerceAtLeast(0),
+                descriptions = nodeProtocols.map { protocolMeta[it].orEmpty() }) { index ->
                 type = nodeProtocols[index]
                 tlsOn = type in tlsRequired
                 if (type == "ssh" && values["server_port"].isNullOrEmpty()) values["server_port"] = "22"
@@ -759,18 +824,17 @@ internal fun CondEditor(
     state: CondState, options: List<String>, depth: Int, onDelete: (() -> Unit)?,
 ) {
     val allOptions = if (depth == 0) options + "none" else options
-    fun label(key: String) = when (key) {
-        "none" -> "无条件"
-        "logical" -> "logical（组合）"
-        else -> key
-    }
-    Column(Modifier.padding(start = if (depth > 0) 14.dp else 0.dp)) {
+    fun label(key: String) = conditionMeta[key]?.second ?: key
+    Column(Modifier.padding(start = if (depth > 0) 16.dp else 0.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.weight(1f)) {
                 DropdownRow(
                     if (depth == 0) "类型" else "条件",
                     allOptions.map { label(it) },
                     allOptions.indexOf(state.key).coerceAtLeast(0),
+                    descriptions = allOptions.map { conditionMeta[it]?.third.orEmpty() },
+                    groups = allOptions.map { conditionMeta[it]?.first.orEmpty() },
+                    forceFullScreen = true,
                 ) {
                     state.key = allOptions[it]
                     if (state.key == "logical" && state.children.isEmpty()) {
@@ -810,15 +874,20 @@ internal fun CondEditor(
             state.key != "none" -> {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically) {
-                    BasicField(state.value, "值，逗号分隔", Modifier.weight(1f)) { state.value = it }
+                    Text("值", fontSize = 16.sp, color = StashColors.text, modifier = Modifier.weight(1f))
+                    Spacer(Modifier.width(12.dp))
+                    BasicField(state.value, "逗号分隔", Modifier.weight(1.4f)) { state.value = it }
                 }
                 state.extraEntries.forEachIndexed { entryIndex, entry ->
                     Hairline()
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Box(Modifier.weight(1f)) {
                             val leafOptions = options.filter { it != "logical" }
-                            DropdownRow("并列条件", leafOptions,
-                                leafOptions.indexOf(entry.key).coerceAtLeast(0)) {
+                            DropdownRow("并列条件", leafOptions.map { conditionMeta[it]?.second ?: it },
+                                leafOptions.indexOf(entry.key).coerceAtLeast(0),
+                                descriptions = leafOptions.map { conditionMeta[it]?.third.orEmpty() },
+                                groups = leafOptions.map { conditionMeta[it]?.first.orEmpty() },
+                                forceFullScreen = true) {
                                 entry.key = leafOptions[it]
                             }
                         }
@@ -828,7 +897,9 @@ internal fun CondEditor(
                     }
                     Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically) {
-                        BasicField(entry.value, "值，逗号分隔", Modifier.weight(1f)) { entry.value = it }
+                        Text("值", fontSize = 16.sp, color = StashColors.text, modifier = Modifier.weight(1f))
+                        Spacer(Modifier.width(12.dp))
+                        BasicField(entry.value, "逗号分隔", Modifier.weight(1.4f)) { entry.value = it }
                     }
                 }
                 Hairline()
@@ -893,7 +964,10 @@ internal fun RuleForm(config: ConfigInfo, index: Int?, onClose: () -> Unit, onSa
         StashCard { CondEditor(cond, ruleConditionTypes, 0, null) }
         GroupTitle("动作")
         StashCard {
-            DropdownRow("动作", ruleActions, ruleActions.indexOf(action).coerceAtLeast(0)) {
+            DropdownRow("动作", ruleActions.map { actionMeta[it]?.first ?: it },
+                ruleActions.indexOf(action).coerceAtLeast(0),
+                descriptions = ruleActions.map { actionMeta[it]?.second.orEmpty() },
+                forceFullScreen = true) {
                 action = ruleActions[it]
             }
             if (action == "route") {
@@ -973,7 +1047,10 @@ internal fun DnsRuleForm(config: ConfigInfo, index: Int?, onClose: () -> Unit, o
         StashCard { CondEditor(cond, dnsRuleConditionTypes, 0, null) }
         GroupTitle("动作")
         StashCard {
-            DropdownRow("动作", dnsRuleActions, dnsRuleActions.indexOf(action).coerceAtLeast(0)) {
+            DropdownRow("动作", dnsRuleActions.map { actionMeta[it]?.first ?: it },
+                dnsRuleActions.indexOf(action).coerceAtLeast(0),
+                descriptions = dnsRuleActions.map { actionMeta[it]?.second.orEmpty() },
+                forceFullScreen = true) {
                 action = dnsRuleActions[it]
             }
             if (action == "route") {

@@ -146,4 +146,26 @@ class Compose10Test {
         composeRule.waitForIdle()
         assertEquals(0, clicked)
     }
+
+    @Test
+    fun longDropdownOpensFullScreenPicker() {
+        var selected = -1
+        val options = (1..20).map { "条件$it" }
+        composeRule.setContent {
+            MiuixTheme(colors = lightColorScheme()) {
+                DropdownRow(
+                    label = "条件", options = options, selectedIndex = 0,
+                    descriptions = options.map { "说明$it" },
+                    groups = options.map { if (it == "条件1") "分组一" else "分组二" },
+                ) { selected = it }
+            }
+        }
+        composeRule.onNodeWithText("条件1").performClick()
+        composeRule.waitForIdle()
+        // Full-screen page: search bar + group headers, not a floating menu.
+        composeRule.onNodeWithText("分组一").assertIsDisplayed()
+        composeRule.onNodeWithText("说明条件2").performClick()
+        composeRule.waitForIdle()
+        assertEquals(1, selected)
+    }
 }

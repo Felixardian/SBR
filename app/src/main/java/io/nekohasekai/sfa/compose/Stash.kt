@@ -26,7 +26,15 @@ import top.yukonga.miuix.kmp.basic.TextField
 import top.yukonga.miuix.kmp.basic.TextFieldDefaults
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
+import top.yukonga.miuix.kmp.basic.InputField
+import top.yukonga.miuix.kmp.basic.SearchBar
 import top.yukonga.miuix.kmp.basic.SnackbarDuration
+import top.yukonga.miuix.kmp.icon.MiuixIcons
+import top.yukonga.miuix.kmp.icon.extended.Back
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import top.yukonga.miuix.kmp.basic.SnackbarHostState
 import top.yukonga.miuix.kmp.basic.SnackbarResult
 import androidx.compose.animation.core.Animatable
@@ -415,18 +423,159 @@ fun IconRow(icon: ImageVector, iconColor: Color, label: String, value: String = 
     )
 }
 
-/** Whole-row dropdown: Miuix OverlayDropdownPreference (rounded floating
- *  popup anchored to the row, checkmark on the selected item). Replaces
- *  every Material3 DropdownMenu in the app. */
+/**
+ * Whole-row dropdown. Short lists keep the Miuix floating menu; long
+ * lists (more than 6 options, or [forceFullScreen]) open a full-screen
+ * selection page with search, grouping and Chinese descriptions —
+ * never a floating mini-menu or half-screen sheet.
+ */
 @Composable
-fun DropdownRow(label: String, options: List<String>, selectedIndex: Int, onSelect: (Int) -> Unit) {
-    OverlayDropdownPreference(
-        items = options,
-        selectedIndex = selectedIndex.coerceIn(0, (options.size - 1).coerceAtLeast(0)),
-        title = label,
-        insideMargin = PaddingValues(horizontal = 16.dp, vertical = 13.dp),
-        onSelectedIndexChange = onSelect,
-    )
+fun DropdownRow(
+    label: String, options: List<String>, selectedIndex: Int,
+    descriptions: List<String>? = null,
+    groups: List<String>? = null,
+    forceFullScreen: Boolean = false,
+    onSelect: (Int) -> Unit,
+) {
+    val selected = selectedIndex.coerceIn(0, (options.size - 1).coerceAtLeast(0))
+    if (!forceFullScreen && options.size <= 6) {
+        OverlayDropdownPreference(
+            items = options,
+            selectedIndex = selected,
+            title = label,
+            insideMargin = PaddingValues(horizontal = 16.dp, vertical = 13.dp),
+            onSelectedIndexChange = onSelect,
+        )
+        return
+    }
+    var showPicker by remember { mutableStateOf(false) }
+    FormRow(label, options.getOrElse(selected) { "" }, valueColor = StashColors.blue,
+        menu = true) { showPicker = true }
+    if (showPicker) {
+        FullScreenPicker(
+            title = label,
+            options = options,
+            descriptions = descriptions,
+            groups = groups,
+            selectedIndex = selected,
+            onDismiss = { showPicker = false },
+            onSelect = { index ->
+                showPicker = false
+                onSelect(index)
+            },
+        )
+    }
+}
+
+/**
+ * Full-screen selection page (Stash layout): back capsule + centered
+ * title, search bar, grouped white cards, label + small description,
+ * blue checkmark right-aligned on the selected row. Gesture back and
+ * the back capsule both dismiss without changing the value.
+ */
+@Composable
+fun FullScreenPicker(
+    title: String,
+    options: List<String>,
+    descriptions: List<String>? = null,
+    groups: List<String>? = null,
+    selectedIndex: Int,
+    onDismiss: () -> Unit,
+    onSelect: (Int) -> Unit,
+) {
+    var query by remember { mutableStateOf("") }
+    val visible = options.withIndex().filter { (index, option) ->
+        query.isBlank() || option.contains(query, ignoreCase = true) ||
+            descriptions?.getOrNull(index)?.contains(query, ignoreCase = true) == true ||
+            groups?.getOrNull(index)?.contains(query, ignoreCase = true) == true
+    }
+    // Preserve first-seen group order; ungrouped options form one card.
+    val grouped = LinkedHashMap<String, MutableList<IndexedValue<String>>>()
+    visible.forEach { item ->
+        grouped.getOrPut(groups?.getOrNull(item.index).orEmpty()) { mutableListOf() }.add(item)
+    }
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        Box(Modifier.fillMaxSize().background(StashColors.background)) {
+            Column(
+                Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()
+                    .padding(horizontal = 16.dp).padding(top = 12.dp, bottom = 16.dp),
+            ) {
+                Box(Modifier.fillMaxWidth()) {
+                    IconCapsule(MiuixIcons.Back, "返回") { onDismiss() }
+                    Text(
+                        title, fontSize = 17.sp, fontWeight = FontWeight.Bold,
+                        color = StashColors.text,
+                        modifier = Modifier.align(Alignment.Center),
+                    )
+                }
+                Spacer(Modifier.height(12.dp))
+                SearchBar(
+                    inputField = {
+                        InputField(
+                            query = query, onQueryChange = { query = it },
+                            onSearch = {}, expanded = false, onExpandedChange = {},
+                            label = "搜索",
+                        )
+                    },
+                    onExpandedChange = {}, expanded = false,
+                ) {}
+                LazyColumn(Modifier.fillMaxSize()) {
+                    if (visible.isEmpty()) {
+                        item {
+                            Spacer(Modifier.height(12.dp))
+                            StashCard { FormRow("无匹配结果", "") }
+                        }
+                    }
+                    grouped.forEach { (group, items) ->
+                        item(key = "group-$group") {
+                            if (group.isNotEmpty()) GroupTitle(group)
+                            else Spacer(Modifier.height(12.dp))
+                        }
+                        item(key = "card-$group") {
+                            StashCard {
+                                items.forEachIndexed { position, (index, option) ->
+                                    if (position > 0) Hairline()
+                                    Row(
+                                        Modifier.fillMaxWidth()
+                                            .clickable { onSelect(index) }
+                                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Column(Modifier.weight(1f)) {
+                                            Text(
+                                                option, fontSize = 16.sp,
+                                                color = StashColors.text,
+                                                maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                            )
+                                            val description = descriptions?.getOrNull(index).orEmpty()
+                                            if (description.isNotEmpty()) {
+                                                Text(
+                                                    description, fontSize = 13.sp,
+                                                    color = StashColors.secondary,
+                                                    maxLines = 2, overflow = TextOverflow.Ellipsis,
+                                                )
+                                            }
+                                        }
+                                        if (index == selectedIndex) {
+                                            Spacer(Modifier.width(12.dp))
+                                            Text(
+                                                "✓", color = StashColors.blue, fontSize = 18.sp,
+                                                fontWeight = FontWeight.Bold,
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    item { Spacer(Modifier.height(24.dp)) }
+                }
+            }
+        }
+    }
 }
 
 @Composable
