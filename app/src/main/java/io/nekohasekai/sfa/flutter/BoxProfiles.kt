@@ -470,6 +470,16 @@ internal class BoxProfiles(
         }
     }
 
+    /** Rename only; content, URL and type are untouched. */
+    suspend fun rename(id: Long, name: String): Unit {
+        require(name.trim().isNotEmpty()) { "A profile name is required" }
+        mutex.withLock {
+            val profile = get(id)
+            profile.name = name.trim()
+            check(ProfileManager.update(profile) == 1) { "Profile no longer exists" }
+        }
+    }
+
     suspend fun reorder(ids: List<Long>) = mutex.withLock {
         val profiles = ProfileManager.list()
         require(ids.size == profiles.size && ids.toSet() == profiles.map { it.id }.toSet()) { "Profile list changed; refresh and retry" }

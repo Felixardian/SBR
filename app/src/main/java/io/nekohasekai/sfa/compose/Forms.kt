@@ -15,7 +15,6 @@ import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.extended.Add
 import top.yukonga.miuix.kmp.icon.extended.Back
 import top.yukonga.miuix.kmp.preference.OverlayDropdownPreference
-import top.yukonga.miuix.kmp.preference.SwitchPreference
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -767,6 +766,154 @@ internal fun RuleForm(config: ConfigInfo, index: Int?, onClose: () -> Unit, onSa
     }
 }
 
+
+// ---------- DNS rule form ----------
+internal val dnsRuleConditionTypes = listOf(
+    "domain", "domain_suffix", "domain_keyword", "domain_regex", "query_type",
+    "ip_cidr", "source_ip_cidr", "port", "source_port", "inbound", "network",
+    "protocol", "client", "ip_version", "ip_is_private", "source_ip_is_private",
+    "package_name", "auth_user", "clash_mode", "network_type", "network_is_expensive",
+    "wifi_ssid", "wifi_bssid", "rule_set", "logical",
+)
+internal val dnsRuleActions = listOf("route", "reject", "predefined", "route-options")
+
+@Composable
+internal fun DnsRuleForm(config: ConfigInfo, index: Int?, onClose: () -> Unit, onSave: (JSONObject) -> Unit) {
+    val existing = index?.let { config.dnsRules.getOrNull(it) }
+    var condition by remember {
+        mutableStateOf(when {
+            existing == null -> "domain_suffix"
+            existing.optString("type") == "logical" -> "logical"
+            else -> dnsRuleConditionTypes.firstOrNull { existing.has(it) } ?: "domain_suffix"
+        })
+    }
+    // Legacy rules carry server/outbound with no action; keep editing them
+    // as route and write server (unknown fields survive via deepCopy).
+    var action by remember {
+        mutableStateOf(existing?.optString("action")?.ifEmpty { "route" } ?: "route")
+    }
+    val values = remember { mutableStateMapOf<String, String>() }
+    val bools = remember { mutableStateMapOf<String, Boolean>() }
+    val headers = remember { mutableStateMapOf<String, MutableList<Pair<String, String>>>() }
+    val subRules = remember {
+        mutableStateListOf<Pair<String, String>>().also { list ->
+            existing?.optJSONArray("rules").toObjects().forEach { sub ->
+                val key = dnsRuleConditionTypes.firstOrNull { sub.has(it) } ?: "domain_suffix"
+                list.add(key to valueToText(sub.opt(key)))
+            }
+        }
+    }
+    LaunchedEffect(Unit) {
+        values["value"] = if (condition == "logical") "" else valueToText(existing?.opt(condition))
+        values["server"] = existing?.optString("server")?.ifEmpty { existing.optString("outbound") } ?: ""
+        values["mode"] = existing?.optString("mode")?.ifEmpty { "and" } ?: "and"
+        values["rcode"] = existing?.optString("rcode") ?: ""
+        values["rewrite_ttl"] = existing?.optString("rewrite_ttl") ?: ""
+        values["client_subnet"] = existing?.optString("client_subnet") ?: ""
+        bools["invert"] = existing?.optBoolean("invert") == true
+        bools["disable_cache"] = existing?.optBoolean("disable_cache") == true
+    }
+    FormScaffold(if (existing == null) "新建 DNS 规则" else "编辑 DNS 规则", onClose, onDone = {
+        val root = config.root.deepCopy()
+        val rules = root.ensureObject("dns").ensureArray("rules")
+        val rule = existing?.deepCopy() ?: JSONObject()
+        dnsRuleConditionTypes.filter { it != "logical" }.forEach { rule.remove(it) }
+        rule.remove("type"); rule.remove("mode"); rule.remove("rules")
+        if (condition == "logical") {
+            rule.put("type", "logical")
+            rule.put("mode", values["mode"].orEmpty().ifEmpty { "and" })
+            rule.put("rules", JSONArray().also { arr ->
+                subRules.filter { it.second.isNotBlank() }.forEach { (key, value) ->
+                    arr.put(JSONObject().put(key, textToArray(value) ?: JSONArray().put(value)))
+                }
+            })
+        } else if (condition in setOf("ip_is_private", "source_ip_is_private", "network_is_expensive")) {
+            rule.put(condition, values["value"].orEmpty().trim() != "false")
+        } else if (condition == "ip_version") {
+            rule.put(condition, values["value"].orEmpty().trim().toIntOrNull() ?: 4)
+        } else if (condition in setOf("port", "source_port")) {
+            val ports = values["value"].orEmpty().split(",", "\n").mapNotNull { it.trim().toIntOrNull() }
+            rule.put(condition, JSONArray().also { arr -> ports.forEach { arr.put(it) } })
+        } else {
+            rule.put(condition, textToArray(values["value"].orEmpty()) ?: JSONArray())
+        }
+        rule.put("action", action)
+        rule.remove("outbound")
+        if (action == "route" || action == "evaluate") {
+            val server = values["server"].orEmpty().trim()
+            if (server.isEmpty()) rule.remove("server") else rule.put("server", server)
+        } else rule.remove("server")
+        if (action == "predefined") {
+            val rcode = values["rcode"].orEmpty().trim()
+            if (rcode.isEmpty()) rule.remove("rcode") else rule.put("rcode", rcode)
+        }
+        val ttl = values["rewrite_ttl"].orEmpty().trim().toIntOrNull()
+        if (ttl == null) rule.remove("rewrite_ttl") else rule.put("rewrite_ttl", ttl)
+        val subnet = values["client_subnet"].orEmpty().trim()
+        if (subnet.isEmpty()) rule.remove("client_subnet") else rule.put("client_subnet", subnet)
+        if (bools["disable_cache"] == true) rule.put("disable_cache", true) else rule.remove("disable_cache")
+        if (bools["invert"] == true) rule.put("invert", true) else rule.remove("invert")
+        if (existing == null) rules.put(rule) else rules.put(index, rule)
+        onSave(root)
+    }) {
+        GroupTitle("DNS 规则")
+        StashCard {
+            DropdownRow("类型", dnsRuleConditionTypes,
+                dnsRuleConditionTypes.indexOf(condition).coerceAtLeast(0)) {
+                condition = dnsRuleConditionTypes[it]
+            }
+            if (condition == "logical") {
+                Hairline()
+                FieldRows(listOf(FieldSpec("mode", "逻辑", FieldKind.ENUM, listOf("and", "or"))), values, bools, headers)
+                subRules.forEachIndexed { subIndex, (key, value) ->
+                    Hairline()
+                    Column {
+                        val subOptions = dnsRuleConditionTypes.filter { it != "logical" }
+                        DropdownRow("条件", subOptions, subOptions.indexOf(key).coerceAtLeast(0)) {
+                            subRules[subIndex] = subOptions[it] to value
+                        }
+                        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically) {
+                            BasicField(value, "值，逗号分隔", Modifier.weight(1f)) { subRules[subIndex] = key to it }
+                            Text("✕", color = StashColors.red, fontSize = 15.sp,
+                                modifier = Modifier.clickable { subRules.removeAt(subIndex) }.padding(6.dp))
+                        }
+                    }
+                }
+                Hairline()
+                FormRow("＋ 添加条件", "", valueColor = StashColors.blue) { subRules.add("domain_suffix" to "") }
+            } else {
+                Hairline()
+                FieldRows(listOf(FieldSpec("value", "值", placeholder = "逗号分隔多值")), values, bools, headers)
+            }
+            Hairline()
+            FieldRows(listOf(FieldSpec("invert", "反选 invert", FieldKind.BOOL)), values, bools, headers)
+        }
+        GroupTitle("动作")
+        StashCard {
+            DropdownRow("动作", dnsRuleActions, dnsRuleActions.indexOf(action).coerceAtLeast(0)) {
+                action = dnsRuleActions[it]
+            }
+            if (action == "route") {
+                Hairline()
+                FieldRows(listOf(FieldSpec("server", "目标服务器", FieldKind.ENUM,
+                    config.dnsServers.map { it.optString("tag") }.distinct())), values, bools, headers)
+            }
+            if (action == "predefined") {
+                Hairline()
+                FieldRows(listOf(FieldSpec("rcode", "响应码 rcode", placeholder = "如 NXDOMAIN")), values, bools, headers)
+            }
+            Hairline()
+            FieldRows(listOf(
+                FieldSpec("disable_cache", "禁用缓存", FieldKind.BOOL),
+                FieldSpec("rewrite_ttl", "改写 TTL（秒）", FieldKind.NUMBER),
+                FieldSpec("client_subnet", "客户端子网"),
+            ), values, bools, headers)
+        }
+        Spacer(Modifier.height(24.dp))
+    }
+}
+
 // ---------- rule-set form (Stash style) ----------
 @Composable
 internal fun RuleSetForm(config: ConfigInfo, index: Int?, onClose: () -> Unit, onSave: (JSONObject) -> Unit) {
@@ -899,18 +1046,22 @@ internal fun ThemePage(onBack: () -> Unit) {
                 onSelectedIndexChange = { ThemeState.updateMode(modes[it].first) },
             )
             Hairline()
-            SwitchPreference(
-                checked = ThemeState.monet, onCheckedChange = { ThemeState.updateMonet(it) },
-                title = "使用 Monet 取色",
-                summary = "按系统壁纸生成配色",
-                insideMargin = PaddingValues(horizontal = 16.dp, vertical = 13.dp),
-            )
+            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("使用 Monet 取色", fontSize = 16.sp, color = StashColors.text)
+                    Text("按系统壁纸生成配色", fontSize = 13.sp, color = StashColors.secondary)
+                }
+                IosSwitch(ThemeState.monet) { ThemeState.updateMonet(it) }
+            }
             Hairline()
-            SwitchPreference(
-                checked = ThemeState.pureBlack, onCheckedChange = { ThemeState.updatePureBlack(it) },
-                title = "深色使用纯黑背景",
-                insideMargin = PaddingValues(horizontal = 16.dp, vertical = 13.dp),
-            )
+            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("深色使用纯黑背景", fontSize = 16.sp, color = StashColors.text)
+                }
+                IosSwitch(ThemeState.pureBlack) { ThemeState.updatePureBlack(it) }
+            }
         }
         GroupTitle("主题色")
         StashCard {
@@ -928,12 +1079,14 @@ internal fun ThemePage(onBack: () -> Unit) {
         if (ThemeState.monet) GroupNote("Monet 开启时配色来自系统壁纸，主题色不生效。")
         GroupTitle("玻璃栏")
         StashCard {
-            SwitchPreference(
-                checked = ThemeState.blurEnabled, onCheckedChange = { ThemeState.updateBlurEnabled(it) },
-                title = "模糊",
-                summary = "顶栏与底栏透出背景内容",
-                insideMargin = PaddingValues(horizontal = 16.dp, vertical = 13.dp),
-            )
+            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("模糊", fontSize = 16.sp, color = StashColors.text)
+                    Text("顶栏与底栏透出背景内容", fontSize = 13.sp, color = StashColors.secondary)
+                }
+                IosSwitch(ThemeState.blurEnabled) { ThemeState.updateBlurEnabled(it) }
+            }
             Hairline()
             val topStyles = listOf("glass" to "玻璃", "opaque" to "不透明")
             OverlayDropdownPreference(
@@ -944,7 +1097,8 @@ internal fun ThemePage(onBack: () -> Unit) {
                 onSelectedIndexChange = { ThemeState.updateTopBarStyle(topStyles[it].first) },
             )
             Hairline()
-            val bottomStyles = listOf("floating" to "浮动", "glass" to "玻璃", "edge" to "贴边")
+            val bottomStyles = listOf("floating" to "经典", "glass" to "玻璃",
+                "liquid" to "液态玻璃", "edge" to "贴边")
             OverlayDropdownPreference(
                 items = bottomStyles.map { it.second },
                 selectedIndex = bottomStyles.indexOfFirst { it.first == ThemeState.bottomBarStyle }.coerceAtLeast(0),
@@ -953,7 +1107,25 @@ internal fun ThemePage(onBack: () -> Unit) {
                 onSelectedIndexChange = { ThemeState.updateBottomBarStyle(bottomStyles[it].first) },
             )
         }
-        if (!glassBlurSupported()) GroupNote("当前系统版本不支持模糊（需 Android 13+），栏自动不透明。")
+        if (!glassBlurSupported()) GroupNote("当前系统版本不支持模糊（需 Android 13+），玻璃/液态玻璃底栏自动回退经典。")
+        GroupTitle("开关")
+        StashCard {
+            val switchStyles = listOf("normal" to "普通", "liquid" to "液态玻璃")
+            OverlayDropdownPreference(
+                items = switchStyles.map { it.second },
+                selectedIndex = switchStyles.indexOfFirst { it.first == ThemeState.switchStyle }.coerceAtLeast(0),
+                title = "开关样式",
+                insideMargin = PaddingValues(horizontal = 16.dp, vertical = 13.dp),
+                onSelectedIndexChange = { ThemeState.updateSwitchStyle(switchStyles[it].first) },
+            )
+            Hairline()
+            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                Text("预览", fontSize = 16.sp, color = StashColors.text, modifier = Modifier.weight(1f))
+                var preview by remember { mutableStateOf(true) }
+                IosSwitch(preview) { preview = it }
+            }
+        }
         GroupTitle("触觉反馈")
         StashCard {
             OverlayDropdownPreference(

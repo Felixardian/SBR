@@ -197,6 +197,20 @@
             </intent-filter>
         </receiver>
 
+        <receiver
+            android:name=".bg.ServiceWidgetProvider"
+            android:exported="false"
+            android:label="Singbox R">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="io.ericlee.bfa.WIDGET_TOGGLE" />
+            </intent-filter>
+
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_service_info" />
+        </receiver>
+
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.cache"

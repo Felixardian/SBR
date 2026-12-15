@@ -92,7 +92,7 @@ jobs:
           version=$(sed -n 's/^VERSION_NAME=//p' version.properties)
           apk=$(find app/build/outputs/apk -name "*arm64-v8a*.apk" | head -1); test -n "$apk"
           echo "APK: $apk"
-          gh release create "v$version" "$apk" --repo "$GITHUB_REPOSITORY" --title "Singbox R $version" --prerelease --notes "Kotlin + Jetpack Compose + Miuix 新客户端。compose.6：修复首页点电源启动无反应（通知/VPN/定位权限真请求并等待结果、启动失败 Snackbar 报错、点按立即显示启动中）；玻璃顶/底栏（miuix-blur，Android 13+，主题设置可关模糊/切顶栏与底栏样式：浮动/玻璃/贴边）；底栏尺寸回调与卡片对齐。注意：与旧 B-box 签名不同，不能覆盖升级旧版，需卸载后安装、数据不迁移；compose 版之间可覆盖升级。" || gh release upload "v$version" "$apk" --repo "$GITHUB_REPOSITORY" --clobber
+          gh release create "v$version" "$apk" --repo "$GITHUB_REPOSITORY" --title "Singbox R $version" --prerelease --notes "Kotlin + Jetpack Compose + Miuix 新客户端。compose.7：修复保存误报配置已被修改（所有表单+JSON 编辑）；JSON 格式化不再转义斜杠；文件导入取真实文件名、可改名；配置列表刷新更新远程配置、可删除配置；DNS 规则可视化编辑；多条规则粘贴导入；桌面小组件启停+状态；液态玻璃底栏（主题设置底栏样式，Android 13+，低版本回退经典）与液态玻璃开关样式。注意：与旧 B-box 签名不同，不能覆盖升级旧版，需卸载后安装、数据不迁移；compose 版之间可覆盖升级。" || gh release upload "v$version" "$apk" --repo "$GITHUB_REPOSITORY" --clobber
       - name: Remove signing key
         if: always()
         run: rm -f app/release.keystore

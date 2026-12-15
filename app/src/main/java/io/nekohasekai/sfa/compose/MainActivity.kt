@@ -54,7 +54,14 @@ import io.nekohasekai.sfa.backend.dashboard.groups.GroupsViewModel
 import io.nekohasekai.sfa.backend.model.Group
 import io.nekohasekai.sfa.constant.Status
 import io.nekohasekai.sfa.database.Profile
+import android.provider.OpenableColumns
+import io.nekohasekai.sfa.database.ProfileContent
 import io.nekohasekai.sfa.database.ProfileManager
+import io.nekohasekai.sfa.database.TypedProfile
+import io.nekohasekai.sfa.compose.liquid.IosLiquidGlassNavigationBar
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import top.yukonga.miuix.kmp.basic.NavigationItem
 import io.nekohasekai.sfa.database.Settings
 import io.nekohasekai.sfa.flutter.BoxHost
 import io.nekohasekai.sfa.flutter.BoxNodeSubscriptions
@@ -267,12 +274,16 @@ internal data class ConfigInfo(
     val rules: List<JSONObject> = emptyList(),
     val ruleSets: List<JSONObject> = emptyList(),
     val dnsServers: List<JSONObject> = emptyList(),
+    val dnsRules: List<JSONObject> = emptyList(),
+    /** Revision of the exact file content this config was parsed from;
+     *  every save must present it or BoxProfiles rejects the write. */
+    val revision: String = "",
 )
 
 private fun JSONArray?.objects(): List<JSONObject> =
     if (this == null) emptyList() else (0 until length()).mapNotNull { optJSONObject(it) }
 
-private fun parseConfig(content: String): ConfigInfo {
+internal fun parseConfig(content: String): ConfigInfo {
     val root = runCatching { JSONObject(content) }.getOrElse { JSONObject() }
     val outbounds = root.optJSONArray("outbounds").objects()
     val groupTypes = setOf("selector", "urltest", "loadbalance")
@@ -284,6 +295,8 @@ private fun parseConfig(content: String): ConfigInfo {
         rules = root.optJSONObject("route")?.optJSONArray("rules").objects(),
         ruleSets = root.optJSONObject("route")?.optJSONArray("rule_set").objects(),
         dnsServers = root.optJSONObject("dns")?.optJSONArray("servers").objects(),
+        dnsRules = root.optJSONObject("dns")?.optJSONArray("rules").objects(),
+        revision = ProfileContent.revision(content),
     )
 }
 
@@ -317,6 +330,90 @@ internal fun ruleLabel(rule: JSONObject): String {
     return "${ruleSummary(rule)}  $target"
 }
 
+/** org.json escapes '/' as '\\/'; undo that for display/editing. */
+internal fun prettyJson(text: String): String {
+    val trimmed = text.trim()
+    val formatted = if (trimmed.startsWith("[")) JSONArray(trimmed).toString(2)
+        else JSONObject(trimmed).toString(2)
+    return formatted.replace("\\/", "/")
+}
+
+internal fun prettyJson(root: JSONObject): String = root.toString(2).replace("\\/", "/")
+
+/**
+ * Parse pasted rules, one per line. Accepted forms:
+ *  - JSON object: {"domain_suffix":["a.com"],"action":"route","outbound":"proxy"}
+ *  - Clash style: DOMAIN-SUFFIX,a.com,代理 / IP-CIDR,1.2.3.0/24,DIRECT / MATCH,代理
+ *  - shorthand: domain_suffix=a.com,代理
+ * Returns parsed rules plus per-line errors (1-based line numbers).
+ */
+internal fun parseRuleLines(text: String): Pair<List<JSONObject>, List<String>> {
+    val clashTypes = mapOf(
+        "DOMAIN" to "domain", "DOMAIN-SUFFIX" to "domain_suffix",
+        "DOMAIN-KEYWORD" to "domain_keyword", "DOMAIN-REGEX" to "domain_regex",
+        "IP-CIDR" to "ip_cidr", "IP-CIDR6" to "ip_cidr",
+        "SRC-IP-CIDR" to "source_ip_cidr", "DST-PORT" to "port",
+        "SRC-PORT" to "source_port", "PROCESS-NAME" to "process_name",
+        "PACKAGE-NAME" to "package_name", "RULE-SET" to "rule_set",
+        "NETWORK" to "network", "INBOUND" to "inbound",
+        "CLASH-MODE" to "clash_mode", "AUTH-USER" to "auth_user",
+    )
+    val rules = mutableListOf<JSONObject>()
+    val errors = mutableListOf<String>()
+    text.lines().forEachIndexed { index, raw ->
+        val line = raw.trim()
+        if (line.isEmpty() || line.startsWith("#") || line.startsWith("//")) return@forEachIndexed
+        runCatching {
+            when {
+                line.startsWith("{") -> rules.add(JSONObject(line))
+                line.uppercase().startsWith("MATCH") -> {
+                    val target = line.substringAfter(",", "").trim()
+                    require(target.isNotEmpty()) { "MATCH 缺少目标" }
+                    rules.add(ruleWithTarget(JSONObject(), target))
+                }
+                line.contains("=") && !line.substringBefore("=").contains(",") -> {
+                    val key = line.substringBefore("=").trim()
+                    val rest = line.substringAfter("=")
+                    val value = rest.substringBeforeLast(",").trim()
+                    val target = rest.substringAfterLast(",", "").trim()
+                    require(key in ruleConditionKeys && value.isNotEmpty() && target.isNotEmpty()) {
+                        "格式应为 条件=值,目标"
+                    }
+                    rules.add(ruleWithTarget(JSONObject().put(key, ruleValue(key, value)), target))
+                }
+                else -> {
+                    val type = line.substringBefore(",").trim().uppercase()
+                    val key = clashTypes[type]
+                        ?: error(if (type in setOf("GEOIP", "GEOSITE", "SRC-GEOIP"))
+                            "$type 不支持，请改用规则集" else "未知规则类型 $type")
+                    val rest = line.substringAfter(",")
+                    val value = rest.substringBeforeLast(",").trim()
+                    val target = rest.substringAfterLast(",", "").trim()
+                    require(value.isNotEmpty() && target.isNotEmpty()) { "格式应为 类型,值,目标" }
+                    val normalized = if (key == "network") value.lowercase() else value
+                    rules.add(ruleWithTarget(JSONObject().put(key, ruleValue(key, normalized)), target))
+                }
+            }
+        }.onFailure { errors.add("第 ${index + 1} 行：${it.message ?: "解析失败"}") }
+    }
+    return rules to errors
+}
+
+private fun ruleValue(key: String, value: String): Any = when (key) {
+    "port", "source_port" -> JSONArray().also { arr ->
+        value.split("/", ",").mapNotNull { it.trim().toIntOrNull() }.forEach { arr.put(it) }
+    }
+    "ip_version" -> value.toIntOrNull() ?: 4
+    "ip_is_private", "source_ip_is_private", "network_is_expensive" -> value != "false"
+    else -> JSONArray().put(value)
+}
+
+private fun ruleWithTarget(rule: JSONObject, target: String): JSONObject = when {
+    target.equals("DIRECT", true) -> rule.put("action", "route").put("outbound", "direct")
+    target.equals("REJECT", true) || target.equals("BLOCK", true) -> rule.put("action", "reject")
+    else -> rule.put("action", "route").put("outbound", target)
+}
+
 private fun displayProfileName(name: String): String =
     if (name == "Profile file") "默认配置" else name
 
@@ -333,6 +430,9 @@ private sealed interface Dest {
     data object Rules : Dest
     data object RuleSets : Dest
     data object Dns : Dest
+    data object DnsRules : Dest
+    data object RuleImport : Dest
+    data class RenameProfile(val id: Long, val name: String) : Dest
     data object General : Dest
     data object JsonEditor : Dest
     data object Traffic : Dest
@@ -416,15 +516,29 @@ private fun App(host: BoxHost) {
           }
         }.onFailure { toast(friendlyError(it, "加载配置失败")) }
     }
+    // Saves are serialized and each presents the revision of the config
+    // it was derived from. Without the revision BoxProfiles rejects any
+    // changed content as "configuration changed" — that was the compose.6
+    // save failure on every form and the JSON editor.
+    val saveMutex = remember { Mutex() }
     fun saveRoot(root: JSONObject, popAfter: Boolean = false) {
-        val profile = profiles.firstOrNull { it.id == selectedId } ?: run { toast("无选中配置"); return }
         scope.launch {
-            runCatching {
-                withContext(Dispatchers.IO) {
-                    profilesApi.save(mapOf("id" to profile.id, "name" to profile.name, "content" to root.toString()))
-                }
-            }.onSuccess { toast("已保存"); if (popAfter) pop(); reload() }
-                .onFailure { toast(friendlyError(it, "保存失败")) }
+            saveMutex.withLock {
+                val profile = profiles.firstOrNull { it.id == selectedId }
+                if (profile == null) { toast("无选中配置"); return@withLock }
+                runCatching {
+                    withContext(Dispatchers.IO) {
+                        profilesApi.save(mapOf(
+                            "id" to profile.id, "name" to profile.name,
+                            "content" to root.toString(), "revision" to config.revision,
+                            "url" to profile.typed.remoteURL,
+                            "autoUpdate" to profile.typed.autoUpdate,
+                            "interval" to profile.typed.autoUpdateInterval,
+                        ))
+                    }
+                }.onSuccess { toast("已保存"); if (popAfter) pop(); reload() }
+                    .onFailure { toast(friendlyError(it, "保存失败")) }
+            }
         }
     }
     fun refreshProvider(tag: String) {
@@ -485,7 +599,7 @@ private fun App(host: BoxHost) {
         // style, or API < 33). Tab pages reserve ~116dp at the bottom
         // so the overlay bar never hides the last item.
         val bottomBackdrop = rememberGlassBackdrop(
-            ThemeState.blurEnabled && ThemeState.bottomBarStyle != "floating",
+            ThemeState.blurEnabled && ThemeState.bottomBarStyle in setOf("glass", "edge", "liquid"),
         )
         Box(
             Modifier.fillMaxSize().statusBarsPadding()
@@ -599,7 +713,22 @@ private fun App(host: BoxHost) {
 private fun BoxScope.BottomBar(tab: Int, backdrop: LayerBackdrop?, onSelect: (Int) -> Unit) {
     // Only touch blur classes when a backdrop exists (API 33+).
     val highlight = if (backdrop != null) glassHighlight() else null
-    if (ThemeState.bottomBarStyle == "edge") {
+    if (ThemeState.bottomBarStyle == "liquid" && backdrop != null) {
+        // Liquid-glass capsule (vendored miuix example). Needs the blur
+        // backdrop, so API < 33 / blur off falls through to classic below.
+        IosLiquidGlassNavigationBar(
+            items = listOf(
+                NavigationItem("首页", MiuixIcons.Home),
+                NavigationItem("代理", MiuixIcons.Layers),
+                NavigationItem("工具", MiuixIcons.Tune),
+            ),
+            selectedIndex = tab,
+            onItemClick = onSelect,
+            backdrop = backdrop,
+            isBlurActive = true,
+            modifier = Modifier.align(Alignment.BottomCenter),
+        )
+    } else if (ThemeState.bottomBarStyle == "edge") {
         NavigationBar(
             modifier = Modifier.align(Alignment.BottomCenter)
                 .glassBlur(backdrop, RectangleShape, StashColors.card.copy(alpha = 0.8f)),
@@ -671,21 +800,43 @@ private fun DestinationPage(
         Dest.Theme -> ThemePage(onBack = onBack)
         Dest.General -> GeneralPage(config, onBack = onBack) { onSaveRoot(it, true) }
         Dest.Dns -> DnsPage(config, onBack = onBack, onSave = { onSaveRoot(it, false) },
-            onEditServer = { onPush(Dest.Form("dns", it)) })
+            onEditServer = { onPush(Dest.Form("dns", it)) },
+            onOpenRules = { onPush(Dest.DnsRules) })
+        Dest.DnsRules -> EditableList("DNS 规则", config.dnsRules.map {
+            ruleLabel(it).substringBefore("  ") to
+                it.optString("server").ifEmpty { it.optString("outbound") }
+                    .ifEmpty { it.optString("action") }
+        }, searchable = true, onBack = onBack, onAdd = { onPush(Dest.Form("dnsrule", null)) },
+            onEdit = { onPush(Dest.Form("dnsrule", it)) },
+            onDelete = { index ->
+                val root = config.root.deepCopy()
+                root.optJSONObject("dns")?.optJSONArray("rules")?.remove(index)
+                onSaveRoot(root, false)
+            })
+        Dest.RuleImport -> RuleImportPage(config, onBack = onBack) { onSaveRoot(it, true) }
+        is Dest.RenameProfile -> RenameProfilePage(dest.id, dest.name, profilesApi,
+            onBack = onBack, onDone = { onBack(); onReload() }, toast = toast)
         Dest.Traffic -> TrafficPage(onBack = onBack)
         Dest.Connections -> ConnectionsPage(status, onBack = onBack)
         Dest.Logs -> LogsPage(status, onBack = onBack)
         Dest.JsonEditor -> {
             val current = profiles.firstOrNull { it.id == selectedId }
-            JsonEditorPage(
-                initial = current?.let { runCatching { File(it.typed.path).readText() }.getOrDefault("{}") } ?: "{}",
-                onBack = onBack,
-            ) { json ->
+            val initial = remember(current?.id, config.revision) {
+                current?.let { runCatching { File(it.typed.path).readText() }.getOrDefault("{}") } ?: "{}"
+            }
+            JsonEditorPage(initial = initial, onBack = onBack) { json ->
                 scope.launch {
                     runCatching {
                         val profile = current ?: error("无选中配置")
                         withContext(Dispatchers.IO) {
-                            profilesApi.save(mapOf("id" to profile.id, "name" to profile.name, "content" to json))
+                            profilesApi.save(mapOf(
+                                "id" to profile.id, "name" to profile.name,
+                                "content" to json,
+                                "revision" to ProfileContent.revision(initial),
+                                "url" to profile.typed.remoteURL,
+                                "autoUpdate" to profile.typed.autoUpdate,
+                                "interval" to profile.typed.autoUpdateInterval,
+                            ))
                         }
                     }.onSuccess { toast("已保存"); onBack(); onReload() }
                         .onFailure { toast(friendlyError(it, "保存失败")) }
@@ -748,7 +899,8 @@ private fun DestinationPage(
                 val root = config.root.deepCopy()
                 root.optJSONObject("route")?.optJSONArray("rules")?.remove(index)
                 onSaveRoot(root, false)
-            })
+            },
+            extraActions = listOf("粘贴导入多条规则" to { onPush(Dest.RuleImport) }))
         Dest.RuleSets -> EditableList("规则集", config.ruleSets.map { it.optString("tag") to it.optString("type") },
             onBack = onBack, onAdd = { onPush(Dest.Form("ruleset", null)) },
             onEdit = { onPush(Dest.Form("ruleset", it)) },
@@ -763,6 +915,7 @@ private fun DestinationPage(
             "group" -> GroupForm(config, dest.index, onClose = onBack) { onSaveRoot(it, true) }
             "rule" -> RuleForm(config, dest.index, onClose = onBack) { onSaveRoot(it, true) }
             "dns" -> DnsServerForm(config, dest.index, onClose = onBack) { onSaveRoot(it, true) }
+            "dnsrule" -> DnsRuleForm(config, dest.index, onClose = onBack) { onSaveRoot(it, true) }
             else -> RuleSetForm(config, dest.index, onClose = onBack) { onSaveRoot(it, true) }
         }
         is Dest.ProfileInput -> ProfileInputPage(dest.kind, profilesApi,
@@ -813,7 +966,7 @@ private fun DestinationPage(
             "settings" -> SettingsPage(onBack = onBack)
             "backup" -> BackupPage(
                 displayProfileName(profiles.firstOrNull { it.id == selectedId }?.name ?: "配置"),
-                config.root.toString(2), onBack = onBack,
+                prettyJson(config.root), onBack = onBack,
             ) { name, content ->
                 scope.launch {
                     runCatching {
@@ -879,11 +1032,7 @@ private fun JsonEditorPage(initial: String, onBack: () -> Unit, onSave: (String)
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalAlignment = Alignment.CenterVertically) {
                 Capsule("格式化") {
-                    runCatching {
-                        val trimmed = json.trim()
-                        if (trimmed.startsWith("[")) JSONArray(trimmed).toString(2)
-                        else JSONObject(trimmed).toString(2)
-                    }.onSuccess { formatted ->
+                    runCatching { prettyJson(json) }.onSuccess { formatted ->
                         json = formatted
                         report(true, "已格式化")
                     }.onFailure { error ->
@@ -1275,17 +1424,61 @@ private fun ProfilePage(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    var refreshing by remember { mutableStateOf(false) }
+    var confirmDelete by remember { mutableStateOf<Profile?>(null) }
     val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
         if (uri != null) scope.launch {
             runCatching {
+                // Real display name from the provider; lastPathSegment is
+                // an opaque document id like "msf:29" on many pickers.
+                val displayName = withContext(Dispatchers.IO) {
+                    runCatching {
+                        context.contentResolver.query(
+                            uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null,
+                        )?.use { cursor ->
+                            if (cursor.moveToFirst()) cursor.getString(0) else null
+                        }
+                    }.getOrNull()
+                }
+                val cleaned = displayName?.substringAfterLast('/')?.trim()
+                    ?.removeSuffix(".json")?.removeSuffix(".bpf")
+                val name = cleaned?.takeIf {
+                    it.isNotBlank() && !it.contains(':') && it.length <= 80
+                } ?: "导入配置"
                 val content = withContext(Dispatchers.IO) {
                     context.contentResolver.openInputStream(uri)?.bufferedReader()?.readText() ?: error("无法读取文件")
                 }
                 withContext(Dispatchers.IO) {
-                    api.save(mapOf("name" to (uri.lastPathSegment ?: "导入配置"), "content" to content))
+                    api.save(mapOf("name" to name, "content" to content))
                 }
-            }.onSuccess { toast("导入成功"); onChanged() }
-                .onFailure { toast(friendlyError(it, "文件导入失败")) }
+                name
+            }.onSuccess { name ->
+                toast(if (name == "导入配置") "导入成功，可点改名修改名称" else "导入成功：$name")
+                onChanged()
+            }.onFailure { toast(friendlyError(it, "文件导入失败")) }
+        }
+    }
+    fun refreshRemote() {
+        if (refreshing) return
+        val remote = profiles.filter {
+            it.typed.type == TypedProfile.Type.Remote && it.typed.remoteURL.isNotBlank()
+        }
+        if (remote.isEmpty()) { toast("没有可更新的远程配置"); onChanged(); return }
+        refreshing = true
+        scope.launch {
+            var ok = 0
+            var failed = 0
+            for (profile in remote) {
+                runCatching { withContext(Dispatchers.IO) { api.update(profile.id) } }
+                    .onSuccess { ok++ }.onFailure { failed++ }
+            }
+            refreshing = false
+            toast(when {
+                failed == 0 -> "已更新 $ok 个远程配置"
+                ok == 0 -> "更新失败，请检查网络"
+                else -> "已更新 $ok 个，失败 $failed 个"
+            })
+            onChanged()
         }
     }
     Box(Modifier.fillMaxSize().background(StashColors.background)) {
@@ -1294,7 +1487,33 @@ private fun ProfilePage(
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Capsule("✕") { onBack() }
                 Text("配置列表", fontSize = 17.sp, fontWeight = FontWeight.Bold, color = StashColors.text)
-                Capsule("↻") { onChanged() }
+                Capsule(if (refreshing) "更新中…" else "↻") { refreshRemote() }
+            }
+            confirmDelete?.let { target ->
+                Spacer(Modifier.height(12.dp))
+                StashCard {
+                    Column(Modifier.padding(16.dp)) {
+                        Text("删除配置「${displayProfileName(target.name)}」？此操作不可恢复。",
+                            fontSize = 15.sp, color = StashColors.text)
+                        Spacer(Modifier.height(10.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Capsule("取消") { confirmDelete = null }
+                            Box(Modifier.clip(RoundedCornerShape(999.dp)).background(StashColors.red)
+                                .clickable {
+                                    confirmDelete = null
+                                    scope.launch {
+                                        runCatching {
+                                            withContext(Dispatchers.IO) { api.delete(target.id) }
+                                        }.onSuccess { toast("已删除"); onChanged() }
+                                            .onFailure { toast(friendlyError(it, "删除失败")) }
+                                    }
+                                }.padding(horizontal = 16.dp, vertical = 8.dp)) {
+                                Text("确认删除", color = Color.White, fontSize = 15.sp,
+                                    fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+                    }
+                }
             }
             GroupTitle("配置文件")
             StashCard {
@@ -1303,10 +1522,26 @@ private fun ProfilePage(
                     Row(Modifier.fillMaxWidth().clickable { onSelect(profile.id) }.padding(horizontal = 16.dp, vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
-                            Text(displayProfileName(profile.name), fontSize = 16.sp, color = StashColors.text)
-                            Text("最后修改：${SimpleDateFormat("MM-dd HH:mm", Locale.getDefault()).format(Date(profile.typed.lastUpdated.time))}",
+                            Text(displayProfileName(profile.name), fontSize = 16.sp, color = StashColors.text,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(
+                                (if (profile.typed.type == TypedProfile.Type.Remote) "远程 · " else "") +
+                                    "最后修改：${SimpleDateFormat("MM-dd HH:mm", Locale.getDefault()).format(Date(profile.typed.lastUpdated.time))}",
                                 fontSize = 13.sp, color = StashColors.secondary)
                         }
+                        Text("改名", color = StashColors.blue, fontSize = 14.sp,
+                            modifier = Modifier.clickable {
+                                onPush(Dest.RenameProfile(profile.id, profile.name))
+                            }.padding(6.dp))
+                        Text("删除", color = StashColors.red, fontSize = 14.sp,
+                            modifier = Modifier.clickable {
+                                when {
+                                    profiles.size <= 1 -> toast("至少保留一个配置")
+                                    profile.id == selectedId ->
+                                        toast("当前选中的配置不能删除，请先切换到其他配置")
+                                    else -> confirmDelete = profile
+                                }
+                            }.padding(6.dp))
                         if (profile.id == selectedId) Text("✓", color = StashColors.blue, fontSize = 20.sp, fontWeight = FontWeight.Bold)
                     }
                 }
@@ -1353,6 +1588,101 @@ private fun ProfilePage(
     }
 }
 
+
+@Composable
+private fun RenameProfilePage(
+    id: Long, currentName: String, api: BoxProfiles,
+    onBack: () -> Unit, onDone: () -> Unit, toast: (String) -> Unit,
+) {
+    val scope = rememberCoroutineScope()
+    var name by remember(id) { mutableStateOf(currentName) }
+    FormScaffold("改名", onBack, onDone = {
+        if (name.isBlank()) { toast("请填写配置名称"); return@FormScaffold }
+        scope.launch {
+            runCatching { withContext(Dispatchers.IO) { api.rename(id, name) } }
+                .onSuccess { toast("已改名"); onDone() }
+                .onFailure { toast(friendlyError(it, "改名失败")) }
+        }
+    }) {
+        GroupTitle("配置名称")
+        StashCard {
+            Column(Modifier.padding(16.dp)) {
+                StashTextField(name, { name = it }, label = "名称", singleLine = true,
+                    modifier = Modifier.fillMaxWidth())
+            }
+        }
+        Spacer(Modifier.height(24.dp))
+    }
+}
+
+@Composable
+private fun RuleImportPage(config: ConfigInfo, onBack: () -> Unit, onSave: (JSONObject) -> Unit) {
+    val context = LocalContext.current
+    var text by remember { mutableStateOf("") }
+    var preview by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
+    var errors by remember { mutableStateOf<List<String>>(emptyList()) }
+    fun parse() {
+        val (rules, errs) = parseRuleLines(text)
+        preview = rules; errors = errs
+    }
+    ListScaffold("粘贴导入规则", onBack) {
+        GroupTitle("一行一条")
+        StashCard {
+            Column(Modifier.padding(16.dp)) {
+                StashTextField(
+                    text, { text = it },
+                    modifier = Modifier.fillMaxWidth().height(180.dp),
+                    label = "DOMAIN-SUFFIX,example.com,代理\nIP-CIDR,1.2.3.0/24,DIRECT\n{\"domain_suffix\":[\"a.com\"],\"action\":\"route\",\"outbound\":\"代理\"}",
+                )
+                Spacer(Modifier.height(10.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Capsule("解析预览") { parse() }
+                    Capsule("粘贴") {
+                        val clipboard = context.getSystemService(android.content.ClipboardManager::class.java)
+                        text = clipboard?.primaryClip?.takeIf { it.itemCount > 0 }
+                            ?.getItemAt(0)?.coerceToText(context)?.toString() ?: ""
+                        if (text.isNotBlank()) parse()
+                    }
+                }
+                Text("支持 Clash 格式、JSON 对象、条件=值,目标；# 开头为注释。",
+                    color = StashColors.secondary, fontSize = 13.sp,
+                    modifier = Modifier.padding(top = 8.dp))
+            }
+        }
+        if (errors.isNotEmpty()) {
+            GroupTitle("无法解析（${errors.size} 行）")
+            StashCard {
+                errors.forEachIndexed { index, error ->
+                    if (index > 0) Hairline()
+                    FormRow(error, "")
+                }
+            }
+        }
+        if (preview.isNotEmpty()) {
+            GroupTitle("预览（${preview.size} 条，追加到规则末尾）")
+            StashCard {
+                preview.forEachIndexed { index, rule ->
+                    if (index > 0) Hairline()
+                    FormRow(ruleLabel(rule).substringBefore("  "),
+                        ruleLabel(rule).substringAfter("  ", ""))
+                }
+            }
+            Spacer(Modifier.height(12.dp))
+            Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(StashColors.blue)
+                .clickable {
+                    val root = config.root.deepCopy()
+                    val rules = root.ensureObject("route").ensureArray("rules")
+                    preview.forEach { rules.put(it) }
+                    onSave(root)
+                }.padding(vertical = 13.dp), contentAlignment = Alignment.Center) {
+                Text("导入 ${preview.size} 条规则", color = Color.White, fontSize = 16.sp,
+                    fontWeight = FontWeight.SemiBold)
+            }
+        }
+        Spacer(Modifier.height(24.dp))
+    }
+}
+
 /** Visual editor as a full-screen page; rows push sub-pages on the stack. */
 @Composable
 private fun EditorPage(config: ConfigInfo, onBack: () -> Unit, onPush: (Dest) -> Unit) {
@@ -1373,7 +1703,7 @@ private fun EditorPage(config: ConfigInfo, onBack: () -> Unit, onPush: (Dest) ->
             StashCard {
                 IconRow(MiuixIcons.Tune, StashColors.secondary, "通用") { onPush(Dest.General) }
                 Hairline(58)
-                IconRow(MiuixIcons.Location, StashColors.blue, "DNS", "${config.dnsServers.size}") { onPush(Dest.Dns) }
+                IconRow(MiuixIcons.Location, StashColors.blue, "DNS", "${config.dnsServers.size} 服务器 · ${config.dnsRules.size} 规则") { onPush(Dest.Dns) }
             }
             GroupNote("日志级别和 DNS 设置。")
             GroupTitle("代理")

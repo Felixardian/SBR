@@ -196,3 +196,55 @@ SBR 现状是手写 `Dest` 栈 + `BackHandler` 一次弹一层（compose.4 已�
 - blur 的 API 33 硬下限与 minSdk 24 并存靠运行时门控，低版本设备无玻璃效果属预期。
 - Monet 在 Android 12 以下无系统调色板，库会回退种子色生成；种子色模式全版本可用。
 - miuix-nav 路由序列化要求传超类型参数（`rememberNavBackStack<Route>(...)`），写错会在保存/恢复时崩，example 与文档有警告。
+
+---
+
+## 13. example 应用全盘点（2026-12-15 补，v0.9.4 tag）
+
+> 范围：`example/shared/src/commonMain/kotlin` 全部 13k 行。页面：Main（5 页 Pager：Home/Color/Icon/TextStyle/Settings）+ 子页 About/License/PullToRefresh/Navigation/MultiScaffold/NestedNav/OverscrollLoadMore。Home 内 21 个 Section。SBR 现状已更新：compose.5/.6 已引入 icons+blur，用了 Scaffold/SearchBar/Snackbar/OverlayDropdown/SwitchPreference/ThemeController/玻璃顶底栏；**仍未引入 miuix-nav**，液态玻璃未搬。
+> 重要澄清：用户截图里的**壁纸与卡片、界面缩放、长按磁贴、面板入口、OS4 玻璃**在 Miuix example 里**都没有**，是那家 app 自拼；下表末尾单列自研做法。
+
+### 13.1 还没用到但能用的（按性价比）
+
+| 效果 | 在 example 哪 | 搬运成本 | 建议排期 |
+|---|---|---|---|
+| **液态玻璃底栏** IosLiquidGlassNavigationBar：选中胶囊拖动跟手、透镜折射 Lens、内阴影、鲜艳度、重力感应高光、按压高光 | `component/liquid/` 5 文件 + `component/animation/` 2 文件，共约 1370 行；AppContent.kt:589 切换（FloatingNavigationBarStyle=iOS-like） | 中：整目录搬（Apache 2.0，源自 Kyant0/AndroidLiquidGlass），依赖已引入的 blur；需适配 3 tab、底栏尺寸、API<33 回退现玻璃栏 | **compose.7**（用户已点名） |
+| **Pager 横滑切主 tab** + 弹簧切页 + 手势冲突模式（Default/Cross-Axis/iOS-like） | AppContent.kt AppPager/MainPagerState，库 utils PagerGestureNestedScrollConnection/PagerNavigationSpringSpec | 中：首页/代理/工具改 HorizontalPager，底栏点击 animateToPage；注意与横滑返回手势冲突 | compose.8（与 nav 同版评估） |
+| **miuix-nav 全套**：横滑返回（按路由 swipeDismiss）、预测返回、转场圆角裁剪+调暗、转场中阻断输入 | AppContent.kt AppNavHost/NavDisplayEffects；SettingsPage Navigation 分组 5 项开关 | 高：结构性，路由改 @Serializable 密封层级 | 单独一版（原计划 compose.8） |
+| **CrossActivity 转场**（AOSP 跨应用卡片式预测返回，example 自研非库预设） | `navigation/CrossActivityTransition.kt` 427 行，Settings Transition Style=Miuix/AOSP | 中：依赖先换 miuix-nav，整文件搬 | nav 版之后可选 |
+| **顶栏折叠** MiuixScrollBehavior + AdaptiveTopAppBar（大标题滚动收缩、副标题） | utils/PageUtils.kt，各页 topBar | 低：库组件，代理/工具/设置页套 | compose.7 顺手 |
+| **渐进模糊顶栏** ProgressiveBlur（Gaussian/Progressive 两档） | Settings TopAppBar Blur Style；BlurSection 演示 | 低：blur 已引入，顶栏换 progressiveTextureBlur | compose.7 顺手 |
+| **下拉刷新** PullToRefresh | PullToRefreshPage 全页演示（状态/参数可调） | 低：库组件 | compose.7：提供商下拉更新、代理页刷延迟 |
+| **越界回弹+触底加载** overScrollVertical + scrollEndHaptic | OverscrollLoadMorePage；utils/PageUtils pageScrollModifiers | 低：库 Modifier | compose.7：日志/连接长列表 |
+| **SuperSearchBar**：假搜索胶囊→展开全屏搜索页动画（SearchPager） | `component/SuperSearchBar.kt` 340 行，IconPage 在用 | 中：整文件搬+SearchStatus；规则/节点搜索体验升级 | compose.8 可选 |
+| **Card 按压反馈** Sink 下沉/Tilt 倾斜 + 长按 | CardSection；库 PressFeedbackType | 极低：Card 参数 | compose.7：开关卡/代理卡 Tilt |
+| **滚动条** VerticalScrollBar（实验 API） | 各页 LazyColumn 右侧 | 低 | 日志/JSON 页可选，低优先 |
+| **种子色/调色板风格/颜色规范** Key Color + Palette Style 9 种 + Spec2021/2025 | SettingsPage（Monet 时展开）；ui/Theme.kt KeyColors | 低：ThemeController 已接，加三个下拉 | compose.7 主题页补全 |
+| **Squircle 开关、滚动到界触觉开关、底栏角标、底栏显示模式**（图标+文字/仅图标/选中显字）、浮动栏位置 | SettingsPage 各 Switch/Dropdown | 低 | compose.7 主题/设置页补全 |
+| **ColorPicker/ColorPalette** HSV/OkHSV/OkLab/OkLch + 调色盘 | ColorPickerSection | 低：库组件 | 主题种子色自定义，compose.8 |
+| **NumberPicker 滚轮、Slider 关键点、RangeSlider** | NumberPickerSection/SliderSection | 低 | 端口/间隔/超时表单，顺手 |
+| **Checkbox/RadioButtonPreference、ArrowPreference、SliderPreference、SpinnerPreference（带图标摘要）、级联菜单** | 各 Section；SBR 只用了 Switch/OverlayDropdown | 低 | 表单勾选/工具页/出站模式逐步替 |
+| **OverlayDialog** 删除/导入确认 | DialogSection | 低 | 替系统弹窗，顺手（BottomSheet 不用，用户定全屏） |
+| **Badge 角标** | BadgeSection；底栏 badge | 低 | 提供商更新/节点数角标 |
+| **Tooltip 长按提示** | TooltipSection | 低 | 图标按钮说明，低优先 |
+| **BgEffect 动态背景** OS2/OS3 shader 流光背景（About 页） | `component/effect/` 7 文件约 780 行 | 中：整目录搬，API33+ | 关于页/首页背景可选，低优先 |
+| **FPS 监控悬浮窗** | utils/FPSMonitor.kt 218 行 | 低 | 开发调试用，不进正式版或藏设置 |
+| **宽屏 NavigationRail + 分栏** | AppContent PersistentNavigationRail；utils/AdaptiveUtils | 中 | 平板/折叠屏，暂缓 |
+| **FloatingToolbar/FAB** 位置方向可调 | AppContent；Settings 开关 | 低 | 规则批量操作可选，暂缓 |
+
+### 13.2 截图有、example 没有的（那家自拼，我们自研）
+
+| 效果 | 自研做法 | 成本 | 建议 |
+|---|---|---|---|
+| 壁纸与卡片 | 选图存文件作背景层 + 卡片半透明/blur；或 BgEffect 流光替代 | 中 | compose.8 可选，先液态玻璃 |
+| 界面缩放 100% 滑杆 | 根部 CompositionLocalProvider(LocalDensity provides Density(density*scale, fontScale)) + 持久化 | 低 | compose.7 主题页顺手 |
+| 长按磁贴（快捷设置磁贴长按去向） | SBR 已有 TileService；长按默认开 app 信息，Android 14+ 可设 intent 指向面板/首页 | 低 | compose.7 顺手核 |
+| 面板入口（底栏面板 tab/默认面板页/启动打开面板） | 内核 external-ui 面板 WebView 页 + 底栏可选第 4 tab + 设置项 | 中 | compose.8 候选（与桌面小组件分开） |
+| OS4 玻璃 | 无公开实现；近似=液态玻璃调参或 blur+Highlight 强描边 | — | 不单做，液态玻璃覆盖 |
+| 触觉强度档位 | app 管全局开关/强度，组件内触觉不可逐个关需验证 | 低 | 已有三档，真机验双震 |
+
+### 13.3 建议排期汇总
+
+- **compose.7**：液态玻璃底栏（主项）+ 顶栏折叠/渐进模糊、种子色三下拉、Squircle/角标/底栏模式、界面缩放、Card Tilt、下拉刷新、越界回弹。外加已定：保存误报/导入改名/刷新更新/DNS 规则编辑/配置删除/多条规则导入/桌面小组件——量大，建议液态玻璃与功能修复分两版或砍顺手项。
+- **compose.8**：miuix-nav（横滑/预测返回）+ Pager 切 tab 评估 + 面板入口候选。
+- 缓做：壁纸、BgEffect、ColorPicker、NavigationRail、FloatingToolbar。

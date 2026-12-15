@@ -110,7 +110,7 @@ internal fun GeneralPage(config: ConfigInfo, onBack: () -> Unit, onSave: (JSONOb
 }
 
 @Composable
-internal fun DnsPage(config: ConfigInfo, onBack: () -> Unit, onSave: (JSONObject) -> Unit, onEditServer: (Int?) -> Unit) {
+internal fun DnsPage(config: ConfigInfo, onBack: () -> Unit, onSave: (JSONObject) -> Unit, onEditServer: (Int?) -> Unit, onOpenRules: () -> Unit = {}) {
     val dns = config.root.optJSONObject("dns") ?: JSONObject()
     val values = remember { mutableStateMapOf<String, String>() }
     val bools = remember { mutableStateMapOf<String, Boolean>() }
@@ -147,6 +147,11 @@ internal fun DnsPage(config: ConfigInfo, onBack: () -> Unit, onSave: (JSONObject
                 }
             }
         }
+        GroupTitle("规则")
+        StashCard {
+            FormRow("DNS 规则", "${config.dnsRules.size} 条") { onOpenRules() }
+        }
+        GroupNote("按域名、查询类型、网络等条件选择 DNS 服务器。")
         GroupTitle("选项")
         StashCard { FieldRows(specs, values, bools, headers) }
         Spacer(Modifier.height(12.dp))

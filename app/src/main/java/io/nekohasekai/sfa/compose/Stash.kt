@@ -1,6 +1,11 @@
 package io.nekohasekai.sfa.compose
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
@@ -38,6 +43,7 @@ import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
 import top.yukonga.miuix.kmp.blur.textureBlur
 import android.content.Context
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -45,6 +51,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -76,8 +84,13 @@ object ThemeState {
     /** "glass" or "opaque". */
     var topBarStyle by mutableStateOf("glass")
         private set
-    /** "floating" (opaque capsule), "glass" (blurred capsule) or "edge" (full-width bar). */
+    /** "floating" (classic opaque capsule), "glass" (blurred capsule),
+     *  "liquid" (liquid-glass capsule, API 33+ else classic) or "edge". */
     var bottomBarStyle by mutableStateOf("glass")
+        private set
+    /** "normal" (Miuix Switch) or "liquid" (self-made glass switch;
+     *  miuix example has no liquid Switch). */
+    var switchStyle by mutableStateOf("normal")
         private set
     private var prefs: android.content.SharedPreferences? = null
     val accents = listOf(
@@ -96,6 +109,7 @@ object ThemeState {
         blurEnabled = prefs?.getBoolean("blur_enabled", true) ?: true
         topBarStyle = prefs?.getString("top_bar_style", "glass") ?: "glass"
         bottomBarStyle = prefs?.getString("bottom_bar_style", "glass") ?: "glass"
+        switchStyle = prefs?.getString("switch_style", "normal") ?: "normal"
     }
     fun updateMode(value: String) { mode = value; prefs?.edit()?.putString("mode", value)?.apply() }
     fun setAccent(index: Int) { accentIndex = index; prefs?.edit()?.putInt("accent", index)?.apply() }
@@ -105,6 +119,7 @@ object ThemeState {
     fun updateBlurEnabled(value: Boolean) { blurEnabled = value; prefs?.edit()?.putBoolean("blur_enabled", value)?.apply() }
     fun updateTopBarStyle(value: String) { topBarStyle = value; prefs?.edit()?.putString("top_bar_style", value)?.apply() }
     fun updateBottomBarStyle(value: String) { bottomBarStyle = value; prefs?.edit()?.putString("bottom_bar_style", value)?.apply() }
+    fun updateSwitchStyle(value: String) { switchStyle = value; prefs?.edit()?.putString("switch_style", value)?.apply() }
 }
 
 object StashColors {
@@ -282,23 +297,85 @@ fun IconCapsule(icon: ImageVector, description: String, onClick: () -> Unit) {
 
 @Composable
 fun IosSwitch(checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
-    // Miuix Switch, iOS-green checked track per Stash spec.
     val haptic = LocalHapticFeedback.current
-    Switch(
-        checked = checked,
-        onCheckedChange = { value ->
-            when (ThemeState.haptic) {
-                1 -> haptic.performHapticFeedback(HapticFeedbackType.ContextClick)
-                2 -> haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-            }
-            onCheckedChange(value)
-        },
-        colors = SwitchDefaults.switchColors(
-            checkedTrackColor = StashColors.green, checkedThumbColor = Color.White,
-            uncheckedTrackColor = if (StashColors.dark) Color(0xFF48484A) else Color(0xFFC7C7CC),
-            uncheckedThumbColor = Color.White,
-        ),
+    val toggle: (Boolean) -> Unit = { value ->
+        when (ThemeState.haptic) {
+            1 -> haptic.performHapticFeedback(HapticFeedbackType.ContextClick)
+            2 -> haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+        }
+        onCheckedChange(value)
+    }
+    if (ThemeState.switchStyle == "liquid") {
+        LiquidGlassSwitch(checked, toggle)
+    } else {
+        // Miuix Switch, iOS-green checked track per Stash spec.
+        Switch(
+            checked = checked,
+            onCheckedChange = toggle,
+            colors = SwitchDefaults.switchColors(
+                checkedTrackColor = StashColors.green, checkedThumbColor = Color.White,
+                uncheckedTrackColor = if (StashColors.dark) Color(0xFF48484A) else Color(0xFFC7C7CC),
+                uncheckedThumbColor = Color.White,
+            ),
+        )
+    }
+}
+
+/**
+ * Self-made liquid-glass switch (miuix example has no liquid Switch):
+ * translucent track with a glass-stroke gradient border, glass thumb
+ * with top highlight and soft shadow, spring thumb travel and a
+ * press-stretch. No runtime shader, so it renders on every API level;
+ * the translucency lets the card colour show through like glass.
+ */
+@Composable
+private fun LiquidGlassSwitch(checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
+    val dark = StashColors.dark
+    val interaction = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val offset by animateDpAsState(
+        targetValue = if (checked) 22.dp else 2.dp,
+        animationSpec = spring(dampingRatio = 0.72f, stiffness = 420f),
+        label = "liquidSwitchThumb",
     )
+    val trackColor by animateColorAsState(
+        targetValue = if (checked) StashColors.green.copy(alpha = 0.72f)
+            else if (dark) Color.White.copy(alpha = 0.16f) else Color(0xFF8E8E93).copy(alpha = 0.32f),
+        label = "liquidSwitchTrack",
+    )
+    Box(
+        Modifier.size(width = 52.dp, height = 32.dp)
+            .clip(RoundedCornerShape(999.dp))
+            .background(trackColor)
+            .border(
+                width = 1.dp,
+                brush = Brush.verticalGradient(
+                    listOf(Color.White.copy(alpha = if (dark) 0.45f else 0.85f),
+                        Color.White.copy(alpha = 0.08f)),
+                ),
+                shape = RoundedCornerShape(999.dp),
+            )
+            .clickable(interactionSource = interaction, indication = null) { onCheckedChange(!checked) },
+    ) {
+        Box(
+            Modifier.offset(x = offset, y = 2.dp)
+                .size(width = if (pressed) 34.dp else 28.dp, height = 28.dp)
+                .shadow(4.dp, RoundedCornerShape(999.dp), clip = false)
+                .clip(RoundedCornerShape(999.dp))
+                .background(
+                    Brush.verticalGradient(
+                        listOf(Color.White.copy(alpha = 0.96f), Color.White.copy(alpha = 0.62f)),
+                    ),
+                )
+                .border(
+                    width = 1.dp,
+                    brush = Brush.verticalGradient(
+                        listOf(Color.White, Color.White.copy(alpha = 0.25f)),
+                    ),
+                    shape = RoundedCornerShape(999.dp),
+                ),
+        )
+    }
 }
 
 @Composable
