@@ -3,7 +3,7 @@ package io.nekohasekai.sfa.flutter
 import android.os.Build
 import io.nekohasekai.libbox.UIHTTPDownloadProgress
 import io.nekohasekai.sfa.Application
-import io.nekohasekai.sfa.BuildConfig
+import com.sbr.box.BuildConfig
 import io.nekohasekai.sfa.utils.HTTPClient
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers

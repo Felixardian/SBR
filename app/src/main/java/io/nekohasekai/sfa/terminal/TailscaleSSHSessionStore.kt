@@ -5,7 +5,7 @@ import io.nekohasekai.libbox.TailscaleSSHHandler
 import io.nekohasekai.libbox.TailscaleSSHOptions
 import io.nekohasekai.libbox.TailscaleSSHSession
 import io.nekohasekai.sfa.Application
-import io.nekohasekai.sfa.R
+import com.sbr.box.R
 import io.nekohasekai.sfa.ktx.toStringIterator
 import io.nekohasekai.sfa.utils.AppLifecycleObserver
 import io.nekohasekai.sfa.utils.CommandTarget

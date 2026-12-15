@@ -1,5 +1,6 @@
 package io.nekohasekai.sfa.compose
 
+import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -32,6 +33,7 @@ import io.nekohasekai.libbox.Libbox
 import io.nekohasekai.sfa.backend.connections.ConnectionsViewModel
 import io.nekohasekai.sfa.backend.log.LogViewModel
 import io.nekohasekai.sfa.backend.tools.STUNTestViewModel
+import io.nekohasekai.sfa.backend.tools.TailscaleStatusViewModel
 import io.nekohasekai.sfa.bg.BoxService
 import io.nekohasekai.sfa.bg.TrafficGroup
 import io.nekohasekai.sfa.bg.TrafficPeriod
@@ -471,45 +473,197 @@ internal fun LogsPage(status: Status, onBack: () -> Unit) {
 }
 
 // ---------- tools ----------
+/**
+ * Tailscale tool page (replaces the old local-shell terminal entry).
+ * Configuration side: lists/adds/removes `endpoints` entries of type
+ * tailscale in the selected profile. Runtime side: when the service is
+ * running, subscribes to the core Tailscale status stream and shows
+ * backend state, auth URL, self peer and peers. Nothing is faked:
+ * stopped service shows config only and says so.
+ */
 @Composable
-internal fun TerminalPage(onBack: () -> Unit) {
-    val scope = rememberCoroutineScope()
-    var output by remember { mutableStateOf("Singbox R 终端（本地 shell）\n") }
-    var command by remember { mutableStateOf("") }
-    var running by remember { mutableStateOf(false) }
-    val scroll = rememberScrollState()
-    LaunchedEffect(output) { scroll.animateScrollTo(scroll.maxValue) }
-    ListScaffold("终端", onBack) {
-        Spacer(Modifier.height(12.dp))
-        Box(Modifier.fillMaxWidth().height(420.dp).clip(RoundedCornerShape(16.dp))
-            .background(Color(0xFF111111)).padding(12.dp)) {
-            Text(output, color = Color(0xFF33FF66), fontSize = 12.sp, fontFamily = FontFamily.Monospace,
-                modifier = Modifier.fillMaxSize().verticalScroll(scroll))
+internal fun TailscalePage(
+    config: ConfigInfo, status: Status, onBack: () -> Unit,
+    onSave: (JSONObject) -> Unit,
+) {
+    val context = LocalContext.current
+    val endpoints = remember(config.revision) {
+        val array = config.root.optJSONArray("endpoints")
+        buildList {
+            if (array != null) for (i in 0 until array.length()) {
+                val item = array.optJSONObject(i) ?: continue
+                if (item.optString("type") == "tailscale") add(i to item)
+            }
         }
-        Spacer(Modifier.height(10.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-            StashTextField(command, { command = it }, modifier = Modifier.weight(1f), singleLine = true,
-                label = "输入命令，如 id / ping -c1 1.1.1.1")
-            Capsule(if (running) "运行中" else "执行") {
-                val cmd = command.trim()
-                if (cmd.isNotEmpty() && !running) {
-                    running = true; output += "\n$ $cmd\n"; command = ""
-                    scope.launch {
-                        val result = withContext(Dispatchers.IO) {
-                            runCatching {
-                                val process = ProcessBuilder("/system/bin/sh", "-c", cmd)
-                                    .redirectErrorStream(true).start()
-                                val text = process.inputStream.bufferedReader().readText()
-                                val code = process.waitFor()
-                                text + if (code != 0) "\n[exit $code]\n" else ""
-                            }.getOrElse { "错误：${it.message}\n" }
-                        }
-                        output = (output + result).takeLast(60000)
-                        running = false
+    }
+    var tag by remember { mutableStateOf("tailscale") }
+    var hostname by remember { mutableStateOf("") }
+    var authKey by remember { mutableStateOf("") }
+    var controlUrl by remember { mutableStateOf("") }
+    var acceptRoutes by remember { mutableStateOf(false) }
+    var advertiseExitNode by remember { mutableStateOf(false) }
+    var ephemeral by remember { mutableStateOf(false) }
+    var formError by remember { mutableStateOf("") }
+    val swipeState = rememberSwipeDeleteState()
+
+    val statusVm: TailscaleStatusViewModel = viewModel()
+    val runtime by statusVm.uiState.collectAsState()
+    DisposableEffect(status) {
+        if (status == Status.Started) statusVm.subscribe()
+        onDispose { statusVm.cancel() }
+    }
+
+    ListScaffold("Tailscale", onBack) {
+        GroupTitle("已配置的 Endpoint")
+        StashCard {
+            if (endpoints.isEmpty()) {
+                FormRow("暂无 Tailscale endpoint", "在下方添加")
+            }
+            endpoints.forEachIndexed { position, (index, endpoint) ->
+                if (position > 0) Hairline()
+                SwipeDeleteRow(swipeState, key = index, onDelete = {
+                    val snapshot = config.root.deepCopy()
+                    val root = config.root.deepCopy()
+                    root.optJSONArray("endpoints")?.remove(index)
+                    onSave(root)
+                    Snack.showUndo("已删除") { onSave(snapshot); Snack.show("已恢复") }
+                }) {
+                    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
+                        Text(endpoint.optString("tag").ifEmpty { "tailscale" },
+                            fontSize = 16.sp, color = StashColors.text)
+                        Text(
+                            listOf(
+                                endpoint.optString("hostname").takeIf { it.isNotEmpty() }?.let { "主机名 $it" },
+                                endpoint.optString("control_url").takeIf { it.isNotEmpty() },
+                                if (endpoint.optString("auth_key").isNotEmpty()) "auth_key 已设置" else "auth_key 未设置（启动后浏览器授权）",
+                                if (endpoint.optBoolean("accept_routes")) "接受路由" else null,
+                                if (endpoint.optBoolean("advertise_exit_node")) "宣告为出口节点" else null,
+                            ).filterNotNull().joinToString(" · "),
+                            fontSize = 13.sp, color = StashColors.secondary,
+                            maxLines = 2, overflow = TextOverflow.Ellipsis,
+                        )
                     }
                 }
             }
-            Capsule("清空") { output = "" }
+        }
+        GroupNote("左滑删除。endpoint 保存到当前配置，重启服务后生效；在规则/出站里用它的 tag 引用。")
+
+        GroupTitle("添加 Endpoint")
+        StashCard {
+            Column(Modifier.padding(16.dp)) {
+                StashTextField(tag, { tag = it }, label = "标签 tag", singleLine = true,
+                    modifier = Modifier.fillMaxWidth())
+                Spacer(Modifier.height(10.dp))
+                StashTextField(hostname, { hostname = it }, label = "主机名 hostname（可选）", singleLine = true,
+                    modifier = Modifier.fillMaxWidth())
+                Spacer(Modifier.height(10.dp))
+                StashTextField(authKey, { authKey = it }, label = "auth_key（可选，留空则浏览器授权）", singleLine = true,
+                    modifier = Modifier.fillMaxWidth())
+                Spacer(Modifier.height(10.dp))
+                StashTextField(controlUrl, { controlUrl = it }, label = "control_url（可选，自建 Headscale 填）", singleLine = true,
+                    modifier = Modifier.fillMaxWidth())
+            }
+            Hairline()
+            SwitchRow("接受路由 accept_routes", acceptRoutes) { acceptRoutes = it }
+            Hairline()
+            SwitchRow("宣告为出口节点 advertise_exit_node", advertiseExitNode) { advertiseExitNode = it }
+            Hairline()
+            SwitchRow("临时节点 ephemeral", ephemeral) { ephemeral = it }
+            if (formError.isNotEmpty()) {
+                Hairline()
+                Text(formError, color = Color(0xFFFF3B30), fontSize = 13.sp,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp))
+            }
+            Box(Modifier.fillMaxWidth().padding(16.dp).clip(RoundedCornerShape(14.dp))
+                .background(StashColors.blue)
+                .clickable {
+                    val name = tag.trim()
+                    when {
+                        name.isEmpty() -> formError = "请填写标签 tag"
+                        endpoints.any { it.second.optString("tag") == name } ->
+                            formError = "标签 $name 已存在"
+                        controlUrl.isNotBlank() &&
+                            !controlUrl.trim().startsWith("http://") &&
+                            !controlUrl.trim().startsWith("https://") ->
+                            formError = "control_url 需要 http/https 链接"
+                        else -> {
+                            formError = ""
+                            val root = config.root.deepCopy()
+                            val endpoint = JSONObject().put("type", "tailscale").put("tag", name)
+                            if (hostname.isNotBlank()) endpoint.put("hostname", hostname.trim())
+                            if (authKey.isNotBlank()) endpoint.put("auth_key", authKey.trim())
+                            if (controlUrl.isNotBlank()) endpoint.put("control_url", controlUrl.trim())
+                            if (acceptRoutes) endpoint.put("accept_routes", true)
+                            if (advertiseExitNode) endpoint.put("advertise_exit_node", true)
+                            if (ephemeral) endpoint.put("ephemeral", true)
+                            root.ensureArray("endpoints").put(endpoint)
+                            authKey = ""
+                            onSave(root)
+                        }
+                    }
+                }.padding(vertical = 13.dp), contentAlignment = Alignment.Center) {
+                Text("添加到当前配置", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+            }
+        }
+        GroupNote("空白字段不写入配置。auth_key 只写入配置，不在本页回显。")
+
+        GroupTitle("运行状态")
+        StashCard {
+            when {
+                status != Status.Started ->
+                    FormRow("服务未运行", "启动后显示状态与节点")
+                endpoints.isEmpty() ->
+                    FormRow("未配置 endpoint", "添加并重启服务")
+                runtime.endpoints.isEmpty() ->
+                    FormRow("等待内核状态…", "")
+                else -> runtime.endpoints.forEachIndexed { position, endpoint ->
+                    if (position > 0) Hairline()
+                    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
+                        Text(endpoint.endpointTag, fontSize = 16.sp, color = StashColors.text)
+                        Text(
+                            listOf(endpoint.stateText.ifEmpty { endpoint.backendState },
+                                endpoint.networkName, endpoint.magicDNSSuffix)
+                                .filter { it.isNotEmpty() }.joinToString(" · "),
+                            fontSize = 13.sp, color = StashColors.secondary)
+                        endpoint.selfPeer?.let { self ->
+                            Text("本机 ${self.displayName} · ${self.tailscaleIPs.joinToString(", ")}",
+                                fontSize = 13.sp, color = StashColors.secondary)
+                        }
+                        if (endpoint.authURL.isNotEmpty()) {
+                            Text("打开授权链接", color = StashColors.blue, fontSize = 15.sp,
+                                modifier = Modifier.padding(top = 6.dp).clickable {
+                                    runCatching {
+                                        context.startActivity(
+                                            Intent(Intent.ACTION_VIEW, Uri.parse(endpoint.authURL)))
+                                    }.onFailure { Snack.show("无法打开授权链接") }
+                                })
+                        }
+                        val peers = endpoint.userGroups.flatMap { it.peers }
+                        if (peers.isNotEmpty()) {
+                            Spacer(Modifier.height(8.dp))
+                            peers.forEach { peer ->
+                                Row(Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically) {
+                                    Column(Modifier.weight(1f)) {
+                                        Text(peer.displayName, fontSize = 15.sp, color = StashColors.text,
+                                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Text(peer.tailscaleIPs.joinToString(", "),
+                                            fontSize = 12.sp, color = StashColors.secondary,
+                                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    }
+                                    Text(
+                                        listOf(
+                                            if (peer.online) "在线" else "离线",
+                                            if (peer.exitNode) "出口节点" else null,
+                                        ).filterNotNull().joinToString(" · "),
+                                        fontSize = 12.sp,
+                                        color = if (peer.online) StashColors.green else StashColors.secondary)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
         Spacer(Modifier.height(24.dp))
     }
@@ -837,7 +991,7 @@ internal fun AboutPage(onBack: () -> Unit) {
     ListScaffold("关于", onBack) {
         GroupTitle("Singbox R")
         StashCard {
-            FormRow("版本", "2.0.0-compose.10")
+            FormRow("版本", com.sbr.box.BuildConfig.VERSION_NAME)
             Hairline(); FormRow("内核", "sing-box 1.15.0-beta.1 + reF1nd")
             Hairline(); FormRow("界面", "Kotlin Compose + Miuix")
             Hairline(); FormRow("仓库", "github.com/Felixardian/SBR")

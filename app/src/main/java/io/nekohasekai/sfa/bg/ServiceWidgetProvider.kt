@@ -10,8 +10,8 @@ import android.graphics.Color
 import android.net.VpnService
 import android.util.Log
 import android.widget.RemoteViews
-import io.nekohasekai.sfa.BuildConfig
-import io.nekohasekai.sfa.R
+import com.sbr.box.BuildConfig
+import com.sbr.box.R
 import io.nekohasekai.sfa.compose.MainActivity
 import io.nekohasekai.sfa.constant.ServiceMode
 import io.nekohasekai.sfa.constant.Status

@@ -11,8 +11,8 @@ import android.os.IBinder
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import io.nekohasekai.sfa.Application
-import io.nekohasekai.sfa.BuildConfig
-import io.nekohasekai.sfa.R
+import com.sbr.box.BuildConfig
+import com.sbr.box.R
 import io.nekohasekai.sfa.compose.MainActivity
 import io.nekohasekai.sfa.backend.tools.TaildropSendManager
 import io.nekohasekai.sfa.backend.tools.TaildropSendState

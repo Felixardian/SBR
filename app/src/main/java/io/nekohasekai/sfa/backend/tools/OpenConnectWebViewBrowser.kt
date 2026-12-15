@@ -19,7 +19,7 @@ import android.webkit.WebViewClient
 import android.widget.FrameLayout
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
-import io.nekohasekai.sfa.R
+import com.sbr.box.R
 import java.util.UUID
 
 internal class OpenConnectWebViewBrowser(

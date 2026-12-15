@@ -763,8 +763,9 @@ fun friendlyError(error: Throwable, fallback: String): String {
             "需要通知权限才能启动，请授权后重试"
         message.contains("VPN permission", ignoreCase = true) ->
             "需要 VPN 权限才能启动，请授权后重试"
+        message.contains("定位权限") || message.contains("位置权限") -> message
         message.contains("location", ignoreCase = true) ->
-            "需要定位权限（Wi-Fi 规则），请授权后重试"
+            "需要定位权限（Wi-Fi 规则读取 SSID/BSSID）：请允许位置信息，后台读取需在系统设置中选择「始终允许」"
         message.contains("Empty configuration", ignoreCase = true) ->
             "尚未选择配置，请先导入或选择配置"
         message.contains("permission", ignoreCase = true) ->

@@ -1,5 +1,6 @@
 package io.nekohasekai.sfa
 
+import com.sbr.box.R
 import android.database.Cursor
 import android.database.MatrixCursor
 import android.os.CancellationSignal

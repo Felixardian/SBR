@@ -38,7 +38,7 @@
         tools:ignore="QueryAllPackagesPermission" />
 
     <application
-        android:name=".Application"
+        android:name="io.nekohasekai.sfa.Application"
         android:allowBackup="true"
         android:dataExtractionRules="@xml/data_extraction_rules"
         android:fullBackupContent="@xml/backup_rules"
@@ -50,7 +50,7 @@
         tools:targetApi="31">
 
         <activity
-            android:name=".compose.MainActivity"
+            android:name="io.nekohasekai.sfa.compose.MainActivity"
            
             android:exported="true"
             android:icon="@mipmap/ic_launcher"
@@ -120,7 +120,7 @@
 
         </activity>
         <activity
-            android:name=".compose.ShareActivity"
+            android:name="io.nekohasekai.sfa.compose.ShareActivity"
            
             android:excludeFromRecents="true"
             android:exported="true"
@@ -141,7 +141,7 @@
         </activity>
 
         <activity
-            android:name=".ui.ShortcutActivity"
+            android:name="io.nekohasekai.sfa.ui.ShortcutActivity"
             android:excludeFromRecents="true"
             android:exported="true"
             android:label="@string/action_toggle"
@@ -154,7 +154,7 @@
         </activity>
 
         <service
-            android:name=".bg.VPNService"
+            android:name="io.nekohasekai.sfa.bg.VPNService"
             android:exported="false"
             android:foregroundServiceType="systemExempted"
             android:permission="android.permission.BIND_VPN_SERVICE"
@@ -164,7 +164,7 @@
             </intent-filter>
         </service>
         <service
-            android:name=".bg.ProxyService"
+            android:name="io.nekohasekai.sfa.bg.ProxyService"
             android:exported="false"
             android:foregroundServiceType="specialUse">
             <property
@@ -172,7 +172,7 @@
                 android:value="proxy" />
         </service>
         <service
-            android:name=".bg.USBIPService"
+            android:name="io.nekohasekai.sfa.bg.USBIPService"
             android:exported="false"
             android:foregroundServiceType="specialUse">
             <property
@@ -180,7 +180,7 @@
                 android:value="usbip" />
         </service>
         <service
-            android:name=".bg.TaildropSendService"
+            android:name="io.nekohasekai.sfa.bg.TaildropSendService"
             android:exported="false"
             android:foregroundServiceType="specialUse">
             <property
@@ -189,7 +189,7 @@
         </service>
 
         <receiver
-            android:name=".bg.BootReceiver"
+            android:name="io.nekohasekai.sfa.bg.BootReceiver"
             android:exported="true">
             <intent-filter android:priority="999">
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
@@ -198,12 +198,12 @@
         </receiver>
 
         <receiver
-            android:name=".bg.ServiceWidgetProvider"
+            android:name="io.nekohasekai.sfa.bg.ServiceWidgetProvider"
             android:exported="false"
             android:label="Singbox R">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
-                <action android:name="io.ericlee.bfa.WIDGET_TOGGLE" />
+                <action android:name="com.sbr.box.WIDGET_TOGGLE" />
             </intent-filter>
 
             <meta-data
@@ -222,7 +222,7 @@
         </provider>
 
         <provider
-            android:name=".WorkingDirectoryProvider"
+            android:name="io.nekohasekai.sfa.WorkingDirectoryProvider"
             android:authorities="${applicationId}.workingdir"
             android:exported="true"
             android:grantUriPermissions="true"

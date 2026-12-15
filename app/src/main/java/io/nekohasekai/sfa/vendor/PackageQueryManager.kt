@@ -8,7 +8,7 @@ import android.os.Process
 import android.os.SystemClock
 import android.util.Log
 import io.nekohasekai.sfa.Application
-import io.nekohasekai.sfa.BuildConfig
+import com.sbr.box.BuildConfig
 import io.nekohasekai.sfa.bg.RootClient
 import io.nekohasekai.sfa.constant.SettingsKey
 import io.nekohasekai.sfa.database.Settings

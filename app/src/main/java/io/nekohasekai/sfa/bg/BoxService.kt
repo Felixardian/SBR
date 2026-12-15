@@ -26,7 +26,7 @@ import io.nekohasekai.libbox.PlatformInterface
 import io.nekohasekai.libbox.SystemProxyStatus
 import io.nekohasekai.libbox.UIScriptNotificationHandler
 import io.nekohasekai.sfa.Application
-import io.nekohasekai.sfa.R
+import com.sbr.box.R
 import io.nekohasekai.sfa.compose.MainActivity
 import io.nekohasekai.sfa.constant.Action
 import io.nekohasekai.sfa.constant.Alert
@@ -82,6 +82,40 @@ class BoxService(private val service: Service, private val platformInterface: Pl
         // Core start blocks on provider/rule-set downloads, DNS and TUN
         // setup inside a native call; without a watchdog an unreachable
         // subscription leaves the UI/notification in Starting forever.
+        /**
+         * Why Wi-Fi rules (wifi_ssid/wifi_bssid) must block start, or null.
+         *
+         * The old check required ACCESS_BACKGROUND_LOCATION alone on
+         * Android 10+: a user who had already allowed location (even
+         * "始终允许" on OEM builds that report background location as
+         * denied to checkSelfPermission) was blocked forever, and the
+         * permission request flow only ever asked for foreground
+         * location, so granting it restarted into the same block.
+         *
+         * Now: foreground location (fine or coarse) is enough to start.
+         * Missing background location only degrades SSID/BSSID reads
+         * while the app is backgrounded; it is logged, not fatal.
+         * Start is blocked only when no location permission is granted
+         * at all, and the message names the exact missing item.
+         */
+        internal fun wifiLocationBlockReason(
+            sdkInt: Int,
+            fineGranted: Boolean,
+            coarseGranted: Boolean,
+            backgroundGranted: Boolean,
+        ): String? {
+            if (sdkInt < Build.VERSION_CODES.Q) {
+                return if (fineGranted) null
+                else "需要精确位置权限（Wi-Fi 规则读取 SSID/BSSID），请允许位置信息后重试"
+            }
+            if (fineGranted || coarseGranted) return null
+            return if (backgroundGranted) {
+                "需要前台定位权限（Wi-Fi 规则读取 SSID/BSSID）：请在系统设置 > 应用 > Singbox R > 权限 > 位置信息 中允许定位后重试"
+            } else {
+                "需要定位权限（Wi-Fi 规则读取 SSID/BSSID）：请允许位置信息，后台读取需在系统设置中选择「始终允许」"
+            }
+        }
+
         private const val START_TIMEOUT_MS = 60_000L
         private const val STOP_JOIN_TIMEOUT_MS = 5_000L
 
@@ -209,15 +243,24 @@ class BoxService(private val service: Service, private val platformInterface: Pl
 
             startStage = "检查 Wi-Fi 定位权限"
             if (commandServer.needWIFIState()) {
-                val wifiPermission =
-                    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
-                        android.Manifest.permission.ACCESS_FINE_LOCATION
-                    } else {
-                        android.Manifest.permission.ACCESS_BACKGROUND_LOCATION
-                    }
-                if (!service.hasPermission(wifiPermission)) {
-                    stopAndAlert(generation, Alert.RequestLocationPermission)
+                val reason = wifiLocationBlockReason(
+                    Build.VERSION.SDK_INT,
+                    service.hasPermission(android.Manifest.permission.ACCESS_FINE_LOCATION),
+                    service.hasPermission(android.Manifest.permission.ACCESS_COARSE_LOCATION),
+                    Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
+                        service.hasPermission(android.Manifest.permission.ACCESS_BACKGROUND_LOCATION),
+                )
+                if (reason != null) {
+                    stopAndAlert(generation, Alert.RequestLocationPermission, reason)
                     return
+                }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
+                    !service.hasPermission(android.Manifest.permission.ACCESS_BACKGROUND_LOCATION)
+                ) {
+                    // Foreground location is granted, so start proceeds;
+                    // SSID/BSSID may read as unknown while backgrounded
+                    // until the user picks 始终允许 in system settings.
+                    Log.w(TAG, "Wi-Fi rules without background location; SSID/BSSID may be unavailable in background")
                 }
             }
             publishDashboardConfig(generation, profile.id, content)
@@ -284,16 +327,17 @@ class BoxService(private val service: Service, private val platformInterface: Pl
         }
 
         if (commandServer.needWIFIState()) {
-            val wifiPermission =
-                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
-                    android.Manifest.permission.ACCESS_FINE_LOCATION
-                } else {
-                    android.Manifest.permission.ACCESS_BACKGROUND_LOCATION
-                }
-            if (!service.hasPermission(wifiPermission)) {
+            val reason = wifiLocationBlockReason(
+                Build.VERSION.SDK_INT,
+                service.hasPermission(android.Manifest.permission.ACCESS_FINE_LOCATION),
+                service.hasPermission(android.Manifest.permission.ACCESS_COARSE_LOCATION),
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
+                    service.hasPermission(android.Manifest.permission.ACCESS_BACKGROUND_LOCATION),
+            )
+            if (reason != null) {
                 // Reload belongs to a save transaction. Report failure so it can restore
                 // the previous config; a delayed permission callback must not start it again.
-                val error = IllegalStateException("Location permission is required for Wi-Fi rules; grant it before applying this configuration")
+                val error = IllegalStateException(reason)
                 stopAndAlert(generation, Alert.CreateService, error.message, error)
                 throw error
             }

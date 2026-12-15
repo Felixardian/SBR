@@ -2,7 +2,7 @@ package io.nekohasekai.sfa.utils
 
 import io.nekohasekai.libbox.Libbox
 import io.nekohasekai.sfa.Application
-import io.nekohasekai.sfa.R
+import com.sbr.box.R
 import io.nekohasekai.sfa.backend.base.GlobalEventBus
 import io.nekohasekai.sfa.backend.base.UiEvent
 import io.nekohasekai.sfa.database.RemoteServer

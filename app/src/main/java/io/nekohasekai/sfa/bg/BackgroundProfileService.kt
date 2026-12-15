@@ -5,7 +5,7 @@ import android.content.Intent
 import android.net.VpnService
 import androidx.core.content.ContextCompat
 import io.nekohasekai.libbox.Libbox
-import io.nekohasekai.sfa.R
+import com.sbr.box.R
 import io.nekohasekai.sfa.constant.Alert
 import io.nekohasekai.sfa.constant.ServiceMode
 import io.nekohasekai.sfa.constant.Status

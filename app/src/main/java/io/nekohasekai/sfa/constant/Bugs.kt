@@ -1,7 +1,7 @@
 package io.nekohasekai.sfa.constant
 
 import android.os.Build
-import io.nekohasekai.sfa.BuildConfig
+import com.sbr.box.BuildConfig
 
 object Bugs {
     // TODO: remove launch after fixed

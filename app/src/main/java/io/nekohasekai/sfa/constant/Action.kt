@@ -1,6 +1,6 @@
 package io.nekohasekai.sfa.constant
 
-import io.nekohasekai.sfa.BuildConfig
+import com.sbr.box.BuildConfig
 
 object Action {
     const val SERVICE = BuildConfig.APPLICATION_ID + ".SERVICE"

@@ -4,7 +4,7 @@ import android.content.ComponentName
 import android.content.ServiceConnection
 import android.os.IBinder
 import io.nekohasekai.sfa.Application
-import io.nekohasekai.sfa.BuildConfig
+import com.sbr.box.BuildConfig
 import io.nekohasekai.sfa.bg.IShizukuService
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine

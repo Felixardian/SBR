@@ -18,8 +18,8 @@ import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import androidx.core.content.IntentCompat
 import io.nekohasekai.sfa.Application
-import io.nekohasekai.sfa.BuildConfig
-import io.nekohasekai.sfa.R
+import com.sbr.box.BuildConfig
+import com.sbr.box.R
 import io.nekohasekai.sfa.compose.MainActivity
 import io.nekohasekai.sfa.usbip.USBIPManager
 import kotlinx.coroutines.CoroutineScope

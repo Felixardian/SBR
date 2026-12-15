@@ -3,7 +3,7 @@ package io.nekohasekai.sfa.bg
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.os.Process
-import io.nekohasekai.sfa.BuildConfig
+import com.sbr.box.BuildConfig
 import java.io.File
 
 data class ResolvedUser(

@@ -1074,7 +1074,7 @@ private fun DestinationPage(
             }
         }
         is Dest.Tool -> when (dest.kind) {
-            "terminal" -> TerminalPage(onBack = onBack)
+            "tailscale" -> TailscalePage(config, status, onBack = onBack) { onSaveRoot(it, false) }
             "warp" -> WarpPage(selectedId, config.root.toString(), applySelected,
                 onBack = onBack, onChanged = onReload)
             "diagnostics" -> DiagnosticsPage(status, onBack = onBack)
@@ -1600,7 +1600,7 @@ private fun ToolsPage(onOpenPage: (Dest) -> Unit) {
         GroupTitle("工具")
         StashCard {
             listOf(
-                Triple(MiuixIcons.ListView, StashColors.purple, "终端" to "terminal"),
+                Triple(MiuixIcons.ListView, StashColors.purple, "Tailscale" to "tailscale"),
                 Triple(MiuixIcons.Location, StashColors.teal, "WARP" to "warp"),
                 Triple(MiuixIcons.Info, StashColors.orange, "诊断" to "diagnostics"),
                 Triple(MiuixIcons.ScreenMirroring, StashColors.blue, "远程控制" to "remote"),
@@ -1618,7 +1618,7 @@ private fun ToolsPage(onOpenPage: (Dest) -> Unit) {
             Hairline(58)
             IconRow(MiuixIcons.Settings, StashColors.secondary, "设置") { onOpenPage(Dest.Tool("settings")) }
             Hairline(58)
-            IconRow(MiuixIcons.Info, StashColors.blue, "关于", "2.0.0-compose.10") { onOpenPage(Dest.Tool("about")) }
+            IconRow(MiuixIcons.Info, StashColors.blue, "关于", com.sbr.box.BuildConfig.VERSION_NAME) { onOpenPage(Dest.Tool("about")) }
         }
     }
 }

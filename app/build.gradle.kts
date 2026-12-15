@@ -41,7 +41,7 @@ fun getVersionProps(propName: String): String {
 }
 
 android {
-    namespace = "io.nekohasekai.sfa"
+    namespace = "com.sbr.box"
     compileSdk = 37
     compileSdkMinor = 1
     ndkVersion = "28.0.13004108"
@@ -53,7 +53,7 @@ android {
     }
 
     defaultConfig {
-        applicationId = "io.ericlee.bfa"
+        applicationId = "com.sbr.box"
         minSdk = 24
         targetSdk = 37
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"

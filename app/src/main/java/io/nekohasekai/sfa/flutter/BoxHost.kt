@@ -18,7 +18,7 @@ import androidx.lifecycle.ViewModelStoreOwner
 import androidx.lifecycle.lifecycleScope
 import io.nekohasekai.libbox.Libbox
 import io.nekohasekai.sfa.Application
-import io.nekohasekai.sfa.R
+import com.sbr.box.R
 import io.nekohasekai.sfa.backend.tools.TaildropSendFile
 import io.nekohasekai.sfa.backend.tools.TaildropSendManager
 import io.nekohasekai.sfa.bg.BoxService
@@ -341,7 +341,7 @@ internal class BoxHost(
             if (closeInitiated || preparingExit) {
                 // Recovery may still restart the previous configuration while
                 // closing, but it cannot open a new prompt in the departed UI.
-                failStart(getString(R.string.location_permission_description))
+                failStart(message ?: "需要定位权限（Wi-Fi 规则读取 SSID/BSSID）：请允许位置信息，后台读取需在系统设置中选择「始终允许」")
                 return
             }
             permissionJob = lifecycleScope.launch {
@@ -356,7 +356,7 @@ internal class BoxHost(
                             withTimeout(5_000) { serviceStatus.first { it == Status.Stopped } }
                         }
                         startService()
-                    } else failStart(getString(R.string.location_permission_description))
+                    } else failStart(message ?: "需要定位权限（Wi-Fi 规则读取 SSID/BSSID）：请允许位置信息，后台读取需在系统设置中选择「始终允许」")
                 } catch (cancelled: kotlinx.coroutines.CancellationException) {
                     throw cancelled
                 } catch (error: Throwable) {
