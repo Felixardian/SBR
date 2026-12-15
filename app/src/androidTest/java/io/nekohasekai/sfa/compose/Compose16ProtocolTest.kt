@@ -89,9 +89,12 @@ class Compose16ProtocolTest {
 
     @Test
     fun invalidProtocolValueReported() {
-        val result = convert("AND,((DOMAIN,a.example.com),(PROTOCOL,FOO)),REJECT")
-        assertEquals(0, result.counts["rules"] ?: 0)
-        assertEquals(1, result.unsupported.size)
-        assertTrue(result.unsupported[0].contains("PROTOCOL"))
+        // Sole rule invalid: conversion fails naming PROTOCOL and the
+        // bad value instead of silently producing an empty module.
+        val error = runCatching {
+            convert("AND,((DOMAIN,a.example.com),(PROTOCOL,FOO)),REJECT")
+        }.exceptionOrNull()
+        assertTrue(error?.message.orEmpty(), error?.message?.contains("PROTOCOL") == true)
+        assertTrue(error?.message?.contains("FOO") == true)
     }
 }

@@ -26,8 +26,8 @@ class Compose15RootTest {
         context.assets.open("mitm-ca/$name").bufferedReader().readText()
 
     @Test
-    fun versionIs15() {
-        assertEquals(15, BuildConfig.VERSION_CODE)
+    fun versionIs16() {
+        assertEquals(16, BuildConfig.VERSION_CODE)
     }
 
     @Test
