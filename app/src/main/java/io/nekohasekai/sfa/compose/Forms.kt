@@ -2,6 +2,8 @@ package io.nekohasekai.sfa.compose
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -23,6 +25,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import android.content.Context
+import java.security.MessageDigest
 import top.yukonga.miuix.kmp.blur.layerBackdrop
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -811,6 +818,12 @@ internal class CondState(data: RuleCondData) {
         data.extraEntries.forEach { list.add(CondEntryState(it)) }
     }
     private val rawExtra = data.rawExtra
+    fun restore(data: RuleCondData) {
+        key = data.key; mode = data.mode; value = data.value; scalar = data.scalar
+        invert = data.invert
+        children.clear(); data.children.forEach { children.add(CondState(it)) }
+        extraEntries.clear(); data.extraEntries.forEach { extraEntries.add(CondEntryState(it)) }
+    }
     fun toData(): RuleCondData = RuleCondData(
         key = key, mode = mode, value = value, scalar = scalar, invert = invert,
         children = children.map { it.toData() },
@@ -819,147 +832,554 @@ internal class CondState(data: RuleCondData) {
     )
 }
 
+// ---------- rule form: four-page flow ----------
+// 1) Rule page: 已启用 / 类型 / 值（条件列表）/ 目标 / 备注（仅本机）
+// 2) Condition page: 类型行 + 说明 + 值, opened by 添加条件 or tapping
+//    a condition row (value on top, type as small grey text, chevron).
+// 3) Condition-type full-screen picker, opened from the type row.
+// 4) Back on the rule page the condition shows value-over-type.
+// Nested logical conditions recurse through the same pages with plain
+// indentation only: no red crosses, no thick vertical bars; long-press
+// a condition row to delete it. A new rule starts blank (logical and,
+// no conditions) instead of pre-filled empty domain_suffix rows.
+
+internal fun condTypeLabel(key: String): String = when (key) {
+    "logical" -> "逻辑组合"
+    "none" -> "无条件"
+    else -> conditionMeta[key]?.second ?: key
+}
+
+internal fun condDisplayValue(state: CondState): String = when {
+    state.key == "logical" -> if (state.mode == "or") "任一条件命中" else "同时满足多个条件"
+    state.key == "none" -> "无条件"
+    state.key in boolCondKeys -> if (state.value.trim() == "false") "否" else "是"
+    state.value.isBlank() -> "未填写"
+    state.key == "network" -> state.value.trim().uppercase()
+    else -> state.value.trim()
+}
+
+private val condEnumOptions: Map<String, List<String>> = mapOf(
+    "network" to listOf("tcp", "udp", "icmp"),
+    "protocol" to listOf("tls", "http", "quic", "dns", "stun", "bittorrent", "dtls", "ssh", "rdp", "ntp"),
+    "network_type" to listOf("wifi", "cellular", "ethernet", "other"),
+    "clash_mode" to listOf("Rule", "Global", "Direct"),
+    "ip_version" to listOf("4", "6"),
+    "query_type" to listOf("A", "AAAA", "CNAME", "MX", "TXT", "HTTPS", "SVCB", "PTR", "SRV", "NS"),
+)
+
+/** Local-only rule metadata: remarks and disabled rules never enter the
+ *  config JSON (the kernel rejects unknown rule fields), so a disabled
+ *  rule is removed from the config and kept here until re-enabled. */
+internal object RuleMetaStore {
+    data class DisabledRule(val rule: JSONObject, val remark: String, val index: Int)
+
+    private fun prefs(context: Context) =
+        context.getSharedPreferences("sbr_rule_meta", Context.MODE_PRIVATE)
+
+    private fun hash(rule: JSONObject): String =
+        MessageDigest.getInstance("SHA-256").digest(rule.toString().toByteArray())
+            .joinToString("") { "%02x".format(it) }
+
+    fun remark(context: Context, kind: String, rule: JSONObject): String =
+        prefs(context).getString("remark:$kind:${hash(rule)}", "") ?: ""
+
+    fun saveRemark(context: Context, kind: String, rule: JSONObject, remark: String) {
+        val key = "remark:$kind:${hash(rule)}"
+        prefs(context).edit().apply {
+            if (remark.isBlank()) remove(key) else putString(key, remark)
+        }.apply()
+    }
+
+    fun disabled(context: Context, kind: String): List<DisabledRule> {
+        val raw = prefs(context).getString("disabled:$kind", null) ?: return emptyList()
+        return runCatching {
+            JSONArray(raw).toObjects().map {
+                DisabledRule(it.optJSONObject("rule") ?: JSONObject(),
+                    it.optString("remark"), it.optInt("index"))
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    fun saveDisabled(context: Context, kind: String, rules: List<DisabledRule>) {
+        val array = JSONArray()
+        rules.forEach {
+            array.put(JSONObject().put("rule", it.rule).put("remark", it.remark).put("index", it.index))
+        }
+        prefs(context).edit().putString("disabled:$kind", array.toString()).apply()
+    }
+}
+
+/**
+ * Clash-mode switching only affects rules carrying a clash_mode
+ * condition: the kernel builds its mode list from those rules and
+ * silently ignores SetMode for anything else. That was why the home
+ * capsule menu changed nothing. Inject Global/Direct rules (after the
+ * leading sniff / hijack-dns system rules) the first time the user
+ * switches mode, unless the config already defines them. Returns
+ * false when Global is requested but no group exists to route to.
+ */
+internal fun ensureClashModeRules(root: JSONObject, globalOutbound: String?): Boolean {
+    val route = root.ensureObject("route")
+    val rules = route.ensureArray("rules")
+    val existing = mutableSetOf<String>()
+    rules.toObjects().forEach { rule ->
+        when (val value = rule.opt("clash_mode")) {
+            is JSONArray -> (0 until value.length()).forEach { existing.add(value.optString(it)) }
+            is String -> existing.add(value)
+        }
+    }
+    val outbounds = root.ensureArray("outbounds")
+    if (outbounds.toObjects().none { it.optString("tag") == "direct" }) {
+        outbounds.put(JSONObject().put("type", "direct").put("tag", "direct"))
+    }
+    val additions = mutableListOf<JSONObject>()
+    if ("Global" !in existing) {
+        if (globalOutbound.isNullOrBlank()) return false
+        additions.add(JSONObject().put("clash_mode", "Global")
+            .put("action", "route").put("outbound", globalOutbound))
+    }
+    if ("Direct" !in existing) {
+        additions.add(JSONObject().put("clash_mode", "Direct")
+            .put("action", "route").put("outbound", "direct"))
+    }
+    if (additions.isEmpty()) return true
+    var insertAt = 0
+    while (insertAt < rules.length()) {
+        val action = rules.optJSONObject(insertAt)?.optString("action")
+        if (action == "sniff" || action == "hijack-dns") insertAt++ else break
+    }
+    val rebuilt = JSONArray()
+    for (i in 0 until rules.length()) {
+        if (i == insertAt) additions.forEach { rebuilt.put(it) }
+        rebuilt.put(rules.opt(i))
+    }
+    if (insertAt >= rules.length()) additions.forEach { rebuilt.put(it) }
+    route.put("rules", rebuilt)
+    return true
+}
+
+private sealed class CondPageTarget {
+    class EditNode(val state: CondState) : CondPageTarget()
+    class AddNode(val parent: CondState?) : CondPageTarget() // null parent = wrap root
+    class EditExtra(val entry: CondEntryState) : CondPageTarget()
+    class AddExtra(val parent: CondState) : CondPageTarget()
+}
+
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-internal fun CondEditor(
-    state: CondState, options: List<String>, depth: Int, onDelete: (() -> Unit)?,
+private fun ConditionRow(
+    value: String, typeLabel: String, depth: Int,
+    onClick: () -> Unit, onLongPress: () -> Unit,
 ) {
-    val allOptions = if (depth == 0) options + "none" else options
-    fun label(key: String) = conditionMeta[key]?.second ?: key
-    // Add-condition flow: tapping add opens the full-screen type picker
-    // first; the chosen type is appended and its value field shown.
-    // No placeholder domain_suffix condition is created beforehand.
-    var showAddChildPicker by remember { mutableStateOf(false) }
-    var showAddExtraPicker by remember { mutableStateOf(false) }
-    if (showAddChildPicker) {
-        FullScreenPicker(
-            title = "添加条件",
-            options = options.map { label(it) },
-            descriptions = options.map { conditionMeta[it]?.third.orEmpty() },
-            groups = options.map { conditionMeta[it]?.first.orEmpty() },
-            selectedIndex = -1,
-            onDismiss = { showAddChildPicker = false },
-            onSelect = { index ->
-                showAddChildPicker = false
-                val key = options[index]
-                state.children.add(
-                    if (key == "logical") CondState(RuleCondData(
-                        "logical",
-                        children = listOf(
-                            RuleCondData("domain_suffix"), RuleCondData("domain_suffix"),
-                        ),
-                    )) else CondState(RuleCondData(key)),
-                )
-            },
-        )
-    }
-    if (showAddExtraPicker) {
-        val leafOptions = options.filter { it != "logical" }
-        FullScreenPicker(
-            title = "添加并列条件",
-            options = leafOptions.map { label(it) },
-            descriptions = leafOptions.map { conditionMeta[it]?.third.orEmpty() },
-            groups = leafOptions.map { conditionMeta[it]?.first.orEmpty() },
-            selectedIndex = -1,
-            onDismiss = { showAddExtraPicker = false },
-            onSelect = { index ->
-                showAddExtraPicker = false
-                state.extraEntries.add(CondEntryState(CondEntry(leafOptions[index], "")))
-            },
-        )
-    }
-    Column(Modifier.padding(start = if (depth > 0) 16.dp else 0.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.weight(1f)) {
-                DropdownRow(
-                    if (depth == 0) "类型" else "条件",
-                    allOptions.map { label(it) },
-                    allOptions.indexOf(state.key).coerceAtLeast(0),
-                    descriptions = allOptions.map { conditionMeta[it]?.third.orEmpty() },
-                    groups = allOptions.map { conditionMeta[it]?.first.orEmpty() },
-                    forceFullScreen = true,
-                ) {
-                    state.key = allOptions[it]
-                    if (state.key == "logical" && state.children.isEmpty()) {
-                        state.children.add(CondState(RuleCondData("domain_suffix")))
-                        state.children.add(CondState(RuleCondData("domain_suffix")))
-                    }
-                }
-            }
-            if (onDelete != null) {
-                Text("✕", color = StashColors.red, fontSize = 15.sp,
-                    modifier = Modifier.clickable { onDelete() }.padding(horizontal = 10.dp, vertical = 6.dp))
-            }
+    Row(
+        Modifier.fillMaxWidth()
+            .combinedClickable(onClick = onClick, onLongClick = onLongPress)
+            .padding(start = 16.dp + (depth * 16).dp, end = 16.dp, top = 11.dp, bottom = 11.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(value, fontSize = 16.sp, color = StashColors.text,
+                maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text(typeLabel, fontSize = 13.sp, color = StashColors.secondary,
+                maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
-        when {
-            state.key == "logical" -> {
-                Hairline()
-                DropdownRow("逻辑", listOf("and", "or"),
-                    listOf("and", "or").indexOf(state.mode).coerceAtLeast(0)) {
-                    state.mode = listOf("and", "or")[it]
-                }
-                state.children.forEachIndexed { childIndex, child ->
-                    Hairline()
-                    CondEditor(child, options, depth + 1) { state.children.removeAt(childIndex) }
-                }
-                Hairline()
-                FormRow("＋ 添加条件", "", valueColor = StashColors.blue) {
-                    showAddChildPicker = true
-                }
-                Hairline()
-                FormRow("＋ 添加组合（logical）", "", valueColor = StashColors.blue) {
-                    state.children.add(CondState(RuleCondData(
-                        "logical",
-                        children = listOf(RuleCondData("domain_suffix"), RuleCondData("domain_suffix")),
-                    )))
-                }
-            }
-            state.key != "none" -> {
-                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically) {
-                    Text("值", fontSize = 16.sp, color = StashColors.text, modifier = Modifier.weight(1f))
-                    Spacer(Modifier.width(12.dp))
-                    BasicField(state.value, "逗号分隔", Modifier.weight(1.4f)) { state.value = it }
-                }
-                state.extraEntries.forEachIndexed { entryIndex, entry ->
-                    Hairline()
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Box(Modifier.weight(1f)) {
-                            val leafOptions = options.filter { it != "logical" }
-                            DropdownRow("并列条件", leafOptions.map { conditionMeta[it]?.second ?: it },
-                                leafOptions.indexOf(entry.key).coerceAtLeast(0),
-                                descriptions = leafOptions.map { conditionMeta[it]?.third.orEmpty() },
-                                groups = leafOptions.map { conditionMeta[it]?.first.orEmpty() },
-                                forceFullScreen = true) {
-                                entry.key = leafOptions[it]
-                            }
-                        }
-                        Text("✕", color = StashColors.red, fontSize = 15.sp,
-                            modifier = Modifier.clickable { state.extraEntries.removeAt(entryIndex) }
-                                .padding(horizontal = 10.dp, vertical = 6.dp))
-                    }
-                    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically) {
-                        Text("值", fontSize = 16.sp, color = StashColors.text, modifier = Modifier.weight(1f))
-                        Spacer(Modifier.width(12.dp))
-                        BasicField(entry.value, "逗号分隔", Modifier.weight(1.4f)) { entry.value = it }
-                    }
-                }
-                Hairline()
-                FormRow("＋ 添加并列条件", "", valueColor = StashColors.blue) {
-                    showAddExtraPicker = true
-                }
-            }
-        }
-        Hairline()
-        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically) {
-            Text("反选 invert", fontSize = 16.sp, color = StashColors.text, modifier = Modifier.weight(1f))
-            IosSwitch(state.invert) { state.invert = it }
+        Spacer(Modifier.width(12.dp))
+        Text("›", color = Color(0xFFC7C7CC), fontSize = 18.sp)
+    }
+}
+
+@Composable
+private fun AddConditionRow(depth: Int, label: String = "添加条件", onClick: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().clickable { onClick() }
+            .padding(start = 16.dp + (depth * 16).dp, end = 16.dp, top = 13.dp, bottom = 13.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text("＋", color = StashColors.blue, fontSize = 17.sp)
+        Spacer(Modifier.width(14.dp))
+        Text(label, color = StashColors.blue, fontSize = 16.sp)
+    }
+}
+
+/** Condition rows of a logical node, recursing into nested logicals. */
+@Composable
+private fun ConditionRows(
+    parent: CondState, depth: Int,
+    onEdit: (CondState) -> Unit, onAddTo: (CondState) -> Unit,
+) {
+    parent.children.forEachIndexed { index, child ->
+        if (index > 0) Hairline()
+        ConditionRow(condDisplayValue(child), condTypeLabel(child.key), depth,
+            onClick = { onEdit(child) },
+            onLongPress = { parent.children.removeAt(index) })
+        if (child.key == "logical") {
+            ConditionRows(child, depth + 1, onEdit, onAddTo)
+            Hairline()
+            AddConditionRow(depth + 1) { onAddTo(child) }
         }
     }
 }
 
-// ---------- rule form ----------
+/** Page 2/3 host: edit or add one condition; type row opens page 3. */
+@Composable
+private fun ConditionPage(
+    initial: CondState, options: List<String>, isNew: Boolean,
+    onDismiss: () -> Unit, onConfirm: (CondState) -> Unit,
+) {
+    val state = remember { CondState(initial.toData()) }
+    var showTypePicker by remember { mutableStateOf(false) }
+    var childTarget by remember { mutableStateOf<CondPageTarget?>(null) }
+    if (showTypePicker) {
+        FullScreenPicker(
+            title = "条件类型",
+            options = options.map { condTypeLabel(it) },
+            descriptions = options.map { conditionMeta[it]?.third.orEmpty() },
+            groups = options.map { conditionMeta[it]?.first.orEmpty() },
+            selectedIndex = options.indexOf(state.key),
+            onDismiss = { showTypePicker = false },
+            onSelect = { index ->
+                showTypePicker = false
+                val key = options[index]
+                if (key != state.key) {
+                    state.key = key
+                    state.value = condEnumOptions[key]?.firstOrNull() ?: ""
+                    state.scalar = false
+                    if (key != "logical") state.children.clear()
+                    if (key == "logical") state.extraEntries.clear()
+                }
+            },
+        )
+    }
+    when (val target = childTarget) {
+        is CondPageTarget.EditNode -> ConditionPage(target.state, options, false,
+            onDismiss = { childTarget = null },
+            onConfirm = { edited -> target.state.restore(edited.toData()); childTarget = null })
+        is CondPageTarget.AddNode -> ConditionPage(
+            CondState(RuleCondData("domain_suffix")), options, true,
+            onDismiss = { childTarget = null },
+            onConfirm = { added -> target.parent?.children?.add(added); childTarget = null })
+        is CondPageTarget.EditExtra -> ExtraConditionPage(target.entry, options, false,
+            onDismiss = { childTarget = null },
+            onConfirm = { edited ->
+                target.entry.key = edited.key; target.entry.value = edited.value
+                target.entry.scalar = edited.scalar; childTarget = null
+            })
+        is CondPageTarget.AddExtra -> ExtraConditionPage(
+            CondEntryState(CondEntry("domain_suffix", "")), options, true,
+            onDismiss = { childTarget = null },
+            onConfirm = { added -> target.parent.extraEntries.add(added); childTarget = null })
+        null -> Unit
+    }
+    Dialog(onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Box(Modifier.fillMaxSize().background(StashColors.background)) {
+            Column(
+                Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()
+                    .padding(horizontal = 16.dp).padding(top = 12.dp, bottom = 16.dp)
+                    .verticalScroll(rememberScrollState()),
+            ) {
+                Box(Modifier.fillMaxWidth()) {
+                    IconCapsule(MiuixIcons.Back, "返回") { onDismiss() }
+                    Text("条件", fontSize = 17.sp, fontWeight = FontWeight.Bold,
+                        color = StashColors.text, modifier = Modifier.align(Alignment.Center))
+                    Box(Modifier.align(Alignment.CenterEnd)) {
+                        Capsule(if (isNew) "添加" else "完成") {
+                            when {
+                                state.key == "logical" && state.children.isEmpty() ->
+                                    Snack.show("请至少添加一个条件")
+                                state.key != "logical" && state.key != "none" &&
+                                    state.key !in boolCondKeys && state.value.isBlank() ->
+                                    Snack.show("请填写条件值")
+                                else -> onConfirm(state)
+                            }
+                        }
+                    }
+                }
+                Spacer(Modifier.height(16.dp))
+                StashCard {
+                    FormRow("类型", condTypeLabel(state.key), chevron = true) { showTypePicker = true }
+                }
+                GroupNote(conditionMeta[state.key]?.third?.substringAfter("· ")?.trim()
+                    ?: "匹配全部流量。")
+                if (state.key == "logical") {
+                    GroupTitle("值")
+                    StashCard {
+                        DropdownRow("逻辑", listOf("同时满足多个条件", "任一条件命中"),
+                            if (state.mode == "or") 1 else 0) {
+                            state.mode = if (it == 1) "or" else "and"
+                        }
+                        if (state.children.isNotEmpty()) {
+                            Hairline()
+                            ConditionRows(state, 0,
+                                onEdit = { childTarget = CondPageTarget.EditNode(it) },
+                                onAddTo = { childTarget = CondPageTarget.AddNode(it) })
+                        }
+                        Hairline()
+                        AddConditionRow(0) { childTarget = CondPageTarget.AddNode(state) }
+                    }
+                    GroupNote(if (state.mode == "or") "任一条件命中即可。长按条件可删除。"
+                        else "所有条件都需匹配。长按条件可删除。")
+                } else if (state.key != "none") {
+                    GroupTitle("值")
+                    StashCard {
+                        when {
+                            state.key in boolCondKeys -> Row(
+                                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text("值", fontSize = 16.sp, color = StashColors.text,
+                                    modifier = Modifier.weight(1f))
+                                IosSwitch(state.value.trim() != "false") {
+                                    state.value = if (it) "true" else "false"
+                                }
+                            }
+                            condEnumOptions[state.key] != null -> {
+                                val enumOptions = condEnumOptions.getValue(state.key)
+                                DropdownRow("值", enumOptions,
+                                    enumOptions.indexOf(state.value.trim()).coerceAtLeast(0)) {
+                                    state.value = enumOptions[it]
+                                }
+                            }
+                            else -> Row(
+                                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text("值", fontSize = 16.sp, color = StashColors.text)
+                                Spacer(Modifier.width(12.dp))
+                                BasicField(state.value, "逗号分隔", Modifier.weight(1f)) {
+                                    state.value = it
+                                }
+                            }
+                        }
+                        state.extraEntries.forEachIndexed { index, entry ->
+                            Hairline()
+                            ConditionRow(
+                                if (entry.value.isBlank()) "未填写" else entry.value.trim(),
+                                condTypeLabel(entry.key), 0,
+                                onClick = { childTarget = CondPageTarget.EditExtra(entry) },
+                                onLongPress = { state.extraEntries.removeAt(index) })
+                        }
+                        Hairline()
+                        AddConditionRow(0, "添加并列条件") {
+                            childTarget = CondPageTarget.AddExtra(state)
+                        }
+                    }
+                    GroupNote("并列条件需同时匹配。长按条件可删除。")
+                }
+                Spacer(Modifier.height(16.dp))
+                StashCard {
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        Text("反选 invert", fontSize = 16.sp, color = StashColors.text,
+                            modifier = Modifier.weight(1f))
+                        IosSwitch(state.invert) { state.invert = it }
+                    }
+                }
+                Spacer(Modifier.height(24.dp))
+            }
+        }
+    }
+}
+
+/** Parallel (extra) condition page: leaf only, no logical / invert. */
+@Composable
+private fun ExtraConditionPage(
+    initial: CondEntryState, options: List<String>, isNew: Boolean,
+    onDismiss: () -> Unit, onConfirm: (CondEntryState) -> Unit,
+) {
+    val leafOptions = options.filter { it != "logical" }
+    val state = remember {
+        CondState(RuleCondData(initial.key, value = initial.value, scalar = initial.scalar))
+    }
+    // Reuse the condition page without logical in the type picker; the
+    // invert row it shows is dropped on confirm for parallel entries.
+    ConditionPage(state, leafOptions, isNew, onDismiss = onDismiss) { edited ->
+        onConfirm(CondEntryState(CondEntry(edited.key, edited.value, edited.scalar)))
+    }
+}
+
+/** Page 1: rule page shared by route rules and DNS rules. */
+@Composable
+private fun RulePageScaffold(
+    title: String, groupLabel: String, cond: CondState, options: List<String>,
+    initialEnabled: Boolean, initialRemark: String,
+    onClose: () -> Unit, onDone: (Boolean, String) -> Unit,
+    targetContent: @Composable ColumnScope.() -> Unit,
+) {
+    var enabled by remember { mutableStateOf(initialEnabled) }
+    var remark by remember { mutableStateOf(initialRemark) }
+    var showRootTypePicker by remember { mutableStateOf(false) }
+    var pageTarget by remember { mutableStateOf<CondPageTarget?>(null) }
+    if (showRootTypePicker) {
+        val rootOptions = listOf("同时满足多个条件", "任一条件命中")
+        FullScreenPicker(
+            title = "类型", options = rootOptions,
+            descriptions = listOf("仅当列出的每个条件都匹配时命中。", "任一条件命中时命中。"),
+            selectedIndex = if (cond.key == "logical" && cond.mode == "or") 1 else 0,
+            onDismiss = { showRootTypePicker = false },
+            onSelect = { index ->
+                showRootTypePicker = false
+                val mode = if (index == 1) "or" else "and"
+                if (cond.key == "logical") {
+                    cond.mode = mode
+                } else {
+                    // Wrap the current single condition into a logical.
+                    val child = CondState(cond.toData())
+                    cond.key = "logical"; cond.mode = mode; cond.value = ""
+                    cond.invert = false; cond.extraEntries.clear()
+                    cond.children.clear()
+                    if (child.key != "none") cond.children.add(child)
+                }
+            },
+        )
+    }
+    when (val target = pageTarget) {
+        is CondPageTarget.EditNode -> ConditionPage(target.state, options, false,
+            onDismiss = { pageTarget = null },
+            onConfirm = { edited ->
+                if (target.state === cond) cond.restore(edited.toData())
+                else target.state.restore(edited.toData())
+                pageTarget = null
+            })
+        is CondPageTarget.AddNode -> ConditionPage(
+            CondState(RuleCondData("domain_suffix")), options, true,
+            onDismiss = { pageTarget = null },
+            onConfirm = { added ->
+                val parent = target.parent
+                if (parent != null) {
+                    parent.children.add(added)
+                } else {
+                    // Root was a single condition: wrap both into logical and.
+                    val child = CondState(cond.toData())
+                    cond.key = "logical"; cond.mode = "and"; cond.value = ""
+                    cond.invert = false; cond.extraEntries.clear(); cond.children.clear()
+                    if (child.key != "none") cond.children.add(child)
+                    cond.children.add(added)
+                }
+                pageTarget = null
+            })
+        is CondPageTarget.EditExtra -> ExtraConditionPage(target.entry, options, false,
+            onDismiss = { pageTarget = null },
+            onConfirm = { edited ->
+                target.entry.key = edited.key; target.entry.value = edited.value
+                target.entry.scalar = edited.scalar; pageTarget = null
+            })
+        is CondPageTarget.AddExtra -> ExtraConditionPage(
+            CondEntryState(CondEntry("domain_suffix", "")), options, true,
+            onDismiss = { pageTarget = null },
+            onConfirm = { added -> target.parent.extraEntries.add(added); pageTarget = null })
+        null -> Unit
+    }
+    FormScaffold(title, onClose, onDone = { onDone(enabled, remark) }) {
+        GroupTitle(groupLabel)
+        StashCard {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                Text("已启用", fontSize = 16.sp, color = StashColors.text,
+                    modifier = Modifier.weight(1f))
+                IosSwitch(enabled) { enabled = it }
+            }
+            Hairline()
+            FormRow("类型",
+                if (cond.key == "logical") condDisplayValue(cond) else condTypeLabel(cond.key),
+                chevron = true) { showRootTypePicker = true }
+        }
+        GroupNote(when {
+            cond.key == "logical" && cond.mode == "or" -> "任一条件命中时命中。"
+            cond.key == "logical" -> "仅当列出的每个条件都匹配时命中。"
+            cond.key == "none" -> "无条件，匹配全部流量。"
+            else -> conditionMeta[cond.key]?.third?.substringAfter("· ")?.trim() ?: ""
+        })
+        GroupTitle("值")
+        StashCard {
+            when {
+                cond.key == "logical" -> {
+                    if (cond.children.isNotEmpty()) {
+                        ConditionRows(cond, 0,
+                            onEdit = { pageTarget = CondPageTarget.EditNode(it) },
+                            onAddTo = { pageTarget = CondPageTarget.AddNode(it) })
+                        Hairline()
+                    }
+                    AddConditionRow(0) { pageTarget = CondPageTarget.AddNode(cond) }
+                }
+                cond.key == "none" -> AddConditionRow(0) {
+                    pageTarget = CondPageTarget.AddNode(null)
+                }
+                else -> {
+                    ConditionRow(condDisplayValue(cond), condTypeLabel(cond.key), 0,
+                        onClick = { pageTarget = CondPageTarget.EditNode(cond) },
+                        onLongPress = { cond.restore(RuleCondData("none")) })
+                    cond.extraEntries.forEachIndexed { index, entry ->
+                        Hairline()
+                        ConditionRow(
+                            if (entry.value.isBlank()) "未填写" else entry.value.trim(),
+                            condTypeLabel(entry.key), 0,
+                            onClick = { pageTarget = CondPageTarget.EditExtra(entry) },
+                            onLongPress = { cond.extraEntries.removeAt(index) })
+                    }
+                    Hairline()
+                    AddConditionRow(0) { pageTarget = CondPageTarget.AddNode(null) }
+                }
+            }
+        }
+        GroupNote(if (cond.key == "logical" && cond.mode == "or")
+            "任一条件命中即可。长按条件可删除。"
+            else "所有条件都需匹配。长按条件可删除。")
+        targetContent()
+        GroupTitle("备注")
+        StashCard {
+            Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
+                StashTextField(remark, { remark = it },
+                    label = "可选备注，仅保存在本机", singleLine = true,
+                    modifier = Modifier.fillMaxWidth())
+            }
+        }
+        GroupNote("不会写进配置")
+        Spacer(Modifier.height(24.dp))
+    }
+}
+
+/** Applies an enabled/disabled save to the config root + local sidecar. */
+private fun applyRuleSave(
+    context: Context, kind: String, root: JSONObject, arrayPath: Pair<String, String>,
+    rule: JSONObject, index: Int?, disabledIndex: Int?, enabled: Boolean, remark: String,
+) {
+    val array = root.ensureObject(arrayPath.first).ensureArray(arrayPath.second)
+    val disabled = RuleMetaStore.disabled(context, kind).toMutableList()
+    when {
+        enabled -> {
+            if (disabledIndex != null) {
+                val entry = disabled.getOrNull(disabledIndex)
+                if (entry != null) disabled.removeAt(disabledIndex)
+                val insertAt = (entry?.index ?: array.length()).coerceIn(0, array.length())
+                val rebuilt = JSONArray()
+                for (i in 0 until array.length()) {
+                    if (i == insertAt) rebuilt.put(rule)
+                    rebuilt.put(array.opt(i))
+                }
+                if (insertAt >= array.length()) rebuilt.put(rule)
+                root.ensureObject(arrayPath.first).put(arrayPath.second, rebuilt)
+            } else if (index == null) {
+                array.put(rule)
+            } else {
+                array.put(index, rule)
+            }
+            RuleMetaStore.saveRemark(context, kind, rule, remark)
+        }
+        disabledIndex != null -> {
+            val entry = disabled.getOrNull(disabledIndex)
+            val updated = RuleMetaStore.DisabledRule(rule, remark, entry?.index ?: array.length())
+            if (entry != null) disabled[disabledIndex] = updated else disabled.add(updated)
+        }
+        else -> {
+            if (index != null && index in 0 until array.length()) array.remove(index)
+            disabled.add(RuleMetaStore.DisabledRule(rule, remark, index ?: array.length()))
+        }
+    }
+    RuleMetaStore.saveDisabled(context, kind, disabled)
+}
+
+// ---------- route rule form ----------
 internal val ruleConditionTypes = listOf(
     "domain", "domain_suffix", "domain_keyword", "domain_regex", "ip_cidr", "source_ip_cidr",
     "port", "port_range", "source_port", "source_port_range", "inbound", "network", "protocol",
@@ -970,10 +1390,15 @@ internal val ruleConditionTypes = listOf(
 internal val ruleActions = listOf("route", "reject", "sniff", "hijack-dns", "resolve")
 
 @Composable
-internal fun RuleForm(config: ConfigInfo, index: Int?, onClose: () -> Unit, onSave: (JSONObject) -> Unit) {
-    val existing = index?.let { config.rules.getOrNull(it) }
+internal fun RuleForm(
+    config: ConfigInfo, index: Int?, onClose: () -> Unit, onSave: (JSONObject) -> Unit,
+    disabledIndex: Int? = null,
+) {
+    val context = LocalContext.current
+    val disabledEntry = disabledIndex?.let { RuleMetaStore.disabled(context, "route").getOrNull(it) }
+    val existing = disabledEntry?.rule ?: index?.let { config.rules.getOrNull(it) }
     val cond = remember {
-        CondState(if (existing == null) RuleCondData("domain_suffix")
+        CondState(if (existing == null) RuleCondData("logical", mode = "and")
             else parseRuleCond(existing, ruleConditionTypes))
     }
     var action by remember { mutableStateOf(existing?.optString("action")?.ifEmpty { "route" } ?: "route") }
@@ -984,27 +1409,33 @@ internal fun RuleForm(config: ConfigInfo, index: Int?, onClose: () -> Unit, onSa
         values["outbound"] = existing?.optString("outbound") ?: ""
         values["timeout"] = existing?.optString("timeout") ?: ""
     }
-    FormScaffold(if (existing == null) "新建规则" else "编辑规则", onClose, onDone = {
-        val root = config.root.deepCopy()
-        val rules = root.ensureObject("route").ensureArray("rules")
-        val rule = existing?.deepCopy() ?: JSONObject()
-        ruleConditionTypes.filter { it != "logical" }.forEach { rule.remove(it) }
-        rule.remove("type"); rule.remove("mode"); rule.remove("rules"); rule.remove("invert")
-        val built = buildRuleCond(cond.toData())
-        built.keys().forEach { rule.put(it, built.opt(it)) }
-        rule.put("action", action)
-        if (action == "route") {
-            val outbound = values["outbound"].orEmpty().trim()
-            if (outbound.isEmpty()) rule.remove("outbound") else rule.put("outbound", outbound)
-        } else rule.remove("outbound")
-        val timeout = values["timeout"].orEmpty().trim()
-        if (timeout.isEmpty()) rule.remove("timeout") else rule.put("timeout", timeout)
-        if (existing == null) rules.put(rule) else rules.put(index, rule)
-        onSave(root)
-    }) {
-        GroupTitle("规则")
-        StashCard { CondEditor(cond, ruleConditionTypes, 0, null) }
-        GroupTitle("动作")
+    RulePageScaffold(
+        title = if (existing == null) "添加规则" else "编辑规则",
+        groupLabel = "规则", cond = cond, options = ruleConditionTypes,
+        initialEnabled = disabledIndex == null,
+        initialRemark = disabledEntry?.remark
+            ?: existing?.let { RuleMetaStore.remark(context, "route", it) } ?: "",
+        onClose = onClose,
+        onDone = { enabled, remark ->
+            val root = config.root.deepCopy()
+            val rule = existing?.deepCopy() ?: JSONObject()
+            ruleConditionTypes.filter { it != "logical" }.forEach { rule.remove(it) }
+            rule.remove("type"); rule.remove("mode"); rule.remove("rules"); rule.remove("invert")
+            val built = buildRuleCond(cond.toData())
+            built.keys().forEach { rule.put(it, built.opt(it)) }
+            rule.put("action", action)
+            if (action == "route") {
+                val outbound = values["outbound"].orEmpty().trim()
+                if (outbound.isEmpty()) rule.remove("outbound") else rule.put("outbound", outbound)
+            } else rule.remove("outbound")
+            val timeout = values["timeout"].orEmpty().trim()
+            if (timeout.isEmpty()) rule.remove("timeout") else rule.put("timeout", timeout)
+            applyRuleSave(context, "route", root, "route" to "rules",
+                rule, index, disabledIndex, enabled, remark)
+            onSave(root)
+        },
+    ) {
+        GroupTitle("目标")
         StashCard {
             DropdownRow("动作", ruleActions.map { actionMeta[it]?.first ?: it },
                 ruleActions.indexOf(action).coerceAtLeast(0),
@@ -1015,17 +1446,15 @@ internal fun RuleForm(config: ConfigInfo, index: Int?, onClose: () -> Unit, onSa
             if (action == "route") {
                 Hairline()
                 val outboundOptions = (config.groups + config.nodes).map { it.optString("tag") } + listOf("direct", "block")
-                FieldRows(listOf(FieldSpec("outbound", "目标出站", FieldKind.ENUM, outboundOptions.distinct())), values, bools, headers)
+                FieldRows(listOf(FieldSpec("outbound", "目标", FieldKind.ENUM, outboundOptions.distinct())), values, bools, headers)
             }
             if (action == "sniff" || action == "resolve") {
                 Hairline()
                 FieldRows(listOf(FieldSpec("timeout", "超时", placeholder = "如 1s")), values, bools, headers)
             }
         }
-        Spacer(Modifier.height(24.dp))
     }
 }
-
 
 // ---------- DNS rule form ----------
 internal val dnsRuleConditionTypes = listOf(
@@ -1038,10 +1467,15 @@ internal val dnsRuleConditionTypes = listOf(
 internal val dnsRuleActions = listOf("route", "reject", "predefined", "route-options")
 
 @Composable
-internal fun DnsRuleForm(config: ConfigInfo, index: Int?, onClose: () -> Unit, onSave: (JSONObject) -> Unit) {
-    val existing = index?.let { config.dnsRules.getOrNull(it) }
+internal fun DnsRuleForm(
+    config: ConfigInfo, index: Int?, onClose: () -> Unit, onSave: (JSONObject) -> Unit,
+    disabledIndex: Int? = null,
+) {
+    val context = LocalContext.current
+    val disabledEntry = disabledIndex?.let { RuleMetaStore.disabled(context, "dns").getOrNull(it) }
+    val existing = disabledEntry?.rule ?: index?.let { config.dnsRules.getOrNull(it) }
     val cond = remember {
-        CondState(if (existing == null) RuleCondData("domain_suffix")
+        CondState(if (existing == null) RuleCondData("logical", mode = "and")
             else parseRuleCond(existing, dnsRuleConditionTypes))
     }
     // Legacy rules carry server/outbound with no action; keep editing them
@@ -1059,35 +1493,41 @@ internal fun DnsRuleForm(config: ConfigInfo, index: Int?, onClose: () -> Unit, o
         values["client_subnet"] = existing?.optString("client_subnet") ?: ""
         bools["disable_cache"] = existing?.optBoolean("disable_cache") == true
     }
-    FormScaffold(if (existing == null) "新建 DNS 规则" else "编辑 DNS 规则", onClose, onDone = {
-        val root = config.root.deepCopy()
-        val rules = root.ensureObject("dns").ensureArray("rules")
-        val rule = existing?.deepCopy() ?: JSONObject()
-        dnsRuleConditionTypes.filter { it != "logical" }.forEach { rule.remove(it) }
-        rule.remove("type"); rule.remove("mode"); rule.remove("rules"); rule.remove("invert")
-        val built = buildRuleCond(cond.toData())
-        built.keys().forEach { rule.put(it, built.opt(it)) }
-        rule.put("action", action)
-        rule.remove("outbound")
-        if (action == "route" || action == "evaluate") {
-            val server = values["server"].orEmpty().trim()
-            if (server.isEmpty()) rule.remove("server") else rule.put("server", server)
-        } else rule.remove("server")
-        if (action == "predefined") {
-            val rcode = values["rcode"].orEmpty().trim()
-            if (rcode.isEmpty()) rule.remove("rcode") else rule.put("rcode", rcode)
-        }
-        val ttl = values["rewrite_ttl"].orEmpty().trim().toIntOrNull()
-        if (ttl == null) rule.remove("rewrite_ttl") else rule.put("rewrite_ttl", ttl)
-        val subnet = values["client_subnet"].orEmpty().trim()
-        if (subnet.isEmpty()) rule.remove("client_subnet") else rule.put("client_subnet", subnet)
-        if (bools["disable_cache"] == true) rule.put("disable_cache", true) else rule.remove("disable_cache")
-        if (existing == null) rules.put(rule) else rules.put(index, rule)
-        onSave(root)
-    }) {
-        GroupTitle("DNS 规则")
-        StashCard { CondEditor(cond, dnsRuleConditionTypes, 0, null) }
-        GroupTitle("动作")
+    RulePageScaffold(
+        title = if (existing == null) "添加 DNS 规则" else "编辑 DNS 规则",
+        groupLabel = "DNS 规则", cond = cond, options = dnsRuleConditionTypes,
+        initialEnabled = disabledIndex == null,
+        initialRemark = disabledEntry?.remark
+            ?: existing?.let { RuleMetaStore.remark(context, "dns", it) } ?: "",
+        onClose = onClose,
+        onDone = { enabled, remark ->
+            val root = config.root.deepCopy()
+            val rule = existing?.deepCopy() ?: JSONObject()
+            dnsRuleConditionTypes.filter { it != "logical" }.forEach { rule.remove(it) }
+            rule.remove("type"); rule.remove("mode"); rule.remove("rules"); rule.remove("invert")
+            val built = buildRuleCond(cond.toData())
+            built.keys().forEach { rule.put(it, built.opt(it)) }
+            rule.put("action", action)
+            rule.remove("outbound")
+            if (action == "route" || action == "evaluate") {
+                val server = values["server"].orEmpty().trim()
+                if (server.isEmpty()) rule.remove("server") else rule.put("server", server)
+            } else rule.remove("server")
+            if (action == "predefined") {
+                val rcode = values["rcode"].orEmpty().trim()
+                if (rcode.isEmpty()) rule.remove("rcode") else rule.put("rcode", rcode)
+            }
+            val ttl = values["rewrite_ttl"].orEmpty().trim().toIntOrNull()
+            if (ttl == null) rule.remove("rewrite_ttl") else rule.put("rewrite_ttl", ttl)
+            val subnet = values["client_subnet"].orEmpty().trim()
+            if (subnet.isEmpty()) rule.remove("client_subnet") else rule.put("client_subnet", subnet)
+            if (bools["disable_cache"] == true) rule.put("disable_cache", true) else rule.remove("disable_cache")
+            applyRuleSave(context, "dns", root, "dns" to "rules",
+                rule, index, disabledIndex, enabled, remark)
+            onSave(root)
+        },
+    ) {
+        GroupTitle("目标")
         StashCard {
             DropdownRow("动作", dnsRuleActions.map { actionMeta[it]?.first ?: it },
                 dnsRuleActions.indexOf(action).coerceAtLeast(0),
@@ -1097,7 +1537,7 @@ internal fun DnsRuleForm(config: ConfigInfo, index: Int?, onClose: () -> Unit, o
             }
             if (action == "route") {
                 Hairline()
-                FieldRows(listOf(FieldSpec("server", "目标服务器", FieldKind.ENUM,
+                FieldRows(listOf(FieldSpec("server", "目标", FieldKind.ENUM,
                     config.dnsServers.map { it.optString("tag") }.distinct())), values, bools, headers)
             }
             if (action == "predefined") {
@@ -1111,10 +1551,8 @@ internal fun DnsRuleForm(config: ConfigInfo, index: Int?, onClose: () -> Unit, o
                 FieldSpec("client_subnet", "客户端子网"),
             ), values, bools, headers)
         }
-        Spacer(Modifier.height(24.dp))
     }
 }
-
 
 // ---------- rule-set form (Stash style) ----------
 @Composable
@@ -1177,6 +1615,11 @@ internal fun EditableList(
     // Called before onDelete; returns an undo action (config snapshot
     // restore) shown in the delete Snackbar, or null for no undo.
     makeUndo: (() -> (() -> Unit)?)? = null,
+    // Locally disabled rules (removed from config, kept on device):
+    // shown in their own section, tap to edit / re-enable, swipe delete.
+    disabledItems: List<Pair<String, String>> = emptyList(),
+    onEditDisabled: (Int) -> Unit = {},
+    onDeleteDisabled: (Int) -> Unit = {},
 ) {
     val swipeState = rememberSwipeDeleteState()
     var query by remember { mutableStateOf("") }
@@ -1224,6 +1667,32 @@ internal fun EditableList(
                                 modifier = Modifier.clickable { action() }.padding(start = 12.dp))
                         }
                         Text("  ›", color = Color(0xFFC7C7CC), fontSize = 18.sp)
+                    }
+                }
+            }
+        }
+        if (disabledItems.isNotEmpty()) {
+            GroupTitle("已禁用（仅本机）")
+            StashCard {
+                disabledItems.forEachIndexed { index, (label, value) ->
+                    if (index > 0) Hairline()
+                    SwipeDeleteRow(swipeState, key = "disabled-$index",
+                        onDelete = { onDeleteDisabled(index) }) {
+                        Row(Modifier.fillMaxWidth().clickable { onEditDisabled(index) }
+                            .padding(horizontal = 16.dp, vertical = 13.dp),
+                            verticalAlignment = Alignment.CenterVertically) {
+                            Text(label, fontSize = 16.sp, color = StashColors.secondary,
+                                modifier = Modifier.weight(1.4f), maxLines = 1,
+                                overflow = TextOverflow.Ellipsis)
+                            if (value.isNotEmpty()) {
+                                Spacer(Modifier.width(12.dp))
+                                Text(value, fontSize = 15.sp, color = StashColors.secondary,
+                                    modifier = Modifier.weight(1f), maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    textAlign = androidx.compose.ui.text.style.TextAlign.End)
+                            }
+                            Text("  ›", color = Color(0xFFC7C7CC), fontSize = 18.sp)
+                        }
                     }
                 }
             }

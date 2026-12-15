@@ -92,7 +92,7 @@ jobs:
           version=$(sed -n 's/^VERSION_NAME=//p' version.properties)
           apk=$(find app/build/outputs/apk -name "*arm64-v8a*.apk" | head -1); test -n "$apk"
           echo "APK: $apk"
-          gh release create "v$version" "$apk" --repo "$GITHUB_REPOSITORY" --title "Singbox R $version" --prerelease --notes "Kotlin + Jetpack Compose + Miuix 新客户端。compose.10：全列表左滑删除（规则/DNS 规则/规则集/本地节点/策略组/代理集/DNS 服务器/模块/改写脚本条目/远程服务器/配置列表），删除红字不再常驻，左滑露出红色删除按钮，右滑或点别处收回；点删直接删除并可 Snackbar 撤销（配置删除保留确认弹窗）；启动加 60 秒看门狗，卡在订阅/规则集下载、DNS 或 TUN 时超时报错并停止，不再无限启动中/停止中；液态玻璃底栏拖动修复（恢复 miuix example 手势原样，胶囊按压拖动跟手、松手吸附）；长选项列表（规则条件/协议/动作/出站等）改全屏选择页，带搜索、分组与中文说明；添加条件直接进全屏选择页选类型，选完回表单填值。注意：与旧 B-box 签名不同，不能覆盖升级旧版，需卸载后安装、数据不迁移；compose 版之间可覆盖升级。" || gh release upload "v$version" "$apk" --repo "$GITHUB_REPOSITORY" --clobber
+          gh release create "v$version" "$apk" --repo "$GITHUB_REPOSITORY" --title "Singbox R $version" --prerelease --notes "Kotlin + Jetpack Compose + Miuix 新客户端。compose.11：规则/DNS 规则编辑按四页流程（添加规则页已启用/类型/值/目标/备注仅本机 → 添加条件页类型+说明+值 → 条件类型全屏选择 → 回规则页值在上、类型小字在下、右箭头进编辑、长按删除），新建空白不塞空条件，嵌套 logical 同流程递归、无红叉无粗竖边；已启用关掉的规则移出配置存本机、列表已禁用区可重新启用；启动等网络就绪（8 秒有界）、陈旧网络监听自动恢复、当前默认网络即时种子，不再靠开关飞行模式；首页右上规则胶囊切换规则/全局/直连真生效（自动注入 clash_mode Global/Direct 规则、规范模式名、保存重载后下发并回显）。注意：与旧 B-box 签名不同，不能覆盖升级旧版，需卸载后安装、数据不迁移；compose 版之间可覆盖升级。" || gh release upload "v$version" "$apk" --repo "$GITHUB_REPOSITORY" --clobber
       - name: Remove signing key
         if: always()
         run: rm -f app/release.keystore

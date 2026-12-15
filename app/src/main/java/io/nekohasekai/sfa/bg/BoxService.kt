@@ -189,6 +189,16 @@ class BoxService(private val service: Service, private val platformInterface: Pl
             }
 
             DefaultNetworkMonitor.start()
+            // Wait (bounded) for the default network to be usable before
+            // the core starts downloading providers/rule-sets; starting
+            // against a stale/dead interface hung in Starting until an
+            // airplane-mode toggle forced a network change.
+            startStage = "等待网络就绪"
+            if (!DefaultNetworkMonitor.awaitReady(8_000)) {
+                stopAndAlert(generation, Alert.StartService,
+                    "未检测到可用网络，请确认 Wi-Fi/移动数据已连接后重试")
+                return
+            }
             startStage = "启动内核（订阅/规则集下载、DNS、TUN 建立）"
             try {
                 startOrReloadCore(content, generation, File(profile.typed.path).parent.orEmpty())

@@ -10,6 +10,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -27,8 +28,13 @@ object DefaultNetworkMonitor {
     val defaultNetwork: Network? get() = networkState?.network
 
     suspend fun start() = lifecycle.withLock {
+        // A previous stop that timed out behind a stuck native start can
+        // leave a stale monitor/state behind; the next start then dials
+        // through a dead interface and hangs until the user toggles
+        // airplane mode. Recover by tearing the stale monitor down
+        // instead of failing or reusing its snapshot.
+        if (synchronized(access) { monitor != null }) stopLocked()
         val newMonitor = synchronized(access) {
-            check(monitor == null) { "Default network monitor already started" }
             networkState = null
             DefaultInterfaceMonitor(scope, ::findDefaultInterface) { error ->
                 Log.e("DefaultNetworkMonitor", "Unable to update default interface", error)
@@ -45,6 +51,7 @@ object DefaultNetworkMonitor {
                     }
                 }
             }
+            seedCurrentNetwork(newMonitor)
         } catch (error: Exception) {
             synchronized(access) {
                 if (monitor === newMonitor) {
@@ -65,7 +72,9 @@ object DefaultNetworkMonitor {
         }
     }
 
-    suspend fun stop() = lifecycle.withLock {
+    suspend fun stop() = lifecycle.withLock { stopLocked() }
+
+    private suspend fun stopLocked() {
         val previous = synchronized(access) {
             val previous = monitor
             monitor = null
@@ -78,6 +87,39 @@ object DefaultNetworkMonitor {
             } finally {
                 previous?.close()
             }
+        }
+    }
+
+    /** Publish the current default network immediately instead of
+     *  waiting for the first callback, which may be delayed or carry a
+     *  stale interface after a network change. */
+    private fun seedCurrentNetwork(owner: DefaultInterfaceMonitor<DefaultNetworkListener.NetworkState>) {
+        val connectivity = Application.connectivity
+        val network = connectivity.activeNetwork ?: return
+        val capabilities = connectivity.getNetworkCapabilities(network) ?: return
+        if (!capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) ||
+            !capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
+        ) return
+        val state = DefaultNetworkListener.NetworkState(
+            network, connectivity.getLinkProperties(network), capabilities,
+        )
+        if (!state.isReady) return
+        synchronized(access) {
+            if (monitor === owner && networkState == null) {
+                networkState = state
+                owner.updateNetwork(state)
+            }
+        }
+    }
+
+    /** Bounded wait for a usable default network before core start, so
+     *  provider/rule-set downloads do not block on a dead interface. */
+    suspend fun awaitReady(timeoutMs: Long): Boolean {
+        val deadline = System.currentTimeMillis() + timeoutMs
+        while (true) {
+            if (networkState?.isReady == true) return true
+            if (System.currentTimeMillis() >= deadline) return networkState?.isReady == true
+            delay(100)
         }
     }
 

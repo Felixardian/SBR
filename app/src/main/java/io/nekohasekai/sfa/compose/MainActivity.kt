@@ -527,7 +527,7 @@ private fun App(host: BoxHost) {
     // changed content as "configuration changed" — that was the compose.6
     // save failure on every form and the JSON editor.
     val saveMutex = remember { Mutex() }
-    fun saveRoot(root: JSONObject, popAfter: Boolean = false, quiet: Boolean = false) {
+    fun saveRoot(root: JSONObject, popAfter: Boolean = false, quiet: Boolean = false, onDone: (() -> Unit)? = null) {
         scope.launch {
             saveMutex.withLock {
                 val profile = profiles.firstOrNull { it.id == selectedId }
@@ -542,7 +542,7 @@ private fun App(host: BoxHost) {
                             "interval" to profile.typed.autoUpdateInterval,
                         ))
                     }
-                }.onSuccess { if (!quiet) toast("已保存"); if (popAfter) pop(); reload() }
+                }.onSuccess { if (!quiet) toast("已保存"); if (popAfter) pop(); reload(); onDone?.invoke() }
                     .onFailure { toast(friendlyError(it, "保存失败")) }
             }
         }
@@ -660,14 +660,34 @@ private fun App(host: BoxHost) {
                             }
                         },
                         onMode = { label ->
-                            val mode = when (label) { "全局" -> "global"; "直连" -> "direct"; else -> "rule" }
-                            if (status == Status.Started) scope.launch(Dispatchers.IO) {
-                                runCatching { Libbox.newStandaloneCommandClient().setClashMode(mode) }
-                                    .onFailure { withContext(Dispatchers.Main) { toast("模式下发失败：${it.message}") } }
-                            }
+                            // Kernel mode names are Rule/Global/Direct and
+                            // only exist when clash_mode rules define them;
+                            // lowercase names with no such rules were
+                            // silently ignored (capsule changed nothing).
+                            val mode = when (label) { "全局" -> "Global"; "直连" -> "Direct"; else -> "Rule" }
                             val root = config.root.deepCopy()
-                            root.ensureObject("experimental").ensureObject("clash_api").put("default_mode", mode)
-                            saveRoot(root)
+                            val globalOutbound = config.groups
+                                .firstOrNull { it.optString("type") == "selector" }
+                                ?.optString("tag")?.ifEmpty { null }
+                                ?: config.groups.firstOrNull()?.optString("tag")?.ifEmpty { null }
+                            if (!ensureClashModeRules(root, globalOutbound)) {
+                                toast("无策略组，无法切换全局模式")
+                            } else {
+                                root.ensureObject("experimental").ensureObject("clash_api")
+                                    .put("default_mode", mode)
+                                saveRoot(root, quiet = true) {
+                                    if (status == Status.Started) scope.launch(Dispatchers.IO) {
+                                        // Save reloads the core with the new
+                                        // rules/default; dispatch again so the
+                                        // running mode and its cache agree.
+                                        runCatching { Libbox.newStandaloneCommandClient().setClashMode(mode) }
+                                            .onSuccess { withContext(Dispatchers.Main) { toast("已切换到${label}模式") } }
+                                            .onFailure { withContext(Dispatchers.Main) { toast("模式下发失败：${it.message}") } }
+                                    } else {
+                                        toast("已切换到${label}模式，启动后生效")
+                                    }
+                                }
+                            }
                         })
                     1 -> ProxiesPage(config, groupsState.groups, status, providerInfo,
                         testingGroups = testingGroups,
@@ -877,7 +897,17 @@ private fun DestinationPage(
                 val root = config.root.deepCopy()
                 root.optJSONObject("dns")?.optJSONArray("rules")?.remove(index)
                 onSaveRootQuiet(root)
-            }, makeUndo = makeUndo)
+            }, makeUndo = makeUndo,
+            disabledItems = RuleMetaStore.disabled(context, "dns").map {
+                ruleLabel(it.rule).substringBefore("  ") to it.remark
+            },
+            onEditDisabled = { onPush(Dest.Form("dnsrule-disabled", it)) },
+            onDeleteDisabled = { index ->
+                val rules = RuleMetaStore.disabled(context, "dns").toMutableList()
+                if (index in rules.indices) rules.removeAt(index)
+                RuleMetaStore.saveDisabled(context, "dns", rules)
+                onReload()
+            })
         Dest.RuleImport -> RuleImportPage(config, onBack = onBack) { onSaveRoot(it, true) }
         is Dest.RenameProfile -> RenameProfilePage(dest.id, dest.name, profilesApi,
             onBack = onBack, onDone = { onBack(); onReload() }, toast = toast)
@@ -965,6 +995,16 @@ private fun DestinationPage(
                 root.optJSONObject("route")?.optJSONArray("rules")?.remove(index)
                 onSaveRootQuiet(root)
             }, makeUndo = makeUndo,
+            disabledItems = RuleMetaStore.disabled(context, "route").map {
+                ruleLabel(it.rule).substringBefore("  ") to it.remark
+            },
+            onEditDisabled = { onPush(Dest.Form("rule-disabled", it)) },
+            onDeleteDisabled = { index ->
+                val rules = RuleMetaStore.disabled(context, "route").toMutableList()
+                if (index in rules.indices) rules.removeAt(index)
+                RuleMetaStore.saveDisabled(context, "route", rules)
+                onReload()
+            },
             extraActions = listOf(
                 "规则集" to { onPush(Dest.RuleSets) },
                 "粘贴导入多条规则" to { onPush(Dest.RuleImport) },
@@ -984,9 +1024,13 @@ private fun DestinationPage(
             "node" -> NodeForm(config, dest.index, onClose = onBack) { onSaveRoot(it, true) }
             "provider" -> ProviderForm(config, dest.index, onClose = onBack) { onSaveRoot(it, true) }
             "group" -> GroupForm(config, dest.index, onClose = onBack) { onSaveRoot(it, true) }
-            "rule" -> RuleForm(config, dest.index, onClose = onBack) { onSaveRoot(it, true) }
+            "rule" -> RuleForm(config, dest.index, onClose = onBack, onSave = { onSaveRoot(it, true) })
+            "rule-disabled" -> RuleForm(config, null, onClose = onBack,
+                onSave = { onSaveRoot(it, true) }, disabledIndex = dest.index)
             "dns" -> DnsServerForm(config, dest.index, onClose = onBack) { onSaveRoot(it, true) }
-            "dnsrule" -> DnsRuleForm(config, dest.index, onClose = onBack) { onSaveRoot(it, true) }
+            "dnsrule" -> DnsRuleForm(config, dest.index, onClose = onBack, onSave = { onSaveRoot(it, true) })
+            "dnsrule-disabled" -> DnsRuleForm(config, null, onClose = onBack,
+                onSave = { onSaveRoot(it, true) }, disabledIndex = dest.index)
             else -> RuleSetForm(config, dest.index, onClose = onBack) { onSaveRoot(it, true) }
         }
         is Dest.ProfileInput -> ProfileInputPage(dest.kind, profilesApi,
@@ -1214,9 +1258,9 @@ private fun HomePage(
     onOpenPage: (Dest) -> Unit, onGoProxies: () -> Unit,
     onToggleSwitch: (String, Boolean) -> Unit, onMode: (String) -> Unit,
 ) {
-    var mode by remember {
+    var mode by remember(config.revision) {
         mutableStateOf(when (config.root.optJSONObject("experimental")?.optJSONObject("clash_api")
-            ?.optString("default_mode")) { "global" -> "全局"; "direct" -> "直连"; else -> "规则" })
+            ?.optString("default_mode")?.lowercase()) { "global" -> "全局"; "direct" -> "直连"; else -> "规则" })
     }
     val experimental = config.root.optJSONObject("experimental")
     val switches = mapOf(
