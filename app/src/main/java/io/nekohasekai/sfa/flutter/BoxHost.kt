@@ -44,7 +44,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.getCompletionExceptionOrNull
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -120,7 +119,7 @@ internal class BoxHost(
 
     suspend fun initialize() {
         val attempt = synchronized(this) {
-            initialization?.takeIf { !it.isCompleted || it.getCompletionExceptionOrNull() == null }
+            initialization?.takeIf { !it.isCancelled }
                 ?: startInitialization().also { initialization = it }
         }
         try {
@@ -129,7 +128,7 @@ internal class BoxHost(
             // Only drop the cached attempt if it actually failed; if
             // this caller was cancelled while the attempt is still
             // running, keep it for the next caller.
-            if (attempt.isCompleted && attempt.getCompletionExceptionOrNull() != null) {
+            if (attempt.isCancelled) {
                 synchronized(this) { if (initialization === attempt) initialization = null }
             }
             throw error
