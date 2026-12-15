@@ -1055,7 +1055,11 @@ internal fun EditableList(
     onAdd: () -> Unit, onEdit: (Int) -> Unit, onDelete: (Int) -> Unit,
     extraActions: List<Pair<String, () -> Unit>> = emptyList(),
     rowActions: List<Pair<String, () -> Unit>> = emptyList(),
+    // Called before onDelete; returns an undo action (config snapshot
+    // restore) shown in the delete Snackbar, or null for no undo.
+    makeUndo: (() -> (() -> Unit)?)? = null,
 ) {
+    val swipeState = rememberSwipeDeleteState()
     var query by remember { mutableStateOf("") }
     val visible = items.withIndex().filter { (_, item) ->
         query.isBlank() || item.first.contains(query, ignoreCase = true) ||
@@ -1081,23 +1085,27 @@ internal fun EditableList(
             visible.forEachIndexed { position, (index, item) ->
                 val (label, value) = item
                 if (position > 0) Hairline()
-                Row(Modifier.fillMaxWidth().clickable { onEdit(index) }
-                    .padding(horizontal = 16.dp, vertical = 13.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(label, fontSize = 16.sp, color = StashColors.text, modifier = Modifier.weight(1.4f),
-                        maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    if (value.isNotEmpty()) {
-                        Spacer(Modifier.width(12.dp))
-                        Text(value, fontSize = 15.sp, color = StashColors.secondary, modifier = Modifier.weight(1f),
-                            maxLines = 1, overflow = TextOverflow.Ellipsis,
-                            textAlign = androidx.compose.ui.text.style.TextAlign.End)
+                SwipeDeleteRow(swipeState, key = index, onDelete = {
+                    val undo = makeUndo?.invoke()
+                    onDelete(index)
+                    if (undo != null) Snack.showUndo("已删除", undo)
+                }) {
+                    Row(Modifier.fillMaxWidth().clickable { onEdit(index) }
+                        .padding(horizontal = 16.dp, vertical = 13.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(label, fontSize = 16.sp, color = StashColors.text, modifier = Modifier.weight(1.4f),
+                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        if (value.isNotEmpty()) {
+                            Spacer(Modifier.width(12.dp))
+                            Text(value, fontSize = 15.sp, color = StashColors.secondary, modifier = Modifier.weight(1f),
+                                maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                textAlign = androidx.compose.ui.text.style.TextAlign.End)
+                        }
+                        rowActions.getOrNull(index)?.let { (label, action) ->
+                            Text(label, color = StashColors.blue, fontSize = 14.sp,
+                                modifier = Modifier.clickable { action() }.padding(start = 12.dp))
+                        }
+                        Text("  ›", color = Color(0xFFC7C7CC), fontSize = 18.sp)
                     }
-                    rowActions.getOrNull(index)?.let { (label, action) ->
-                        Text(label, color = StashColors.blue, fontSize = 14.sp,
-                            modifier = Modifier.clickable { action() }.padding(start = 12.dp))
-                    }
-                    Text("  ›", color = Color(0xFFC7C7CC), fontSize = 18.sp)
-                    Text("删除", color = StashColors.red, fontSize = 14.sp,
-                        modifier = Modifier.clickable { onDelete(index) }.padding(start = 12.dp))
                 }
             }
         }

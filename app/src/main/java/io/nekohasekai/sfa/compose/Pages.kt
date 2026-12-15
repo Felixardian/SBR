@@ -110,7 +110,9 @@ internal fun GeneralPage(config: ConfigInfo, onBack: () -> Unit, onSave: (JSONOb
 }
 
 @Composable
-internal fun DnsPage(config: ConfigInfo, onBack: () -> Unit, onSave: (JSONObject) -> Unit, onEditServer: (Int?) -> Unit, onOpenRules: () -> Unit = {}) {
+internal fun DnsPage(config: ConfigInfo, onBack: () -> Unit, onSave: (JSONObject) -> Unit, onEditServer: (Int?) -> Unit, onOpenRules: () -> Unit = {},
+    onSaveQuiet: (JSONObject) -> Unit = onSave) {
+    val swipeState = rememberSwipeDeleteState()
     val dns = config.root.optJSONObject("dns") ?: JSONObject()
     val values = remember { mutableStateMapOf<String, String>() }
     val bools = remember { mutableStateMapOf<String, Boolean>() }
@@ -131,19 +133,22 @@ internal fun DnsPage(config: ConfigInfo, onBack: () -> Unit, onSave: (JSONObject
             if (config.dnsServers.isEmpty()) FormRow("暂无服务器，点右上 ＋ 添加", "")
             config.dnsServers.forEachIndexed { index, server ->
                 if (index > 0) Hairline()
-                Row(Modifier.fillMaxWidth().clickable { onEditServer(index) }
-                    .padding(horizontal = 16.dp, vertical = 13.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text(server.optString("tag"), fontSize = 16.sp, color = StashColors.text)
-                        Text(listOf(server.optString("type"), server.optString("server")).filter { it.isNotEmpty() }.joinToString(" · "),
-                            fontSize = 13.sp, color = StashColors.secondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                SwipeDeleteRow(swipeState, key = index, onDelete = {
+                    val snapshot = config.root.deepCopy()
+                    val root = config.root.deepCopy()
+                    root.optJSONObject("dns")?.optJSONArray("servers")?.remove(index)
+                    onSaveQuiet(root)
+                    Snack.showUndo("已删除") { onSaveQuiet(snapshot); Snack.show("已恢复") }
+                }) {
+                    Row(Modifier.fillMaxWidth().clickable { onEditServer(index) }
+                        .padding(horizontal = 16.dp, vertical = 13.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(server.optString("tag"), fontSize = 16.sp, color = StashColors.text)
+                            Text(listOf(server.optString("type"), server.optString("server")).filter { it.isNotEmpty() }.joinToString(" · "),
+                                fontSize = 13.sp, color = StashColors.secondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        Text(" ›", color = Color(0xFFC7C7CC), fontSize = 18.sp)
                     }
-                    Text("删除", color = StashColors.red, fontSize = 14.sp, modifier = Modifier.clickable {
-                        val root = config.root.deepCopy()
-                        root.optJSONObject("dns")?.optJSONArray("servers")?.remove(index)
-                        onSave(root)
-                    }.padding(6.dp))
-                    Text(" ›", color = Color(0xFFC7C7CC), fontSize = 18.sp)
                 }
             }
         }
@@ -750,6 +755,7 @@ internal fun RemotePage(onBack: () -> Unit) {
     var name by remember { mutableStateOf("") }
     var url by remember { mutableStateOf("") }
     var secret by remember { mutableStateOf("") }
+    val swipeState = rememberSwipeDeleteState()
     val active by RemoteControlManager.remoteServer.collectAsState()
     val connected by RemoteControlManager.isConnected.collectAsState()
     fun reload() {
@@ -766,6 +772,20 @@ internal fun RemotePage(onBack: () -> Unit) {
             if (servers.isEmpty()) FormRow("暂无服务器", "")
             servers.forEachIndexed { index, server ->
                 if (index > 0) Hairline()
+                SwipeDeleteRow(swipeState, key = server.id, onDelete = {
+                    scope.launch(Dispatchers.IO) { RemoteServerManager.delete(server) }
+                    reload()
+                    Snack.showUndo("已删除") {
+                        scope.launch {
+                            withContext(Dispatchers.IO) {
+                                RemoteServerManager.create(RemoteServer().apply {
+                                    name = server.name; url = server.url; secret = server.secret
+                                })
+                            }
+                            reload(); Snack.show("已恢复")
+                        }
+                    }
+                }) {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 11.dp),
                     verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
@@ -780,12 +800,8 @@ internal fun RemotePage(onBack: () -> Unit) {
                     } else {
                         Text("连接", color = StashColors.blue, fontSize = 14.sp,
                             modifier = Modifier.clickable { scope.launch { RemoteControlManager.enterRemoteControl(server) } }.padding(8.dp))
-                        Text("删除", color = StashColors.red, fontSize = 14.sp,
-                            modifier = Modifier.clickable {
-                                scope.launch(Dispatchers.IO) { RemoteServerManager.delete(server) }
-                                reload()
-                            }.padding(8.dp))
                     }
+                }
                 }
             }
         }
@@ -821,7 +837,7 @@ internal fun AboutPage(onBack: () -> Unit) {
     ListScaffold("关于", onBack) {
         GroupTitle("Singbox R")
         StashCard {
-            FormRow("版本", "2.0.0-compose.6")
+            FormRow("版本", "2.0.0-compose.10")
             Hairline(); FormRow("内核", "sing-box 1.15.0-beta.1 + reF1nd")
             Hairline(); FormRow("界面", "Kotlin Compose + Miuix")
             Hairline(); FormRow("仓库", "github.com/Felixardian/SBR")

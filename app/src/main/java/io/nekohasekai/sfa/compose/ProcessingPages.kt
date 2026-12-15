@@ -502,7 +502,9 @@ internal fun ProcessingPage(
     config: ConfigInfo,
     onBack: () -> Unit,
     onSave: (JSONObject) -> Unit,
+    onSaveQuiet: (JSONObject) -> Unit = onSave,
 ) {
+    val swipeState = rememberSwipeDeleteState()
     val stack = remember(kind) { mutableStateListOf<ProcRoute>(ProcRoute.Root) }
     fun pop() { if (stack.size > 1) stack.removeAt(stack.lastIndex) else onBack() }
     // Registered inside the page, so it wins over the parent's BackHandler
@@ -531,6 +533,15 @@ internal fun ProcessingPage(
                         if (modules.isEmpty()) FormRow("暂无模块，点右上 ＋ 添加", "")
                         modules.forEachIndexed { index, module ->
                             if (index > 0) Hairline()
+                            SwipeDeleteRow(swipeState, key = index, onDelete = {
+                                val snapshot = config.root.deepCopy()
+                                mutate(config, onSaveQuiet) { root ->
+                                    root.optJSONObject("experimental")?.optJSONArray("modules")?.remove(index)
+                                }
+                                Snack.showUndo("已删除") {
+                                    onSaveQuiet(snapshot); Snack.show("已恢复")
+                                }
+                            }) {
                             Row(
                                 Modifier.fillMaxWidth().clickable { stack.add(ProcRoute.Form(null, index)) }
                                     .padding(horizontal = 16.dp, vertical = 10.dp),
@@ -552,12 +563,7 @@ internal fun ProcessingPage(
                                             ?.optJSONObject(index)?.put("enabled", value)
                                     }
                                 }
-                                Text("删除", color = StashColors.red, fontSize = 14.sp,
-                                    modifier = Modifier.clickable {
-                                        mutate(config, onSave) { root ->
-                                            root.optJSONObject("experimental")?.optJSONArray("modules")?.remove(index)
-                                        }
-                                    }.padding(start = 12.dp))
+                            }
                             }
                         }
                     }
@@ -665,7 +671,11 @@ internal fun ProcessingPage(
                 onBack = { pop() },
                 onAdd = { stack.add(ProcRoute.Form(route.key, null)) },
                 onEdit = { stack.add(ProcRoute.Form(route.key, it)) },
-                onDelete = { deleteEntry(config, onSave, section, route.key, it) },
+                onDelete = { deleteEntry(config, onSaveQuiet, section, route.key, it) },
+                makeUndo = {
+                    val snapshot = config.root.deepCopy()
+                    ({ onSaveQuiet(snapshot); Snack.show("已恢复") })
+                },
             )
         }
 

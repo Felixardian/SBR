@@ -527,7 +527,7 @@ private fun App(host: BoxHost) {
     // changed content as "configuration changed" — that was the compose.6
     // save failure on every form and the JSON editor.
     val saveMutex = remember { Mutex() }
-    fun saveRoot(root: JSONObject, popAfter: Boolean = false) {
+    fun saveRoot(root: JSONObject, popAfter: Boolean = false, quiet: Boolean = false) {
         scope.launch {
             saveMutex.withLock {
                 val profile = profiles.firstOrNull { it.id == selectedId }
@@ -542,7 +542,7 @@ private fun App(host: BoxHost) {
                             "interval" to profile.typed.autoUpdateInterval,
                         ))
                     }
-                }.onSuccess { toast("已保存"); if (popAfter) pop(); reload() }
+                }.onSuccess { if (!quiet) toast("已保存"); if (popAfter) pop(); reload() }
                     .onFailure { toast(friendlyError(it, "保存失败")) }
             }
         }
@@ -729,6 +729,7 @@ private fun App(host: BoxHost) {
                         status = status, providerInfo = providerInfo, profilesApi = profilesApi,
                         onBack = ::pop, onPush = ::push,
                         onSaveRoot = { root, popAfter -> saveRoot(root, popAfter) },
+                        onSaveRootQuiet = { root -> saveRoot(root, quiet = true) },
                         onReload = { scope.launch { reload() } },
                         onSelectProfile = { id ->
                             scope.launch {
@@ -840,13 +841,21 @@ private fun DestinationPage(
     dest: Dest, config: ConfigInfo, profiles: List<Profile>, selectedId: Long,
     status: Status, providerInfo: Map<String, ProviderInfo>, profilesApi: BoxProfiles,
     onBack: () -> Unit, onPush: (Dest) -> Unit,
-    onSaveRoot: (JSONObject, Boolean) -> Unit, onReload: () -> Unit,
+    onSaveRoot: (JSONObject, Boolean) -> Unit, onSaveRootQuiet: (JSONObject) -> Unit,
+    onReload: () -> Unit,
     onSelectProfile: (Long) -> Unit, onRefreshProvider: (String) -> Unit,
     onRefreshRuleSet: (String) -> Unit,
     applySelected: suspend (Boolean) -> Unit, toast: (String) -> Unit,
 ) {
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
+    // Swipe-delete undo: snapshot the pre-delete config; restoring it is
+    // queued behind the delete save, so the revision check sees the
+    // post-delete revision and passes.
+    val makeUndo: () -> (() -> Unit)? = {
+        val snapshot = config.root.deepCopy()
+        ({ onSaveRootQuiet(snapshot); toast("已恢复") })
+    }
     when (dest) {
         Dest.Profiles -> ProfilePage(profiles, selectedId, profilesApi,
             onBack = onBack, onSelect = onSelectProfile, onChanged = onReload,
@@ -856,7 +865,8 @@ private fun DestinationPage(
         Dest.General -> GeneralPage(config, onBack = onBack) { onSaveRoot(it, true) }
         Dest.Dns -> DnsPage(config, onBack = onBack, onSave = { onSaveRoot(it, false) },
             onEditServer = { onPush(Dest.Form("dns", it)) },
-            onOpenRules = { onPush(Dest.DnsRules) })
+            onOpenRules = { onPush(Dest.DnsRules) },
+            onSaveQuiet = onSaveRootQuiet)
         Dest.DnsRules -> EditableList("DNS 规则", config.dnsRules.map {
             ruleLabel(it).substringBefore("  ") to
                 it.optString("server").ifEmpty { it.optString("outbound") }
@@ -866,8 +876,8 @@ private fun DestinationPage(
             onDelete = { index ->
                 val root = config.root.deepCopy()
                 root.optJSONObject("dns")?.optJSONArray("rules")?.remove(index)
-                onSaveRoot(root, false)
-            })
+                onSaveRootQuiet(root)
+            }, makeUndo = makeUndo)
         Dest.RuleImport -> RuleImportPage(config, onBack = onBack) { onSaveRoot(it, true) }
         is Dest.RenameProfile -> RenameProfilePage(dest.id, dest.name, profilesApi,
             onBack = onBack, onDone = { onBack(); onReload() }, toast = toast)
@@ -910,8 +920,8 @@ private fun DestinationPage(
                         if (outbounds.optJSONObject(i)?.optString("tag") == tag) outbounds.remove(i)
                     }
                 }
-                onSaveRoot(root, false)
-            },
+                onSaveRootQuiet(root)
+            }, makeUndo = makeUndo,
             extraActions = listOf(
                 "导入链接" to { onPush(Dest.NodeImport()) },
                 "扫码" to { onPush(Dest.Qr("node")) },
@@ -928,8 +938,8 @@ private fun DestinationPage(
                         if (outbounds.optJSONObject(i)?.optString("tag") == tag) outbounds.remove(i)
                     }
                 }
-                onSaveRoot(root, false)
-            })
+                onSaveRootQuiet(root)
+            }, makeUndo = makeUndo)
         Dest.Providers -> EditableList("代理集",
             config.providers.map { provider ->
                 val info = providerInfoText(providerInfo[provider.optString("tag")])
@@ -941,8 +951,8 @@ private fun DestinationPage(
             onDelete = { index ->
                 val root = config.root.deepCopy()
                 root.optJSONArray("providers")?.remove(index)
-                onSaveRoot(root, false)
-            },
+                onSaveRootQuiet(root)
+            }, makeUndo = makeUndo,
             rowActions = config.providers.map { provider ->
                 "刷新" to { onRefreshProvider(provider.optString("tag")) }
             })
@@ -953,8 +963,8 @@ private fun DestinationPage(
             onDelete = { index ->
                 val root = config.root.deepCopy()
                 root.optJSONObject("route")?.optJSONArray("rules")?.remove(index)
-                onSaveRoot(root, false)
-            },
+                onSaveRootQuiet(root)
+            }, makeUndo = makeUndo,
             extraActions = listOf(
                 "规则集" to { onPush(Dest.RuleSets) },
                 "粘贴导入多条规则" to { onPush(Dest.RuleImport) },
@@ -965,8 +975,8 @@ private fun DestinationPage(
             onDelete = { index ->
                 val root = config.root.deepCopy()
                 root.optJSONObject("route")?.optJSONArray("rule_set")?.remove(index)
-                onSaveRoot(root, false)
-            },
+                onSaveRootQuiet(root)
+            }, makeUndo = makeUndo,
             rowActions = config.ruleSets.map { ruleSet ->
                 "更新" to { onRefreshRuleSet(ruleSet.optString("tag")) }
             })
@@ -1039,7 +1049,8 @@ private fun DestinationPage(
             "remote" -> RemotePage(onBack = onBack)
             else -> AboutPage(onBack = onBack)
         }
-        is Dest.Processing -> ProcessingPage(dest.kind, config, onBack = onBack) { onSaveRoot(it, false) }
+        is Dest.Processing -> ProcessingPage(dest.kind, config, onBack = onBack,
+            onSave = { onSaveRoot(it, false) }, onSaveQuiet = onSaveRootQuiet)
         is Dest.GenericList -> ListScaffold(dest.title, onBack) {
             Spacer(Modifier.height(12.dp))
             StashCard {
@@ -1563,7 +1574,7 @@ private fun ToolsPage(onOpenPage: (Dest) -> Unit) {
             Hairline(58)
             IconRow(MiuixIcons.Settings, StashColors.secondary, "设置") { onOpenPage(Dest.Tool("settings")) }
             Hairline(58)
-            IconRow(MiuixIcons.Info, StashColors.blue, "关于", "2.0.0-compose.9") { onOpenPage(Dest.Tool("about")) }
+            IconRow(MiuixIcons.Info, StashColors.blue, "关于", "2.0.0-compose.10") { onOpenPage(Dest.Tool("about")) }
         }
     }
 }
@@ -1579,6 +1590,7 @@ private fun ProfilePage(
     val scope = rememberCoroutineScope()
     var refreshing by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf<Profile?>(null) }
+    val swipeState = rememberSwipeDeleteState()
     val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
         if (uri != null) scope.launch {
             runCatching {
@@ -1672,6 +1684,14 @@ private fun ProfilePage(
             StashCard {
                 profiles.forEachIndexed { index, profile ->
                     if (index > 0) Hairline()
+                    SwipeDeleteRow(swipeState, key = profile.id, onDelete = {
+                        when {
+                            profiles.size <= 1 -> toast("至少保留一个配置")
+                            profile.id == selectedId ->
+                                toast("当前选中的配置不能删除，请先切换到其他配置")
+                            else -> confirmDelete = profile
+                        }
+                    }) {
                     Row(Modifier.fillMaxWidth().clickable { onSelect(profile.id) }.padding(horizontal = 16.dp, vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
@@ -1686,16 +1706,8 @@ private fun ProfilePage(
                             modifier = Modifier.clickable {
                                 onPush(Dest.RenameProfile(profile.id, profile.name))
                             }.padding(6.dp))
-                        Text("删除", color = StashColors.red, fontSize = 14.sp,
-                            modifier = Modifier.clickable {
-                                when {
-                                    profiles.size <= 1 -> toast("至少保留一个配置")
-                                    profile.id == selectedId ->
-                                        toast("当前选中的配置不能删除，请先切换到其他配置")
-                                    else -> confirmDelete = profile
-                                }
-                            }.padding(6.dp))
                         if (profile.id == selectedId) Text("✓", color = StashColors.blue, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                    }
                     }
                 }
                 if (profiles.isEmpty()) FormRow("暂无配置", "")

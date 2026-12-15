@@ -1,0 +1,104 @@
+package io.nekohasekai.sfa.compose
+
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.Text
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeLeft
+import androidx.compose.ui.test.swipeRight
+import androidx.compose.ui.unit.dp
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import top.yukonga.miuix.kmp.theme.MiuixTheme
+import top.yukonga.miuix.kmp.theme.lightColorScheme
+
+/**
+ * compose.10: list rows hide the red delete text; swipe left reveals a
+ * red delete button, tap deletes, swipe right / tap elsewhere closes.
+ */
+@RunWith(AndroidJUnit4::class)
+class Compose10Test {
+    @get:Rule
+    val composeRule = createComposeRule()
+
+    @Test
+    fun swipeLeftRevealsDeleteAndTapDeletes() {
+        val state = SwipeDeleteState()
+        var deleted = 0
+        var edited = 0
+        composeRule.setContent {
+            MiuixTheme(colors = lightColorScheme()) {
+                Column {
+                    SwipeDeleteRow(state, key = "a", onDelete = { deleted++ }) {
+                        Text("规则一", Modifier.fillMaxWidth()
+                            .clickable { edited++ }.padding(16.dp))
+                    }
+                    SwipeDeleteRow(state, key = "b", onDelete = { deleted += 10 }) {
+                        Text("规则二", Modifier.fillMaxWidth()
+                            .clickable { edited += 10 }.padding(16.dp))
+                    }
+                }
+            }
+        }
+        // Delete buttons exist but are disabled until revealed.
+        composeRule.onAllNodesWithText("删除")[0].assertIsNotEnabled()
+
+        composeRule.onNodeWithText("规则一").performTouchInput { swipeLeft() }
+        composeRule.waitForIdle()
+        assertEquals("a", state.openKey)
+        composeRule.onAllNodesWithText("删除")[0].assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        assertEquals(1, deleted)
+        assertNull(state.openKey)
+        assertEquals(0, edited)
+    }
+
+    @Test
+    fun swipeRightAndTapElsewhereClose() {
+        val state = SwipeDeleteState()
+        var edited = 0
+        composeRule.setContent {
+            MiuixTheme(colors = lightColorScheme()) {
+                Column {
+                    SwipeDeleteRow(state, key = "a", onDelete = {}) {
+                        Text("规则一", Modifier.fillMaxWidth()
+                            .clickable { edited++ }.padding(16.dp))
+                    }
+                    SwipeDeleteRow(state, key = "b", onDelete = {}) {
+                        Text("规则二", Modifier.fillMaxWidth()
+                            .clickable { edited += 10 }.padding(16.dp))
+                    }
+                }
+            }
+        }
+        // Open, then swipe right to close.
+        composeRule.onNodeWithText("规则一").performTouchInput { swipeLeft() }
+        composeRule.waitForIdle()
+        assertEquals("a", state.openKey)
+        composeRule.onNodeWithText("规则一").performTouchInput { swipeRight() }
+        composeRule.waitForIdle()
+        assertNull(state.openKey)
+
+        // Open again, then tap the other row: closes without editing it.
+        composeRule.onNodeWithText("规则一").performTouchInput { swipeLeft() }
+        composeRule.waitForIdle()
+        assertEquals("a", state.openKey)
+        composeRule.onNodeWithText("规则二").performClick()
+        composeRule.waitForIdle()
+        assertNull(state.openKey)
+        assertEquals(0, edited)
+    }
+}

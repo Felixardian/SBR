@@ -26,7 +26,21 @@ import top.yukonga.miuix.kmp.basic.TextField
 import top.yukonga.miuix.kmp.basic.TextFieldDefaults
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
+import top.yukonga.miuix.kmp.basic.SnackbarDuration
 import top.yukonga.miuix.kmp.basic.SnackbarHostState
+import top.yukonga.miuix.kmp.basic.SnackbarResult
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.changedToDown
+import androidx.compose.ui.input.pointer.changedToUpOrCanceled
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.IntOffset
+import kotlin.math.roundToInt
 import top.yukonga.miuix.kmp.preference.OverlayDropdownPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import kotlinx.coroutines.CoroutineScope
@@ -153,6 +167,137 @@ object Snack {
         // a Main-dispatcher scope so the error is always surfaced.
         val target = scope ?: CoroutineScope(Dispatchers.Main)
         target.launch { runCatching { state.showSnackbar(message) } }
+    }
+    /** Delete feedback with an undo action (long duration so it is tappable). */
+    fun showUndo(message: String, onUndo: () -> Unit) {
+        val target = scope ?: CoroutineScope(Dispatchers.Main)
+        target.launch {
+            val result = runCatching {
+                state.showSnackbar(message, actionLabel = "撤销", duration = SnackbarDuration.Long)
+            }.getOrNull()
+            if (result == SnackbarResult.ActionPerformed) onUndo()
+        }
+    }
+}
+
+/**
+ * Shared open-row state for one swipe-to-delete list: at most one row
+ * reveals its delete button; opening or tapping another row closes it.
+ */
+class SwipeDeleteState {
+    var openKey by mutableStateOf<Any?>(null)
+}
+
+@Composable
+fun rememberSwipeDeleteState(): SwipeDeleteState = remember { SwipeDeleteState() }
+
+/**
+ * iOS-style swipe-to-delete row: swipe left to reveal a red delete
+ * button, swipe right / tap elsewhere to close, tap delete to delete.
+ * The row content keeps its own click handling; while any row of the
+ * list is open, taps are swallowed to close it instead of activating
+ * the row underneath. Horizontal-only drag with touch-slop direction
+ * lock, so vertical scrolling, the system edge back gesture and the
+ * liquid bottom-bar drag (separate area) do not fight it.
+ */
+@Composable
+fun SwipeDeleteRow(
+    state: SwipeDeleteState,
+    key: Any,
+    onDelete: () -> Unit,
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit,
+) {
+    val revealWidth = 76.dp
+    val revealPx = with(LocalDensity.current) { revealWidth.toPx() }
+    val offset = remember(key) { Animatable(0f) }
+    val scope = rememberCoroutineScope()
+    val isOpen = state.openKey == key
+    // Close (or finish opening) when another row takes over / tap elsewhere.
+    LaunchedEffect(isOpen) {
+        val target = if (isOpen) -revealPx else 0f
+        if (offset.value != target) offset.animateTo(target, tween(220))
+    }
+    Box(
+        modifier.fillMaxWidth().pointerInput(key) {
+            // Tap-elsewhere-to-close, observed in the Initial pass without
+            // consuming drags: a tap while any row is open closes it and
+            // swallows the tap; swipes pass through to the drag detector
+            // below (right-swipe on the open row still closes it).
+            awaitPointerEventScope {
+                while (true) {
+                    val down = awaitPointerEvent(PointerEventPass.Initial).changes
+                        .firstOrNull { it.changedToDown() } ?: continue
+                    val wasOpen = state.openKey != null
+                    val downPosition = down.position
+                    var moved = false
+                    while (true) {
+                        val change = awaitPointerEvent(PointerEventPass.Initial).changes
+                            .firstOrNull { it.id == down.id } ?: break
+                        if ((change.position - downPosition).getDistance() >
+                            viewConfiguration.touchSlop
+                        ) moved = true
+                        if (change.changedToUpOrCanceled()) {
+                            if (wasOpen && !moved) {
+                                val onDeleteButton = state.openKey == key &&
+                                    downPosition.x > size.width - revealPx
+                                if (!onDeleteButton) {
+                                    state.openKey = null
+                                    change.consume()
+                                }
+                            }
+                            break
+                        }
+                    }
+                }
+            }
+        },
+    ) {
+        // Delete button behind the content, revealed by the left swipe.
+        Box(Modifier.matchParentSize()) {
+            Box(
+                Modifier.align(Alignment.CenterEnd).width(revealWidth).fillMaxHeight()
+                    .background(StashColors.red)
+                    .clickable(enabled = isOpen) {
+                        state.openKey = null
+                        onDelete()
+                    },
+                contentAlignment = Alignment.Center,
+            ) {
+                Text("删除", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+            }
+        }
+        Box(
+            Modifier.fillMaxWidth()
+                .offset { IntOffset(offset.value.roundToInt(), 0) }
+                .background(StashColors.card)
+                .pointerInput(key) {
+                    detectHorizontalDragGestures(
+                        onDragStart = {
+                            // Starting a swipe on any row closes the open one.
+                            if (state.openKey != null && state.openKey != key) state.openKey = null
+                        },
+                        onDragEnd = {
+                            val open = offset.value < -revealPx / 2
+                            state.openKey = if (open) key else null
+                            scope.launch {
+                                offset.animateTo(if (open) -revealPx else 0f, tween(220))
+                            }
+                        },
+                        onDragCancel = {
+                            val open = state.openKey == key
+                            scope.launch {
+                                offset.animateTo(if (open) -revealPx else 0f, tween(220))
+                            }
+                        },
+                    ) { change, dragAmount ->
+                        change.consume()
+                        scope.launch {
+                            offset.snapTo((offset.value + dragAmount).coerceIn(-revealPx, 0f))
+                        }
+                    }
+                },
+        ) { content() }
     }
 }
 
