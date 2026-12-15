@@ -1,0 +1,56 @@
+package io.nekohasekai.sfa.compose
+
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Test
+import org.junit.runner.RunWith
+
+/**
+ * compose.17: the MitM page showed host count 0 while an enabled module
+ * contributed 2 hosts, because it only read experimental.mitm.hosts.
+ * Module hosts must aggregate (enabled modules only, deduplicated).
+ */
+@RunWith(AndroidJUnit4::class)
+class Compose17Test {
+
+    private fun module(name: String, enabled: Boolean, hosts: List<String>): JSONObject {
+        val bbmd = JSONObject()
+            .put("format", "b-box-module").put("version", 1).put("name", name)
+            .put("mitm", JSONObject().put("hosts", org.json.JSONArray(hosts)))
+        return JSONObject().put("name", name).put("enabled", enabled)
+            .put("content", bbmd.toString())
+    }
+
+    @Test
+    fun moduleHostsAggregateEnabledOnly() {
+        val root = JSONObject().put(
+            "experimental", JSONObject()
+                .put("mitm", JSONObject().put("enabled", true)
+                    .put("hosts", org.json.JSONArray(listOf("manual.example.com"))))
+                .put("modules", org.json.JSONArray(listOf(
+                    module("Youtube (Music) Enhance", true,
+                        listOf("*.googlevideo.com", "youtubei.googleapis.com")),
+                    module("disabled", false, listOf("off.example.com")),
+                    module("dup", true, listOf("*.googlevideo.com")),
+                ))),
+        )
+        val config = ConfigInfo(root = root)
+        assertEquals(listOf("manual.example.com"), manualMitmHosts(config))
+        assertEquals(
+            listOf("*.googlevideo.com", "youtubei.googleapis.com"),
+            moduleMitmHosts(config),
+        )
+        assertEquals(
+            3,
+            (manualMitmHosts(config) + moduleMitmHosts(config)).distinct().size,
+        )
+    }
+
+    @Test
+    fun noModulesNoHosts() {
+        val config = ConfigInfo(root = JSONObject())
+        assertEquals(emptyList<String>(), manualMitmHosts(config))
+        assertEquals(emptyList<String>(), moduleMitmHosts(config))
+    }
+}

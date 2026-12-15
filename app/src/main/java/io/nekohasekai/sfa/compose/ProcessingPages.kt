@@ -435,9 +435,32 @@ private fun ModuleForm(
 
 // ---------- MitM hosts form ----------
 
+/** Hosts typed by hand in experimental.mitm.hosts. */
+internal fun manualMitmHosts(config: ConfigInfo): List<String> =
+    sectionOf(config, "mitm")?.optJSONArray("hosts")?.let { array ->
+        (0 until array.length()).map { array.optString(it) }.filter { it.isNotEmpty() }
+    } ?: emptyList()
+
+/**
+ * Hosts contributed by enabled modules (.bbmd mitm.hosts). These take
+ * effect without being written into experimental.mitm.hosts, so the
+ * MitM page must aggregate them or it shows 0 while modules decrypt.
+ */
+internal fun moduleMitmHosts(config: ConfigInfo): List<String> =
+    modulesOf(config)
+        .filter { it.optBoolean("enabled") }
+        .flatMap { module ->
+            val bbmd = runCatching { JSONObject(module.optString("content")) }.getOrNull()
+            val array = bbmd?.optJSONObject("mitm")?.optJSONArray("hosts")
+            if (array == null) emptyList()
+            else (0 until array.length()).map { array.optString(it) }.filter { it.isNotEmpty() }
+        }
+        .distinct()
+
 @Composable
 private fun MitmHostsForm(
     existing: List<String>,
+    moduleHosts: List<String> = emptyList(),
     onCancel: () -> Unit,
     onDone: (List<String>) -> Unit,
 ) {
@@ -450,6 +473,16 @@ private fun MitmHostsForm(
             MultilineField("主机列表", text, "每行一个域名，如 example.com\n*.example.com", minLines = 10) { text = it }
         }
         GroupNote("每行一个主机，支持 *.example.com 通配；空白行忽略。")
+        if (moduleHosts.isNotEmpty()) {
+            GroupTitle("模块贡献（${moduleHosts.size}，只读）")
+            StashCard {
+                moduleHosts.forEachIndexed { index, host ->
+                    if (index > 0) Hairline()
+                    FormRow(host, "")
+                }
+            }
+            GroupNote("由已启用模块提供，随模块启用/停用生效，不写入基础配置。")
+        }
         Spacer(Modifier.height(24.dp))
     }
 }
@@ -623,9 +656,9 @@ internal fun ProcessingPage(
             }
             "mitm" -> {
                 val obj = sectionOf(config, "mitm")
-                val hosts = obj?.optJSONArray("hosts")?.let { array ->
-                    (0 until array.length()).map { array.optString(it) }.filter { it.isNotEmpty() }
-                } ?: emptyList()
+                val hosts = manualMitmHosts(config)
+                val moduleHosts = moduleMitmHosts(config)
+                val allHosts = (hosts + moduleHosts).distinct()
                 ListScaffold("MitM", onBack = { pop() }) {
                     GroupTitle("解密")
                     StashCard {
@@ -633,13 +666,21 @@ internal fun ProcessingPage(
                             setSectionBool(config, onSave, "mitm", "enabled", value)
                         }
                         Hairline()
-                        FormRow("主机列表", "${hosts.size}", chevron = true) {
+                        FormRow("主机列表", "${allHosts.size}", chevron = true) {
                             stack.add(ProcRoute.Form("hosts", null))
                         }
                     }
+                    if (moduleHosts.isNotEmpty()) {
+                        GroupNote("手动 ${hosts.size} 个，模块贡献 ${moduleHosts.size} 个。")
+                    }
                     MitmCaSection()
-                    GroupTitle("选项")
+                    GroupTitle("解密选项")
                     StashCard {
+                        // Kernel field experimental.mitm.skip_server_cert_verify.
+                        ProcSwitchRow("跳过服务器证书验证", obj?.optBoolean("skip_server_cert_verify") == true) { value ->
+                            setSectionBool(config, onSave, "mitm", "skip_server_cert_verify", value)
+                        }
+                        Hairline()
                         // h2 / block_quic default to true when the key is absent;
                         // toggling writes the explicit boolean either way.
                         ProcSwitchRow("HTTP/2 解密", obj?.optBoolean("h2", true) ?: true) { value ->
@@ -648,10 +689,6 @@ internal fun ProcessingPage(
                         Hairline()
                         ProcSwitchRow("HTTP/3 解密", obj?.optBoolean("h3") == true) { value ->
                             setSectionBool(config, onSave, "mitm", "h3", value)
-                        }
-                        Hairline()
-                        ProcSwitchRow("跳过服务器证书验证", obj?.optBoolean("skip_server_cert_verify") == true) { value ->
-                            setSectionBool(config, onSave, "mitm", "skip_server_cert_verify", value)
                         }
                         Hairline()
                         ProcSwitchRow("解密 TCP", obj?.optBoolean("tcp") == true) { value ->
@@ -747,9 +784,8 @@ internal fun ProcessingPage(
                     },
                 )
                 route.category == "hosts" -> MitmHostsForm(
-                    existing = sectionOf(config, "mitm")?.optJSONArray("hosts")?.let { array ->
-                        (0 until array.length()).map { array.optString(it) }.filter { it.isNotEmpty() }
-                    } ?: emptyList(),
+                    existing = manualMitmHosts(config),
+                    moduleHosts = moduleMitmHosts(config),
                     onCancel = { pop() },
                     onDone = { hosts ->
                         mutate(config, onSave) { root ->
