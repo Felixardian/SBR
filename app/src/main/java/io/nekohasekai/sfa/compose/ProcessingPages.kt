@@ -26,7 +26,12 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.nekohasekai.sfa.utils.HTTPClient
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.text.SimpleDateFormat
@@ -68,35 +73,68 @@ private fun sectionOf(config: ConfigInfo, section: String): JSONObject? =
     config.root.optJSONObject("experimental")?.optJSONObject(section)
 
 private fun entriesOf(config: ConfigInfo, section: String, category: String): List<JSONObject> =
-    sectionOf(config, section)?.optJSONArray(category).toObjects()
+    entriesIndexedOf(config, section, category).map { it.second }
+
+/** Filtered position -> raw array index. Non-object entries in the raw
+ *  array shift positions, so edits/deletes must address raw indices. */
+private fun entriesIndexedOf(
+    config: ConfigInfo, section: String, category: String,
+): List<Pair<Int, JSONObject>> {
+    val array = sectionOf(config, section)?.optJSONArray(category) ?: return emptyList()
+    return (0 until array.length()).mapNotNull { index ->
+        array.optJSONObject(index)?.let { index to it }
+    }
+}
 
 private fun modulesOf(config: ConfigInfo): List<JSONObject> =
-    config.root.optJSONObject("experimental")?.optJSONArray("modules").toObjects()
+    modulesIndexedOf(config).map { it.second }
+
+private fun modulesIndexedOf(config: ConfigInfo): List<Pair<Int, JSONObject>> {
+    val array = config.root.optJSONObject("experimental")?.optJSONArray("modules")
+        ?: return emptyList()
+    return (0 until array.length()).mapNotNull { index ->
+        array.optJSONObject(index)?.let { index to it }
+    }
+}
+
+// Whole-config deep copies run on one background thread: off the main
+// thread, but in click order so saves reach the parent sequentially.
+private val procMutationScope = CoroutineScope(
+    SupervisorJob() +
+        java.util.concurrent.Executors.newSingleThreadExecutor { runnable ->
+            Thread(runnable, "sbr-proc-mutate")
+        }.asCoroutineDispatcher(),
+)
 
 /** Deep-copy the root, mutate the copy, hand it to the parent (which reloads). */
 private fun mutate(config: ConfigInfo, onSave: (JSONObject) -> Unit, block: (JSONObject) -> Unit) {
-    val root = config.root.deepCopy()
-    block(root)
-    onSave(root)
+    val base = config
+    procMutationScope.launch {
+        val root = base.root.deepCopy()
+        block(root)
+        withContext(Dispatchers.Main) { onSave(root) }
+    }
 }
 
 private fun setSectionBool(config: ConfigInfo, onSave: (JSONObject) -> Unit, section: String, key: String, value: Boolean) =
     mutate(config, onSave) { it.ensureObject("experimental").ensureObject(section).put(key, value) }
 
+/** [rawIndex] addresses the raw array (see entriesIndexedOf). */
 private fun upsertEntry(
     config: ConfigInfo, onSave: (JSONObject) -> Unit,
-    section: String, category: String, index: Int?, entry: JSONObject,
+    section: String, category: String, rawIndex: Int?, entry: JSONObject,
 ) = mutate(config, onSave) { root ->
     val array = root.ensureObject("experimental").ensureObject(section).ensureArray(category)
-    if (index != null && index in 0 until array.length()) array.put(index, entry) else array.put(entry)
+    if (rawIndex != null && rawIndex in 0 until array.length()) array.put(rawIndex, entry)
+    else array.put(entry)
 }
 
 private fun deleteEntry(
     config: ConfigInfo, onSave: (JSONObject) -> Unit,
-    section: String, category: String, index: Int,
+    section: String, category: String, rawIndex: Int,
 ) = mutate(config, onSave) { root ->
     val array = root.optJSONObject("experimental")?.optJSONObject(section)?.optJSONArray(category)
-    if (array != null && index in 0 until array.length()) array.remove(index)
+    if (array != null && rawIndex in 0 until array.length()) array.remove(rawIndex)
 }
 
 // ---------- small shared widgets ----------
@@ -297,6 +335,11 @@ internal fun convertModuleContent(content: String, fallbackName: String): String
     }
     var name = fallbackName
     var description = ""
+    // #! metadata the .bbmd format has no fields for (author, homepage,
+    // icon, …) and MITM %APPEND% semantics are preserved in the
+    // description instead of being silently dropped on conversion.
+    val preservedMeta = mutableListOf<String>()
+    var mitmAppend = false
     var section = ""
     val ruleLines = mutableListOf<String>()
     val hosts = mutableListOf<String>()
@@ -307,12 +350,13 @@ internal fun convertModuleContent(content: String, fallbackName: String): String
             line.isEmpty() || line.startsWith("#") && !line.startsWith("#!") -> Unit
             line.startsWith("#!name=") -> name = line.substringAfter("=").trim().ifEmpty { name }
             line.startsWith("#!desc=") -> description = line.substringAfter("=").trim()
-            line.startsWith("#!") -> Unit
+            line.startsWith("#!") -> preservedMeta.add(line.removePrefix("#!").trim())
             line.startsWith("[") && line.endsWith("]") ->
                 section = line.trim('[', ']').trim().lowercase()
             section == "rule" -> ruleLines.add(line)
             section == "mitm" -> {
                 if (line.lowercase().startsWith("hostname")) {
+                    if (line.contains("%APPEND%", ignoreCase = true)) mitmAppend = true
                     line.substringAfter("=", "").split(",")
                         .map { it.trim().removePrefix("%APPEND%").trim() }
                         .filter { it.isNotEmpty() }.forEach { hosts.add(it) }
@@ -332,7 +376,11 @@ internal fun convertModuleContent(content: String, fallbackName: String): String
     val module = JSONObject()
         .put("format", "b-box-module").put("version", 1)
         .put("name", name.ifEmpty { "模块" })
-    if (description.isNotEmpty()) module.put("description", description)
+    val fullDescription = listOf(description) +
+        preservedMeta.filter { it.isNotEmpty() } +
+        (if (mitmAppend) listOf("MITM hostname 原为 %APPEND% 追加模式") else emptyList())
+    fullDescription.filter { it.isNotEmpty() }.joinToString("\n")
+        .takeIf { it.isNotEmpty() }?.let { module.put("description", it) }
     if (rules.isNotEmpty()) {
         module.put("route", JSONObject().put("rules", JSONArray().also { arr ->
             rules.forEach { arr.put(it) }
@@ -364,7 +412,11 @@ private fun ModuleForm(
     var fetchError by remember { mutableStateOf("") }
     val updatedAt = existing?.optLong("updated_at") ?: 0L
     FormScaffold(if (existing == null) "新建模块" else "编辑模块", onCancel, onDone = {
-        runCatching { convertModuleContent(content, name.trim()) }
+        val contentSnapshot = content; val nameSnapshot = name
+        scope.launch {
+        runCatching {
+            withContext(Dispatchers.Default) { convertModuleContent(contentSnapshot, nameSnapshot.trim()) }
+        }
             .onSuccess { converted ->
                 val entry = existing?.deepCopy() ?: JSONObject()
                 if (entry.optString("id").isEmpty()) entry.put("id", UUID.randomUUID().toString())
@@ -379,6 +431,7 @@ private fun ModuleForm(
                 onDone(entry)
             }
             .onFailure { fetchError = it.message ?: "模块内容不正确" }
+        }
     }) {
         GroupTitle("模块")
         StashCard {
@@ -526,7 +579,8 @@ internal fun ProcessingPage(
     when (val route = stack.last()) {
         ProcRoute.Root -> when (kind) {
             "modules" -> {
-                val modules = modulesOf(config)
+                val modulesIndexed = modulesIndexedOf(config)
+                val modules = modulesIndexed.map { it.second }
                 ListScaffold("模块", onBack = { pop() }, onAdd = { stack.add(ProcRoute.Form(null, null)) }) {
                     GroupTitle("模块")
                     StashCard {
@@ -534,9 +588,10 @@ internal fun ProcessingPage(
                         modules.forEachIndexed { index, module ->
                             if (index > 0) Hairline()
                             SwipeDeleteRow(swipeState, key = index, onDelete = {
-                                val snapshot = config.root.deepCopy()
+                                val snapshot = config.root
+                                val rawIndex = modulesIndexed[index].first
                                 mutate(config, onSaveQuiet) { root ->
-                                    root.optJSONObject("experimental")?.optJSONArray("modules")?.remove(index)
+                                    root.optJSONObject("experimental")?.optJSONArray("modules")?.remove(rawIndex)
                                 }
                                 Snack.showUndo("已删除") {
                                     onSaveQuiet(snapshot); Snack.show("已恢复")
@@ -558,9 +613,10 @@ internal fun ProcessingPage(
                                 }
                                 Spacer(Modifier.width(8.dp))
                                 IosSwitch(module.optBoolean("enabled")) { value ->
+                                    val rawIndex = modulesIndexed[index].first
                                     mutate(config, onSave) { root ->
                                         root.optJSONObject("experimental")?.optJSONArray("modules")
-                                            ?.optJSONObject(index)?.put("enabled", value)
+                                            ?.optJSONObject(rawIndex)?.put("enabled", value)
                                     }
                                 }
                             }
@@ -671,9 +727,14 @@ internal fun ProcessingPage(
                 onBack = { pop() },
                 onAdd = { stack.add(ProcRoute.Form(route.key, null)) },
                 onEdit = { stack.add(ProcRoute.Form(route.key, it)) },
-                onDelete = { deleteEntry(config, onSaveQuiet, section, route.key, it) },
+                onDelete = { position ->
+                    val rawIndex = entriesIndexedOf(config, section, route.key)
+                        .getOrNull(position)?.first
+                    if (rawIndex == null) Snack.show("条目已变化，请刷新后重试")
+                    else deleteEntry(config, onSaveQuiet, section, route.key, rawIndex)
+                },
                 makeUndo = {
-                    val snapshot = config.root.deepCopy()
+                    val snapshot = config.root
                     ({ onSaveQuiet(snapshot); Snack.show("已恢复") })
                 },
             )
@@ -685,11 +746,14 @@ internal fun ProcessingPage(
                     existing = route.index?.let { modulesOf(config).getOrNull(it) },
                     onCancel = { pop() },
                     onDone = { entry ->
+                        val rawIndex = route.index?.let {
+                            modulesIndexedOf(config).getOrNull(it)?.first
+                        }
                         mutate(config, onSave) { root ->
                             val array = root.ensureObject("experimental").ensureArray("modules")
-                            val index = route.index
-                            if (index != null && index in 0 until array.length()) array.put(index, entry)
-                            else array.put(entry)
+                            if (rawIndex != null && rawIndex in 0 until array.length()) {
+                                array.put(rawIndex, entry)
+                            } else array.put(entry)
                         }
                         pop()
                     },
@@ -736,7 +800,10 @@ internal fun ProcessingPage(
                         headersArray = kind == "rewrite" && categoryKey == "map_local",
                         onCancel = { pop() },
                         onDone = { entry ->
-                            upsertEntry(config, onSave, section, categoryKey, route.index, entry)
+                            val rawIndex = route.index?.let {
+                                entriesIndexedOf(config, section, categoryKey).getOrNull(it)?.first
+                            }
+                            upsertEntry(config, onSave, section, categoryKey, rawIndex, entry)
                             pop()
                         },
                     )

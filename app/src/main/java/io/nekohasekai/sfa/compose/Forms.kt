@@ -37,6 +37,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import org.json.JSONArray
 import org.json.JSONObject
+import java.math.BigDecimal
 
 // ---------- JSON helpers ----------
 internal fun JSONObject.deepCopy(): JSONObject = JSONObject(toString())
@@ -52,21 +53,135 @@ internal fun JSONObject.getPath(path: String): Any? {
     return cur
 }
 internal fun JSONObject.putPath(path: String, value: Any?) {
+    if (value == null) { removePath(path); return }
     val parts = path.split(".")
     var cur = this
     for (part in parts.dropLast(1)) cur = cur.ensureObject(part)
-    if (value == null) cur.remove(parts.last()) else cur.put(parts.last(), value)
+    cur.put(parts.last(), value)
 }
-internal fun JSONObject.removePath(path: String) = putPath(path, null)
+
+/**
+ * Remove a dotted path without creating parent objects on the way
+ * (the old remove-via-putPath materialised empty shells such as
+ * "health_check": {} or "experimental": {"cache_file": {}}), and prune
+ * ancestors that this removal left empty.
+ */
+internal fun JSONObject.removePath(path: String) {
+    fun JSONObject.removeParts(parts: List<String>) {
+        if (parts.size == 1) { remove(parts[0]); return }
+        val child = optJSONObject(parts[0]) ?: return
+        child.removeParts(parts.drop(1))
+        if (child.length() == 0) remove(parts[0])
+    }
+    removeParts(path.split("."))
+}
+
+/** Quote a list element for display/editing when it could not survive a
+ *  plain comma split (contains a comma, quote, backslash, newline, or
+ *  leading/trailing space — e.g. a regex like a{1,3}). */
+private fun quoteListItem(text: String): String =
+    if (text.isEmpty() || text.first().isWhitespace() || text.last().isWhitespace() ||
+        text.any { it == ',' || it == '\n' || it == '"' || it == '\\' }
+    ) "\"" + text.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n") + "\""
+    else text
+
 internal fun valueToText(value: Any?): String = when (value) {
     null, JSONObject.NULL -> ""
-    is JSONArray -> (0 until value.length()).joinToString(", ") { value.opt(it)?.toString() ?: "" }
+    is JSONArray -> (0 until value.length()).joinToString(", ") {
+        val item = value.opt(it)
+        quoteListItem(if (item == null || item == JSONObject.NULL) "" else item.toString())
+    }
     else -> value.toString()
 }
+
+/**
+ * Split list text on commas/newlines, honouring double-quoted elements
+ * (commas and spaces inside quotes are kept, \" \\ \n are unescaped)
+ * and backslash-escaped commas outside quotes. Unquoted elements are
+ * trimmed; quoted elements keep their exact content. Other backslash
+ * sequences (regex \d, \.) pass through untouched.
+ */
+internal fun splitListText(text: String): List<String> {
+    val items = mutableListOf<String>()
+    val current = StringBuilder()
+    var inQuotes = false
+    var quoted = false
+    fun finish() {
+        val item = if (quoted) current.toString() else current.toString().trim()
+        if (item.isNotEmpty() || quoted) items.add(item)
+        current.clear(); quoted = false
+    }
+    var i = 0
+    while (i < text.length) {
+        val c = text[i]
+        when {
+            inQuotes && c == '\\' && i + 1 < text.length -> {
+                when (val next = text[i + 1]) {
+                    'n' -> current.append('\n')
+                    't' -> current.append('\t')
+                    else -> current.append(next)
+                }
+                i += 2
+            }
+            inQuotes && c == '"' -> { inQuotes = false; i++ }
+            inQuotes -> { current.append(c); i++ }
+            c == '"' && current.isBlank() -> {
+                current.clear(); inQuotes = true; quoted = true; i++
+            }
+            c == '\\' && i + 1 < text.length && text[i + 1] in ",\"\\" -> {
+                current.append(text[i + 1]); i += 2
+            }
+            c == ',' || c == '\n' -> { finish(); i++ }
+            else -> { current.append(c); i++ }
+        }
+    }
+    finish()
+    return items
+}
+
 internal fun textToArray(text: String): JSONArray? {
-    val items = text.split(",", "\n").map { it.trim() }.filter { it.isNotEmpty() }
+    val items = splitListText(text)
     if (items.isEmpty()) return null
     return JSONArray().also { arr -> items.forEach { arr.put(it) } }
+}
+
+/** Structural JSON equality (object key order ignored, number text exact). */
+internal fun jsonEquals(a: Any?, b: Any?): Boolean = when {
+    a == null || a == JSONObject.NULL -> b == null || b == JSONObject.NULL
+    b == null || b == JSONObject.NULL -> false
+    a is JSONObject && b is JSONObject ->
+        a.length() == b.length() && a.keys().asSequence().all { b.has(it) && jsonEquals(a.opt(it), b.opt(it)) }
+    a is JSONArray && b is JSONArray ->
+        a.length() == b.length() && (0 until a.length()).all { jsonEquals(a.opt(it), b.opt(it)) }
+    a is Number && b is Number -> a.toString() == b.toString()
+    else -> a == b
+}
+
+/**
+ * Raw index of the [filteredIndex]-th object element matching
+ * [predicate], or null. ConfigInfo lists drop non-object elements (and
+ * outbounds are split into nodes/groups), so a filtered list index is
+ * not a raw array index; saving by filtered index — or by first
+ * matching tag — overwrites the wrong element when the raw array holds
+ * non-objects or duplicate tags.
+ */
+internal fun JSONArray?.rawIndexOfObject(
+    filteredIndex: Int, predicate: (JSONObject) -> Boolean = { true },
+): Int? {
+    if (this == null) return null
+    var seen = -1
+    for (i in 0 until length()) {
+        val obj = optJSONObject(i) ?: continue
+        if (predicate(obj)) {
+            seen++
+            if (seen == filteredIndex) return i
+        }
+    }
+    return null
+}
+
+internal fun JSONArray.putAtRawOrAppend(rawIndex: Int?, value: JSONObject) {
+    if (rawIndex != null && rawIndex in 0 until length()) put(rawIndex, value) else put(value)
 }
 
 // ---------- form field engine ----------
@@ -159,7 +274,13 @@ internal fun FieldRows(
                 IosSwitch(bools[spec.key] == true) { bools[spec.key] = it }
             }
             FieldKind.ENUM -> {
-                val options = listOf("") + spec.options
+                // Keep an existing value the option list does not know
+                // (hand-written config) selectable instead of silently
+                // showing 未设置 and dropping it on save.
+                val current = values[spec.key].orEmpty()
+                val options = listOf("") + spec.options +
+                    (if (current.isNotEmpty() && current !in spec.options) listOf(current)
+                    else emptyList())
                 DropdownRow(
                     label = spec.label,
                     options = options.map { it.ifEmpty { "未设置" } },
@@ -222,6 +343,209 @@ internal fun CheckRows(title: String, options: List<String>, checked: MutableSet
     }
 }
 
+// ---------- reference selectors (outbound / detour / rule_set / …) ----------
+/** One selectable reference target from the current config. */
+internal data class RefOption(val tag: String, val group: String, val description: String = "")
+
+/** Reference options available to rule-condition editors. */
+internal data class CondRefOptions(
+    val ruleSets: List<RefOption> = emptyList(),
+    val outbounds: List<RefOption> = emptyList(),
+    val inbounds: List<RefOption> = emptyList(),
+)
+
+internal fun outboundSelectorOptions(config: ConfigInfo, includeBlock: Boolean = false): List<RefOption> =
+    config.groups.map { RefOption(it.optString("tag"), "策略组", it.optString("type")) } +
+        config.nodes.map {
+            RefOption(it.optString("tag"), "节点",
+                listOf(it.optString("type"), it.optString("server"))
+                    .filter { part -> part.isNotEmpty() }.joinToString(" · "))
+        } +
+        listOf(RefOption("direct", "内置", "直连")) +
+        (if (includeBlock) listOf(RefOption("block", "内置", "拦截")) else emptyList())
+
+internal fun ruleSetSelectorOptions(config: ConfigInfo): List<RefOption> =
+    config.ruleSets.map {
+        RefOption(it.optString("tag"), "规则集",
+            listOf(it.optString("type"), it.optString("url").ifEmpty { it.optString("path") })
+                .filter { part -> part.isNotEmpty() }.joinToString(" · "))
+    }
+
+internal fun inboundSelectorOptions(config: ConfigInfo): List<RefOption> =
+    config.root.optJSONArray("inbounds").toObjects().map {
+        RefOption(it.optString("tag"), "入站",
+            listOf(it.optString("type"), it.optString("listen"))
+                .filter { part -> part.isNotEmpty() }.joinToString(" · "))
+    }
+
+internal fun dnsServerSelectorOptions(config: ConfigInfo): List<RefOption> =
+    config.dnsServers.map {
+        RefOption(it.optString("tag"), "DNS 服务器",
+            listOf(it.optString("type"), it.optString("server"))
+                .filter { part -> part.isNotEmpty() }.joinToString(" · "))
+    }
+
+/** Options plus any already-referenced tags missing from the config,
+ *  so an old reference stays visible/checked instead of being dropped. */
+private fun withLegacyRefs(options: List<RefOption>, referenced: Collection<String>): List<RefOption> {
+    val known = options.map { it.tag }.toSet()
+    val legacy = referenced.filter { it.isNotEmpty() && it !in known }.distinct()
+        .map { RefOption(it, "已有引用（配置中不存在）", "保留原引用，取消选择才会移除") }
+    return (options.filter { it.tag.isNotEmpty() }.distinctBy { it.tag } + legacy)
+}
+
+/**
+ * Single-reference row (outbound target, detour, default, DNS server):
+ * opens the existing full-screen picker; the saved value is the tag
+ * string, "" when 未设置. A referenced tag missing from the config is
+ * shown and remains selectable.
+ */
+@Composable
+internal fun SingleRefRow(
+    label: String, value: String, options: List<RefOption>,
+    allowEmpty: Boolean = true, onChange: (String) -> Unit,
+) {
+    var showPicker by remember { mutableStateOf(false) }
+    FormRow(label, value.ifEmpty { "未设置" }, valueColor = StashColors.blue, menu = true) {
+        showPicker = true
+    }
+    if (showPicker) {
+        val refs = withLegacyRefs(options, listOf(value))
+        val pickerOptions = (if (allowEmpty) listOf(RefOption("", "未设置")) else emptyList()) + refs
+        FullScreenPicker(
+            title = label,
+            options = pickerOptions.map { it.tag.ifEmpty { "未设置" } },
+            descriptions = pickerOptions.map { it.description },
+            groups = pickerOptions.map { it.group },
+            selectedIndex = pickerOptions.indexOfFirst { it.tag == value }.coerceAtLeast(0),
+            onDismiss = { showPicker = false },
+            onSelect = { index ->
+                showPicker = false
+                onChange(pickerOptions[index].tag)
+            },
+        )
+    }
+}
+
+/**
+ * Multi-reference row (rule_set / inbound conditions): opens a
+ * full-screen multi-select page in the same style as FullScreenPicker
+ * (search, grouped cards, blue checkmarks, 完成 to confirm, back to
+ * discard). Already-referenced tags missing from the config appear
+ * checked under 已有引用 and survive unless explicitly unchecked.
+ */
+@Composable
+internal fun MultiRefRow(
+    label: String, selected: List<String>, options: List<RefOption>,
+    onChange: (List<String>) -> Unit,
+) {
+    var showPicker by remember { mutableStateOf(false) }
+    FormRow(label, if (selected.isEmpty()) "未选择" else selected.joinToString(", "),
+        valueColor = StashColors.blue, menu = true) { showPicker = true }
+    if (showPicker) {
+        FullScreenMultiPicker(
+            title = label,
+            options = withLegacyRefs(options, selected),
+            initialChecked = selected.toSet(),
+            onDismiss = { showPicker = false },
+            onConfirm = { checked ->
+                showPicker = false
+                // Keep the picker's option order for stable output.
+                val ordered = withLegacyRefs(options, selected)
+                    .map { it.tag }.filter { it in checked }
+                onChange(ordered + checked.filter { it !in ordered })
+            },
+        )
+    }
+}
+
+@Composable
+private fun FullScreenMultiPicker(
+    title: String, options: List<RefOption>, initialChecked: Set<String>,
+    onDismiss: () -> Unit, onConfirm: (Set<String>) -> Unit,
+) {
+    val checked = remember { mutableStateListOf<String>().also { it.addAll(initialChecked) } }
+    var query by remember { mutableStateOf("") }
+    val visible = options.filter {
+        query.isBlank() || it.tag.contains(query, ignoreCase = true) ||
+            it.description.contains(query, ignoreCase = true) ||
+            it.group.contains(query, ignoreCase = true)
+    }
+    val grouped = LinkedHashMap<String, MutableList<RefOption>>()
+    visible.forEach { grouped.getOrPut(it.group) { mutableListOf() }.add(it) }
+    Dialog(onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Box(Modifier.fillMaxSize().background(StashColors.background)) {
+            Column(
+                Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()
+                    .padding(horizontal = 16.dp).padding(top = 12.dp, bottom = 16.dp),
+            ) {
+                Box(Modifier.fillMaxWidth()) {
+                    IconCapsule(MiuixIcons.Back, "返回") { onDismiss() }
+                    Text(title, fontSize = 17.sp, fontWeight = FontWeight.Bold,
+                        color = StashColors.text, modifier = Modifier.align(Alignment.Center))
+                    Box(Modifier.align(Alignment.CenterEnd)) {
+                        Capsule("完成") { onConfirm(checked.toSet()) }
+                    }
+                }
+                Spacer(Modifier.height(12.dp))
+                SearchBar(
+                    inputField = {
+                        InputField(
+                            query = query, onQueryChange = { query = it },
+                            onSearch = {}, expanded = false, onExpandedChange = {},
+                            label = "搜索",
+                        )
+                    },
+                    onExpandedChange = {}, expanded = false,
+                ) {}
+                Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+                    if (visible.isEmpty()) {
+                        Spacer(Modifier.height(12.dp))
+                        StashCard {
+                            FormRow(
+                                if (options.isEmpty()) "配置里暂无可选项" else "无匹配结果", "")
+                        }
+                    }
+                    grouped.forEach { (group, items) ->
+                        if (group.isNotEmpty()) GroupTitle(group)
+                        else Spacer(Modifier.height(12.dp))
+                        StashCard {
+                            items.forEachIndexed { position, option ->
+                                if (position > 0) Hairline()
+                                Row(
+                                    Modifier.fillMaxWidth().clickable {
+                                        if (option.tag in checked) checked.remove(option.tag)
+                                        else checked.add(option.tag)
+                                    }.padding(horizontal = 16.dp, vertical = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Column(Modifier.weight(1f)) {
+                                        Text(option.tag, fontSize = 16.sp,
+                                            color = StashColors.text,
+                                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        if (option.description.isNotEmpty()) {
+                                            Text(option.description, fontSize = 13.sp,
+                                                color = StashColors.secondary,
+                                                maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                        }
+                                    }
+                                    if (option.tag in checked) {
+                                        Text("✓", color = StashColors.blue, fontSize = 18.sp,
+                                            fontWeight = FontWeight.Bold)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    GroupNote("已选 ${checked.size} 项，点「完成」保存，返回不修改。")
+                    Spacer(Modifier.height(24.dp))
+                }
+            }
+        }
+    }
+}
+
 internal fun loadFields(obj: JSONObject, specs: List<FieldSpec>,
     values: MutableMap<String, String>, bools: MutableMap<String, Boolean>,
     headers: MutableMap<String, MutableList<Pair<String, String>>>) {
@@ -244,35 +568,131 @@ internal fun loadFields(obj: JSONObject, specs: List<FieldSpec>,
     }
 }
 
+/** Parse a number keeping full precision: Int, then Long, then
+ *  BigDecimal (never Double, which silently rounded large values and
+ *  accepted NaN/Infinity). Returns null for non-numeric text. */
+internal fun parseNumberText(text: String): Number? {
+    text.toIntOrNull()?.let { return it }
+    text.toLongOrNull()?.let { return it }
+    val decimal = runCatching { BigDecimal(text) }.getOrNull() ?: return null
+    // Normalise integral decimals (1e3, 5.0) back to Long when they fit.
+    return runCatching { decimal.longValueExact() }.getOrNull() ?: decimal
+}
+
+/** Regex-valued fields: leading/trailing spaces are part of the pattern. */
+internal fun isRegexFieldKey(key: String): Boolean {
+    val leaf = key.substringAfterLast(".")
+    return leaf.contains("regex") || leaf in setOf("include", "exclude", "pattern")
+}
+
+/**
+ * Merge form values into [obj] (which starts as a deep copy of the
+ * existing entry, so fields the form does not show survive). Rules:
+ * - a field whose text is unchanged from the loaded value is not
+ *   rewritten at all, so object/array/number forms the text field
+ *   cannot represent (domain_resolver object, socks version number,
+ *   large integers) round-trip exactly;
+ * - blank removes the key and prunes empty parents — no empty shells;
+ * - an explicit false is written when the key existed before or its
+ *   parent object exists with other content (health_check can really
+ *   be switched off); a never-set false writes nothing;
+ * - invalid numbers keep the original value and say so, instead of
+ *   deleting the field.
+ * Non-bool fields apply first so sibling fields create the parent
+ * object before the explicit-false decision.
+ */
 internal fun applyFields(obj: JSONObject, specs: List<FieldSpec>,
     values: Map<String, String>, bools: Map<String, Boolean>,
     headers: Map<String, List<Pair<String, String>>>) {
-    specs.forEach { spec ->
+    val originalText = specs.associate { it.key to valueToText(obj.getPath(it.key)) }
+    val originalExists = specs.associate {
+        val value = obj.getPath(it.key)
+        it.key to (value != null && value != JSONObject.NULL)
+    }
+    val originalValue = specs.associate { it.key to obj.getPath(it.key) }
+    val ordered = specs.filter { it.kind != FieldKind.BOOL } +
+        specs.filter { it.kind == FieldKind.BOOL }
+    ordered.forEach { spec ->
+        val existed = originalExists[spec.key] == true
         when (spec.kind) {
-            FieldKind.BOOL -> if (bools[spec.key] == true) obj.putPath(spec.key, true) else obj.removePath(spec.key)
+            FieldKind.BOOL -> {
+                if (bools[spec.key] == true) obj.putPath(spec.key, true)
+                else {
+                    val parentPath = spec.key.substringBeforeLast(".", "")
+                    val parent = if (parentPath.isEmpty()) null
+                        else obj.getPath(parentPath) as? JSONObject
+                    if (existed || (parent != null && parent.length() > 0)) {
+                        obj.putPath(spec.key, false)
+                    } else obj.removePath(spec.key)
+                }
+            }
             FieldKind.HEADERS -> {
                 val rows = headers[spec.key].orEmpty().filter { it.first.isNotBlank() }
-                if (rows.isEmpty()) obj.removePath(spec.key) else {
+                if (rows.isEmpty()) {
+                    // A non-object headers value the editor cannot show
+                    // is preserved, not deleted for looking empty.
+                    if (!existed || originalValue[spec.key] is JSONObject) {
+                        obj.removePath(spec.key)
+                    }
+                } else {
                     val map = JSONObject()
                     rows.groupBy { it.first.trim() }.forEach { (name, list) ->
                         if (list.size == 1) map.put(name, list[0].second)
                         else map.put(name, JSONArray().also { arr -> list.forEach { arr.put(it.second) } })
                     }
-                    obj.putPath(spec.key, map)
+                    if (!jsonEquals(map, originalValue[spec.key])) obj.putPath(spec.key, map)
                 }
             }
             FieldKind.LIST -> {
-                val arr = textToArray(values[spec.key].orEmpty())
-                if (arr == null) obj.removePath(spec.key) else obj.putPath(spec.key, arr)
+                val text = values[spec.key].orEmpty()
+                if (existed && text == originalText[spec.key]) {
+                    // Untouched: keep scalar/array/element types as-is.
+                } else {
+                    val items = splitListText(text)
+                    when {
+                        items.isEmpty() -> obj.removePath(spec.key)
+                        // A scalar stays a scalar (transport.host string).
+                        originalValue[spec.key] is String && items.size == 1 ->
+                            obj.putPath(spec.key, items[0])
+                        else -> obj.putPath(spec.key,
+                            JSONArray().also { arr -> items.forEach { arr.put(it) } })
+                    }
+                }
             }
             FieldKind.NUMBER -> {
                 val text = values[spec.key].orEmpty().trim()
-                val number = text.toIntOrNull() ?: text.toDoubleOrNull()
-                if (number == null) obj.removePath(spec.key) else obj.putPath(spec.key, number)
+                when {
+                    text.isEmpty() -> obj.removePath(spec.key)
+                    existed && text == originalText[spec.key] -> Unit
+                    else -> {
+                        val number = parseNumberText(text)
+                        if (number != null) obj.putPath(spec.key, number)
+                        else Snack.show(
+                            if (existed) "「${spec.label}」不是有效数字，已保留原值"
+                            else "「${spec.label}」不是有效数字，未写入")
+                    }
+                }
             }
             else -> {
-                val text = values[spec.key].orEmpty().trim()
-                if (text.isEmpty()) obj.removePath(spec.key) else obj.putPath(spec.key, text)
+                val raw = values[spec.key].orEmpty()
+                val text = if (isRegexFieldKey(spec.key)) raw else raw.trim()
+                when {
+                    text.isEmpty() -> obj.removePath(spec.key)
+                    existed && text == originalText[spec.key] -> Unit
+                    else -> {
+                        // Keep the original scalar type when the new
+                        // text still parses as that type (socks
+                        // version 5 stays a number, not "5").
+                        val original = originalValue[spec.key]
+                        val number = if (original is Number) parseNumberText(text) else null
+                        when {
+                            number != null -> obj.putPath(spec.key, number)
+                            original is Boolean && text in setOf("true", "false") ->
+                                obj.putPath(spec.key, text == "true")
+                            else -> obj.putPath(spec.key, text)
+                        }
+                    }
+                }
             }
         }
     }
@@ -410,7 +830,10 @@ internal fun protocolFields(type: String): List<FieldSpec> = when (type) {
         FieldSpec("key", "Key（目标地址头名）"), FieldSpec("password", "密码（XOR）"),
         FieldSpec("flag", "UDP 标记"), FieldSpec("network", "网络", FieldKind.ENUM, listOf("tcp", "udp")),
         FieldSpec("headers", "Headers", FieldKind.HEADERS))
-    else -> listOf(FieldSpec("executable_path", "可执行文件路径"), FieldSpec("extra_args", "额外参数", FieldKind.LIST))
+    "tor" -> listOf(FieldSpec("executable_path", "可执行文件路径"), FieldSpec("extra_args", "额外参数", FieldKind.LIST))
+    // Unknown protocol: no form fields. The form treats it as read-only
+    // and preserves the entry verbatim instead of rebuilding it as tor.
+    else -> emptyList()
 }
 
 private fun tlsFields(type: String): List<FieldSpec> = buildList {
@@ -432,14 +855,188 @@ private fun transportFields(): List<FieldSpec> = listOf(
     FieldSpec("transport.service_name", "gRPC 服务名"), FieldSpec("transport.headers", "Headers", FieldKind.HEADERS),
 )
 
+// ---------- rename / group-membership synchronisation ----------
+internal val groupOutboundTypes = setOf("selector", "urltest", "loadbalance")
+
+/** Replace [oldTag] with [newTag] in a string-or-array reference value. */
+private fun renamedRef(value: Any?, oldTag: String, newTag: String): Any? = when (value) {
+    oldTag -> newTag
+    is JSONArray -> if ((0 until value.length()).any { value.optString(it) == oldTag }) {
+        JSONArray().also { arr ->
+            for (i in 0 until value.length()) {
+                val item = value.opt(i)
+                arr.put(if (item == oldTag) newTag else item)
+            }
+        }
+    } else value
+    else -> value
+}
+
+/** Rewrite rule references (outbound / preferred_by / rule_set) in a
+ *  rule tree, recursing into logical sub-rules. Returns true if changed. */
+private fun renameInRule(rule: JSONObject, oldTag: String, newTag: String, kind: String): Boolean {
+    var changed = false
+    val keys = when (kind) {
+        "ruleset" -> listOf("rule_set")
+        else -> listOf("outbound", "preferred_by")
+    }
+    keys.forEach { key ->
+        if (rule.has(key)) {
+            val renamed = renamedRef(rule.opt(key), oldTag, newTag)
+            if (!jsonEquals(renamed, rule.opt(key))) { rule.put(key, renamed); changed = true }
+        }
+    }
+    rule.optJSONArray("rules")?.toObjects()?.forEach {
+        if (renameInRule(it, oldTag, newTag, kind)) changed = true
+    }
+    return changed
+}
+
+/**
+ * After a node/group/provider/rule-set is renamed in [root], update
+ * every reference to the old tag: group members and defaults, detour
+ * fields, route.final, rule outbound/preferred_by/rule_set (including
+ * locally disabled rules and their remarks). When several entries
+ * share the old tag the references are ambiguous, so nothing is
+ * rewritten and false is returned for the caller to warn about.
+ * [kind] is "outbound" (node/group), "provider", or "ruleset".
+ */
+internal fun renameReferences(
+    context: Context?, root: JSONObject, oldTag: String, newTag: String, kind: String,
+): Boolean {
+    if (oldTag.isEmpty() || oldTag == newTag) return true
+    val outbounds = root.optJSONArray("outbounds").toObjects()
+    val duplicates = when (kind) {
+        "provider" -> root.optJSONArray("providers").toObjects().count { it.optString("tag") == oldTag }
+        "ruleset" -> root.optJSONObject("route")?.optJSONArray("rule_set").toObjects()
+            .count { it.optString("tag") == oldTag }
+        else -> outbounds.count { it.optString("tag") == oldTag }
+    }
+    // The renamed entry is already replaced in root, so any
+    // remaining old tag belongs to a different entry: ambiguous.
+    if (duplicates > 0) return false
+    val groups = outbounds.filter { it.optString("type") in groupOutboundTypes }
+    when (kind) {
+        "provider" -> groups.forEach { group ->
+            if (group.has("providers")) {
+                group.put("providers", renamedRef(group.opt("providers"), oldTag, newTag))
+            }
+        }
+        "outbound" -> {
+            groups.forEach { group ->
+                if (group.has("outbounds")) {
+                    group.put("outbounds", renamedRef(group.opt("outbounds"), oldTag, newTag))
+                }
+                if (group.optString("default") == oldTag) group.put("default", newTag)
+            }
+            outbounds.forEach { outbound ->
+                listOf("detour", "handshake_detour").forEach { key ->
+                    if (outbound.optString(key) == oldTag) outbound.put(key, newTag)
+                }
+            }
+            root.optJSONArray("endpoints").toObjects().forEach {
+                if (it.optString("detour") == oldTag) it.put("detour", newTag)
+            }
+            root.optJSONObject("dns")?.optJSONArray("servers").toObjects().forEach {
+                if (it.optString("detour") == oldTag) it.put("detour", newTag)
+            }
+            root.optJSONArray("providers").toObjects().forEach {
+                if (it.optString("download_detour") == oldTag) it.put("download_detour", newTag)
+            }
+            root.optJSONObject("route")?.let { route ->
+                if (route.optString("final") == oldTag) route.put("final", newTag)
+                route.optJSONArray("rule_set").toObjects().forEach {
+                    if (it.optString("download_detour") == oldTag) it.put("download_detour", newTag)
+                }
+            }
+        }
+    }
+    if (kind == "outbound" || kind == "ruleset") {
+        val ruleArrays = listOf(
+            "route" to root.optJSONObject("route")?.optJSONArray("rules"),
+            "dns" to root.optJSONObject("dns")?.optJSONArray("rules"),
+        )
+        ruleArrays.forEach { (ruleKind, array) ->
+            array.toObjects().forEach { rule ->
+                val before = rule.deepCopy()
+                if (renameInRule(rule, oldTag, newTag, kind) && context != null) {
+                    // Remarks are keyed by rule content hash; move the
+                    // remark to the renamed rule instead of orphaning it.
+                    val remark = RuleMetaStore.remark(context, ruleKind, before)
+                    if (remark.isNotEmpty()) {
+                        RuleMetaStore.saveRemark(context, ruleKind, rule, remark)
+                        RuleMetaStore.saveRemark(context, ruleKind, before, "")
+                    }
+                }
+            }
+            if (context != null) {
+                val disabled = RuleMetaStore.disabled(context, ruleKind)
+                var changed = false
+                disabled.forEach {
+                    if (renameInRule(it.rule, oldTag, newTag, kind)) changed = true
+                }
+                if (changed) RuleMetaStore.saveDisabled(context, ruleKind, disabled)
+            }
+        }
+    }
+    return true
+}
+
+/**
+ * Apply join-group checkboxes for [tag] under member key [memberKey]
+ * ("outbounds" for nodes/groups, "providers" for providers). Only
+ * groups whose membership actually changes are rewritten, member
+ * order is preserved, and no empty outbounds: [] is materialised on
+ * pure-provider groups (or providers: [] anywhere).
+ */
+internal fun syncGroupMembership(
+    root: JSONObject, tag: String, joined: Set<String>, memberKey: String,
+) {
+    if (tag.isEmpty()) return
+    root.optJSONArray("outbounds").toObjects()
+        .filter { it.optString("type") in groupOutboundTypes }
+        .forEach { group ->
+            val array = group.optJSONArray(memberKey)
+            val current: List<Any?> = if (array == null) emptyList()
+                else (0 until array.length()).map { array.opt(it) }
+            val isMember = current.any { it == tag }
+            val shouldJoin = group.optString("tag") in joined
+            val updated: List<Any?> = when {
+                shouldJoin && !isMember -> current + tag
+                !shouldJoin && isMember -> current.filter { it != tag }
+                else -> return@forEach
+            }
+            when {
+                updated.isEmpty() && memberKey == "providers" -> group.remove("providers")
+                updated.isEmpty() &&
+                    (group.optJSONArray("providers")?.length() ?: 0) > 0 ->
+                    group.remove("outbounds")
+                else -> group.put(memberKey,
+                    JSONArray().also { arr -> updated.forEach { arr.put(it) } })
+            }
+        }
+}
+
 @Composable
 internal fun NodeForm(config: ConfigInfo, index: Int?, onClose: () -> Unit, onSave: (JSONObject) -> Unit) {
+    val context = LocalContext.current
     val existing = index?.let { config.nodes.getOrNull(it) }
-    var type by remember { mutableStateOf(existing?.optString("type")?.ifEmpty { "vless" } ?: "vless") }
+    val existingType = existing?.optString("type") ?: ""
+    // A protocol the form does not know is read-only: rebuilding it from
+    // form fields (previously as tor) deleted its real fields. Only the
+    // tag, detour and group membership stay editable; everything else
+    // is preserved verbatim.
+    val unknownProtocol = existing != null && existingType !in nodeProtocols
+    var type by remember { mutableStateOf(if (unknownProtocol) existingType else existingType.ifEmpty { "vless" }) }
     val values = remember { mutableStateMapOf<String, String>() }
     val bools = remember { mutableStateMapOf<String, Boolean>() }
     val headers = remember { mutableStateMapOf<String, MutableList<Pair<String, String>>>() }
-    var tlsOn by remember { mutableStateOf(existing?.optJSONObject("tls")?.optBoolean("enabled") ?: (type in tlsRequired)) }
+    val initialTlsOn = existing?.optJSONObject("tls")?.let { tls ->
+        // A tls object without an enabled key was written by hand and
+        // meant to be on; treating it as off deleted the whole object.
+        if (tls.has("enabled")) tls.optBoolean("enabled") else true
+    } ?: (type in tlsRequired)
+    var tlsOn by remember { mutableStateOf(initialTlsOn) }
     val joinGroups = remember {
         mutableStateListOf<String>().also { list ->
             val tag = existing?.optString("tag") ?: ""
@@ -454,92 +1051,185 @@ internal fun NodeForm(config: ConfigInfo, index: Int?, onClose: () -> Unit, onSa
     LaunchedEffect(Unit) {
         val base = existing ?: JSONObject()
         values["tag"] = base.optString("tag"); values["server"] = base.optString("server")
-        values["server_port"] = if (base.has("server_port")) base.optInt("server_port").toString()
-            else if (type == "ssh") "22" else "443"
+        // No silent 443: a blank port is an error on save (ssh prefills 22).
+        values["server_port"] = when {
+            base.has("server_port") -> valueToText(base.opt("server_port"))
+            type == "ssh" -> "22"
+            else -> ""
+        }
         values["detour"] = base.optString("detour")
-        val specs = protocolFields(type) + tlsFields(type) + transportFields()
-        loadFields(base, specs, values, bools, headers)
-        if (existing != null && type == "vmess" && !base.has("security")) values["security"] = ""
+        if (!unknownProtocol) {
+            val specs = protocolFields(type) + tlsFields(type) + transportFields()
+            loadFields(base, specs, values, bools, headers)
+            if (existing != null && type == "vmess" && !base.has("security")) values["security"] = ""
+        }
     }
     FormScaffold(if (existing == null) "新建节点" else "编辑节点", onClose, onDone = {
+        val newTag = values["tag"].orEmpty().trim()
+        if (newTag.isEmpty()) { Snack.show("请填写节点名称"); return@FormScaffold }
+        val needsServer = !unknownProtocol && type != "tor"
+        val server = values["server"].orEmpty().trim()
+        val port = values["server_port"].orEmpty().trim().toIntOrNull()
+        if (needsServer && server.isEmpty()) { Snack.show("请填写服务器"); return@FormScaffold }
+        if (needsServer && (port == null || port !in 1..65535)) {
+            Snack.show("请填写有效端口（1-65535）"); return@FormScaffold
+        }
         val root = config.root.deepCopy()
         val outbounds = root.ensureArray("outbounds")
+        // Merge into a deep copy of the existing node: fields the form
+        // does not show (tls certificate/ech/cipher_suites, transport
+        // max_early_data/xhttp options, dial fields such as
+        // domain_resolver/bind_interface/routing_mark/network_type/
+        // fallback_*) survive untouched.
         val node = existing?.deepCopy() ?: JSONObject()
-        // Drop fields of other protocols so switching type leaves no stale keys.
-        val keep = setOf("tag", "type", "server", "server_port", "detour")
-        val known = nodeProtocols.flatMap { protocolFields(it) }.map { it.key.substringBefore(".") }.toSet() +
-            setOf("tls", "transport", "domain_resolver", "bind_interface", "routing_mark", "reuse_addr", "connect_timeout", "tcp_fast_open", "tcp_multi_path", "udp_fragment", "network_strategy", "network_type", "fallback_network_type", "fallback_delay")
-        known.filter { it !in keep }.forEach { node.remove(it) }
-        node.put("type", type)
-        node.put("tag", values["tag"].orEmpty().trim())
-        node.put("server", values["server"].orEmpty().trim())
-        node.put("server_port", values["server_port"].orEmpty().trim().toIntOrNull() ?: 443)
-        val detour = values["detour"].orEmpty().trim()
-        if (detour.isEmpty()) node.remove("detour") else node.put("detour", detour)
-        applyFields(node, protocolFields(type), values, bools, headers)
-        if (type in tlsCapable && tlsOn) {
-            node.ensureObject("tls").put("enabled", true)
-            applyFields(node, tlsFields(type), values, bools, headers)
-            if (bools["tls.reality.enabled"] == true) node.optJSONObject("tls")?.ensureObject("reality")?.put("enabled", true)
-        } else node.remove("tls")
-        if (type in transportCapable && values["transport.type"].orEmpty().isNotEmpty()) {
-            applyFields(node, transportFields(), values, bools, headers)
-        } else node.remove("transport")
-        if (existing == null) outbounds.put(node) else {
-            val tag = existing.optString("tag")
-            for (i in 0 until outbounds.length()) {
-                if (outbounds.optJSONObject(i)?.optString("tag") == tag) { outbounds.put(i, node); break }
+        if (!unknownProtocol) {
+            if (existing != null && existingType != type) {
+                // Protocol switch: drop only the old protocol's own
+                // fields that the new protocol does not use.
+                val newKeys = protocolFields(type).map { it.key.substringBefore(".") }.toSet() +
+                    setOf("tag", "type", "server", "server_port", "detour")
+                protocolFields(existingType).map { it.key.substringBefore(".") }
+                    .filter { it !in newKeys }.forEach { node.remove(it) }
+                if (type !in tlsCapable) node.remove("tls")
+                if (type !in transportCapable) node.remove("transport")
+            }
+            node.put("type", type)
+            if (needsServer) {
+                node.put("server", server)
+                node.put("server_port", port)
+            } else {
+                node.remove("server"); node.remove("server_port")
+            }
+            applyFields(node, protocolFields(type), values, bools, headers)
+            if (type in tlsCapable) {
+                if (tlsOn) {
+                    node.ensureObject("tls").put("enabled", true)
+                    applyFields(node, tlsFields(type), values, bools, headers)
+                    if (values["tls.utls.fingerprint"].orEmpty().isNotEmpty()) {
+                        node.optJSONObject("tls")?.ensureObject("utls")?.put("enabled", true)
+                    }
+                } else if (node.optJSONObject("tls") != null) {
+                    // Switching TLS off keeps the tls object (certificate
+                    // etc.) with enabled=false instead of deleting it.
+                    applyFields(node, tlsFields(type), values, bools, headers)
+                    node.optJSONObject("tls")?.put("enabled", false)
+                }
+            }
+            if (type in transportCapable) {
+                val transportType = values["transport.type"].orEmpty()
+                val hadTransportType = existing?.optJSONObject("transport")
+                    ?.optString("type").orEmpty().isNotEmpty()
+                when {
+                    transportType.isNotEmpty() ->
+                        applyFields(node, transportFields(), values, bools, headers)
+                    // The user explicitly cleared the transport type.
+                    hadTransportType -> node.remove("transport")
+                    // A transport object without a type was never shown
+                    // as editable; leave it exactly as it was.
+                    else -> Unit
+                }
             }
         }
-        // Join-group checkboxes: only checked groups gain the node, unchecked lose it.
-        val newTag = node.optString("tag")
-        root.optJSONArray("outbounds").toObjects()
-            .filter { it.optString("type") in setOf("selector", "urltest", "loadbalance") }
-            .forEach { group ->
-                val members = group.ensureArray("outbounds")
-                val current = (0 until members.length()).map { members.optString(it) }.toMutableList()
-                current.remove(existing?.optString("tag") ?: newTag)
-                if (group.optString("tag") in joinGroups && newTag !in current) current.add(newTag)
-                group.put("outbounds", JSONArray().also { arr -> current.forEach { arr.put(it) } })
+        node.put("tag", newTag)
+        val detour = values["detour"].orEmpty().trim()
+        if (detour.isEmpty()) node.remove("detour") else node.put("detour", detour)
+        if (existing == null) outbounds.put(node) else {
+            val rawIndex = outbounds.rawIndexOfObject(index ?: -1) {
+                it.optString("type") !in groupOutboundTypes &&
+                    it.optString("type") !in setOf("direct", "block", "dns")
             }
+            outbounds.putAtRawOrAppend(rawIndex, node)
+        }
+        val oldTag = existing?.optString("tag") ?: ""
+        if (oldTag.isNotEmpty() && oldTag != newTag &&
+            !renameReferences(context, root, oldTag, newTag, "outbound")) {
+            Snack.show("有多个出站同名「$oldTag」，引用未自动同步")
+        }
+        syncGroupMembership(root, newTag, joinGroups.toSet(), "outbounds")
         onSave(root)
     }) {
         GroupTitle("节点")
         StashCard {
-            DropdownRow("协议", nodeProtocols, nodeProtocols.indexOf(type).coerceAtLeast(0),
-                descriptions = nodeProtocols.map { protocolMeta[it].orEmpty() }) { index ->
-                type = nodeProtocols[index]
-                tlsOn = type in tlsRequired
-                if (type == "ssh" && values["server_port"].isNullOrEmpty()) values["server_port"] = "22"
+            if (unknownProtocol) {
+                FormRow("协议", existingType.ifEmpty { "（无类型）" })
+            } else {
+                DropdownRow("协议", nodeProtocols, nodeProtocols.indexOf(type).coerceAtLeast(0),
+                    descriptions = nodeProtocols.map { protocolMeta[it].orEmpty() }) { selected ->
+                    val newType = nodeProtocols[selected]
+                    if (newType != type) {
+                        val loadedValues = mutableMapOf<String, String>()
+                        val loadedBools = mutableMapOf<String, Boolean>()
+                        val loadedHeaders =
+                            mutableMapOf<String, MutableList<Pair<String, String>>>()
+                        loadFields(existing ?: JSONObject(),
+                            protocolFields(newType) + tlsFields(newType) + transportFields(),
+                            loadedValues, loadedBools, loadedHeaders)
+                        loadedValues.forEach { (key, value) ->
+                            if (key !in values) values[key] = value
+                        }
+                        loadedBools.forEach { (key, value) ->
+                            if (key !in bools) bools[key] = value
+                        }
+                        loadedHeaders.forEach { (key, value) ->
+                            if (key !in headers) headers[key] = value
+                        }
+                        type = newType
+                        tlsOn = if (newType == existingType) initialTlsOn else newType in tlsRequired
+                        if (newType == "ssh" && values["server_port"].isNullOrEmpty()) {
+                            values["server_port"] = "22"
+                        }
+                    }
+                }
             }
             Hairline()
-            FieldRows(listOf(
-                FieldSpec("tag", "名称", placeholder = "必填"),
-                FieldSpec("server", "服务器", placeholder = "必填"),
-                FieldSpec("server_port", "端口", FieldKind.NUMBER, placeholder = "必填"),
-            ), values, bools, headers)
-        }
-        GroupTitle("协议")
-        StashCard { FieldRows(protocolFields(type), values, bools, headers) }
-        if (type in tlsCapable) {
-            GroupTitle("TLS")
-            StashCard {
-                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text("启用 TLS", fontSize = 16.sp, color = StashColors.text, modifier = Modifier.weight(1f))
-                    IosSwitch(tlsOn) { tlsOn = it }
-                }
-                if (tlsOn) { Hairline(); FieldRows(tlsFields(type), values, bools, headers) }
+            FieldRows(listOf(FieldSpec("tag", "名称", placeholder = "必填")), values, bools, headers)
+            if (!unknownProtocol && type != "tor") {
+                Hairline()
+                FieldRows(listOf(
+                    FieldSpec("server", "服务器", placeholder = "必填"),
+                    FieldSpec("server_port", "端口", FieldKind.NUMBER, placeholder = "必填"),
+                ), values, bools, headers)
             }
         }
-        if (type in transportCapable) {
-            GroupTitle("传输")
-            StashCard { FieldRows(transportFields(), values, bools, headers) }
+        if (unknownProtocol) {
+            GroupNote("未知协议，表单不编辑其字段；保存时原样保留，仅名称、前置代理与加入策略组可改。")
+        } else {
+            GroupTitle("协议")
+            StashCard {
+                val specs = protocolFields(type)
+                specs.forEachIndexed { specIndex, spec ->
+                    if (specIndex > 0) Hairline()
+                    if (spec.key == "handshake_detour") {
+                        SingleRefRow(spec.label, values[spec.key].orEmpty(),
+                            outboundSelectorOptions(config).filter { it.tag != values["tag"] }) {
+                            values[spec.key] = it
+                        }
+                    } else {
+                        FieldRows(listOf(spec), values, bools, headers)
+                    }
+                }
+            }
+            if (type in tlsCapable) {
+                GroupTitle("TLS")
+                StashCard {
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text("启用 TLS", fontSize = 16.sp, color = StashColors.text, modifier = Modifier.weight(1f))
+                        IosSwitch(tlsOn) { tlsOn = it }
+                    }
+                    if (tlsOn) { Hairline(); FieldRows(tlsFields(type), values, bools, headers) }
+                }
+            }
+            if (type in transportCapable) {
+                GroupTitle("传输")
+                StashCard { FieldRows(transportFields(), values, bools, headers) }
+            }
         }
         GroupTitle("路由")
         StashCard {
-            val detourOptions = (config.nodes + config.groups).map { it.optString("tag") }
-                .filter { it.isNotEmpty() && it != values["tag"] } + listOf("direct")
-            FieldRows(listOf(FieldSpec("detour", "前置代理", FieldKind.ENUM, detourOptions)), values, bools, headers)
+            SingleRefRow("前置代理", values["detour"].orEmpty(),
+                outboundSelectorOptions(config).filter { it.tag != values["tag"] }) {
+                values["detour"] = it
+            }
         }
         CheckRows("加入策略组", config.groups.map { it.optString("tag") }, joinGroups.toMutableSet().also {
             // bridge snapshot set back into observable list on toggle via recomposition key
@@ -572,8 +1262,14 @@ internal fun providerFields(type: String): List<FieldSpec> = buildList {
 
 @Composable
 internal fun ProviderForm(config: ConfigInfo, index: Int?, onClose: () -> Unit, onSave: (JSONObject) -> Unit) {
+    val context = LocalContext.current
     val existing = index?.let { config.providers.getOrNull(it) }
-    var type by remember { mutableStateOf(existing?.optString("type")?.ifEmpty { "remote" } ?: "remote") }
+    val existingType = existing?.optString("type") ?: ""
+    // Unknown provider type: read-only apart from tag/membership, so
+    // url/update_interval etc. are not stripped by a form that does
+    // not understand them.
+    val unknownType = existing != null && existingType !in setOf("remote", "local")
+    var type by remember { mutableStateOf(if (unknownType) existingType else existingType.ifEmpty { "remote" }) }
     val values = remember { mutableStateMapOf<String, String>() }
     val bools = remember { mutableStateMapOf<String, Boolean>() }
     val headers = remember { mutableStateMapOf<String, MutableList<Pair<String, String>>>() }
@@ -591,41 +1287,74 @@ internal fun ProviderForm(config: ConfigInfo, index: Int?, onClose: () -> Unit, 
     LaunchedEffect(Unit) {
         val base = existing ?: JSONObject()
         values["tag"] = base.optString("tag")
-        loadFields(base, providerFields("remote") + providerFields("local"), values, bools, headers)
+        if (!unknownType) {
+            loadFields(base, providerFields("remote") + providerFields("local"), values, bools, headers)
+        }
     }
     FormScaffold(if (existing == null) "新建代理集" else "编辑代理集", onClose, onDone = {
+        val newTag = values["tag"].orEmpty().trim()
+        if (newTag.isEmpty()) { Snack.show("请填写代理集名称"); return@FormScaffold }
+        if (!unknownType && type == "remote" && values["url"].orEmpty().isBlank()) {
+            Snack.show("请填写订阅链接"); return@FormScaffold
+        }
+        if (!unknownType && type == "local" && values["path"].orEmpty().isBlank()) {
+            Snack.show("请填写文件路径"); return@FormScaffold
+        }
         val root = config.root.deepCopy()
         val providers = root.ensureArray("providers")
         val provider = existing?.deepCopy() ?: JSONObject()
-        provider.put("type", type)
-        provider.put("tag", values["tag"].orEmpty().trim())
-        applyFields(provider, providerFields(type), values, bools, headers)
-        if (type != "remote") listOf("url", "user_agent", "update_interval", "include", "exclude").forEach { provider.remove(it) }
-        if (existing == null) providers.put(provider) else providers.put(index, provider)
-        val newTag = provider.optString("tag")
-        root.optJSONArray("outbounds").toObjects()
-            .filter { it.optString("type") in setOf("selector", "urltest", "loadbalance") }
-            .forEach { group ->
-                val refs = group.ensureArray("providers")
-                val current = (0 until refs.length()).map { refs.optString(it) }.toMutableList()
-                current.remove(existing?.optString("tag") ?: newTag)
-                if (group.optString("tag") in joinGroups && newTag !in current) current.add(newTag)
-                if (current.isEmpty()) group.remove("providers")
-                else group.put("providers", JSONArray().also { arr -> current.forEach { arr.put(it) } })
+        if (!unknownType) {
+            provider.put("type", type)
+            applyFields(provider, providerFields(type), values, bools, headers)
+            // Remote-only fields are dropped only on an actual
+            // remote -> local conversion, not on every save.
+            if (type == "local" && existingType == "remote") {
+                listOf("url", "user_agent", "update_interval", "include", "exclude")
+                    .forEach { provider.remove(it) }
             }
+        }
+        provider.put("tag", newTag)
+        if (existing == null) providers.put(provider) else {
+            providers.putAtRawOrAppend(providers.rawIndexOfObject(index ?: -1), provider)
+        }
+        val oldTag = existing?.optString("tag") ?: ""
+        if (oldTag.isNotEmpty() && oldTag != newTag &&
+            !renameReferences(context, root, oldTag, newTag, "provider")) {
+            Snack.show("有多个代理集同名「$oldTag」，引用未自动同步")
+        }
+        syncGroupMembership(root, newTag, joinGroups.toSet(), "providers")
         onSave(root)
     }) {
         GroupTitle("代理集")
         StashCard {
-            DropdownRow("类型", listOf("订阅链接", "本地文件"), if (type == "remote") 0 else 1) {
-                type = if (it == 0) "remote" else "local"
+            if (unknownType) {
+                FormRow("类型", existingType.ifEmpty { "（无类型）" })
+            } else {
+                DropdownRow("类型", listOf("订阅链接", "本地文件"), if (type == "remote") 0 else 1) {
+                    type = if (it == 0) "remote" else "local"
+                }
             }
             Hairline()
             FieldRows(listOf(FieldSpec("tag", "名称", placeholder = "必填")), values, bools, headers)
         }
-        GroupTitle("订阅")
-        StashCard { FieldRows(providerFields(type), values, bools, headers) }
-        GroupNote("所有字段可选，空白不写入。")
+        if (unknownType) {
+            GroupNote("未知代理集类型，表单不编辑其字段；保存时原样保留，仅名称与加入策略组可改。")
+        } else {
+            GroupTitle("订阅")
+            StashCard {
+                val specs = providerFields(type)
+                specs.forEachIndexed { specIndex, spec ->
+                    if (specIndex > 0) Hairline()
+                    if (spec.key == "download_detour") {
+                        SingleRefRow(spec.label, values[spec.key].orEmpty(),
+                            outboundSelectorOptions(config)) { values[spec.key] = it }
+                    } else {
+                        FieldRows(listOf(spec), values, bools, headers)
+                    }
+                }
+            }
+            GroupNote("空白字段不写入。")
+        }
         CheckRows("加入策略组", config.groups.map { it.optString("tag") }, joinGroups.toMutableSet().let { snapshot ->
             remember(snapshot) { object : MutableSet<String> by snapshot {
                 override fun add(element: String): Boolean { joinGroups.add(element); return snapshot.add(element) }
@@ -639,6 +1368,7 @@ internal fun ProviderForm(config: ConfigInfo, index: Int?, onClose: () -> Unit, 
 // ---------- group form ----------
 @Composable
 internal fun GroupForm(config: ConfigInfo, index: Int?, onClose: () -> Unit, onSave: (JSONObject) -> Unit) {
+    val context = LocalContext.current
     val existing = index?.let { config.groups.getOrNull(it) }
     var type by remember { mutableStateOf(existing?.optString("type")?.ifEmpty { "selector" } ?: "selector") }
     val values = remember { mutableStateMapOf<String, String>() }
@@ -665,20 +1395,33 @@ internal fun GroupForm(config: ConfigInfo, index: Int?, onClose: () -> Unit, onS
         loadFields(existing ?: JSONObject(), specs, values, bools, headers)
     }
     FormScaffold(if (existing == null) "新建策略组" else "编辑策略组", onClose, onDone = {
+        val newTag = values["tag"].orEmpty().trim()
+        if (newTag.isEmpty()) { Snack.show("请填写策略组名称"); return@FormScaffold }
+        if (members.isEmpty() && providerRefs.isEmpty() && bools["use_all_providers"] != true) {
+            Snack.show("请至少选择成员节点或代理集"); return@FormScaffold
+        }
         val root = config.root.deepCopy()
         val outbounds = root.ensureArray("outbounds")
         val group = existing?.deepCopy() ?: JSONObject()
         group.put("type", type)
-        group.put("tag", values["tag"].orEmpty().trim())
-        group.put("outbounds", JSONArray().also { arr -> members.forEach { arr.put(it) } })
+        group.put("tag", newTag)
+        // A pure-provider group has no outbounds key at all; writing
+        // outbounds: [] made the kernel reject/empty the group.
+        if (members.isEmpty()) group.remove("outbounds")
+        else group.put("outbounds", JSONArray().also { arr -> members.forEach { arr.put(it) } })
         if (providerRefs.isEmpty()) group.remove("providers")
         else group.put("providers", JSONArray().also { arr -> providerRefs.forEach { arr.put(it) } })
         applyFields(group, specs, values, bools, headers)
         if (existing == null) outbounds.put(group) else {
-            val tag = existing.optString("tag")
-            for (i in 0 until outbounds.length()) {
-                if (outbounds.optJSONObject(i)?.optString("tag") == tag) { outbounds.put(i, group); break }
+            val rawIndex = outbounds.rawIndexOfObject(index ?: -1) {
+                it.optString("type") in groupOutboundTypes
             }
+            outbounds.putAtRawOrAppend(rawIndex, group)
+        }
+        val oldTag = existing?.optString("tag") ?: ""
+        if (oldTag.isNotEmpty() && oldTag != newTag &&
+            !renameReferences(context, root, oldTag, newTag, "outbound")) {
+            Snack.show("有多个出站同名「$oldTag」，引用未自动同步")
         }
         onSave(root)
     }) {
@@ -694,20 +1437,41 @@ internal fun GroupForm(config: ConfigInfo, index: Int?, onClose: () -> Unit, onS
         val memberOptions = (config.nodes.map { it.optString("tag") } +
             config.groups.map { it.optString("tag") }.filter { it != values["tag"] } +
             listOf("direct", "block")).filter { it.isNotEmpty() }.distinct()
-        CheckRows("成员节点", memberOptions, members.toMutableSet().let { snapshot ->
+        // Members that are not pickable options (provider node names,
+        // old references) stay in the list and are written back.
+        CheckRows("成员节点", (memberOptions + members).distinct(), members.toMutableSet().let { snapshot ->
             remember(snapshot) { object : MutableSet<String> by snapshot {
                 override fun add(element: String): Boolean { members.add(element); return snapshot.add(element) }
                 override fun remove(element: String): Boolean { members.remove(element); return snapshot.remove(element) }
             } }
         })
-        CheckRows("代理集", config.providers.map { it.optString("tag") }, providerRefs.toMutableSet().let { snapshot ->
+        CheckRows("代理集", (config.providers.map { it.optString("tag") } + providerRefs)
+            .filter { it.isNotEmpty() }.distinct(), providerRefs.toMutableSet().let { snapshot ->
             remember(snapshot) { object : MutableSet<String> by snapshot {
                 override fun add(element: String): Boolean { providerRefs.add(element); return snapshot.add(element) }
                 override fun remove(element: String): Boolean { providerRefs.remove(element); return snapshot.remove(element) }
             } }
         })
         GroupTitle("选项")
-        StashCard { FieldRows(specs, values, bools, headers) }
+        StashCard {
+            specs.forEachIndexed { specIndex, spec ->
+                if (specIndex > 0) Hairline()
+                if (spec.key == "default") {
+                    // Default is chosen from members first, then any
+                    // outbound; an old default missing from the config
+                    // stays visible via the legacy option.
+                    val memberRefs = members.distinct()
+                        .map { RefOption(it, "成员节点") }
+                    val rest = outboundSelectorOptions(config, includeBlock = true)
+                        .filter { ref -> memberRefs.none { it.tag == ref.tag } }
+                    SingleRefRow(spec.label, values[spec.key].orEmpty(), memberRefs + rest) {
+                        values[spec.key] = it
+                    }
+                } else {
+                    FieldRows(listOf(spec), values, bools, headers)
+                }
+            }
+        }
         Spacer(Modifier.height(24.dp))
     }
 }
@@ -718,7 +1482,10 @@ internal fun GroupForm(config: ConfigInfo, index: Int?, onClose: () -> Unit, onS
 // condition keys, a logical node holds mode + child conditions, and
 // children may themselves be logical. The old form flattened one level,
 // so and[wifi, or[keyword, rule_set]] lost the inner or entirely.
-internal data class CondEntry(val key: String, val value: String, val scalar: Boolean = false)
+internal data class CondEntry(
+    val key: String, val value: String, val scalar: Boolean = false,
+    val invert: Boolean = false,
+)
 
 internal data class RuleCondData(
     val key: String,
@@ -729,30 +1496,54 @@ internal data class RuleCondData(
     val children: List<RuleCondData> = emptyList(),
     val extraEntries: List<CondEntry> = emptyList(),
     val rawExtra: JSONObject? = null,
+    /** Non-object elements of a logical rules array, kept verbatim at
+     *  their original positions instead of being dropped. */
+    val rawChildren: List<Pair<Int, Any?>> = emptyList(),
 )
 
 private val boolCondKeys = setOf(
     "ip_is_private", "source_ip_is_private", "network_is_expensive", "network_is_constrained",
 )
 
+/** Condition keys whose value is a reference list (selector-edited). */
+internal val multiRefCondKeys = setOf("rule_set", "inbound")
+
 internal fun parseRuleCond(obj: JSONObject, conditionTypes: List<String>): RuleCondData {
     val raw = obj.deepCopy()
     val invert = obj.optBoolean("invert")
     raw.remove("type"); raw.remove("mode"); raw.remove("rules"); raw.remove("invert")
     if (obj.optString("type") == "logical") {
+        val rules = obj.optJSONArray("rules")
+        if (rules == null && obj.has("rules")) {
+            // Malformed (non-array) rules: keep it in rawExtra so the
+            // rebuild writes it back instead of dropping it.
+            raw.put("rules", obj.opt("rules"))
+        }
+        val children = mutableListOf<RuleCondData>()
+        val rawChildren = mutableListOf<Pair<Int, Any?>>()
+        if (rules != null) {
+            for (i in 0 until rules.length()) {
+                val child = rules.optJSONObject(i)
+                if (child != null) children.add(parseRuleCond(child, conditionTypes))
+                else rawChildren.add(i to rules.opt(i))
+            }
+        }
         return RuleCondData(
             key = "logical",
             mode = obj.optString("mode").ifEmpty { "and" },
             invert = invert,
-            children = obj.optJSONArray("rules").toObjects().map { parseRuleCond(it, conditionTypes) },
+            children = children,
             rawExtra = raw.takeIf { it.length() > 0 },
+            rawChildren = rawChildren,
         )
     }
     val present = conditionTypes.filter { it != "logical" && obj.has(it) }
     present.forEach { raw.remove(it) }
     fun entry(key: String): CondEntry {
         val value = obj.opt(key)
-        val scalar = value !is JSONArray && key !in boolCondKeys && key != "ip_version"
+        // Remember scalar vs array so port: 443 stays a number and
+        // ip_version: [4, 6] does not collapse to a single version.
+        val scalar = value !is JSONArray && key !in boolCondKeys
         return CondEntry(key, valueToText(value), scalar)
     }
     if (present.isEmpty()) {
@@ -767,42 +1558,110 @@ internal fun parseRuleCond(obj: JSONObject, conditionTypes: List<String>): RuleC
     )
 }
 
-private fun condValueJson(entry: CondEntry): Any? = when {
-    entry.value.isBlank() && entry.key !in boolCondKeys -> null
-    entry.key in boolCondKeys -> entry.value.trim() != "false"
-    entry.key == "ip_version" -> entry.value.trim().toIntOrNull() ?: 4
-    entry.key in setOf("port", "source_port", "query_type") -> {
-        val items = entry.value.split(",", "\n").map { it.trim() }.filter { it.isNotEmpty() }
-        JSONArray().also { arr ->
-            items.forEach { item -> item.toIntOrNull()?.let { arr.put(it) } ?: arr.put(item) }
+private fun condValueJson(entry: CondEntry): Any? {
+    if (entry.key in boolCondKeys) return entry.value.trim() != "false"
+    if (entry.value.isBlank()) return null
+    val items = splitListText(entry.value)
+    if (items.isEmpty()) return null
+    return when (entry.key) {
+        // [4, 6] stays an array, scalar 4 stays a number.
+        "ip_version" -> {
+            val versions = items.map { it.toIntOrNull() ?: it }
+            if (entry.scalar && versions.size == 1) versions[0]
+            else JSONArray().also { arr -> versions.forEach { arr.put(it) } }
+        }
+        "port", "source_port", "query_type" -> {
+            val parsed = items.map { it.toIntOrNull() ?: it }
+            if (entry.scalar && parsed.size == 1) parsed[0]
+            else JSONArray().also { arr -> parsed.forEach { arr.put(it) } }
+        }
+        // Reference lists are written as tag arrays; a condition that
+        // was a single scalar tag stays scalar while it has one tag.
+        in multiRefCondKeys ->
+            if (entry.scalar && items.size == 1) items[0]
+            else JSONArray().also { arr -> items.forEach { arr.put(it) } }
+        // Regex patterns keep leading/trailing spaces and commas
+        // (array elements were quoted on load when they contain any).
+        else -> if (entry.scalar) {
+            if (isRegexFieldKey(entry.key)) entry.value else entry.value.trim()
+        } else {
+            JSONArray().also { arr -> items.forEach { arr.put(it) } }
         }
     }
-    entry.scalar -> entry.value.trim()
-    else -> textToArray(entry.value)
 }
 
-internal fun buildRuleCond(data: RuleCondData): JSONObject {
+/** Known rule action fields. They live on the rule object itself
+ *  (preserved by the caller's deep copy), never inside a condition,
+ *  so they are stripped from a condition's preserved unknown fields
+ *  when wrapping/nesting would otherwise duplicate them into a
+ *  sub-rule. Unknown action fields are not in this set and survive. */
+internal val ruleActionKeys = setOf(
+    "action", "outbound", "server", "timeout", "rcode", "rewrite_ttl",
+    "client_subnet", "disable_cache", "method", "no_drop", "sniffer",
+)
+
+internal fun buildRuleCond(data: RuleCondData, nested: Boolean = false): JSONObject {
     val obj = data.rawExtra?.deepCopy() ?: JSONObject()
+    // At the rule root the preserved action fields belong on the rule
+    // object; inside a logical sub-rule they would be duplicated
+    // unknown fields, so nested builds strip the known action keys.
+    if (nested) ruleActionKeys.forEach { obj.remove(it) }
     if (data.key == "logical") {
         obj.put("type", "logical")
         obj.put("mode", data.mode.ifEmpty { "and" })
-        obj.put("rules", JSONArray().also { arr ->
-            data.children.forEach { arr.put(buildRuleCond(it)) }
-        })
-    } else if (data.key != "none") {
-        (listOf(CondEntry(data.key, data.value, data.scalar)) + data.extraEntries).forEach { entry ->
-            condValueJson(entry)?.let { obj.put(entry.key, it) }
+        val built = data.children.map { buildRuleCond(it, nested = true) }
+        val rules = JSONArray()
+        var childIndex = 0
+        val total = built.size + data.rawChildren.size
+        for (position in 0 until total) {
+            val rawChild = data.rawChildren.firstOrNull { it.first == position }
+            if (rawChild != null) rules.put(rawChild.second)
+            else if (childIndex < built.size) rules.put(built[childIndex++])
         }
+        while (childIndex < built.size) rules.put(built[childIndex++])
+        if (built.isNotEmpty() || data.rawChildren.isNotEmpty() || !obj.has("rules")) {
+            obj.put("rules", rules)
+        }
+        if (data.invert) obj.put("invert", true)
+        return obj
+    }
+    if (data.key == "none") {
+        if (data.invert) obj.put("invert", true)
+        return obj
+    }
+    val main = CondEntry(data.key, data.value, data.scalar)
+    condValueJson(main)?.let { obj.put(main.key, it) }
+    val invertedExtras = data.extraEntries.filter { it.invert }
+    data.extraEntries.filter { !it.invert }.forEach { entry ->
+        condValueJson(entry)?.let { obj.put(entry.key, it) }
     }
     if (data.invert) obj.put("invert", true)
-    return obj
+    if (invertedExtras.isEmpty()) return obj
+    // A parallel condition with its own invert cannot live in the same
+    // object (invert there applies to the whole conjunction), so it
+    // becomes an inverted child of a logical-and wrapper. The rawExtra
+    // unknown fields stay with the main condition object, not copied
+    // into the wrapper or the children.
+    ruleActionKeys.forEach { obj.remove(it) }
+    val rules = JSONArray().put(obj)
+    invertedExtras.forEach { entry ->
+        val child = JSONObject()
+        condValueJson(entry)?.let { child.put(entry.key, it) }
+        child.put("invert", true)
+        rules.put(child)
+    }
+    return JSONObject()
+        .put("type", "logical")
+        .put("mode", "and")
+        .put("rules", rules)
 }
 
 internal class CondEntryState(entry: CondEntry) {
     var key by mutableStateOf(entry.key)
     var value by mutableStateOf(entry.value)
     var scalar = entry.scalar
-    fun toEntry() = CondEntry(key, value, scalar)
+    var invert by mutableStateOf(entry.invert)
+    fun toEntry() = CondEntry(key, value, scalar, invert)
 }
 
 internal class CondState(data: RuleCondData) {
@@ -817,18 +1676,26 @@ internal class CondState(data: RuleCondData) {
     val extraEntries = mutableStateListOf<CondEntryState>().also { list ->
         data.extraEntries.forEach { list.add(CondEntryState(it)) }
     }
-    private val rawExtra = data.rawExtra
+    private var rawExtra = data.rawExtra
+    private var rawChildren = data.rawChildren
+    /** Drop the preserved unknown fields (used when this condition is
+     *  wrapped into a logical and the child inherits them, so they are
+     *  not duplicated at both levels). */
+    fun clearRawExtra() { rawExtra = null }
     fun restore(data: RuleCondData) {
         key = data.key; mode = data.mode; value = data.value; scalar = data.scalar
         invert = data.invert
         children.clear(); data.children.forEach { children.add(CondState(it)) }
         extraEntries.clear(); data.extraEntries.forEach { extraEntries.add(CondEntryState(it)) }
+        rawExtra = data.rawExtra
+        rawChildren = data.rawChildren
     }
     fun toData(): RuleCondData = RuleCondData(
         key = key, mode = mode, value = value, scalar = scalar, invert = invert,
         children = children.map { it.toData() },
         extraEntries = extraEntries.map { it.toEntry() },
         rawExtra = rawExtra,
+        rawChildren = rawChildren,
     )
 }
 
@@ -871,41 +1738,87 @@ private val condEnumOptions: Map<String, List<String>> = mapOf(
  *  config JSON (the kernel rejects unknown rule fields), so a disabled
  *  rule is removed from the config and kept here until re-enabled. */
 internal object RuleMetaStore {
-    data class DisabledRule(val rule: JSONObject, val remark: String, val index: Int)
+    /** [raw] is the stored sidecar entry verbatim (object with possible
+     *  unknown fields, or a non-object element), preserved on rewrite. */
+    data class DisabledRule(
+        val rule: JSONObject, val remark: String, val index: Int,
+        val raw: Any? = null,
+    )
 
     private fun prefs(context: Context) =
         context.getSharedPreferences("sbr_rule_meta", Context.MODE_PRIVATE)
 
+    /** Key-order-independent JSON text, so a remark survives the rule
+     *  being re-serialised with its keys in a different order. */
+    private fun canonical(value: Any?): String = when (value) {
+        null, JSONObject.NULL -> "null"
+        is JSONObject -> value.keys().asSequence().sorted()
+            .joinToString(",", "{", "}") { key ->
+                JSONObject.quote(key) + ":" + canonical(value.opt(key))
+            }
+        is JSONArray -> (0 until value.length())
+            .joinToString(",", "[", "]") { canonical(value.opt(it)) }
+        is String -> JSONObject.quote(value)
+        else -> value.toString()
+    }
+
     private fun hash(rule: JSONObject): String =
+        MessageDigest.getInstance("SHA-256").digest(canonical(rule).toByteArray())
+            .joinToString("") { "%02x".format(it) }
+
+    private fun legacyHash(rule: JSONObject): String =
         MessageDigest.getInstance("SHA-256").digest(rule.toString().toByteArray())
             .joinToString("") { "%02x".format(it) }
 
-    fun remark(context: Context, kind: String, rule: JSONObject): String =
-        prefs(context).getString("remark:$kind:${hash(rule)}", "") ?: ""
+    fun remark(context: Context, kind: String, rule: JSONObject): String {
+        val prefs = prefs(context)
+        return prefs.getString("remark:$kind:${hash(rule)}", null)
+            ?: prefs.getString("remark:$kind:${legacyHash(rule)}", "") ?: ""
+    }
 
     fun saveRemark(context: Context, kind: String, rule: JSONObject, remark: String) {
         val key = "remark:$kind:${hash(rule)}"
+        val legacyKey = "remark:$kind:${legacyHash(rule)}"
+        // commit(), not apply(): the sidecar must be durable before the
+        // caller proceeds, or a crash between config save and the
+        // async prefs flush loses/duplicates the rule state.
         prefs(context).edit().apply {
             if (remark.isBlank()) remove(key) else putString(key, remark)
-        }.apply()
+            if (legacyKey != key) remove(legacyKey)
+        }.commit()
     }
 
     fun disabled(context: Context, kind: String): List<DisabledRule> {
         val raw = prefs(context).getString("disabled:$kind", null) ?: return emptyList()
         return runCatching {
-            JSONArray(raw).toObjects().map {
-                DisabledRule(it.optJSONObject("rule") ?: JSONObject(),
-                    it.optString("remark"), it.optInt("index"))
+            val array = JSONArray(raw)
+            (0 until array.length()).map { i ->
+                val entry = array.optJSONObject(i)
+                if (entry != null) {
+                    DisabledRule(entry.optJSONObject("rule") ?: JSONObject(),
+                        entry.optString("remark"), entry.optInt("index"), entry)
+                } else {
+                    // Keep non-object elements so a rewrite does not
+                    // silently drop them or shift the other indices.
+                    DisabledRule(JSONObject(), "", i, array.opt(i))
+                }
             }
         }.getOrDefault(emptyList())
     }
 
-    fun saveDisabled(context: Context, kind: String, rules: List<DisabledRule>) {
+    fun saveDisabled(context: Context, kind: String, rules: List<DisabledRule>): Boolean {
         val array = JSONArray()
-        rules.forEach {
-            array.put(JSONObject().put("rule", it.rule).put("remark", it.remark).put("index", it.index))
+        rules.forEach { entry ->
+            when (val raw = entry.raw) {
+                is JSONObject -> array.put(raw.deepCopy()
+                    .put("rule", entry.rule).put("remark", entry.remark)
+                    .put("index", entry.index))
+                null -> array.put(JSONObject().put("rule", entry.rule)
+                    .put("remark", entry.remark).put("index", entry.index))
+                else -> array.put(raw)
+            }
         }
-        prefs(context).edit().putString("disabled:$kind", array.toString()).apply()
+        return prefs(context).edit().putString("disabled:$kind", array.toString()).commit()
     }
 }
 
@@ -1024,6 +1937,7 @@ private fun ConditionRows(
 @Composable
 private fun ConditionPage(
     initial: CondState, options: List<String>, isNew: Boolean,
+    refs: CondRefOptions = CondRefOptions(),
     onDismiss: () -> Unit, onConfirm: (CondState) -> Unit,
 ) {
     val state = remember { CondState(initial.toData()) }
@@ -1051,21 +1965,22 @@ private fun ConditionPage(
         )
     }
     when (val target = childTarget) {
-        is CondPageTarget.EditNode -> ConditionPage(target.state, options, false,
+        is CondPageTarget.EditNode -> ConditionPage(target.state, options, false, refs, refs,
             onDismiss = { childTarget = null },
             onConfirm = { edited -> target.state.restore(edited.toData()); childTarget = null })
         is CondPageTarget.AddNode -> ConditionPage(
-            CondState(RuleCondData("domain_suffix")), options, true,
+            CondState(RuleCondData("domain_suffix")), options, true, refs, refs,
             onDismiss = { childTarget = null },
             onConfirm = { added -> target.parent?.children?.add(added); childTarget = null })
-        is CondPageTarget.EditExtra -> ExtraConditionPage(target.entry, options, false,
+        is CondPageTarget.EditExtra -> ExtraConditionPage(target.entry, options, false, refs,
             onDismiss = { childTarget = null },
             onConfirm = { edited ->
                 target.entry.key = edited.key; target.entry.value = edited.value
-                target.entry.scalar = edited.scalar; childTarget = null
+                target.entry.scalar = edited.scalar; target.entry.invert = edited.invert
+                childTarget = null
             })
         is CondPageTarget.AddExtra -> ExtraConditionPage(
-            CondEntryState(CondEntry("domain_suffix", "")), options, true,
+            CondEntryState(CondEntry("domain_suffix", "")), options, true, refs, refs,
             onDismiss = { childTarget = null },
             onConfirm = { added -> target.parent.extraEntries.add(added); childTarget = null })
         null -> Unit
@@ -1123,6 +2038,16 @@ private fun ConditionPage(
                     GroupTitle("值")
                     StashCard {
                         when {
+                            state.key in multiRefCondKeys -> MultiRefRow(
+                                "值",
+                                splitListText(state.value),
+                                if (state.key == "rule_set") refs.ruleSets else refs.inbounds,
+                            ) { selected ->
+                                state.value = selected.joinToString(", ") { quoteListItem(it) }
+                            }
+                            state.key == "preferred_by" -> SingleRefRow(
+                                "值", state.value.trim(), refs.outbounds,
+                            ) { state.value = it }
                             state.key in boolCondKeys -> Row(
                                 Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
                                 verticalAlignment = Alignment.CenterVertically,
@@ -1146,7 +2071,7 @@ private fun ConditionPage(
                             ) {
                                 Text("值", fontSize = 16.sp, color = StashColors.text)
                                 Spacer(Modifier.width(12.dp))
-                                BasicField(state.value, "逗号分隔", Modifier.weight(1f)) {
+                                BasicField(state.value, "逗号分隔，含逗号的值用引号包住", Modifier.weight(1f)) {
                                     state.value = it
                                 }
                             }
@@ -1155,7 +2080,7 @@ private fun ConditionPage(
                             Hairline()
                             ConditionRow(
                                 if (entry.value.isBlank()) "未填写" else entry.value.trim(),
-                                condTypeLabel(entry.key), 0,
+                                condTypeLabel(entry.key) + if (entry.invert) "（反选）" else "", 0,
                                 onClick = { childTarget = CondPageTarget.EditExtra(entry) },
                                 onLongPress = { state.extraEntries.removeAt(index) })
                         }
@@ -1181,20 +2106,22 @@ private fun ConditionPage(
     }
 }
 
-/** Parallel (extra) condition page: leaf only, no logical / invert. */
+/** Parallel (extra) condition page: leaf only, no logical. Its invert
+ *  switch is real: buildRuleCond emits an inverted logical child. */
 @Composable
 private fun ExtraConditionPage(
     initial: CondEntryState, options: List<String>, isNew: Boolean,
+    refs: CondRefOptions = CondRefOptions(),
     onDismiss: () -> Unit, onConfirm: (CondEntryState) -> Unit,
 ) {
     val leafOptions = options.filter { it != "logical" }
     val state = remember {
-        CondState(RuleCondData(initial.key, value = initial.value, scalar = initial.scalar))
+        CondState(RuleCondData(initial.key, value = initial.value,
+            scalar = initial.scalar, invert = initial.invert))
     }
-    // Reuse the condition page without logical in the type picker; the
-    // invert row it shows is dropped on confirm for parallel entries.
-    ConditionPage(state, leafOptions, isNew, onDismiss = onDismiss) { edited ->
-        onConfirm(CondEntryState(CondEntry(edited.key, edited.value, edited.scalar)))
+    ConditionPage(state, leafOptions, isNew, refs, onDismiss = onDismiss) { edited ->
+        onConfirm(CondEntryState(
+            CondEntry(edited.key, edited.value, edited.scalar, edited.invert)))
     }
 }
 
@@ -1202,6 +2129,7 @@ private fun ExtraConditionPage(
 @Composable
 private fun RulePageScaffold(
     title: String, groupLabel: String, cond: CondState, options: List<String>,
+    refs: CondRefOptions = CondRefOptions(),
     initialEnabled: Boolean, initialRemark: String,
     onClose: () -> Unit, onDone: (Boolean, String) -> Unit,
     targetContent: @Composable ColumnScope.() -> Unit,
@@ -1224,7 +2152,10 @@ private fun RulePageScaffold(
                     cond.mode = mode
                 } else {
                     // Wrap the current single condition into a logical.
+                    // The child inherits the preserved unknown fields;
+                    // the wrapper must not keep a second copy.
                     val child = CondState(cond.toData())
+                    cond.clearRawExtra()
                     cond.key = "logical"; cond.mode = mode; cond.value = ""
                     cond.invert = false; cond.extraEntries.clear()
                     cond.children.clear()
@@ -1251,6 +2182,7 @@ private fun RulePageScaffold(
                 } else {
                     // Root was a single condition: wrap both into logical and.
                     val child = CondState(cond.toData())
+                    cond.clearRawExtra()
                     cond.key = "logical"; cond.mode = "and"; cond.value = ""
                     cond.invert = false; cond.extraEntries.clear(); cond.children.clear()
                     if (child.key != "none") cond.children.add(child)
@@ -1258,11 +2190,12 @@ private fun RulePageScaffold(
                 }
                 pageTarget = null
             })
-        is CondPageTarget.EditExtra -> ExtraConditionPage(target.entry, options, false,
+        is CondPageTarget.EditExtra -> ExtraConditionPage(target.entry, options, false, refs,
             onDismiss = { pageTarget = null },
             onConfirm = { edited ->
                 target.entry.key = edited.key; target.entry.value = edited.value
-                target.entry.scalar = edited.scalar; pageTarget = null
+                target.entry.scalar = edited.scalar; target.entry.invert = edited.invert
+                pageTarget = null
             })
         is CondPageTarget.AddExtra -> ExtraConditionPage(
             CondEntryState(CondEntry("domain_suffix", "")), options, true,
@@ -1313,7 +2246,7 @@ private fun RulePageScaffold(
                         Hairline()
                         ConditionRow(
                             if (entry.value.isBlank()) "未填写" else entry.value.trim(),
-                            condTypeLabel(entry.key), 0,
+                            condTypeLabel(entry.key) + if (entry.invert) "（反选）" else "", 0,
                             onClick = { pageTarget = CondPageTarget.EditExtra(entry) },
                             onLongPress = { cond.extraEntries.removeAt(index) })
                     }
@@ -1339,19 +2272,41 @@ private fun RulePageScaffold(
     }
 }
 
-/** Applies an enabled/disabled save to the config root + local sidecar. */
-private fun applyRuleSave(
+/**
+ * Prepare an enabled/disabled rule save: mutate [root]'s rule array
+ * now, and return the sidecar (disabled list + remark) commit for the
+ * caller to run AFTER dispatching the config save. Previously the
+ * sidecar was written first (with async apply()), so a failed config
+ * save left a disabled copy next to the still-enabled rule, or lost a
+ * re-enabled rule from both places. The config write itself is async
+ * in the parent with no failure callback, so this ordering plus
+ * synchronous commit() and de-duplication is the strongest guarantee
+ * available here; a config-write failure after dispatch can still
+ * desync the sidecar (needs a save-result callback to fix fully).
+ *
+ * [rawIndex] is the rule's index in the raw config array (not the
+ * filtered object list). [originalRule] identifies the disabled entry
+ * being edited, so a double-tap or stale page cannot remove a
+ * different entry. Returns null when the disabled entry is already
+ * gone/changed — the caller must abort without saving.
+ */
+private fun prepareRuleSave(
     context: Context, kind: String, root: JSONObject, arrayPath: Pair<String, String>,
-    rule: JSONObject, index: Int?, disabledIndex: Int?, enabled: Boolean, remark: String,
-) {
+    rule: JSONObject, rawIndex: Int?, disabledIndex: Int?, enabled: Boolean,
+    remark: String, originalRule: JSONObject?,
+): (() -> Unit)? {
     val array = root.ensureObject(arrayPath.first).ensureArray(arrayPath.second)
     val disabled = RuleMetaStore.disabled(context, kind).toMutableList()
+    if (disabledIndex != null) {
+        val entry = disabled.getOrNull(disabledIndex)
+        if (entry == null) return null
+        if (originalRule != null && !jsonEquals(entry.rule, originalRule)) return null
+    }
     when {
         enabled -> {
             if (disabledIndex != null) {
-                val entry = disabled.getOrNull(disabledIndex)
-                if (entry != null) disabled.removeAt(disabledIndex)
-                val insertAt = (entry?.index ?: array.length()).coerceIn(0, array.length())
+                val entry = disabled.removeAt(disabledIndex)
+                val insertAt = entry.index.coerceIn(0, array.length())
                 val rebuilt = JSONArray()
                 for (i in 0 until array.length()) {
                     if (i == insertAt) rebuilt.put(rule)
@@ -1359,24 +2314,42 @@ private fun applyRuleSave(
                 }
                 if (insertAt >= array.length()) rebuilt.put(rule)
                 root.ensureObject(arrayPath.first).put(arrayPath.second, rebuilt)
-            } else if (index == null) {
+            } else if (rawIndex == null || rawIndex !in 0 until array.length()) {
                 array.put(rule)
             } else {
-                array.put(index, rule)
+                array.put(rawIndex, rule)
             }
-            RuleMetaStore.saveRemark(context, kind, rule, remark)
         }
         disabledIndex != null -> {
-            val entry = disabled.getOrNull(disabledIndex)
-            val updated = RuleMetaStore.DisabledRule(rule, remark, entry?.index ?: array.length())
-            if (entry != null) disabled[disabledIndex] = updated else disabled.add(updated)
+            val entry = disabled[disabledIndex]
+            disabled[disabledIndex] =
+                RuleMetaStore.DisabledRule(rule, remark, entry.index, entry.raw)
         }
         else -> {
-            if (index != null && index in 0 until array.length()) array.remove(index)
-            disabled.add(RuleMetaStore.DisabledRule(rule, remark, index ?: array.length()))
+            if (rawIndex != null && rawIndex in 0 until array.length()) {
+                array.remove(rawIndex)
+            }
+            // De-duplicate: retrying/double-tapping a disable must not
+            // stack identical disabled copies.
+            val alreadyDisabled = disabled.any {
+                it.index == (rawIndex ?: array.length()) && jsonEquals(it.rule, rule)
+            }
+            if (!alreadyDisabled) {
+                disabled.add(RuleMetaStore.DisabledRule(
+                    rule, remark, rawIndex ?: array.length()))
+            }
         }
     }
-    RuleMetaStore.saveDisabled(context, kind, disabled)
+    return {
+        if (!RuleMetaStore.saveDisabled(context, kind, disabled)) {
+            Snack.show("禁用规则保存失败")
+        }
+        RuleMetaStore.saveRemark(context, kind, rule, remark)
+        if (originalRule != null && !jsonEquals(originalRule, rule)) {
+            // The remark moved to the edited rule's hash; clear the old.
+            RuleMetaStore.saveRemark(context, kind, originalRule, "")
+        }
+    }
 }
 
 // ---------- route rule form ----------
@@ -1401,7 +2374,11 @@ internal fun RuleForm(
         CondState(if (existing == null) RuleCondData("logical", mode = "and")
             else parseRuleCond(existing, ruleConditionTypes))
     }
-    var action by remember { mutableStateOf(existing?.optString("action")?.ifEmpty { "route" } ?: "route") }
+    val existingAction = existing?.optString("action") ?: ""
+    // An action the form does not know is preserved with all its
+    // fields; only known actions get their fields cleaned up.
+    val unknownAction = existingAction.isNotEmpty() && existingAction !in ruleActions
+    var action by remember { mutableStateOf(existingAction.ifEmpty { "route" }) }
     val values = remember { mutableStateMapOf<String, String>() }
     val bools = remember { mutableStateMapOf<String, Boolean>() }
     val headers = remember { mutableStateMapOf<String, MutableList<Pair<String, String>>>() }
@@ -1412,47 +2389,75 @@ internal fun RuleForm(
     RulePageScaffold(
         title = if (existing == null) "添加规则" else "编辑规则",
         groupLabel = "规则", cond = cond, options = ruleConditionTypes,
+        refs = CondRefOptions(
+            ruleSets = ruleSetSelectorOptions(config),
+            outbounds = outboundSelectorOptions(config, includeBlock = true),
+            inbounds = inboundSelectorOptions(config),
+        ),
         initialEnabled = disabledIndex == null,
         initialRemark = disabledEntry?.remark
             ?: existing?.let { RuleMetaStore.remark(context, "route", it) } ?: "",
         onClose = onClose,
         onDone = { enabled, remark ->
+            if (!unknownAction && action == "route" &&
+                values["outbound"].orEmpty().isBlank()) {
+                Snack.show("请选择目标出站"); return@RulePageScaffold
+            }
             val root = config.root.deepCopy()
             val rule = existing?.deepCopy() ?: JSONObject()
             ruleConditionTypes.filter { it != "logical" }.forEach { rule.remove(it) }
             rule.remove("type"); rule.remove("mode"); rule.remove("rules"); rule.remove("invert")
             val built = buildRuleCond(cond.toData())
             built.keys().forEach { rule.put(it, built.opt(it)) }
-            rule.put("action", action)
-            if (action == "route") {
-                val outbound = values["outbound"].orEmpty().trim()
-                if (outbound.isEmpty()) rule.remove("outbound") else rule.put("outbound", outbound)
-            } else rule.remove("outbound")
-            val timeout = values["timeout"].orEmpty().trim()
-            if (timeout.isEmpty()) rule.remove("timeout") else rule.put("timeout", timeout)
-            applyRuleSave(context, "route", root, "route" to "rules",
-                rule, index, disabledIndex, enabled, remark)
-            onSave(root)
+            if (!unknownAction) {
+                rule.put("action", action)
+                if (action == "route") rule.put("outbound", values["outbound"].orEmpty().trim())
+                else rule.remove("outbound")
+                if (action == "sniff" || action == "resolve") {
+                    val timeout = values["timeout"].orEmpty().trim()
+                    if (timeout.isEmpty()) rule.remove("timeout") else rule.put("timeout", timeout)
+                } else rule.remove("timeout")
+                if (action != "reject") { rule.remove("method"); rule.remove("no_drop") }
+                if (action != "sniff") rule.remove("sniffer")
+            }
+            val rawIndex = if (index == null || disabledIndex != null) null else
+                config.root.optJSONObject("route")?.optJSONArray("rules")
+                    .rawIndexOfObject(index)
+            val commit = prepareRuleSave(context, "route", root, "route" to "rules",
+                rule, rawIndex, disabledIndex, enabled, remark, existing)
+            if (commit == null) {
+                Snack.show("该规则已被修改，请返回刷新")
+            } else {
+                onSave(root)
+                commit()
+            }
         },
     ) {
         GroupTitle("目标")
         StashCard {
-            DropdownRow("动作", ruleActions.map { actionMeta[it]?.first ?: it },
-                ruleActions.indexOf(action).coerceAtLeast(0),
-                descriptions = ruleActions.map { actionMeta[it]?.second.orEmpty() },
-                forceFullScreen = true) {
-                action = ruleActions[it]
+            if (unknownAction) {
+                FormRow("动作", existingAction)
+            } else {
+                DropdownRow("动作", ruleActions.map { actionMeta[it]?.first ?: it },
+                    ruleActions.indexOf(action).coerceAtLeast(0),
+                    descriptions = ruleActions.map { actionMeta[it]?.second.orEmpty() },
+                    forceFullScreen = true) {
+                    action = ruleActions[it]
+                }
             }
-            if (action == "route") {
+            if (!unknownAction && action == "route") {
                 Hairline()
-                val outboundOptions = (config.groups + config.nodes).map { it.optString("tag") } + listOf("direct", "block")
-                FieldRows(listOf(FieldSpec("outbound", "目标", FieldKind.ENUM, outboundOptions.distinct())), values, bools, headers)
+                SingleRefRow("目标", values["outbound"].orEmpty(),
+                    outboundSelectorOptions(config, includeBlock = true)) {
+                    values["outbound"] = it
+                }
             }
-            if (action == "sniff" || action == "resolve") {
+            if (!unknownAction && (action == "sniff" || action == "resolve")) {
                 Hairline()
                 FieldRows(listOf(FieldSpec("timeout", "超时", placeholder = "如 1s")), values, bools, headers)
             }
         }
+        if (unknownAction) GroupNote("未知动作，保存时原样保留其字段。")
     }
 }
 
@@ -1480,9 +2485,10 @@ internal fun DnsRuleForm(
     }
     // Legacy rules carry server/outbound with no action; keep editing them
     // as route and write server (unknown fields survive via deepCopy).
-    var action by remember {
-        mutableStateOf(existing?.optString("action")?.ifEmpty { "route" } ?: "route")
-    }
+    // A present-but-unknown action (e.g. evaluate) is preserved as-is.
+    val existingAction = existing?.optString("action") ?: ""
+    val unknownAction = existingAction.isNotEmpty() && existingAction !in dnsRuleActions
+    var action by remember { mutableStateOf(existingAction.ifEmpty { "route" }) }
     val values = remember { mutableStateMapOf<String, String>() }
     val bools = remember { mutableStateMapOf<String, Boolean>() }
     val headers = remember { mutableStateMapOf<String, MutableList<Pair<String, String>>>() }
@@ -1496,69 +2502,109 @@ internal fun DnsRuleForm(
     RulePageScaffold(
         title = if (existing == null) "添加 DNS 规则" else "编辑 DNS 规则",
         groupLabel = "DNS 规则", cond = cond, options = dnsRuleConditionTypes,
+        refs = CondRefOptions(
+            ruleSets = ruleSetSelectorOptions(config),
+            outbounds = outboundSelectorOptions(config, includeBlock = true),
+            inbounds = inboundSelectorOptions(config),
+        ),
         initialEnabled = disabledIndex == null,
         initialRemark = disabledEntry?.remark
             ?: existing?.let { RuleMetaStore.remark(context, "dns", it) } ?: "",
         onClose = onClose,
         onDone = { enabled, remark ->
+            if (!unknownAction && action == "route" &&
+                values["server"].orEmpty().isBlank()) {
+                Snack.show("请选择目标 DNS 服务器"); return@RulePageScaffold
+            }
             val root = config.root.deepCopy()
             val rule = existing?.deepCopy() ?: JSONObject()
             dnsRuleConditionTypes.filter { it != "logical" }.forEach { rule.remove(it) }
             rule.remove("type"); rule.remove("mode"); rule.remove("rules"); rule.remove("invert")
             val built = buildRuleCond(cond.toData())
             built.keys().forEach { rule.put(it, built.opt(it)) }
-            rule.put("action", action)
-            rule.remove("outbound")
-            if (action == "route" || action == "evaluate") {
-                val server = values["server"].orEmpty().trim()
-                if (server.isEmpty()) rule.remove("server") else rule.put("server", server)
-            } else rule.remove("server")
-            if (action == "predefined") {
-                val rcode = values["rcode"].orEmpty().trim()
-                if (rcode.isEmpty()) rule.remove("rcode") else rule.put("rcode", rcode)
+            if (!unknownAction) {
+                rule.put("action", action)
+                if (action == "route") {
+                    rule.put("server", values["server"].orEmpty().trim())
+                    // Legacy outbound was converted to server above.
+                    rule.remove("outbound")
+                } else {
+                    rule.remove("server")
+                }
+                if (action == "predefined") {
+                    val rcode = values["rcode"].orEmpty().trim()
+                    if (rcode.isEmpty()) rule.remove("rcode") else rule.put("rcode", rcode)
+                } else rule.remove("rcode")
+                val ttlText = values["rewrite_ttl"].orEmpty().trim()
+                val ttl = ttlText.toIntOrNull()
+                when {
+                    ttlText.isEmpty() -> rule.remove("rewrite_ttl")
+                    ttl != null -> rule.put("rewrite_ttl", ttl)
+                    else -> Snack.show("「改写 TTL」不是有效数字，已保留原值")
+                }
+                val subnet = values["client_subnet"].orEmpty().trim()
+                if (subnet.isEmpty()) rule.remove("client_subnet") else rule.put("client_subnet", subnet)
+                if (bools["disable_cache"] == true) rule.put("disable_cache", true)
+                else if (existing?.has("disable_cache") == true) rule.put("disable_cache", false)
+                else rule.remove("disable_cache")
             }
-            val ttl = values["rewrite_ttl"].orEmpty().trim().toIntOrNull()
-            if (ttl == null) rule.remove("rewrite_ttl") else rule.put("rewrite_ttl", ttl)
-            val subnet = values["client_subnet"].orEmpty().trim()
-            if (subnet.isEmpty()) rule.remove("client_subnet") else rule.put("client_subnet", subnet)
-            if (bools["disable_cache"] == true) rule.put("disable_cache", true) else rule.remove("disable_cache")
-            applyRuleSave(context, "dns", root, "dns" to "rules",
-                rule, index, disabledIndex, enabled, remark)
-            onSave(root)
+            val rawIndex = if (index == null || disabledIndex != null) null else
+                config.root.optJSONObject("dns")?.optJSONArray("rules")
+                    .rawIndexOfObject(index)
+            val commit = prepareRuleSave(context, "dns", root, "dns" to "rules",
+                rule, rawIndex, disabledIndex, enabled, remark, existing)
+            if (commit == null) {
+                Snack.show("该规则已被修改，请返回刷新")
+            } else {
+                onSave(root)
+                commit()
+            }
         },
     ) {
         GroupTitle("目标")
         StashCard {
-            DropdownRow("动作", dnsRuleActions.map { actionMeta[it]?.first ?: it },
-                dnsRuleActions.indexOf(action).coerceAtLeast(0),
-                descriptions = dnsRuleActions.map { actionMeta[it]?.second.orEmpty() },
-                forceFullScreen = true) {
-                action = dnsRuleActions[it]
+            if (unknownAction) {
+                FormRow("动作", existingAction)
+            } else {
+                DropdownRow("动作", dnsRuleActions.map { actionMeta[it]?.first ?: it },
+                    dnsRuleActions.indexOf(action).coerceAtLeast(0),
+                    descriptions = dnsRuleActions.map { actionMeta[it]?.second.orEmpty() },
+                    forceFullScreen = true) {
+                    action = dnsRuleActions[it]
+                }
             }
-            if (action == "route") {
+            if (!unknownAction && action == "route") {
                 Hairline()
-                FieldRows(listOf(FieldSpec("server", "目标", FieldKind.ENUM,
-                    config.dnsServers.map { it.optString("tag") }.distinct())), values, bools, headers)
+                SingleRefRow("目标", values["server"].orEmpty(),
+                    dnsServerSelectorOptions(config)) { values["server"] = it }
             }
-            if (action == "predefined") {
+            if (!unknownAction && action == "predefined") {
                 Hairline()
                 FieldRows(listOf(FieldSpec("rcode", "响应码 rcode", placeholder = "如 NXDOMAIN")), values, bools, headers)
             }
-            Hairline()
-            FieldRows(listOf(
-                FieldSpec("disable_cache", "禁用缓存", FieldKind.BOOL),
-                FieldSpec("rewrite_ttl", "改写 TTL（秒）", FieldKind.NUMBER),
-                FieldSpec("client_subnet", "客户端子网"),
-            ), values, bools, headers)
+            if (!unknownAction) {
+                Hairline()
+                FieldRows(listOf(
+                    FieldSpec("disable_cache", "禁用缓存", FieldKind.BOOL),
+                    FieldSpec("rewrite_ttl", "改写 TTL（秒）", FieldKind.NUMBER),
+                    FieldSpec("client_subnet", "客户端子网"),
+                ), values, bools, headers)
+            }
         }
+        if (unknownAction) GroupNote("未知动作，保存时原样保留其字段。")
     }
 }
 
 // ---------- rule-set form (Stash style) ----------
 @Composable
 internal fun RuleSetForm(config: ConfigInfo, index: Int?, onClose: () -> Unit, onSave: (JSONObject) -> Unit) {
+    val context = LocalContext.current
     val existing = index?.let { config.ruleSets.getOrNull(it) }
-    var type by remember { mutableStateOf(existing?.optString("type")?.ifEmpty { "remote" } ?: "remote") }
+    val existingType = existing?.optString("type") ?: ""
+    // Unknown rule-set type: read-only apart from the tag, so
+    // url/update_interval are not stripped by an uncomprehending form.
+    val unknownType = existing != null && existingType !in setOf("remote", "local", "inline")
+    var type by remember { mutableStateOf(if (unknownType) existingType else existingType.ifEmpty { "remote" }) }
     val values = remember { mutableStateMapOf<String, String>() }
     val bools = remember { mutableStateMapOf<String, Boolean>() }
     val headers = remember { mutableStateMapOf<String, MutableList<Pair<String, String>>>() }
@@ -1569,37 +2615,122 @@ internal fun RuleSetForm(config: ConfigInfo, index: Int?, onClose: () -> Unit, o
         FieldSpec("update_interval", "更新间隔", placeholder = "如 24h"),
         FieldSpec("download_detour", "下载前置代理"),
     )
+    // Inline rule-set content is editable as a JSON array of headless
+    // rules; untouched text keeps the original rules object verbatim.
+    val initialInlineText = remember {
+        existing?.optJSONArray("rules")?.toString(2)?.replace("\\/", "/") ?: "[]"
+    }
+    var inlineText by remember { mutableStateOf(initialInlineText) }
     LaunchedEffect(Unit) {
         values["tag"] = existing?.optString("tag") ?: ""
-        loadFields(existing ?: JSONObject(), specs, values, bools, headers)
+        if (!unknownType) loadFields(existing ?: JSONObject(), specs, values, bools, headers)
     }
     FormScaffold(if (existing == null) "添加规则集" else "编辑规则集", onClose, onDone = {
+        val newTag = values["tag"].orEmpty().trim()
+        if (newTag.isEmpty()) { Snack.show("请填写规则集名称"); return@FormScaffold }
+        if (!unknownType && type == "remote" && values["url"].orEmpty().isBlank()) {
+            Snack.show("请填写规则集链接"); return@FormScaffold
+        }
+        if (!unknownType && type == "local" && values["path"].orEmpty().isBlank()) {
+            Snack.show("请填写文件路径"); return@FormScaffold
+        }
+        val inlineRules = if (!unknownType && type == "inline" &&
+            inlineText != initialInlineText) {
+            val parsed = runCatching { JSONArray(inlineText.trim()) }.getOrNull()
+            if (parsed == null || (0 until parsed.length()).any {
+                    parsed.optJSONObject(it) == null
+                }) {
+                Snack.show("直接写入内容必须是 JSON 规则数组")
+                return@FormScaffold
+            }
+            parsed
+        } else null
         val root = config.root.deepCopy()
         val ruleSets = root.ensureObject("route").ensureArray("rule_set")
         val ruleSet = existing?.deepCopy() ?: JSONObject()
-        ruleSet.put("type", type)
-        ruleSet.put("tag", values["tag"].orEmpty().trim())
-        applyFields(ruleSet, specs, values, bools, headers)
-        if (type != "remote") { ruleSet.remove("url"); ruleSet.remove("update_interval"); ruleSet.remove("download_detour") }
-        if (existing == null) ruleSets.put(ruleSet) else ruleSets.put(index, ruleSet)
+        if (!unknownType) {
+            ruleSet.put("type", type)
+            if (type == "inline") {
+                if (inlineRules != null) ruleSet.put("rules", inlineRules)
+                else if (existingType != "inline") ruleSet.put("rules", JSONArray())
+                if (existingType != "inline" && existing != null) {
+                    // Conversion to inline: remote/local fields go away.
+                    listOf("format", "url", "path", "update_interval", "download_detour")
+                        .forEach { ruleSet.remove(it) }
+                }
+            } else {
+                applyFields(ruleSet, specs.filter {
+                    when (it.key) {
+                        "url", "update_interval", "download_detour" -> type == "remote"
+                        else -> true
+                    }
+                }, values, bools, headers)
+                if (existingType == "inline") ruleSet.remove("rules")
+                if (type == "local" && existingType == "remote") {
+                    listOf("url", "update_interval", "download_detour")
+                        .forEach { ruleSet.remove(it) }
+                }
+            }
+        }
+        ruleSet.put("tag", newTag)
+        if (existing == null) ruleSets.put(ruleSet) else {
+            val rawIndex = ruleSets.rawIndexOfObject(index ?: -1)
+            ruleSets.putAtRawOrAppend(rawIndex, ruleSet)
+        }
+        val oldTag = existing?.optString("tag") ?: ""
+        if (oldTag.isNotEmpty() && oldTag != newTag &&
+            !renameReferences(context, root, oldTag, newTag, "ruleset")) {
+            Snack.show("有多个规则集同名「$oldTag」，引用未自动同步")
+        }
         onSave(root)
     }) {
         GroupTitle("规则集")
         StashCard {
             FieldRows(listOf(FieldSpec("tag", "名称", placeholder = "必填")), values, bools, headers)
             Hairline()
-            DropdownRow("类型", listOf("链接", "文件", "直接写入"),
-                listOf("remote", "local", "inline").indexOf(type).coerceAtLeast(0)) {
-                type = listOf("remote", "local", "inline")[it]
-            }
-            Hairline()
-            FieldRows(specs.filter {
-                when (it.key) {
-                    "url", "update_interval", "download_detour" -> type == "remote"
-                    "path" -> type != "inline"
-                    else -> true
+            if (unknownType) {
+                FormRow("类型", existingType.ifEmpty { "（无类型）" })
+            } else {
+                DropdownRow("类型", listOf("链接", "文件", "直接写入"),
+                    listOf("remote", "local", "inline").indexOf(type).coerceAtLeast(0)) {
+                    type = listOf("remote", "local", "inline")[it]
                 }
-            }, values, bools, headers)
+            }
+            if (!unknownType && type != "inline") {
+                val visibleSpecs = specs.filter {
+                    when (it.key) {
+                        "url", "update_interval", "download_detour" -> type == "remote"
+                        else -> true
+                    }
+                }
+                visibleSpecs.forEach { spec ->
+                    Hairline()
+                    if (spec.key == "download_detour") {
+                        SingleRefRow(spec.label, values[spec.key].orEmpty(),
+                            outboundSelectorOptions(config)) { values[spec.key] = it }
+                    } else {
+                        FieldRows(listOf(spec), values, bools, headers)
+                    }
+                }
+            }
+        }
+        if (unknownType) {
+            GroupNote("未知规则集类型，表单不编辑其字段；保存时原样保留，仅名称可改。")
+        } else if (type == "inline") {
+            GroupTitle("内容")
+            StashCard {
+                Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
+                    Text("规则 JSON（数组）", fontSize = 16.sp, color = StashColors.text)
+                    Spacer(Modifier.height(6.dp))
+                    StashTextField(
+                        inlineText, { inlineText = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        minLines = 10,
+                        label = "[{\"domain_suffix\":[\"example.com\"]}]",
+                    )
+                }
+            }
+            GroupNote("每条规则是一个 JSON 对象，如 {\"domain_suffix\":[\"example.com\"]}。")
         }
         Spacer(Modifier.height(24.dp))
     }

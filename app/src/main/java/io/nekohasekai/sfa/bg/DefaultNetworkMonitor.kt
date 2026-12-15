@@ -97,9 +97,13 @@ object DefaultNetworkMonitor {
         val connectivity = Application.connectivity
         val network = connectivity.activeNetwork ?: return
         val capabilities = connectivity.getNetworkCapabilities(network) ?: return
-        if (!capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) ||
-            !capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
-        ) return
+        // Only exclude VPN interfaces: publishing a tun interface as the
+        // default would loop the core's own traffic. A pure-LAN network
+        // without INTERNET capability is still a real default interface
+        // and must seed readiness instead of waiting for a callback the
+        // listener request (INTERNET + NOT_VPN + NOT_RESTRICTED) will
+        // never deliver for it.
+        if (!capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)) return
         val state = DefaultNetworkListener.NetworkState(
             network, connectivity.getLinkProperties(network), capabilities,
         )
@@ -113,12 +117,25 @@ object DefaultNetworkMonitor {
     }
 
     /** Bounded wait for a usable default network before core start, so
-     *  provider/rule-set downloads do not block on a dead interface. */
+     *  provider/rule-set downloads do not block on a dead interface.
+     *
+     *  This is a best-effort grace period, not a gate: it returns false
+     *  (and the caller proceeds anyway) when no matching network shows
+     *  up. If some network is already active but never becomes ready
+     *  here -- an existing VPN, a restricted network, or a pure-LAN
+     *  network the listener request filters out -- waiting the full
+     *  timeout cannot change that, so return after a short grace for
+     *  the first callback snapshot instead of stalling every start. */
     suspend fun awaitReady(timeoutMs: Long): Boolean {
-        val deadline = System.currentTimeMillis() + timeoutMs
+        val start = System.currentTimeMillis()
+        val deadline = start + timeoutMs
         while (true) {
             if (networkState?.isReady == true) return true
-            if (System.currentTimeMillis() >= deadline) return networkState?.isReady == true
+            val now = System.currentTimeMillis()
+            if (now >= deadline) return networkState?.isReady == true
+            if (now - start >= ACTIVE_NETWORK_GRACE_MS &&
+                Application.connectivity.activeNetwork != null
+            ) return networkState?.isReady == true
             delay(100)
         }
     }
@@ -169,8 +186,15 @@ object DefaultNetworkMonitor {
         return DefaultInterface(name, networkInterface.index)
     }
 
+    // Readiness only needs a named interface: the listener request
+    // already filters callbacks to INTERNET + NOT_VPN + NOT_RESTRICTED,
+    // and seedCurrentNetwork() excludes VPN interfaces itself.
+    // Requiring INTERNET/NOT_VPN again here only added false waits for
+    // LAN-only or transient-capability snapshots. (The listener request
+    // itself lives in DefaultNetworkListener and still filters out
+    // restricted / non-INTERNET networks from callbacks.)
     private val DefaultNetworkListener.NetworkState.isReady: Boolean
-        get() = !linkProperties?.interfaceName.isNullOrEmpty() &&
-            capabilities?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true &&
-            capabilities?.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN) == true
+        get() = !linkProperties?.interfaceName.isNullOrEmpty()
+
+    private const val ACTIVE_NETWORK_GRACE_MS = 1_500L
 }

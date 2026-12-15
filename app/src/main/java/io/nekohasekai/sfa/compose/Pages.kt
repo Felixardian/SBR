@@ -39,7 +39,6 @@ import io.nekohasekai.sfa.bg.TrafficGroup
 import io.nekohasekai.sfa.bg.TrafficPeriod
 import io.nekohasekai.sfa.bg.TrafficStore
 import io.nekohasekai.sfa.constant.Status
-import io.nekohasekai.sfa.database.ProfileContent
 import io.nekohasekai.sfa.database.RemoteServer
 import io.nekohasekai.sfa.database.RemoteServerManager
 import io.nekohasekai.sfa.database.Settings
@@ -84,29 +83,88 @@ internal fun Segmented(options: List<String>, selected: Int, onSelect: (Int) -> 
 }
 
 // ---------- general / DNS ----------
+/** Outbound tags a reference field may point at: groups, nodes,
+ *  endpoints (tailscale/wireguard) and the built-ins. */
+private fun outboundRefOptions(config: ConfigInfo): List<String> {
+    val endpoints = config.root.optJSONArray("endpoints").toObjects()
+        .map { it.optString("tag") }
+    return (config.groups.map { it.optString("tag") } +
+        config.nodes.map { it.optString("tag") } + endpoints +
+        listOf("direct", "block")).filter { it.isNotEmpty() }.distinct()
+}
+
+private fun dnsRefOptions(config: ConfigInfo, excludeTag: String? = null): List<String> =
+    config.dnsServers.map { it.optString("tag") }
+        .filter { it.isNotEmpty() && it != excludeTag }.distinct()
+
 @Composable
 internal fun GeneralPage(config: ConfigInfo, onBack: () -> Unit, onSave: (JSONObject) -> Unit) {
     val values = remember { mutableStateMapOf<String, String>() }
     val bools = remember { mutableStateMapOf<String, Boolean>() }
     val headers = remember { mutableStateMapOf<String, MutableList<Pair<String, String>>>() }
+    val scope = rememberCoroutineScope()
+    // Kernel mode names are Rule/Global/Direct; lowercase values written
+    // by older versions were silently ignored by the core.
     val specs = listOf(
         FieldSpec("log.level", "日志级别", FieldKind.ENUM, listOf("panic", "fatal", "error", "warn", "info", "debug", "trace")),
         FieldSpec("log.timestamp", "日志时间戳", FieldKind.BOOL),
-        FieldSpec("route.final", "最终出站"),
+        FieldSpec("route.final", "最终出站", FieldKind.ENUM, outboundRefOptions(config)),
         FieldSpec("route.auto_detect_interface", "自动检测接口", FieldKind.BOOL),
-        FieldSpec("route.default_domain_resolver", "默认域名解析器"),
-        FieldSpec("experimental.clash_api.default_mode", "默认模式", FieldKind.ENUM, listOf("rule", "global", "direct")),
+        FieldSpec("route.default_domain_resolver", "默认域名解析器", FieldKind.ENUM, dnsRefOptions(config)),
+        FieldSpec("experimental.clash_api.default_mode", "默认模式", FieldKind.ENUM, listOf("Rule", "Global", "Direct")),
         FieldSpec("experimental.cache_file.enabled", "缓存文件", FieldKind.BOOL),
         FieldSpec("experimental.cache_file.store_fakeip", "保存 FakeIP", FieldKind.BOOL),
         FieldSpec("experimental.cache_file.store_rdrc", "保存 RDRC", FieldKind.BOOL),
     )
-    LaunchedEffect(Unit) { loadFields(config.root, specs, values, bools, headers) }
+    // Raw object-form resolver, restored verbatim if unchanged.
+    val rawResolver = remember {
+        config.root.optJSONObject("route")?.opt("default_domain_resolver")
+            ?.takeIf { it is JSONObject }
+    }
+    LaunchedEffect(Unit) {
+        loadFields(config.root, specs, values, bools, headers)
+        // Normalize a legacy lowercase default_mode for display/save.
+        val modeKey = "experimental.clash_api.default_mode"
+        values[modeKey] = when (values[modeKey]?.lowercase()) {
+            "global" -> "Global"; "direct" -> "Direct"; "rule" -> "Rule"
+            else -> values[modeKey].orEmpty()
+        }
+    }
     FormScaffold("通用", onBack, onDone = {
-        val root = config.root.deepCopy(); applyFields(root, specs, values, bools, headers); onSave(root)
+        val base = config
+        val snapshotValues = values.toMap(); val snapshotBools = bools.toMap()
+        val snapshotHeaders = headers.toMap()
+        scope.launch(Dispatchers.Default) {
+            val root = base.root.deepCopy()
+            applyFields(root, specs, snapshotValues, snapshotBools, snapshotHeaders)
+            if (rawResolver != null &&
+                snapshotValues["route.default_domain_resolver"] == rawResolver.toString()
+            ) {
+                root.optJSONObject("route")?.put("default_domain_resolver", rawResolver)
+            }
+            // A default_mode without clash_mode rules does nothing in
+            // the kernel: inject the Global/Direct rules like the home
+            // capsule does, or refuse Global with no group to route to.
+            val mode = root.optJSONObject("experimental")?.optJSONObject("clash_api")
+                ?.optString("default_mode").orEmpty()
+            if (mode.isNotEmpty()) {
+                val globalOutbound = base.groups
+                    .firstOrNull { it.optString("type") == "selector" }
+                    ?.optString("tag")?.ifEmpty { null }
+                    ?: base.groups.firstOrNull()?.optString("tag")?.ifEmpty { null }
+                if (!ensureClashModeRules(root, globalOutbound) && mode == "Global") {
+                    withContext(Dispatchers.Main) {
+                        Snack.show("无策略组，无法把默认模式设为 Global，未保存")
+                    }
+                    return@launch
+                }
+            }
+            withContext(Dispatchers.Main) { onSave(root) }
+        }
     }) {
         GroupTitle("通用")
         StashCard { FieldRows(specs, values, bools, headers) }
-        GroupNote("保存后重启服务生效。")
+        GroupNote("默认模式为 Rule/Global/Direct，保存时自动补齐 clash_mode 规则；保存后重启服务生效。")
         Spacer(Modifier.height(24.dp))
     }
 }
@@ -115,12 +173,13 @@ internal fun GeneralPage(config: ConfigInfo, onBack: () -> Unit, onSave: (JSONOb
 internal fun DnsPage(config: ConfigInfo, onBack: () -> Unit, onSave: (JSONObject) -> Unit, onEditServer: (Int?) -> Unit, onOpenRules: () -> Unit = {},
     onSaveQuiet: (JSONObject) -> Unit = onSave) {
     val swipeState = rememberSwipeDeleteState()
+    val scope = rememberCoroutineScope()
     val dns = config.root.optJSONObject("dns") ?: JSONObject()
     val values = remember { mutableStateMapOf<String, String>() }
     val bools = remember { mutableStateMapOf<String, Boolean>() }
     val headers = remember { mutableStateMapOf<String, MutableList<Pair<String, String>>>() }
     val specs = listOf(
-        FieldSpec("final", "最终服务器", FieldKind.ENUM, config.dnsServers.map { it.optString("tag") }),
+        FieldSpec("final", "最终服务器", FieldKind.ENUM, dnsRefOptions(config)),
         FieldSpec("strategy", "解析策略", FieldKind.ENUM, listOf("prefer_ipv4", "prefer_ipv6", "ipv4_only", "ipv6_only")),
         FieldSpec("disable_cache", "禁用缓存", FieldKind.BOOL),
         FieldSpec("disable_expire", "禁用过期", FieldKind.BOOL),
@@ -136,11 +195,22 @@ internal fun DnsPage(config: ConfigInfo, onBack: () -> Unit, onSave: (JSONObject
             config.dnsServers.forEachIndexed { index, server ->
                 if (index > 0) Hairline()
                 SwipeDeleteRow(swipeState, key = index, onDelete = {
-                    val snapshot = config.root.deepCopy()
-                    val root = config.root.deepCopy()
-                    root.optJSONObject("dns")?.optJSONArray("servers")?.remove(index)
-                    onSaveQuiet(root)
-                    Snack.showUndo("已删除") { onSaveQuiet(snapshot); Snack.show("已恢复") }
+                    // Raw index: filtered position shifts when the raw
+                    // array holds non-object entries. Undo keeps the
+                    // pre-delete root by reference (mutations copy).
+                    val snapshot = config.root
+                    val base = config
+                    val rawIndex = config.dnsServersRaw.getOrNull(index)
+                    if (rawIndex == null) {
+                        Snack.show("条目已变化，请刷新后重试")
+                    } else {
+                        scope.launch(Dispatchers.Default) {
+                            val root = base.root.deepCopy()
+                            root.optJSONObject("dns")?.optJSONArray("servers")?.remove(rawIndex)
+                            withContext(Dispatchers.Main) { onSaveQuiet(root) }
+                        }
+                        Snack.showUndo("已删除") { onSaveQuiet(snapshot); Snack.show("已恢复") }
+                    }
                 }) {
                     Row(Modifier.fillMaxWidth().clickable { onEditServer(index) }
                         .padding(horizontal = 16.dp, vertical = 13.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -164,9 +234,14 @@ internal fun DnsPage(config: ConfigInfo, onBack: () -> Unit, onSave: (JSONObject
         Spacer(Modifier.height(12.dp))
         Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(StashColors.blue)
             .clickable {
-                val root = config.root.deepCopy()
-                applyFields(root.ensureObject("dns"), specs, values, bools, headers)
-                onSave(root)
+                val base = config
+                val snapshotValues = values.toMap(); val snapshotBools = bools.toMap()
+                val snapshotHeaders = headers.toMap()
+                scope.launch(Dispatchers.Default) {
+                    val root = base.root.deepCopy()
+                    applyFields(root.ensureObject("dns"), specs, snapshotValues, snapshotBools, snapshotHeaders)
+                    withContext(Dispatchers.Main) { onSave(root) }
+                }
             }.padding(vertical = 13.dp), contentAlignment = Alignment.Center) {
             Text("保存 DNS 选项", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
         }
@@ -187,27 +262,44 @@ internal fun DnsServerForm(config: ConfigInfo, index: Int?, onClose: () -> Unit,
         FieldSpec("path", "路径（DoH）", placeholder = "/dns-query"),
         FieldSpec("tls.server_name", "TLS SNI"),
         FieldSpec("tls.insecure", "跳过证书验证", FieldKind.BOOL),
-        FieldSpec("detour", "前置代理", FieldKind.ENUM,
-            (config.groups + config.nodes).map { it.optString("tag") } + listOf("direct")),
-        FieldSpec("domain_resolver", "域名解析器"),
+        FieldSpec("detour", "前置代理", FieldKind.ENUM, outboundRefOptions(config)),
+        FieldSpec("domain_resolver", "域名解析器", FieldKind.ENUM,
+            dnsRefOptions(config, excludeTag = existing?.optString("tag"))),
         FieldSpec("strategy", "解析策略", FieldKind.ENUM, listOf("prefer_ipv4", "prefer_ipv6", "ipv4_only", "ipv6_only")),
         FieldSpec("client_subnet", "客户端子网"),
     )
+    val rawResolver = remember {
+        existing?.opt("domain_resolver")?.takeIf { it is JSONObject }
+    }
     LaunchedEffect(Unit) {
         values["tag"] = existing?.optString("tag") ?: ""
         loadFields(existing ?: JSONObject(), specs, values, bools, headers)
     }
+    val scope = rememberCoroutineScope()
     FormScaffold(if (existing == null) "新建 DNS 服务器" else "编辑 DNS 服务器", onClose, onDone = {
-        val root = config.root.deepCopy()
-        val servers = root.ensureObject("dns").ensureArray("servers")
-        val server = existing?.deepCopy() ?: JSONObject()
-        server.put("type", type); server.put("tag", values["tag"].orEmpty().trim())
-        applyFields(server, specs, values, bools, headers)
-        if (type in setOf("local", "dhcp", "mdns", "fakeip")) {
-            listOf("server", "server_port", "path", "tls").forEach { server.remove(it) }
+        val base = config; val existingSnapshot = existing; val typeSnapshot = type
+        val snapshotValues = values.toMap(); val snapshotBools = bools.toMap()
+        val snapshotHeaders = headers.toMap()
+        // Filtered index -> raw array index for the replacement.
+        val rawIndex = index?.let { config.dnsServersRaw.getOrNull(it) }
+        scope.launch(Dispatchers.Default) {
+            val root = base.root.deepCopy()
+            val servers = root.ensureObject("dns").ensureArray("servers")
+            val server = existingSnapshot?.deepCopy() ?: JSONObject()
+            server.put("type", typeSnapshot); server.put("tag", snapshotValues["tag"].orEmpty().trim())
+            applyFields(server, specs, snapshotValues, snapshotBools, snapshotHeaders)
+            if (rawResolver != null &&
+                snapshotValues["domain_resolver"] == rawResolver.toString()
+            ) {
+                server.put("domain_resolver", rawResolver)
+            }
+            if (typeSnapshot in setOf("local", "dhcp", "mdns", "fakeip")) {
+                listOf("server", "server_port", "path", "tls").forEach { server.remove(it) }
+            }
+            if (existingSnapshot == null || rawIndex == null) servers.put(server)
+            else servers.put(rawIndex, server)
+            withContext(Dispatchers.Main) { onSave(root) }
         }
-        if (existing == null) servers.put(server) else servers.put(index, server)
-        onSave(root)
     }) {
         GroupTitle("服务器")
         StashCard {
@@ -505,6 +597,7 @@ internal fun TailscalePage(
     var ephemeral by remember { mutableStateOf(false) }
     var formError by remember { mutableStateOf("") }
     val swipeState = rememberSwipeDeleteState()
+    val scope = rememberCoroutineScope()
 
     val statusVm: TailscaleStatusViewModel = viewModel()
     val runtime by statusVm.uiState.collectAsState()
@@ -522,10 +615,14 @@ internal fun TailscalePage(
             endpoints.forEachIndexed { position, (index, endpoint) ->
                 if (position > 0) Hairline()
                 SwipeDeleteRow(swipeState, key = index, onDelete = {
-                    val snapshot = config.root.deepCopy()
-                    val root = config.root.deepCopy()
-                    root.optJSONArray("endpoints")?.remove(index)
-                    onSave(root)
+                    val snapshot = config.root
+                    val base = config
+                    // index is already the raw endpoints index here.
+                    scope.launch(Dispatchers.Default) {
+                        val root = base.root.deepCopy()
+                        root.optJSONArray("endpoints")?.remove(index)
+                        withContext(Dispatchers.Main) { onSave(root) }
+                    }
                     Snack.showUndo("已删除") { onSave(snapshot); Snack.show("已恢复") }
                 }) {
                     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
@@ -588,7 +685,7 @@ internal fun TailscalePage(
                             formError = "control_url 需要 http/https 链接"
                         else -> {
                             formError = ""
-                            val root = config.root.deepCopy()
+                            val base = config
                             val endpoint = JSONObject().put("type", "tailscale").put("tag", name)
                             if (hostname.isNotBlank()) endpoint.put("hostname", hostname.trim())
                             if (authKey.isNotBlank()) endpoint.put("auth_key", authKey.trim())
@@ -596,9 +693,12 @@ internal fun TailscalePage(
                             if (acceptRoutes) endpoint.put("accept_routes", true)
                             if (advertiseExitNode) endpoint.put("advertise_exit_node", true)
                             if (ephemeral) endpoint.put("ephemeral", true)
-                            root.ensureArray("endpoints").put(endpoint)
                             authKey = ""
-                            onSave(root)
+                            scope.launch(Dispatchers.Default) {
+                                val root = base.root.deepCopy()
+                                root.ensureArray("endpoints").put(endpoint)
+                                withContext(Dispatchers.Main) { onSave(root) }
+                            }
                         }
                     }
                 }.padding(vertical = 13.dp), contentAlignment = Alignment.Center) {
@@ -671,7 +771,7 @@ internal fun TailscalePage(
 
 @Composable
 internal fun WarpPage(
-    profileId: Long, content: String, applySelected: suspend (Boolean) -> Unit,
+    profileId: Long, revision: String, applySelected: suspend (Boolean) -> Unit,
     onBack: () -> Unit, onChanged: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -700,7 +800,7 @@ internal fun WarpPage(
                                     val warp = BoxWarp(prepare = profiles::prepare, commit = profiles::commit)
                                     try {
                                         warp.register(UUID.randomUUID().toString(), profileId,
-                                            ProfileContent.revision(content), name.trim(),
+                                            revision, name.trim(),
                                             listOf("wireguard", "http2", "http3")[transport])
                                     } finally { warp.close() }
                                 }.onSuccess {
@@ -807,46 +907,83 @@ internal fun DiagnosticsPage(status: Status, onBack: () -> Unit) {
 
 @Composable
 internal fun SettingsPage(onBack: () -> Unit) {
-    val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var loaded by remember { mutableStateOf(false) }
-    var serviceMode by remember { mutableStateOf("normal") }
+    var loadError by remember { mutableStateOf("") }
+    // Effective service mode is derived from the selected config (TUN
+    // inbound -> VPN) and rebuildServiceMode overwrites the stored
+    // value on every start, so an editable dropdown here was fake: it
+    // showed a choice the next start silently replaced. Show the real
+    // detected mode instead.
+    var effectiveMode by remember { mutableStateOf("") }
     var dynamicNotification by remember { mutableStateOf(true) }
     var systemProxy by remember { mutableStateOf(true) }
     var allowBypass by remember { mutableStateOf(false) }
     var autoRedirect by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) {
-        withContext(Dispatchers.IO) {
-            Settings.dataStore.initialize()
-            val values = listOf(Settings.serviceMode, Settings.dynamicNotification.toString(),
-                Settings.systemProxyEnabled.toString(), Settings.allowBypass.toString(), Settings.autoRedirect.toString())
-            withContext(Dispatchers.Main) {
-                serviceMode = values[0]; dynamicNotification = values[1].toBoolean()
-                systemProxy = values[2].toBoolean(); allowBypass = values[3].toBoolean()
-                autoRedirect = values[4].toBoolean(); loaded = true
+        runCatching {
+            withContext(Dispatchers.IO) {
+                Settings.dataStore.initialize()
+                listOf(
+                    Settings.detectServiceMode(),
+                    Settings.dynamicNotification.toString(),
+                    Settings.systemProxyEnabled.toString(),
+                    Settings.allowBypass.toString(),
+                    Settings.autoRedirect.toString(),
+                )
             }
+        }.onSuccess { values ->
+            effectiveMode = values[0]; dynamicNotification = values[1].toBoolean()
+            systemProxy = values[2].toBoolean(); allowBypass = values[3].toBoolean()
+            autoRedirect = values[4].toBoolean(); loaded = true
+        }.onFailure { loadError = "设置加载失败：${it.message}"; loaded = true }
+    }
+    // Persist with failure surfaced and the switch reverted, instead of
+    // silently keeping an optimistic value that was never saved.
+    fun save(label: String, revert: () -> Unit, block: () -> Unit) {
+        scope.launch {
+            runCatching { withContext(Dispatchers.IO) { block() } }
+                .onFailure {
+                    revert()
+                    Snack.show(friendlyError(it, "$label 保存失败"))
+                }
         }
     }
-    fun save(block: () -> Unit) { scope.launch(Dispatchers.IO) { runCatching(block) } }
     ListScaffold("设置", onBack) {
         GroupTitle("服务")
         StashCard {
-            DropdownRow("服务模式", listOf("normal", "vpn"),
-                listOf("normal", "vpn").indexOf(serviceMode).coerceAtLeast(0)) {
-                serviceMode = listOf("normal", "vpn")[it]
-                save { Settings.serviceMode = serviceMode }
+            FormRow(
+                "服务模式",
+                when (effectiveMode) {
+                    "vpn" -> "VPN（配置含 TUN 入站）"
+                    "normal" -> "普通（无 TUN 入站）"
+                    else -> "检测中"
+                },
+            )
+            Hairline()
+            SwitchRow("动态通知", dynamicNotification) { value ->
+                val old = dynamicNotification; dynamicNotification = value
+                save("动态通知", { dynamicNotification = old }) { Settings.dynamicNotification = value }
             }
             Hairline()
-            SwitchRow("动态通知", dynamicNotification) { dynamicNotification = it; save { Settings.dynamicNotification = it } }
+            SwitchRow("系统代理", systemProxy) { value ->
+                val old = systemProxy; systemProxy = value
+                save("系统代理", { systemProxy = old }) { Settings.systemProxyEnabled = value }
+            }
             Hairline()
-            SwitchRow("系统代理", systemProxy) { systemProxy = it; save { Settings.systemProxyEnabled = it } }
+            SwitchRow("允许绕过 VPN", allowBypass) { value ->
+                val old = allowBypass; allowBypass = value
+                save("允许绕过 VPN", { allowBypass = old }) { Settings.allowBypass = value }
+            }
             Hairline()
-            SwitchRow("允许绕过 VPN", allowBypass) { allowBypass = it; save { Settings.allowBypass = it } }
-            Hairline()
-            SwitchRow("自动重定向（Root）", autoRedirect) { autoRedirect = it; save { Settings.autoRedirect = it } }
+            SwitchRow("自动重定向（Root）", autoRedirect) { value ->
+                val old = autoRedirect; autoRedirect = value
+                save("自动重定向", { autoRedirect = old }) { Settings.autoRedirect = value }
+            }
         }
         if (!loaded) GroupNote("加载中…")
-        GroupNote("修改后重启服务生效。")
+        if (loadError.isNotEmpty()) GroupNote(loadError)
+        GroupNote("服务模式由当前配置是否含 TUN 入站自动决定，启动时检测，不能在此手动指定。其他修改重启服务生效。")
         Spacer(Modifier.height(24.dp))
     }
 }
@@ -860,7 +997,7 @@ internal fun SwitchRow(label: String, checked: Boolean, onChange: (Boolean) -> U
 }
 
 @Composable
-internal fun BackupPage(profileName: String, content: String, onBack: () -> Unit, onImport: (String, String) -> Unit) {
+internal fun BackupPage(profileName: String, root: JSONObject, onBack: () -> Unit, onImport: (String, String) -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val exporter = rememberLauncherForActivityResult(
@@ -868,21 +1005,28 @@ internal fun BackupPage(profileName: String, content: String, onBack: () -> Unit
         if (uri != null) scope.launch {
             runCatching {
                 withContext(Dispatchers.IO) {
+                    // Serialize the whole config off the main thread.
+                    val content = prettyJson(root)
                     context.contentResolver.openOutputStream(uri, "wt")?.use { it.write(content.toByteArray()) }
                         ?: error("无法写入")
                 }
             }.onSuccess { Snack.show("已导出") }
-                .onFailure { Snack.show(it.message ?: "导出失败") }
+                .onFailure { Snack.show(friendlyError(it, "导出失败")) }
         }
     }
     val importer = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
         if (uri != null) scope.launch {
             runCatching {
-                withContext(Dispatchers.IO) {
+                // Real display name; lastPathSegment is an opaque id
+                // like "msf:29" on many pickers.
+                val name = displayNameForUri(context, uri) ?: "导入配置"
+                val content = withContext(Dispatchers.IO) {
                     context.contentResolver.openInputStream(uri)?.bufferedReader()?.readText() ?: error("无法读取")
                 }
-            }.onSuccess { onImport(uri.lastPathSegment ?: "导入配置", it) }
-                .onFailure { Snack.show(it.message ?: "导入失败") }
+                JSONObject(content.trim()) // refuse non-config files clearly
+                name to content
+            }.onSuccess { (name, content) -> onImport(name, content) }
+                .onFailure { Snack.show(friendlyError(it, "恢复失败")) }
         }
     }
     ListScaffold("备份与恢复", onBack) {
@@ -912,32 +1056,47 @@ internal fun RemotePage(onBack: () -> Unit) {
     val swipeState = rememberSwipeDeleteState()
     val active by RemoteControlManager.remoteServer.collectAsState()
     val connected by RemoteControlManager.isConnected.collectAsState()
+    var loadError by remember { mutableStateOf("") }
     fun reload() {
         scope.launch {
-            servers = withContext(Dispatchers.IO) {
-                Settings.dataStore.initialize(); RemoteServerManager.list()
-            }
+            runCatching {
+                withContext(Dispatchers.IO) {
+                    Settings.dataStore.initialize(); RemoteServerManager.list()
+                }
+            }.onSuccess { servers = it; loadError = "" }
+                .onFailure { loadError = "服务器列表加载失败：${it.message}" }
         }
     }
     LaunchedEffect(Unit) { reload() }
     ListScaffold("远程控制", onBack) {
         GroupTitle("服务器")
         StashCard {
-            if (servers.isEmpty()) FormRow("暂无服务器", "")
+            if (loadError.isNotEmpty()) {
+                FormRow(loadError, "重试", valueColor = StashColors.blue) { reload() }
+                Hairline()
+            }
+            if (servers.isEmpty() && loadError.isEmpty()) FormRow("暂无服务器", "")
             servers.forEachIndexed { index, server ->
                 if (index > 0) Hairline()
                 SwipeDeleteRow(swipeState, key = server.id, onDelete = {
-                    scope.launch(Dispatchers.IO) { RemoteServerManager.delete(server) }
-                    reload()
-                    Snack.showUndo("已删除") {
-                        scope.launch {
-                            withContext(Dispatchers.IO) {
-                                RemoteServerManager.create(RemoteServer().apply {
-                                    name = server.name; url = server.url; secret = server.secret
-                                })
+                    scope.launch {
+                        runCatching {
+                            withContext(Dispatchers.IO) { RemoteServerManager.delete(server) }
+                        }.onSuccess {
+                            reload()
+                            Snack.showUndo("已删除") {
+                                scope.launch {
+                                    runCatching {
+                                        withContext(Dispatchers.IO) {
+                                            RemoteServerManager.create(RemoteServer().apply {
+                                                name = server.name; url = server.url; secret = server.secret
+                                            })
+                                        }
+                                    }.onSuccess { reload(); Snack.show("已恢复") }
+                                        .onFailure { Snack.show(friendlyError(it, "恢复失败")) }
+                                }
                             }
-                            reload(); Snack.show("已恢复")
-                        }
+                        }.onFailure { Snack.show(friendlyError(it, "删除失败")) }
                     }
                 }) {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 11.dp),
@@ -950,10 +1109,18 @@ internal fun RemotePage(onBack: () -> Unit) {
                     if (active?.id == server.id) {
                         Text(if (connected) "已连接" else "连接中", color = StashColors.green, fontSize = 13.sp)
                         Text("断开", color = StashColors.blue, fontSize = 14.sp,
-                            modifier = Modifier.clickable { RemoteControlManager.exitRemoteControl() }.padding(8.dp))
+                            modifier = Modifier.clickable {
+                                runCatching { RemoteControlManager.exitRemoteControl() }
+                                    .onFailure { Snack.show(friendlyError(it, "断开失败")) }
+                            }.padding(8.dp))
                     } else {
                         Text("连接", color = StashColors.blue, fontSize = 14.sp,
-                            modifier = Modifier.clickable { scope.launch { RemoteControlManager.enterRemoteControl(server) } }.padding(8.dp))
+                            modifier = Modifier.clickable {
+                                scope.launch {
+                                    runCatching { RemoteControlManager.enterRemoteControl(server) }
+                                        .onFailure { Snack.show(friendlyError(it, "连接远程服务器失败")) }
+                                }
+                            }.padding(8.dp))
                     }
                 }
                 }
@@ -972,16 +1139,19 @@ internal fun RemotePage(onBack: () -> Unit) {
                     val error = RemoteServer.validateURL(url)
                     if (error != null) Snack.show(error)
                     else scope.launch {
-                        withContext(Dispatchers.IO) {
-                            RemoteServerManager.create(RemoteServer().apply {
-                                this.name = name.trim(); this.url = RemoteServer.normalizeURL(url); this.secret = secret
-                            })
-                        }
-                        name = ""; url = ""; secret = ""; reload()
+                        runCatching {
+                            withContext(Dispatchers.IO) {
+                                RemoteServerManager.create(RemoteServer().apply {
+                                    this.name = name.trim(); this.url = RemoteServer.normalizeURL(url); this.secret = secret
+                                })
+                            }
+                        }.onSuccess { name = ""; url = ""; secret = ""; reload() }
+                            .onFailure { Snack.show(friendlyError(it, "添加服务器失败")) }
                     }
                 }
             }
         }
+        GroupNote("连接后代理页的选节点与测速作用于远程服务器；本机配置编辑会被拒绝。")
         Spacer(Modifier.height(24.dp))
     }
 }
@@ -992,7 +1162,10 @@ internal fun AboutPage(onBack: () -> Unit) {
         GroupTitle("Singbox R")
         StashCard {
             FormRow("版本", com.sbr.box.BuildConfig.VERSION_NAME)
-            Hairline(); FormRow("内核", "sing-box 1.15.0-beta.1 + reF1nd")
+            Hairline(); FormRow("内核", remember {
+                runCatching { "sing-box ${Libbox.version()} + reF1nd" }
+                    .getOrDefault("sing-box + reF1nd")
+            })
             Hairline(); FormRow("界面", "Kotlin Compose + Miuix")
             Hairline(); FormRow("仓库", "github.com/Felixardian/SBR")
         }

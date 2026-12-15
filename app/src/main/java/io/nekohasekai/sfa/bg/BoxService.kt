@@ -116,17 +116,31 @@ class BoxService(private val service: Service, private val platformInterface: Pl
             }
         }
 
-        private const val START_TIMEOUT_MS = 60_000L
+        // Generous bound: a first start on a slow network legitimately
+        // spends minutes downloading providers/rule-sets. The UI layer
+        // warns at 60s without stopping; this watchdog only tears down
+        // a start that is still in Starting after the full bound (it
+        // never fires once Started is reached).
+        private const val START_TIMEOUT_MS = 180_000L
         private const val STOP_JOIN_TIMEOUT_MS = 5_000L
 
         @OptIn(DelicateCoroutinesApi::class)
         fun start() = GlobalScope.launch(Dispatchers.Main.immediate) {
-            Settings.dataStore.initialize()
-            withContext(Dispatchers.IO) {
-                Settings.rebuildServiceMode()
+            // Tile/boot/widget entry point: failures here (service-mode
+            // detection, foreground-service start restrictions) must be
+            // logged, not crash the process as an uncaught GlobalScope
+            // exception. Callers that can prompt (tile) pre-check and
+            // surface their own message before calling this.
+            try {
+                Settings.dataStore.initialize()
+                withContext(Dispatchers.IO) {
+                    Settings.rebuildServiceMode()
+                }
+                val intent = Intent(Application.application, Settings.serviceClass())
+                ContextCompat.startForegroundService(Application.application, intent)
+            } catch (error: Exception) {
+                Log.e(TAG, "Unable to start service", error)
             }
-            val intent = Intent(Application.application, Settings.serviceClass())
-            ContextCompat.startForegroundService(Application.application, intent)
         }
 
         fun stop() {
@@ -196,6 +210,9 @@ class BoxService(private val service: Service, private val platformInterface: Pl
     private var lastProfileName = ""
     private var startupJob: Job? = null
     private var watchdogJob: Job? = null
+    private var teardownJob: Job? = null
+    // Alert waiting for teardown to finish; see stopService().
+    @Volatile private var pendingAlert: Pair<Alert, String?>? = null
     @Volatile private var startStage = "读取配置"
     @Volatile private var stopRequested = false
     @Volatile private var serviceGeneration = 0L
@@ -226,18 +243,32 @@ class BoxService(private val service: Service, private val platformInterface: Pl
             // Wait (bounded) for the default network to be usable before
             // the core starts downloading providers/rule-sets; starting
             // against a stale/dead interface hung in Starting until an
-            // airplane-mode toggle forced a network change.
+            // airplane-mode toggle forced a network change. This is a
+            // grace period, not a gate: no network, an existing VPN, a
+            // restricted or pure-LAN network must not refuse the start
+            // outright -- the core can come up (TUN/local rules) and
+            // picks the interface up when a network appears, whereas
+            // refusing left the user with nothing running at all.
             startStage = "等待网络就绪"
-            if (!DefaultNetworkMonitor.awaitReady(8_000)) {
-                stopAndAlert(generation, Alert.StartService,
-                    "未检测到可用网络，请确认 Wi-Fi/移动数据已连接后重试")
-                return
+            if (!DefaultNetworkMonitor.awaitReady(3_000)) {
+                Log.w(TAG, "No ready default network before core start; starting anyway")
             }
             startStage = "启动内核（订阅/规则集下载、DNS、TUN 建立）"
-            try {
+            val coreServer = try {
                 startOrReloadCore(content, generation, File(profile.typed.path).parent.orEmpty())
             } catch (e: Exception) {
                 stopAndAlert(generation, Alert.CreateService, e.message, e)
+                return
+            }
+            if (stopRequested || generation != serviceGeneration) {
+                // Stop was forced through while the native start was
+                // blocked; the core it just brought up would otherwise
+                // keep running as an orphan behind a Stopped UI. Close
+                // exactly the server instance this start used (a newer
+                // generation has its own instance and must not be hit).
+                Log.w(TAG, "Start finished after stop was requested; closing orphaned core")
+                runCatching { coreServer.closeService() }
+                    .onFailure { Log.w(TAG, "Unable to close orphaned core", it) }
                 return
             }
 
@@ -355,7 +386,9 @@ class BoxService(private val service: Service, private val platformInterface: Pl
         _dashboardConfig.value = DashboardConfig(commandServer, profileId, content, processingGenerations.incrementAndGet())
     }
 
-    private fun startOrReloadCore(content: String, generation: Long, profileDirectory: String) = synchronized(MitmCertificate.accessLock) {
+    /** Returns the command server instance used, so a start that
+     *  finishes after a forced stop can close exactly that core. */
+    private fun startOrReloadCore(content: String, generation: Long, profileDirectory: String): CommandServer = synchronized(MitmCertificate.accessLock) {
         check(!stopRequested && generation == serviceGeneration) { "Service start cancelled" }
         val server = commandServer
         val overrides = OverrideOptions().apply {
@@ -380,6 +413,7 @@ class BoxService(private val service: Service, private val platformInterface: Pl
         // The libbox lifecycle prepares the rules/CA, starts the core, then
         // activates profile processing before reporting startup success.
         server.startOrReloadService(content, overrides)
+        server
     }
 
     override fun getSystemProxyStatus(): SystemProxyStatus? {
@@ -401,14 +435,32 @@ class BoxService(private val service: Service, private val platformInterface: Pl
         }
     }
 
+    private fun broadcastPendingAlert() {
+        val alert = pendingAlert ?: return
+        pendingAlert = null
+        binder.broadcast { callback -> callback.onServiceAlert(alert.first.ordinal, alert.second) }
+    }
+
     @OptIn(DelicateCoroutinesApi::class)
     // Main-thread entry shared by explicit stops and startup/reload errors.
     // Only this job may tear down the current instance. In particular, an RPC
     // failure can wake the UI's recovery while error handling is still running.
     private fun stopService(alert: Pair<Alert, String?>? = null) {
-        if (stopRequested) return
+        // An alert must never be silently dropped just because a stop
+        // is already in flight (user tapped stop, then startup failed)
+        // or the service already settled: park it and let teardown
+        // broadcast it, or broadcast immediately if no teardown is
+        // running to do so.
+        if (alert != null) pendingAlert = alert
+        if (stopRequested) {
+            if (teardownJob?.isActive != true) broadcastPendingAlert()
+            return
+        }
         watchdogJob?.cancel()
-        if (status.value != Status.Started && status.value != Status.Starting) return
+        if (status.value != Status.Started && status.value != Status.Starting) {
+            broadcastPendingAlert()
+            return
+        }
         stopRequested = true
         updateStatus(Status.Stopping)
         if (receiverRegistered) {
@@ -416,11 +468,15 @@ class BoxService(private val service: Service, private val platformInterface: Pl
             receiverRegistered = false
         }
         notification.close()
-        GlobalScope.launch(Dispatchers.IO) {
+        val startupAtStop = startupJob
+        val serverAtStop = if (::commandServer.isInitialized) commandServer else null
+        teardownJob = GlobalScope.launch(Dispatchers.IO) {
+            var forced = false
             // A native core start stuck on downloads must not wedge the
             // stop path in Stopping forever: give it a bounded join,
             // then tear down anyway.
-            if (withTimeoutOrNull(STOP_JOIN_TIMEOUT_MS) { startupJob?.join() } == null) {
+            if (withTimeoutOrNull(STOP_JOIN_TIMEOUT_MS) { startupAtStop?.join() } == null) {
+                forced = true
                 Log.w(TAG, "Startup still running after ${STOP_JOIN_TIMEOUT_MS}ms; forcing teardown")
             }
             val pfd = fileDescriptor
@@ -429,26 +485,43 @@ class BoxService(private val service: Service, private val platformInterface: Pl
                 fileDescriptor = null
             }
             DefaultNetworkMonitor.stop()
-            if (::commandServer.isInitialized) {
+            if (serverAtStop != null) {
                 // Native close can block behind a stuck start; run it
                 // aside with a bound so Stopped is always reached.
                 val closing = async(Dispatchers.IO) {
                     closeService()
-                    runCatching { commandServer.close() }
+                    runCatching { serverAtStop.close() }
                 }
                 if (withTimeoutOrNull(STOP_JOIN_TIMEOUT_MS) { closing.await() } == null) {
+                    forced = true
                     Log.w(TAG, "Core close timed out; continuing teardown")
                 }
                 trafficRecorder.stop()
+            }
+            if (forced && serverAtStop != null) {
+                // Forced teardown published Stopped while native work
+                // may still complete behind it. Once the stuck startup
+                // finally returns, close exactly that server instance
+                // so no orphan core keeps proxying behind a Stopped UI.
+                // A newer generation creates its own CommandServer, so
+                // the identity check cannot hit the live core; the
+                // start path additionally closes its own core when it
+                // notices the stop (see startService).
+                GlobalScope.launch(Dispatchers.IO) {
+                    startupAtStop?.join()
+                    if (!::commandServer.isInitialized || commandServer !== serverAtStop || stopRequested) {
+                        Log.w(TAG, "Closing core left behind by forced teardown")
+                        runCatching { serverAtStop.closeService() }
+                        runCatching { serverAtStop.close() }
+                    }
+                }
             }
             Libbox.discardPowerReportDraft()
             PowerReportManager.refresh()
             Settings.startedByUser = false
             runCatching { Settings.dataStore.flush() }.onFailure { Log.e(TAG, "Unable to persist stopped state", it) }
             withContext(Dispatchers.Main) {
-                alert?.let { (type, message) ->
-                    binder.broadcast { callback -> callback.onServiceAlert(type.ordinal, message) }
-                }
+                broadcastPendingAlert()
                 updateStatus(Status.Stopped)
                 service.stopSelf()
             }

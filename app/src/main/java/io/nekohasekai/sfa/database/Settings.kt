@@ -1,5 +1,6 @@
 package io.nekohasekai.sfa.database
 
+import android.util.Log
 import androidx.room.Room
 import io.nekohasekai.libbox.Libbox
 import io.nekohasekai.sfa.Application
@@ -145,7 +146,17 @@ object Settings {
             }
         } catch (error: CancellationException) {
             throw error
-        } catch (_: Exception) {
+        } catch (error: Exception) {
+            // Never silently fall back to NORMAL: a TUN config would then
+            // start without a TUN interface and traffic would bypass the
+            // proxy while the UI claims it is running. Fail the start
+            // instead, keeping the previous serviceMode untouched, and
+            // surface the concrete cause to the caller/user.
+            Log.e("Settings", "Unable to detect whether the selected profile needs a TUN inbound", error)
+            throw IllegalStateException(
+                "无法检测配置是否需要 TUN（VPN）模式，已取消启动以免 TUN 不生效：${error.message ?: error}",
+                error,
+            )
         }
         return ServiceMode.NORMAL
     }

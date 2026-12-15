@@ -1,6 +1,7 @@
 package io.nekohasekai.sfa.compose
 
 import android.Manifest
+import android.content.ClipData
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -44,6 +45,7 @@ import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.core.content.ContextCompat
+import androidx.core.content.IntentCompat
 import androidx.lifecycle.lifecycleScope
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -72,9 +74,14 @@ import io.nekohasekai.sfa.flutter.BoxRuleSets
 import io.nekohasekai.sfa.flutter.RuleSetUpdateRequest
 import io.nekohasekai.sfa.flutter.prepareProfileRuleSetUpdate
 import io.nekohasekai.sfa.flutter.validateProfileRuleSetUpdate
+import io.nekohasekai.sfa.bg.TrafficGroup
+import io.nekohasekai.sfa.bg.TrafficPeriod
+import io.nekohasekai.sfa.bg.TrafficStore
 import io.nekohasekai.sfa.utils.CommandTarget
+import io.nekohasekai.sfa.utils.RemoteControlManager
 import io.nekohasekai.sfa.utils.HTTPClient
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -129,6 +136,29 @@ import java.util.Locale
 
 class MainActivity : ComponentActivity() {
     internal lateinit var host: BoxHost
+
+    /** External entry points (share sheet, file open, sing-box:// deep
+     *  link) land here; App collects and really imports them. A flow (not
+     *  a one-shot read of [intent]) so onNewIntent while running works. */
+    internal val externalIntents = MutableStateFlow<Intent?>(null)
+
+    private fun handleExternalIntent(intent: Intent?) {
+        if (intent == null) return
+        val action = intent.action
+        val scheme = intent.data?.scheme
+        if (action == Intent.ACTION_SEND || action == Intent.ACTION_SEND_MULTIPLE ||
+            (action == Intent.ACTION_VIEW && scheme in setOf("sing-box", "file", "content"))
+        ) {
+            externalIntents.value = Intent(intent)
+            // Consume so a config-change recreation does not import twice.
+            setIntent(Intent(Intent.ACTION_MAIN))
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        handleExternalIntent(intent)
+    }
 
     // Permission / activity-result launchers, registered as properties so
     // they exist before STARTED. Each requestUi call parks on a
@@ -257,8 +287,11 @@ class MainActivity : ComponentActivity() {
                     keyColor = null,
                 )
             }
-            MiuixTheme(controller = controller) { App(host) }
+            MiuixTheme(controller = controller) { App(host, externalIntents) }
         }
+        // Only a fresh create handles the launching intent; recreation
+        // after rotation/process death must not re-import the same share.
+        if (savedInstanceState == null) handleExternalIntent(intent)
     }
     override fun onResume() { super.onResume(); if (::host.isInitialized) host.updateForeground(true) }
     override fun onPause() { super.onPause(); if (::host.isInitialized) host.updateForeground(false) }
@@ -267,7 +300,30 @@ class MainActivity : ComponentActivity() {
 class ShareActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        startActivity(Intent(this, MainActivity::class.java).apply { action = intent.action; data = intent.data })
+        // Forward the whole share payload, not just action/data: the
+        // text, stream URIs, clip data and read grant are the import.
+        val forwarded = Intent(this, MainActivity::class.java).apply {
+            action = intent.action
+            data = intent.data
+            type = intent.type
+            intent.extras?.let { putExtras(it) }
+            clipData = intent.clipData ?: run {
+                val uris = when (intent.action) {
+                    Intent.ACTION_SEND_MULTIPLE -> IntentCompat.getParcelableArrayListExtra(
+                        intent, Intent.EXTRA_STREAM, Uri::class.java).orEmpty()
+                    else -> listOfNotNull(IntentCompat.getParcelableExtra(
+                        intent, Intent.EXTRA_STREAM, Uri::class.java))
+                }
+                uris.firstOrNull()?.let { first ->
+                    ClipData.newUri(contentResolver, "shared", first).also { clip ->
+                        uris.drop(1).forEach { clip.addItem(ClipData.Item(it)) }
+                    }
+                }
+            }
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            addFlags(intent.flags and Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        startActivity(forwarded)
         finish()
     }
 }
@@ -281,29 +337,279 @@ internal data class ConfigInfo(
     val ruleSets: List<JSONObject> = emptyList(),
     val dnsServers: List<JSONObject> = emptyList(),
     val dnsRules: List<JSONObject> = emptyList(),
+    /** Raw-array index of each filtered entry, parallel to the lists
+     *  above. Filtering (node vs group, non-object entries) shifts
+     *  positions, so deletes/edits must address the raw array through
+     *  these, never the filtered position. */
+    val nodesRaw: List<Int> = emptyList(),
+    val groupsRaw: List<Int> = emptyList(),
+    val providersRaw: List<Int> = emptyList(),
+    val rulesRaw: List<Int> = emptyList(),
+    val ruleSetsRaw: List<Int> = emptyList(),
+    val dnsServersRaw: List<Int> = emptyList(),
+    val dnsRulesRaw: List<Int> = emptyList(),
     /** Revision of the exact file content this config was parsed from;
      *  every save must present it or BoxProfiles rejects the write. */
     val revision: String = "",
+    /** Non-null when the file content is not valid JSON. [root] is then
+     *  an empty placeholder for display only: saving it would overwrite
+     *  the whole profile, so every save path must refuse. */
+    val parseError: String? = null,
+    /** org.json round-trip risks found in the source text (duplicate
+     *  keys collapse, integers beyond 2^53 lose precision). Saving via
+     *  the visual editor re-serializes through org.json, so the user is
+     *  warned once per revision before the first such save. */
+    val lossyWarnings: List<String> = emptyList(),
 )
 
 private fun JSONArray?.objects(): List<JSONObject> =
     if (this == null) emptyList() else (0 until length()).mapNotNull { optJSONObject(it) }
 
+private fun JSONArray?.indexedObjects(): List<Pair<Int, JSONObject>> =
+    if (this == null) emptyList()
+    else (0 until length()).mapNotNull { index -> optJSONObject(index)?.let { index to it } }
+
+/**
+ * Scan raw JSON text for what org.json silently destroys on a
+ * parse/serialize round-trip: duplicate object keys (last wins) and
+ * numbers it cannot represent exactly (integers past 2^53, long
+ * decimals). Best-effort lexical scan; strings are skipped properly.
+ */
+internal fun jsonLossyWarnings(text: String): List<String> {
+    val warnings = mutableListOf<String>()
+    // Frame: keys seen in this object (null for arrays) + expecting a key.
+    class Frame(val keys: MutableSet<String>?) { var expectingKey = keys != null }
+    val stack = ArrayDeque<Frame>()
+    var i = 0
+    fun readString(): String {
+        val out = StringBuilder()
+        i++ // opening quote
+        while (i < text.length) {
+            val c = text[i]
+            when {
+                c == '"' -> { i++; return out.toString() }
+                c == '\\' && i + 1 < text.length -> {
+                    when (val esc = text[i + 1]) {
+                        'u' -> {
+                            text.substring(i + 2, minOf(i + 6, text.length))
+                                .toIntOrNull(16)?.let { out.append(it.toChar()) }
+                            i += 6
+                        }
+                        'n' -> { out.append('\n'); i += 2 }
+                        't' -> { out.append('\t'); i += 2 }
+                        'r' -> { out.append('\r'); i += 2 }
+                        else -> { out.append(esc); i += 2 }
+                    }
+                }
+                else -> { out.append(c); i++ }
+            }
+        }
+        return out.toString()
+    }
+    var duplicateKeys = 0
+    var bigNumbers = 0
+    while (i < text.length) {
+        when (val c = text[i]) {
+            '{' -> { stack.addLast(Frame(mutableSetOf())); i++ }
+            '[' -> { stack.addLast(Frame(null)); i++ }
+            '}', ']' -> { if (stack.isNotEmpty()) stack.removeLast(); i++ }
+            ',' -> { stack.lastOrNull()?.let { if (it.keys != null) it.expectingKey = true }; i++ }
+            '"' -> {
+                val value = readString()
+                val frame = stack.lastOrNull()
+                if (frame?.keys != null && frame.expectingKey) {
+                    if (!frame.keys.add(value)) duplicateKeys++
+                    frame.expectingKey = false
+                }
+            }
+            '-', in '0'..'9' -> {
+                var j = i
+                while (j < text.length && text[j] in "-+0123456789.eE") j++
+                val number = text.substring(i, j)
+                val digits = number.filter { it.isDigit() }.trimStart('0')
+                val integer = !number.contains('.') && !number.contains('e', true)
+                if ((integer && digits.length > 15) || digits.length > 17) bigNumbers++
+                i = j
+            }
+            else -> i++
+        }
+    }
+    if (duplicateKeys > 0) warnings.add("存在 $duplicateKeys 个重复键，保存后只保留最后一个")
+    if (bigNumbers > 0) warnings.add("存在 $bigNumbers 个超大数字，保存后可能丢失精度")
+    return warnings
+}
+
 internal fun parseConfig(content: String): ConfigInfo {
-    val root = runCatching { JSONObject(content) }.getOrElse { JSONObject() }
-    val outbounds = root.optJSONArray("outbounds").objects()
+    val revision = ProfileContent.revision(content)
+    val root = runCatching { JSONObject(content) }.getOrElse { error ->
+        // Never fall back to an empty object that a later save would
+        // write over the real profile: flag it and let saves refuse.
+        return ConfigInfo(revision = revision, parseError = error.message ?: "JSON 解析失败")
+    }
+    val outbounds = root.optJSONArray("outbounds").indexedObjects()
     val groupTypes = setOf("selector", "urltest", "loadbalance")
+    val nodes = outbounds.filter {
+        it.second.optString("type") !in groupTypes &&
+            it.second.optString("type") !in setOf("direct", "block", "dns")
+    }
+    val groups = outbounds.filter { it.second.optString("type") in groupTypes }
+    val providers = root.optJSONArray("providers").indexedObjects()
+    val rules = root.optJSONObject("route")?.optJSONArray("rules").indexedObjects()
+    val ruleSets = root.optJSONObject("route")?.optJSONArray("rule_set").indexedObjects()
+    val dnsServers = root.optJSONObject("dns")?.optJSONArray("servers").indexedObjects()
+    val dnsRules = root.optJSONObject("dns")?.optJSONArray("rules").indexedObjects()
     return ConfigInfo(
         root = root,
-        nodes = outbounds.filter { it.optString("type") !in groupTypes && it.optString("type") !in setOf("direct", "block", "dns") },
-        groups = outbounds.filter { it.optString("type") in groupTypes },
-        providers = root.optJSONArray("providers").objects(),
-        rules = root.optJSONObject("route")?.optJSONArray("rules").objects(),
-        ruleSets = root.optJSONObject("route")?.optJSONArray("rule_set").objects(),
-        dnsServers = root.optJSONObject("dns")?.optJSONArray("servers").objects(),
-        dnsRules = root.optJSONObject("dns")?.optJSONArray("rules").objects(),
-        revision = ProfileContent.revision(content),
+        nodes = nodes.map { it.second }, nodesRaw = nodes.map { it.first },
+        groups = groups.map { it.second }, groupsRaw = groups.map { it.first },
+        providers = providers.map { it.second }, providersRaw = providers.map { it.first },
+        rules = rules.map { it.second }, rulesRaw = rules.map { it.first },
+        ruleSets = ruleSets.map { it.second }, ruleSetsRaw = ruleSets.map { it.first },
+        dnsServers = dnsServers.map { it.second }, dnsServersRaw = dnsServers.map { it.first },
+        dnsRules = dnsRules.map { it.second }, dnsRulesRaw = dnsRules.map { it.first },
+        revision = revision,
+        lossyWarnings = jsonLossyWarnings(content),
     )
+}
+
+
+/** Display name from a content provider; lastPathSegment is an opaque
+ *  document id like "msf:29" on many pickers and must never become a
+ *  profile name. Returns null when no usable name exists. */
+internal suspend fun displayNameForUri(context: android.content.Context, uri: Uri): String? =
+    withContext(Dispatchers.IO) {
+        runCatching {
+            context.contentResolver.query(
+                uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null,
+            )?.use { cursor -> if (cursor.moveToFirst()) cursor.getString(0) else null }
+        }.getOrNull()
+    }?.substringAfterLast('/')?.trim()
+        ?.removeSuffix(".json")?.removeSuffix(".bpf")
+        ?.takeIf { it.isNotBlank() && !it.contains(':') && it.length <= 80 }
+
+/**
+ * Create a profile whose provider really points at [url]: default
+ * template + remote provider entry, so the subscription link is saved
+ * in the config instead of being dropped after creating an empty shell.
+ */
+internal suspend fun importSubscriptionProfile(api: BoxProfiles, name: String, url: String) {
+    withContext(Dispatchers.IO) {
+        val root = JSONObject(Libbox.getUIDefaultConfig().value)
+        val providers = root.optJSONArray("providers") ?: JSONArray().also { root.put("providers", it) }
+        providers.put(JSONObject()
+            .put("type", "remote").put("tag", name)
+            .put("url", url).put("update_interval", "6h"))
+        api.save(mapOf("name" to name, "content" to root.toString()))
+    }
+}
+
+private val nodeLinkSchemes = listOf(
+    "vmess://", "vless://", "trojan://", "ss://", "ssr://", "hysteria://",
+    "hysteria2://", "hy2://", "tuic://", "wireguard://", "socks://", "http://", "https://",
+)
+
+/** Import shared/opened text: config JSON, a config/subscription URL, or
+ *  node links (opened in node import for preview). Nothing is discarded
+ *  silently: unrecognized content is reported. */
+private suspend fun importSharedText(
+    text: String, nameHint: String?, profilesApi: BoxProfiles,
+    toast: (String) -> Unit, onImported: () -> Unit, onNodeLinks: (String) -> Unit,
+) {
+    val trimmed = text.trim()
+    if (trimmed.isEmpty()) { toast("分享内容为空，未导入"); return }
+    runCatching {
+        when {
+            trimmed.startsWith("{") -> {
+                JSONObject(trimmed) // validate before saving anything
+                withContext(Dispatchers.IO) {
+                    profilesApi.save(mapOf("name" to (nameHint ?: "导入配置"), "content" to trimmed))
+                }
+                toast("已导入配置"); onImported()
+            }
+            (trimmed.startsWith("http://") || trimmed.startsWith("https://")) &&
+                !trimmed.contains('\n') && !trimmed.contains(' ') -> {
+                val content = HTTPClient.getString(trimmed)
+                if (runCatching { JSONObject(content) }.isSuccess) {
+                    val name = nameHint ?: runCatching { URL(trimmed).host }.getOrNull() ?: "远程配置"
+                    withContext(Dispatchers.IO) {
+                        profilesApi.save(mapOf("name" to name, "url" to trimmed,
+                            "content" to content, "autoUpdate" to true))
+                    }
+                    toast("已导入远程配置"); onImported()
+                } else {
+                    // Subscription body: keep the link as a provider.
+                    val name = nameHint ?: runCatching { URL(trimmed).host }.getOrNull() ?: "订阅"
+                    importSubscriptionProfile(profilesApi, name, trimmed)
+                    toast("已导入订阅，启动后拉取节点"); onImported()
+                }
+            }
+            nodeLinkSchemes.any { trimmed.contains(it) } -> onNodeLinks(trimmed)
+            else -> toast("无法识别分享内容，未导入")
+        }
+    }.onFailure { toast(friendlyError(it, "导入失败")) }
+}
+
+private suspend fun handleExternalImport(
+    context: android.content.Context, intent: Intent, profilesApi: BoxProfiles,
+    toast: (String) -> Unit, onImported: () -> Unit, onNodeLinks: (String) -> Unit,
+) {
+    val data = intent.data
+    when {
+        data?.scheme == "sing-box" -> {
+            // sing-box://import-remote-profile?url=<encoded>&name=<name>
+            // (name may also ride in the fragment).
+            val url = data.getQueryParameter("url")?.trim().orEmpty()
+            val name = data.getQueryParameter("name")?.trim()?.ifEmpty { null }
+                ?: data.fragment?.trim()?.ifEmpty { null }
+            if (url.isEmpty()) toast("深链缺少 url 参数，未导入")
+            else importSharedText(url, name, profilesApi, toast, onImported, onNodeLinks)
+        }
+        intent.action == Intent.ACTION_SEND || intent.action == Intent.ACTION_SEND_MULTIPLE -> {
+            val uris = when (intent.action) {
+                Intent.ACTION_SEND_MULTIPLE -> IntentCompat.getParcelableArrayListExtra(
+                    intent, Intent.EXTRA_STREAM, Uri::class.java).orEmpty()
+                else -> listOfNotNull(IntentCompat.getParcelableExtra(
+                    intent, Intent.EXTRA_STREAM, Uri::class.java))
+            }.ifEmpty {
+                intent.clipData?.let { clip ->
+                    (0 until clip.itemCount).mapNotNull { clip.getItemAt(it).uri }
+                } ?: emptyList()
+            }
+            val text = intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()
+            if (uris.isEmpty() && text.isNullOrBlank()) {
+                toast("分享内容为空，未导入"); return
+            }
+            uris.forEach { uri ->
+                runCatching {
+                    val name = displayNameForUri(context, uri)
+                    val content = withContext(Dispatchers.IO) {
+                        context.contentResolver.openInputStream(uri)?.use { stream ->
+                            val bytes = stream.readBytes()
+                            require(bytes.size <= 16 * 1024 * 1024) { "文件过大" }
+                            bytes.decodeToString()
+                        } ?: error("无法读取分享文件")
+                    }
+                    importSharedText(content, name, profilesApi, toast, onImported, onNodeLinks)
+                }.onFailure { toast(friendlyError(it, "分享文件导入失败")) }
+            }
+            if (!text.isNullOrBlank()) {
+                importSharedText(text, null, profilesApi, toast, onImported, onNodeLinks)
+            }
+        }
+        data != null && data.scheme in setOf("file", "content") -> {
+            runCatching {
+                val name = displayNameForUri(context, data)
+                val content = withContext(Dispatchers.IO) {
+                    context.contentResolver.openInputStream(data)?.use { stream ->
+                        val bytes = stream.readBytes()
+                        require(bytes.size <= 16 * 1024 * 1024) { "文件过大" }
+                        bytes.decodeToString()
+                    } ?: error("无法读取文件")
+                }
+                importSharedText(content, name, profilesApi, toast, onImported, onNodeLinks)
+            }.onFailure { toast(friendlyError(it, "文件导入失败")) }
+        }
+    }
 }
 
 private val ruleConditionKeys = listOf(
@@ -454,10 +760,11 @@ private sealed interface Dest {
 }
 
 @Composable
-private fun App(host: BoxHost) {
+private fun App(host: BoxHost, externalIntents: MutableStateFlow<Intent?>) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val status by host.serviceStatus.collectAsState()
+    val remoteServer by RemoteControlManager.remoteServer.collectAsState()
     val groupsVm: GroupsViewModel = viewModel()
     val groupsState by groupsVm.uiState.collectAsState()
     LaunchedEffect(status) { groupsVm.updateServiceStatus(status) }
@@ -476,7 +783,11 @@ private fun App(host: BoxHost) {
     val profilesApi = remember { BoxProfiles(applySelected = { host.applyProfile() }) }
     val subscriptionsApi = remember { BoxNodeSubscriptions(applySelected = { host.applyProfile() }) }
     fun toast(text: String) { Snack.show(text) }
+    // Only the newest reload may publish: a slow stale read finishing
+    // after a newer one used to overwrite fresh config with old state.
+    val reloadGeneration = remember { java.util.concurrent.atomic.AtomicLong(0) }
     suspend fun reload() {
+        val generation = reloadGeneration.incrementAndGet()
         runCatching {
           withContext(Dispatchers.IO) {
             Settings.dataStore.initialize()
@@ -487,8 +798,14 @@ private fun App(host: BoxHost) {
                 selected = list.firstOrNull()?.id ?: -1L
                 if (selected != -1L) Settings.saveProfileSelection(selected)
             }
-            val content = list.firstOrNull { it.id == selected }
-                ?.let { runCatching { File(it.typed.path).readText() }.getOrDefault("{}") } ?: "{}"
+            // A read failure is not an empty config: keep the previous
+            // state and say so, instead of showing "{}" that a save
+            // could then write back over the real file.
+            val content = list.firstOrNull { it.id == selected }?.let { profile ->
+                runCatching { File(profile.typed.path).readText() }
+                    .getOrElse { throw IllegalStateException("读取配置失败：${it.message}") }
+            } ?: "{}"
+            val parsed = parseConfig(content)
             val info = if (selected == -1L) emptyMap() else runCatching {
                 val result = subscriptionsApi.providers(selected)
                 @Suppress("UNCHECKED_CAST")
@@ -509,7 +826,8 @@ private fun App(host: BoxHost) {
                 }
             }.getOrDefault(emptyMap())
             withContext(Dispatchers.Main) {
-                profiles = list; selectedId = selected; config = parseConfig(content)
+                if (generation != reloadGeneration.get()) return@withContext
+                profiles = list; selectedId = selected; config = parsed
                 // Keep locally fetched subscription info when runtime has none.
                 providerInfo = info.mapValues { (tag, fresh) ->
                     val old = providerInfo[tag]
@@ -518,25 +836,45 @@ private fun App(host: BoxHost) {
                         expire = old.expire, hasInfo = true,
                     ) else fresh
                 }
+                parsed.parseError?.let {
+                    toast("当前配置 JSON 解析失败，已禁止可视化保存，请在 JSON 编辑器修复：$it")
+                }
             }
           }
-        }.onFailure { toast(friendlyError(it, "加载配置失败")) }
+        }.onFailure {
+            if (generation == reloadGeneration.get()) toast(friendlyError(it, "加载配置失败"))
+        }
     }
     // Saves are serialized and each presents the revision of the config
     // it was derived from. Without the revision BoxProfiles rejects any
     // changed content as "configuration changed" — that was the compose.6
     // save failure on every form and the JSON editor.
     val saveMutex = remember { Mutex() }
+    // Revision whose org.json lossy warnings the user already confirmed.
+    var lossyAckRevision by remember { mutableStateOf<String?>(null) }
     fun saveRoot(root: JSONObject, popAfter: Boolean = false, quiet: Boolean = false, onDone: (() -> Unit)? = null) {
+        // Capture identity now: the root was derived from this config, so
+        // presenting a newer revision (after a reload/switch) would
+        // silently overwrite newer content with a stale derivation.
+        val baseConfig = config
+        val profile = profiles.firstOrNull { it.id == selectedId }
+        if (baseConfig.parseError != null) {
+            toast("配置 JSON 解析失败，已禁止保存以免覆盖原配置，请先在 JSON 编辑器修复")
+            return
+        }
+        if (baseConfig.lossyWarnings.isNotEmpty() && lossyAckRevision != baseConfig.revision) {
+            lossyAckRevision = baseConfig.revision
+            toast("注意：${baseConfig.lossyWarnings.joinToString("；")}。再次操作确认保存")
+            return
+        }
         scope.launch {
             saveMutex.withLock {
-                val profile = profiles.firstOrNull { it.id == selectedId }
                 if (profile == null) { toast("无选中配置"); return@withLock }
                 runCatching {
                     withContext(Dispatchers.IO) {
                         profilesApi.save(mapOf(
                             "id" to profile.id, "name" to profile.name,
-                            "content" to root.toString(), "revision" to config.revision,
+                            "content" to root.toString(), "revision" to baseConfig.revision,
                             "url" to profile.typed.remoteURL,
                             "autoUpdate" to profile.typed.autoUpdate,
                             "interval" to profile.typed.autoUpdateInterval,
@@ -572,6 +910,7 @@ private fun App(host: BoxHost) {
     fun refreshProvider(tag: String) {
         val provider = config.providers.firstOrNull { it.optString("tag") == tag }
         scope.launch {
+            var stoppedNote: String? = null
             runCatching {
                 if (status == Status.Started) {
                     withContext(Dispatchers.IO) { subscriptionsApi.updateProvider(selectedId, tag) }
@@ -585,19 +924,44 @@ private fun App(host: BoxHost) {
                         connection.setRequestProperty("User-Agent", provider?.optString("user_agent")
                             ?.ifEmpty { "sing-box" } ?: "sing-box")
                         try {
+                            // A 404/500 body is not a subscription: never
+                            // report it as refreshed.
+                            val code = connection.responseCode
+                            require(code in 200..299) { "订阅链接返回 HTTP $code" }
                             val header = connection.getHeaderField("subscription-userinfo")
-                            connection.inputStream.use { it.readBytes() }
+                            val body = connection.inputStream.use { it.readBytes() }
+                            require(body.isNotEmpty()) { "订阅链接返回空内容" }
                             parseSubscriptionUserinfo(header)
                         } finally { connection.disconnect() }
                     }
                     if (info != null) providerInfo = providerInfo + (tag to info.copy(tag = tag,
                         nodeCount = providerInfo[tag]?.nodeCount ?: -1, canUpdate = true))
+                    stoppedNote = if (info != null) "已更新 $tag 流量信息，节点启动后刷新"
+                        else "订阅可达，节点启动服务后刷新"
                 }
-            }.onSuccess { toast("已刷新 $tag"); reload() }
+            }.onSuccess { toast(stoppedNote ?: "已刷新 $tag"); reload() }
                 .onFailure { toast(friendlyError(it, "刷新失败")) }
         }
     }
-    LaunchedEffect(Unit) { runCatching { host.initialize() }; reload() }
+    LaunchedEffect(Unit) {
+        runCatching { host.initialize() }
+            .onFailure { toast(friendlyError(it, "初始化失败")) }
+        reload()
+    }
+    // External imports (share / file open / deep link / QR-style links):
+    // really create a profile or open node import, never drop the payload.
+    LaunchedEffect(Unit) {
+        externalIntents.collect { intent ->
+            if (intent == null) return@collect
+            externalIntents.value = null
+            handleExternalImport(
+                context = context, intent = intent, profilesApi = profilesApi,
+                toast = ::toast,
+                onImported = { scope.launch { reload() } },
+                onNodeLinks = { text -> push(Dest.NodeImport(text)) },
+            )
+        }
+    }
     LaunchedEffect(status) { if (status == Status.Started) reload() }
     val selectedProfile = profiles.firstOrNull { it.id == selectedId }
 
@@ -640,85 +1004,136 @@ private fun App(host: BoxHost) {
                         onOpenPage = { push(it) },
                         onGoProxies = { tab = 1 },
                         onToggleSwitch = { title, value ->
-                            val root = config.root.deepCopy()
-                            val experimental = root.ensureObject("experimental")
-                            if (title == "模块" &&
-                                experimental.optJSONArray("modules").toObjects().isEmpty()
-                            ) {
-                                // No module to enable: say so instead of
-                                // silently saving an unchanged config.
-                                toast("暂无模块，点「模块」卡片添加后再开启")
-                            } else {
-                                when (title) {
-                                    "模块" -> experimental.optJSONArray("modules").toObjects()
-                                        .forEach { it.put("enabled", value) }
-                                    "改写" -> experimental.ensureObject("http_rewrite").put("enabled", value)
-                                    "MitM" -> experimental.ensureObject("mitm").put("enabled", value)
-                                    else -> experimental.ensureObject("scripts").put("enabled", value)
+                            // Whole-config deep copy off the main thread.
+                            val base = config
+                            scope.launch(Dispatchers.Default) {
+                                val root = base.root.deepCopy()
+                                val experimental = root.ensureObject("experimental")
+                                if (title == "模块" &&
+                                    experimental.optJSONArray("modules").toObjects().isEmpty()
+                                ) {
+                                    // No module to enable: say so instead of
+                                    // silently saving an unchanged config.
+                                    withContext(Dispatchers.Main) {
+                                        toast("暂无模块，点「模块」卡片添加后再开启")
+                                    }
+                                } else {
+                                    when (title) {
+                                        "模块" -> experimental.optJSONArray("modules").toObjects()
+                                            .forEach { it.put("enabled", value) }
+                                        "改写" -> experimental.ensureObject("http_rewrite").put("enabled", value)
+                                        "MitM" -> experimental.ensureObject("mitm").put("enabled", value)
+                                        else -> experimental.ensureObject("scripts").put("enabled", value)
+                                    }
+                                    withContext(Dispatchers.Main) { saveRoot(root) }
                                 }
-                                saveRoot(root)
                             }
                         },
                         onMode = { label ->
+                            if (CommandTarget.isRemote) {
+                                toast("远程控制中，模式切换只作用于本机配置，已取消")
+                            } else {
                             // Kernel mode names are Rule/Global/Direct and
                             // only exist when clash_mode rules define them;
                             // lowercase names with no such rules were
                             // silently ignored (capsule changed nothing).
+                            // The capsule label derives from saved config,
+                            // so a failed save/dispatch never shows the
+                            // new mode as if it took effect.
                             val mode = when (label) { "全局" -> "Global"; "直连" -> "Direct"; else -> "Rule" }
-                            val root = config.root.deepCopy()
-                            val globalOutbound = config.groups
-                                .firstOrNull { it.optString("type") == "selector" }
-                                ?.optString("tag")?.ifEmpty { null }
-                                ?: config.groups.firstOrNull()?.optString("tag")?.ifEmpty { null }
-                            if (!ensureClashModeRules(root, globalOutbound)) {
-                                toast("无策略组，无法切换全局模式")
-                            } else {
-                                root.ensureObject("experimental").ensureObject("clash_api")
-                                    .put("default_mode", mode)
-                                saveRoot(root, quiet = true) {
-                                    if (status == Status.Started) scope.launch(Dispatchers.IO) {
-                                        // Save reloads the core with the new
-                                        // rules/default; dispatch again so the
-                                        // running mode and its cache agree.
-                                        runCatching { Libbox.newStandaloneCommandClient().setClashMode(mode) }
-                                            .onSuccess { withContext(Dispatchers.Main) { toast("已切换到${label}模式") } }
-                                            .onFailure { withContext(Dispatchers.Main) { toast("模式下发失败：${it.message}") } }
-                                    } else {
-                                        toast("已切换到${label}模式，启动后生效")
+                            val base = config
+                            scope.launch(Dispatchers.Default) {
+                                val root = base.root.deepCopy()
+                                val globalOutbound = base.groups
+                                    .firstOrNull { it.optString("type") == "selector" }
+                                    ?.optString("tag")?.ifEmpty { null }
+                                    ?: base.groups.firstOrNull()?.optString("tag")?.ifEmpty { null }
+                                if (!ensureClashModeRules(root, globalOutbound)) {
+                                    withContext(Dispatchers.Main) { toast("无策略组，无法切换全局模式") }
+                                } else {
+                                    root.ensureObject("experimental").ensureObject("clash_api")
+                                        .put("default_mode", mode)
+                                    withContext(Dispatchers.Main) {
+                                        saveRoot(root, quiet = true) {
+                                            if (status == Status.Started) scope.launch(Dispatchers.IO) {
+                                                // Save reloads the core with the new
+                                                // rules/default; dispatch again so the
+                                                // running mode and its cache agree.
+                                                runCatching { Libbox.newStandaloneCommandClient().setClashMode(mode) }
+                                                    .onSuccess { withContext(Dispatchers.Main) { toast("已切换到${label}模式") } }
+                                                    .onFailure { error ->
+                                                        // Revert default_mode so the
+                                                        // capsule does not claim a
+                                                        // mode the core rejected.
+                                                        withContext(Dispatchers.Main) {
+                                                            toast("模式下发失败，已恢复原模式：${error.message}")
+                                                            saveRoot(base.root.deepCopy(), quiet = true)
+                                                        }
+                                                    }
+                                            } else {
+                                                toast("已切换到${label}模式，启动后生效")
+                                            }
+                                        }
                                     }
                                 }
                             }
+                            }
                         })
                     1 -> ProxiesPage(config, groupsState.groups, status, providerInfo,
+                        groupsLoading = groupsState.isLoading,
+                        remoteActive = remoteServer != null,
+                        onRetryGroups = { scope.launch { reload() } },
                         testingGroups = testingGroups,
                         onTest = { tag ->
                             testingGroups[tag] = System.currentTimeMillis()
                             scope.launch(Dispatchers.IO) {
-                                runCatching { Libbox.newStandaloneCommandClient().urlTest(tag) }
+                                // CommandTarget routes to the remote server
+                                // in remote control; a fresh local client
+                                // tested the wrong (local) core.
+                                runCatching { CommandTarget.standaloneClient().urlTest(tag) }
                                     .onFailure { withContext(Dispatchers.Main) { toast(it.message ?: "测速失败") } }
                                 kotlinx.coroutines.delay(15000)
                                 withContext(Dispatchers.Main) { testingGroups.remove(tag) }
                             }
                         },
                         onEditGroup = { tag ->
-                            push(Dest.Form("group",
+                            if (CommandTarget.isRemote) toast("远程控制中，不能编辑本机策略组")
+                            else push(Dest.Form("group",
                                 config.groups.indexOfFirst { it.optString("tag") == tag }.takeIf { it >= 0 }))
                         },
                         onEditProvider = { push(Dest.Form("provider", it)) },
                         onAddProvider = { push(Dest.Form("provider", null)) },
                         onRefreshProvider = ::refreshProvider,
                         onSelectDefault = { group, node ->
-                            val root = config.root.deepCopy()
-                            root.optJSONArray("outbounds")?.let { outbounds ->
-                                for (i in 0 until outbounds.length()) {
-                                    val outbound = outbounds.optJSONObject(i) ?: continue
-                                    if (outbound.optString("tag") == group) outbound.put("default", node)
+                            if (CommandTarget.isRemote) {
+                                // Runtime selection on the remote core,
+                                // not a local config edit.
+                                scope.launch(Dispatchers.IO) {
+                                    runCatching { CommandTarget.standaloneClient().selectOutbound(group, node) }
+                                        .onFailure { withContext(Dispatchers.Main) { toast(it.message ?: "选择失败") } }
+                                }
+                            } else {
+                                val base = config
+                                scope.launch(Dispatchers.Default) {
+                                    val root = base.root.deepCopy()
+                                    // Only the first same-tag group is the
+                                    // target; setting default on every
+                                    // duplicate rewrote unrelated groups.
+                                    val outbounds = root.optJSONArray("outbounds")
+                                    if (outbounds != null) {
+                                        for (i in 0 until outbounds.length()) {
+                                            val outbound = outbounds.optJSONObject(i) ?: continue
+                                            if (outbound.optString("tag") == group) {
+                                                outbound.put("default", node); break
+                                            }
+                                        }
+                                    }
+                                    withContext(Dispatchers.Main) { saveRoot(root) }
                                 }
                             }
-                            saveRoot(root)
                         }) { group, node ->
                         scope.launch(Dispatchers.IO) {
-                            runCatching { Libbox.newStandaloneCommandClient().selectOutbound(group, node) }
+                            runCatching { CommandTarget.standaloneClient().selectOutbound(group, node) }
                                 .onFailure { withContext(Dispatchers.Main) { toast(it.message ?: "选择失败") } }
                         }
                     }
@@ -869,12 +1284,31 @@ private fun DestinationPage(
 ) {
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
-    // Swipe-delete undo: snapshot the pre-delete config; restoring it is
-    // queued behind the delete save, so the revision check sees the
-    // post-delete revision and passes.
+    // Swipe-delete undo: keep the pre-delete root by reference (every
+    // mutation deep-copies before touching, so it is never modified in
+    // place) instead of deep-copying the whole config on the main
+    // thread at swipe time. Restoring is queued behind the delete save,
+    // so the revision check sees the post-delete revision and passes.
     val makeUndo: () -> (() -> Unit)? = {
-        val snapshot = config.root.deepCopy()
+        val snapshot = config.root
         ({ onSaveRootQuiet(snapshot); toast("已恢复") })
+    }
+    // Delete exactly the tapped entry: filtered position -> raw array
+    // index, so same-tag duplicates and non-object entries cannot shift
+    // the deletion onto a neighbour. Deep copy off the main thread.
+    fun deleteRaw(rawIndex: Int?, arrayOf: (JSONObject) -> JSONArray?) {
+        val base = config
+        if (rawIndex == null) { toast("条目已变化，请刷新后重试"); return }
+        scope.launch(Dispatchers.Default) {
+            val root = base.root.deepCopy()
+            val array = arrayOf(root)
+            if (array == null || rawIndex !in 0 until array.length()) {
+                withContext(Dispatchers.Main) { toast("条目已变化，请刷新后重试") }
+                return@launch
+            }
+            array.remove(rawIndex)
+            withContext(Dispatchers.Main) { onSaveRootQuiet(root) }
+        }
     }
     when (dest) {
         Dest.Profiles -> ProfilePage(profiles, selectedId, profilesApi,
@@ -894,9 +1328,9 @@ private fun DestinationPage(
         }, searchable = true, onBack = onBack, onAdd = { onPush(Dest.Form("dnsrule", null)) },
             onEdit = { onPush(Dest.Form("dnsrule", it)) },
             onDelete = { index ->
-                val root = config.root.deepCopy()
-                root.optJSONObject("dns")?.optJSONArray("rules")?.remove(index)
-                onSaveRootQuiet(root)
+                deleteRaw(config.dnsRulesRaw.getOrNull(index)) {
+                    it.optJSONObject("dns")?.optJSONArray("rules")
+                }
             }, makeUndo = makeUndo,
             disabledItems = RuleMetaStore.disabled(context, "dns").map {
                 ruleLabel(it.rule).substringBefore("  ") to it.remark
@@ -916,25 +1350,47 @@ private fun DestinationPage(
         Dest.Logs -> LogsPage(status, onBack = onBack)
         Dest.JsonEditor -> {
             val current = profiles.firstOrNull { it.id == selectedId }
-            val initial = remember(current?.id, config.revision) {
-                current?.let { runCatching { File(it.typed.path).readText() }.getOrDefault("{}") } ?: "{}"
+            // Read off the main thread; a failed read is shown as such,
+            // never as an empty "{}" the user could save over the file.
+            var initial by remember(current?.id, config.revision) { mutableStateOf<String?>(null) }
+            var loadError by remember(current?.id, config.revision) { mutableStateOf<String?>(null) }
+            LaunchedEffect(current?.id, config.revision) {
+                if (current == null) { loadError = "无选中配置"; return@LaunchedEffect }
+                runCatching { withContext(Dispatchers.IO) { File(current.typed.path).readText() } }
+                    .onSuccess { initial = it }
+                    .onFailure { loadError = "读取配置失败：${it.message}" }
             }
-            JsonEditorPage(initial = initial, onBack = onBack) { json ->
-                scope.launch {
-                    runCatching {
-                        val profile = current ?: error("无选中配置")
-                        withContext(Dispatchers.IO) {
-                            profilesApi.save(mapOf(
-                                "id" to profile.id, "name" to profile.name,
-                                "content" to json,
-                                "revision" to ProfileContent.revision(initial),
-                                "url" to profile.typed.remoteURL,
-                                "autoUpdate" to profile.typed.autoUpdate,
-                                "interval" to profile.typed.autoUpdateInterval,
-                            ))
-                        }
-                    }.onSuccess { toast("已保存"); onBack(); onReload() }
-                        .onFailure { toast(friendlyError(it, "保存失败")) }
+            val loaded = initial
+            when {
+                loadError != null -> ListScaffold("编辑 JSON", onBack) {
+                    GroupTitle("无法打开")
+                    StashCard { FormRow(loadError!!, "") }
+                    GroupNote("原配置未被修改。")
+                }
+                loaded == null -> ListScaffold("编辑 JSON", onBack) {
+                    GroupTitle("加载中")
+                    StashCard { FormRow("正在读取配置…", "") }
+                }
+                else -> JsonEditorPage(initial = loaded, onBack = onBack) { json ->
+                    scope.launch {
+                        runCatching {
+                            val profile = current ?: error("无选中配置")
+                            // Refuse syntactically invalid JSON here with a
+                            // clear message instead of a core save error.
+                            withContext(Dispatchers.Default) { JSONObject(json.trim()) }
+                            withContext(Dispatchers.IO) {
+                                profilesApi.save(mapOf(
+                                    "id" to profile.id, "name" to profile.name,
+                                    "content" to json,
+                                    "revision" to ProfileContent.revision(loaded),
+                                    "url" to profile.typed.remoteURL,
+                                    "autoUpdate" to profile.typed.autoUpdate,
+                                    "interval" to profile.typed.autoUpdateInterval,
+                                ))
+                            }
+                        }.onSuccess { toast("已保存"); onBack(); onReload() }
+                            .onFailure { toast(friendlyError(it, "保存失败")) }
+                    }
                 }
             }
         }
@@ -942,15 +1398,9 @@ private fun DestinationPage(
             onBack = onBack, onAdd = { onPush(Dest.Form("node", null)) },
             onEdit = { onPush(Dest.Form("node", it)) },
             onDelete = { index ->
-                val root = config.root.deepCopy()
-                val tag = config.nodes.getOrNull(index)?.optString("tag")
-                val outbounds = root.optJSONArray("outbounds")
-                if (outbounds != null && tag != null) {
-                    for (i in outbounds.length() - 1 downTo 0) {
-                        if (outbounds.optJSONObject(i)?.optString("tag") == tag) outbounds.remove(i)
-                    }
-                }
-                onSaveRootQuiet(root)
+                // Raw index, not tag: deleting by tag removed every
+                // same-tag duplicate at once.
+                deleteRaw(config.nodesRaw.getOrNull(index)) { it.optJSONArray("outbounds") }
             }, makeUndo = makeUndo,
             extraActions = listOf(
                 "导入链接" to { onPush(Dest.NodeImport()) },
@@ -960,15 +1410,9 @@ private fun DestinationPage(
             onBack = onBack, onAdd = { onPush(Dest.Form("group", null)) },
             onEdit = { onPush(Dest.Form("group", it)) },
             onDelete = { index ->
-                val root = config.root.deepCopy()
-                val tag = config.groups.getOrNull(index)?.optString("tag")
-                val outbounds = root.optJSONArray("outbounds")
-                if (outbounds != null && tag != null) {
-                    for (i in outbounds.length() - 1 downTo 0) {
-                        if (outbounds.optJSONObject(i)?.optString("tag") == tag) outbounds.remove(i)
-                    }
-                }
-                onSaveRootQuiet(root)
+                // Raw index, not tag: deleting by tag removed every
+                // same-tag duplicate at once.
+                deleteRaw(config.groupsRaw.getOrNull(index)) { it.optJSONArray("outbounds") }
             }, makeUndo = makeUndo)
         Dest.Providers -> EditableList("代理集",
             config.providers.map { provider ->
@@ -979,9 +1423,7 @@ private fun DestinationPage(
             onBack = onBack, onAdd = { onPush(Dest.Form("provider", null)) },
             onEdit = { onPush(Dest.Form("provider", it)) },
             onDelete = { index ->
-                val root = config.root.deepCopy()
-                root.optJSONArray("providers")?.remove(index)
-                onSaveRootQuiet(root)
+                deleteRaw(config.providersRaw.getOrNull(index)) { it.optJSONArray("providers") }
             }, makeUndo = makeUndo,
             rowActions = config.providers.map { provider ->
                 "刷新" to { onRefreshProvider(provider.optString("tag")) }
@@ -991,9 +1433,9 @@ private fun DestinationPage(
         }, searchable = true, onBack = onBack, onAdd = { onPush(Dest.Form("rule", null)) },
             onEdit = { onPush(Dest.Form("rule", it)) },
             onDelete = { index ->
-                val root = config.root.deepCopy()
-                root.optJSONObject("route")?.optJSONArray("rules")?.remove(index)
-                onSaveRootQuiet(root)
+                deleteRaw(config.rulesRaw.getOrNull(index)) {
+                    it.optJSONObject("route")?.optJSONArray("rules")
+                }
             }, makeUndo = makeUndo,
             disabledItems = RuleMetaStore.disabled(context, "route").map {
                 ruleLabel(it.rule).substringBefore("  ") to it.remark
@@ -1013,9 +1455,9 @@ private fun DestinationPage(
             onBack = onBack, onAdd = { onPush(Dest.Form("ruleset", null)) },
             onEdit = { onPush(Dest.Form("ruleset", it)) },
             onDelete = { index ->
-                val root = config.root.deepCopy()
-                root.optJSONObject("route")?.optJSONArray("rule_set")?.remove(index)
-                onSaveRootQuiet(root)
+                deleteRaw(config.ruleSetsRaw.getOrNull(index)) {
+                    it.optJSONObject("route")?.optJSONArray("rule_set")
+                }
             }, makeUndo = makeUndo,
             rowActions = config.ruleSets.map { ruleSet ->
                 "更新" to { onRefreshRuleSet(ruleSet.optString("tag")) }
@@ -1043,30 +1485,16 @@ private fun DestinationPage(
         ) { text ->
             when (dest.target) {
                 "profile" -> {
-                    // QR content is either a config URL or a subscription link.
+                    // Config URL, subscription link, raw JSON or node
+                    // links: the shared importer saves the subscription
+                    // as a provider instead of dropping the link.
                     scope.launch {
-                        runCatching {
-                          withContext(Dispatchers.IO) {
-                            val trimmed = text.trim()
-                            if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) {
-                                val content = HTTPClient.getString(trimmed)
-                                val looksConfig = runCatching { JSONObject(content) }.isSuccess
-                                if (looksConfig) {
-                                    profilesApi.save(mapOf("name" to "扫码配置", "url" to trimmed,
-                                        "content" to content, "autoUpdate" to true))
-                                } else {
-                                    // Node subscription: create config from default
-                                    // template; user adds it as provider in editor.
-                                    profilesApi.save(mapOf("name" to "扫码订阅",
-                                        "content" to Libbox.getUIDefaultConfig().value))
-                                    toast("已创建配置，请在代理集添加订阅链接")
-                                }
-                            } else {
-                                profilesApi.save(mapOf("name" to "扫码配置", "content" to trimmed))
-                            }
-                          }
-                        }.onSuccess { toast("导入成功"); onBack(); onReload() }
-                            .onFailure { toast(friendlyError(it, "扫码导入失败")) }
+                        importSharedText(
+                            text = text, nameHint = null, profilesApi = profilesApi,
+                            toast = toast,
+                            onImported = { onBack(); onReload() },
+                            onNodeLinks = { links -> onBack(); onPush(Dest.NodeImport(links)) },
+                        )
                     }
                 }
                 "node-import" -> { onBack(); onPush(Dest.NodeImport(text)) }
@@ -1075,13 +1503,13 @@ private fun DestinationPage(
         }
         is Dest.Tool -> when (dest.kind) {
             "tailscale" -> TailscalePage(config, status, onBack = onBack) { onSaveRoot(it, false) }
-            "warp" -> WarpPage(selectedId, config.root.toString(), applySelected,
+            "warp" -> WarpPage(selectedId, config.revision, applySelected,
                 onBack = onBack, onChanged = onReload)
             "diagnostics" -> DiagnosticsPage(status, onBack = onBack)
             "settings" -> SettingsPage(onBack = onBack)
             "backup" -> BackupPage(
                 displayProfileName(profiles.firstOrNull { it.id == selectedId }?.name ?: "配置"),
-                prettyJson(config.root), onBack = onBack,
+                config.root, onBack = onBack,
             ) { name, content ->
                 scope.launch {
                     runCatching {
@@ -1148,12 +1576,21 @@ private fun JsonEditorPage(initial: String, onBack: () -> Unit, onSave: (String)
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalAlignment = Alignment.CenterVertically) {
                 Capsule("格式化") {
-                    runCatching { prettyJson(json) }.onSuccess { formatted ->
-                        json = formatted
-                        report(true, "已格式化")
-                    }.onFailure { error ->
-                        val line = errorLine(error, json)
-                        report(false, "格式化失败：JSON 语法错误" + (line?.let { "（第 $it 行附近）" } ?: ""))
+                    val text = json
+                    scope.launch {
+                        // Whole-config parse/serialize off the main thread.
+                        runCatching { withContext(Dispatchers.Default) { prettyJson(text) } }
+                            .onSuccess { formatted ->
+                                json = formatted
+                                val warnings = withContext(Dispatchers.Default) {
+                                    jsonLossyWarnings(text)
+                                }
+                                report(true, if (warnings.isEmpty()) "已格式化"
+                                    else "已格式化；注意：${warnings.joinToString("；")}")
+                            }.onFailure { error ->
+                                val line = errorLine(error, text)
+                                report(false, "格式化失败：JSON 语法错误" + (line?.let { "（第 $it 行附近）" } ?: ""))
+                            }
                     }
                 }
                 Capsule("验证配置") {
@@ -1218,15 +1655,7 @@ private fun ProfileInputPage(kind: String, api: BoxProfiles, onBack: () -> Unit,
                         val content = HTTPClient.getString(link.trim())
                         api.save(mapOf("name" to profileName, "url" to link.trim(), "content" to content, "autoUpdate" to true))
                     }
-                    else -> {
-                        // Subscription link: default template + provider entry.
-                        val root = JSONObject(Libbox.getUIDefaultConfig().value)
-                        val providers = root.optJSONArray("providers") ?: JSONArray().also { root.put("providers", it) }
-                        providers.put(JSONObject()
-                            .put("type", "remote").put("tag", profileName)
-                            .put("url", link.trim()).put("update_interval", "6h"))
-                        api.save(mapOf("name" to profileName, "content" to root.toString()))
-                    }
+                    else -> importSubscriptionProfile(api, profileName, link.trim())
                 }
               }
             }.onSuccess { toast("已保存"); onDone() }
@@ -1258,9 +1687,38 @@ private fun HomePage(
     onOpenPage: (Dest) -> Unit, onGoProxies: () -> Unit,
     onToggleSwitch: (String, Boolean) -> Unit, onMode: (String) -> Unit,
 ) {
-    var mode by remember(config.revision) {
-        mutableStateOf(when (config.root.optJSONObject("experimental")?.optJSONObject("clash_api")
-            ?.optString("default_mode")?.lowercase()) { "global" -> "全局"; "direct" -> "直连"; else -> "规则" })
+    // Derived from saved config only: tapping a mode does not relabel
+    // the capsule until the save (and core dispatch) actually succeeds,
+    // so a failure never displays the new mode as active.
+    val mode = when (config.root.optJSONObject("experimental")?.optJSONObject("clash_api")
+        ?.optString("default_mode")?.lowercase()) { "global" -> "全局"; "direct" -> "直连"; else -> "规则" }
+    val context = LocalContext.current
+    var networkLabel by remember { mutableStateOf("检测中") }
+    var todayTraffic by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(status) {
+        networkLabel = withContext(Dispatchers.IO) {
+            runCatching {
+                val manager = context.getSystemService(android.net.ConnectivityManager::class.java)
+                val capabilities = manager?.activeNetwork?.let { manager.getNetworkCapabilities(it) }
+                when {
+                    capabilities == null -> "无网络"
+                    capabilities.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI) -> "Wi-Fi"
+                    capabilities.hasTransport(android.net.NetworkCapabilities.TRANSPORT_CELLULAR) -> "蜂窝数据"
+                    capabilities.hasTransport(android.net.NetworkCapabilities.TRANSPORT_ETHERNET) -> "以太网"
+                    capabilities.hasTransport(android.net.NetworkCapabilities.TRANSPORT_VPN) -> "VPN"
+                    else -> "已连接"
+                }
+            }.getOrDefault("未知")
+        }
+        todayTraffic = runCatching {
+            withContext(Dispatchers.IO) {
+                TrafficStore(context).use { store ->
+                    val stats = store.stats(TrafficPeriod.TODAY, TrafficGroup.HOST,
+                        System.currentTimeMillis())
+                    formatBytes((stats["totalUp"] as? Long ?: 0) + (stats["totalDown"] as? Long ?: 0))
+                }
+            }
+        }.getOrNull()
     }
     val experimental = config.root.optJSONObject("experimental")
     val switches = mapOf(
@@ -1276,7 +1734,7 @@ private fun HomePage(
             OverlayIconDropdownMenu(
                 entry = DropdownEntry(listOf("规则", "全局", "直连").map { item ->
                     DropdownItem(text = item, selected = item == mode,
-                        onClick = { mode = item; onMode(item) })
+                        onClick = { onMode(item) })
                 }),
                 backgroundColor = StashColors.card, cornerRadius = 999.dp,
                 minWidth = 0.dp, minHeight = 36.dp,
@@ -1348,7 +1806,7 @@ private fun HomePage(
             Hairline()
             FormRow("本地节点", "${config.nodes.size}", chevron = true) { onOpenPage(Dest.Nodes) }
             Hairline()
-            FormRow("网络", if (status == Status.Started) "已连接" else "未连接", chevron = true) {
+            FormRow("网络", networkLabel + if (status == Status.Started) " · 运行中" else "", chevron = true) {
                 onOpenPage(Dest.Connections)
             }
         }
@@ -1363,7 +1821,7 @@ private fun HomePage(
         }
         Spacer(Modifier.height(12.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            InfoTile("流量统计", "今天", Modifier.weight(1f)) { onOpenPage(Dest.Traffic) }
+            InfoTile("流量统计", todayTraffic?.let { "今天 $it" } ?: "查看", Modifier.weight(1f)) { onOpenPage(Dest.Traffic) }
             InfoTile("日志", "查看", Modifier.weight(1f)) { onOpenPage(Dest.Logs) }
         }
     }
@@ -1383,6 +1841,8 @@ private fun InfoTile(title: String, subtitle: String, modifier: Modifier, onClic
 private fun ProxiesPage(
     config: ConfigInfo, runtimeGroups: List<Group>, status: Status,
     providerInfo: Map<String, ProviderInfo>,
+    groupsLoading: Boolean = false, remoteActive: Boolean = false,
+    onRetryGroups: () -> Unit = {},
     testingGroups: Map<String, Long>, onTest: (String) -> Unit,
     onEditGroup: (String) -> Unit, onEditProvider: (Int) -> Unit, onAddProvider: () -> Unit,
     onRefreshProvider: (String) -> Unit,
@@ -1396,9 +1856,37 @@ private fun ProxiesPage(
         Spacer(Modifier.height(10.dp))
         Segmented(listOf("代理", "提供商"), if (providerTab) 1 else 0) { providerTab = it == 1 }
         Spacer(Modifier.height(12.dp))
+        // Runtime groups are authoritative while the service (or a
+        // remote server) is connected. Falling back to the stopped
+        // config list then made a loading/failed core look like a
+        // stopped one, and an empty config looked like a blank page.
+        val runtimeExpected = remoteActive || status == Status.Started || status == Status.Starting
         LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(bottom = 104.dp)) {
             if (!providerTab) {
-                if (runtimeGroups.isNotEmpty()) {
+                if (runtimeExpected && runtimeGroups.isEmpty()) {
+                    item {
+                        StashCard {
+                            Column(Modifier.padding(16.dp)) {
+                                Text(
+                                    when {
+                                        groupsLoading || status == Status.Starting -> "正在加载代理组…"
+                                        remoteActive -> "远程服务器未返回代理组"
+                                        else -> "服务运行中，但未收到代理组"
+                                    },
+                                    fontSize = 16.sp, color = StashColors.text,
+                                )
+                                Text(
+                                    if (groupsLoading || status == Status.Starting) "内核启动后自动显示"
+                                    else "内核连接可能已断开，可重试；仍无结果请重启服务或查看日志",
+                                    fontSize = 13.sp, color = StashColors.secondary,
+                                    modifier = Modifier.padding(top = 6.dp),
+                                )
+                                Spacer(Modifier.height(10.dp))
+                                Capsule("重试") { onRetryGroups() }
+                            }
+                        }
+                    }
+                } else if (runtimeGroups.isNotEmpty()) {
                     items(runtimeGroups) { group ->
                         StashCard {
                             Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
@@ -1444,6 +1932,17 @@ private fun ProxiesPage(
                     // Service stopped: tapping a group expands its members
                     // (tap a member to set it as default); editing is the
                     // ⋯ button or long-press, never the plain tap.
+                    if (config.groups.isEmpty()) {
+                        item {
+                            StashCard {
+                                FormRow(
+                                    if (config.parseError != null) "配置解析失败，无法显示策略组"
+                                    else "暂无策略组，在可视化编辑器添加",
+                                    "",
+                                )
+                            }
+                        }
+                    }
                     items(config.groups) { group ->
                         val tag = group.optString("tag")
                         val members = group.optJSONArray("outbounds")
@@ -1877,12 +2376,16 @@ private fun RuleImportPage(config: ConfigInfo, onBack: () -> Unit, onSave: (JSON
                 }
             }
             Spacer(Modifier.height(12.dp))
+            val importScope = rememberCoroutineScope()
             Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(StashColors.blue)
                 .clickable {
-                    val root = config.root.deepCopy()
-                    val rules = root.ensureObject("route").ensureArray("rules")
-                    preview.forEach { rules.put(it) }
-                    onSave(root)
+                    val base = config; val additions = preview
+                    importScope.launch(Dispatchers.Default) {
+                        val root = base.root.deepCopy()
+                        val rules = root.ensureObject("route").ensureArray("rules")
+                        additions.forEach { rules.put(it) }
+                        withContext(Dispatchers.Main) { onSave(root) }
+                    }
                 }.padding(vertical = 13.dp), contentAlignment = Alignment.Center) {
                 Text("导入 ${preview.size} 条规则", color = Color.White, fontSize = 16.sp,
                     fontWeight = FontWeight.SemiBold)
@@ -1900,6 +2403,8 @@ private fun EditorPage(config: ConfigInfo, onBack: () -> Unit, onPush: (Dest) ->
         experimental?.optJSONObject(section)?.optJSONArray(key)?.length() ?: 0
     val moduleCount = experimental?.optJSONArray("modules")?.length() ?: 0
     val mitmHosts = experimental?.optJSONObject("mitm")?.optJSONArray("hosts")?.length() ?: 0
+    val panelCount = experimental?.optJSONObject("scripts")?.optJSONArray("panel")?.length() ?: 0
+    val mitmEnabled = experimental?.optJSONObject("mitm")?.optBoolean("enabled") == true
     Box(Modifier.fillMaxSize().background(StashColors.background)) {
         Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()
             .verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(top = 12.dp, bottom = 32.dp)) {
@@ -1937,7 +2442,11 @@ private fun EditorPage(config: ConfigInfo, onBack: () -> Unit, onPush: (Dest) ->
             }
             GroupTitle("HTTP 引擎")
             StashCard {
-                IconRow(MiuixIcons.Lock, Color(0xFF1C3D5A), "CA 证书 / MitM", "$mitmHosts 主机") {
+                // No CA generation/install flow exists in this client
+                // yet: say so instead of presenting a MitM link as CA
+                // management. The row still opens MitM settings.
+                IconRow(MiuixIcons.Lock, Color(0xFF1C3D5A), "CA 证书 / MitM",
+                    if (mitmEnabled) "MitM 已启用 · CA 未配置" else "CA 未配置") {
                     onPush(Dest.Processing("mitm"))
                 }
                 Hairline(58)
@@ -1971,7 +2480,7 @@ private fun EditorPage(config: ConfigInfo, onBack: () -> Unit, onPush: (Dest) ->
                     onPush(Dest.Processing("scripts"))
                 }
                 Hairline(58)
-                IconRow(MiuixIcons.GridView, StashColors.purple, "面板", "0") { onPush(Dest.Processing("scripts")) }
+                IconRow(MiuixIcons.GridView, StashColors.purple, "面板", "$panelCount") { onPush(Dest.Processing("scripts")) }
                 Hairline(58)
                 IconRow(MiuixIcons.Timer, StashColors.red, "定时脚本", "${count("scripts", "cron")}") {
                     onPush(Dest.Processing("scripts"))

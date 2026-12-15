@@ -9,6 +9,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.os.Build
+import android.util.Log
 import androidx.annotation.StringRes
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
@@ -35,6 +36,15 @@ class ServiceNotification(private val status: MutableLiveData<Status>, private v
         private const val notificationChannel = "service"
         val flags = PendingIntent.FLAG_IMMUTABLE
 
+        /**
+         * Whether notifications will actually be shown. This is
+         * areNotificationsEnabled(), not just the POST_NOTIFICATIONS
+         * runtime grant: a user who turned notifications off in system
+         * settings reports false here even with the grant, and asking
+         * for the runtime permission again cannot change that. Callers
+         * must degrade (no dynamic speed notification), never block
+         * service start on this.
+         */
         fun checkPermission(): Boolean {
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
                 return true
@@ -90,12 +100,18 @@ class ServiceNotification(private val status: MutableLiveData<Status>, private v
                 ),
             )
         }
-        service.startForeground(
-            notificationId,
-            notificationBuilder
-                .setContentTitle(lastProfileName.takeIf { it.isNotBlank() } ?: "sing-box")
-                .setContentText(service.getString(contentTextId)).build(),
-        )
+        // Notifications being disabled must not fail the whole start:
+        // startForeground still has to be attempted for the foreground
+        // service contract, but a failure here is logged and the core
+        // start proceeds without a visible notification.
+        runCatching {
+            service.startForeground(
+                notificationId,
+                notificationBuilder
+                    .setContentTitle(lastProfileName.takeIf { it.isNotBlank() } ?: "sing-box")
+                    .setContentText(service.getString(contentTextId)).build(),
+            )
+        }.onFailure { Log.w("ServiceNotification", "Unable to show foreground notification", it) }
     }
 
     suspend fun start() {
@@ -108,6 +124,7 @@ class ServiceNotification(private val status: MutableLiveData<Status>, private v
     }
 
     private fun registerReceiver() {
+        if (receiverRegistered) return
         service.registerReceiver(
             this,
             IntentFilter().apply {
@@ -141,9 +158,11 @@ class ServiceNotification(private val status: MutableLiveData<Status>, private v
 
     fun close() {
         commandClient.disconnect()
-        ServiceCompat.stopForeground(service, ServiceCompat.STOP_FOREGROUND_REMOVE)
+        runCatching { ServiceCompat.stopForeground(service, ServiceCompat.STOP_FOREGROUND_REMOVE) }
+            .onFailure { Log.w("ServiceNotification", "Unable to stop foreground state", it) }
         if (receiverRegistered) {
-            service.unregisterReceiver(this)
+            runCatching { service.unregisterReceiver(this) }
+                .onFailure { Log.w("ServiceNotification", "Unable to unregister receiver", it) }
             receiverRegistered = false
         }
     }

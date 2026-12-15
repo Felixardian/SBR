@@ -1,8 +1,10 @@
 package io.nekohasekai.sfa.flutter
 
+import android.Manifest
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.net.VpnService
 import android.os.Build
@@ -28,10 +30,12 @@ import io.nekohasekai.sfa.constant.Action
 import io.nekohasekai.sfa.constant.Alert
 import io.nekohasekai.sfa.constant.ServiceMode
 import io.nekohasekai.sfa.constant.Status
+import io.nekohasekai.sfa.database.ProfileManager
 import io.nekohasekai.sfa.database.Settings
 import io.nekohasekai.sfa.flutter.ipc.IpcPayload
 import io.nekohasekai.sfa.utils.AppLifecycleObserver
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
@@ -40,11 +44,13 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.getCompletionExceptionOrNull
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.Closeable
 import java.io.File
 import java.util.UUID
@@ -85,17 +91,50 @@ internal class BoxHost(
         registry.currentState = Lifecycle.State.CREATED
     }
 
-    private val initialization = lifecycleScope.async {
+    // Retryable initialization: a single connect timeout or setup
+    // failure must not poison this host forever (the old single
+    // Deferred rethrew the same failure on every later start tap).
+    // A failed attempt is dropped so the next initialize() call --
+    // e.g. the next start tap -- runs a fresh attempt that rebinds.
+    private var initialization: Deferred<Unit>? = null
+    private var initializationAttempted = false
+
+    private fun startInitialization(): Deferred<Unit> = lifecycleScope.async {
         uiAttached.await()
         withContext(Dispatchers.IO) {
             Settings.dataStore.initialize()
             Application.application.setupLibbox()
         }
-        connection.connect()
-        withTimeout(15_000) { connected.await() }
+        // First attempt binds; a retry after a timeout/failure must
+        // rebind cleanly, because bindService() itself gives no
+        // failure callback here (a refused/dead binding would
+        // otherwise wait on a callback that never arrives).
+        if (initializationAttempted) connection.reconnect() else connection.connect()
+        initializationAttempted = true
+        try {
+            withTimeout(15_000) { connected.await() }
+        } catch (timeout: kotlinx.coroutines.TimeoutCancellationException) {
+            throw IllegalStateException("服务连接超时，请重试", timeout)
+        }
     }
 
-    suspend fun initialize() = initialization.await()
+    suspend fun initialize() {
+        val attempt = synchronized(this) {
+            initialization?.takeIf { !it.isCompleted || it.getCompletionExceptionOrNull() == null }
+                ?: startInitialization().also { initialization = it }
+        }
+        try {
+            attempt.await()
+        } catch (error: Throwable) {
+            // Only drop the cached attempt if it actually failed; if
+            // this caller was cancelled while the attempt is still
+            // running, keep it for the next caller.
+            if (attempt.isCompleted && attempt.getCompletionExceptionOrNull() != null) {
+                synchronized(this) { if (initialization === attempt) initialization = null }
+            }
+            throw error
+        }
+    }
 
     suspend fun awaitUiAttach() = uiAttached.await()
 
@@ -212,9 +251,69 @@ internal class BoxHost(
     fun readDocument(uri: Uri): Pair<String, ByteArray> = documentName(uri) to
         (contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: error("Unable to read document"))
 
+    /**
+     * Permission prompts go through the UI bridge and await an
+     * ActivityResult. If that result never arrives (Activity recreated,
+     * launcher result lost), an unbounded await wedges startJob forever
+     * and the start guard then silently swallows every later tap.
+     * Bound the wait; null means "timed out", distinct from a denial.
+     */
+    private suspend fun requestPermission(method: String, arg: Any?): Any? =
+        withTimeoutOrNull(PERMISSION_TIMEOUT_MS) {
+            withContext(Dispatchers.Main) { requestUi(method, arg) }
+        }
+
+    private fun hasLocationPermission(): Boolean {
+        fun granted(permission: String) =
+            ContextCompat.checkSelfPermission(this, permission) == PackageManager.PERMISSION_GRANTED
+        // Mirrors BoxService.wifiLocationBlockReason: foreground
+        // fine/coarse is enough to start on Android 10+; below that
+        // SSID/BSSID reads need fine location.
+        return if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+            granted(Manifest.permission.ACCESS_FINE_LOCATION)
+        } else {
+            granted(Manifest.permission.ACCESS_FINE_LOCATION) ||
+                granted(Manifest.permission.ACCESS_COARSE_LOCATION)
+        }
+    }
+
+    /**
+     * Best-effort pre-start check for Wi-Fi rules so location can be
+     * requested before the service launches, instead of the old
+     * start -> alert -> stop -> prompt -> restart cycle. The core's
+     * needWIFIState() check after start remains the authority (it also
+     * covers rules injected by modules/processing that are not in the
+     * profile file); a read failure here must not block the start.
+     */
+    private suspend fun configNeedsWifiState(): Boolean = try {
+        val profile = ProfileManager.get(Settings.selectedProfile)
+        if (profile == null) {
+            false
+        } else {
+            val content = File(profile.typed.path).readText()
+            content.contains("\"wifi_ssid\"") || content.contains("\"wifi_bssid\"")
+        }
+    } catch (cancelled: kotlinx.coroutines.CancellationException) {
+        throw cancelled
+    } catch (error: Exception) {
+        Log.w("BoxHost", "Unable to pre-check Wi-Fi rules for location permission", error)
+        false
+    }
+
     fun startService() {
-        if (closing || startJob?.isActive == true || permissionJob?.isActive == true) return
-        if (serviceStatus.value != Status.Stopped) return
+        if (closing) return
+        // Transition taps must not be silently swallowed: say why
+        // nothing happened instead of looking like a dead button.
+        if (startJob?.isActive == true || permissionJob?.isActive == true) {
+            reportError("正在处理上一次启动（等待授权或初始化），请稍候")
+            return
+        }
+        when (serviceStatus.value) {
+            Status.Stopped -> Unit
+            Status.Starting -> { reportError("服务正在启动，请稍候"); return }
+            Status.Stopping -> { reportError("服务正在停止，请稍候再启动"); return }
+            Status.Started -> return
+        }
         // Immediate feedback: the power button must react on tap, before
         // any permission prompt or service hand-off. failStart() resets
         // this to Stopped (and reports the error) on every failure path.
@@ -225,34 +324,70 @@ internal class BoxHost(
             try {
                 initialize()
                 require(Settings.selectedProfile != -1L) { getString(R.string.error_empty_configuration) }
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !ServiceNotification.checkPermission()) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                    Settings.dynamicNotification && !ServiceNotification.checkPermission()
+                ) {
                     // Ask on every attempt: a previous denial must not make
                     // later taps fail without ever showing the prompt again.
-                    withContext(Dispatchers.Main) { requestUi("permission.notification", null) }
-                    if (!ServiceNotification.checkPermission() && Settings.dynamicNotification) {
-                        failStart(getString(R.string.notification_permission_required_description))
+                    requestPermission("permission.notification", null)
+                    if (!ServiceNotification.checkPermission()) {
+                        // Notifications off (areNotificationsEnabled) is
+                        // not a start blocker: degrade to no dynamic
+                        // speed notification and keep starting. This
+                        // also covers the user turning notifications
+                        // off in system settings, which re-asking for
+                        // the runtime permission cannot undo.
+                        reportError("通知已关闭：服务照常启动，但不显示实时速度通知")
+                    }
+                }
+                // Request location before launching when the config has
+                // Wi-Fi rules, instead of start -> alert -> stop ->
+                // prompt -> restart. Denial fails here with the same
+                // message the service alert would have produced.
+                if (!hasLocationPermission() && configNeedsWifiState()) {
+                    val granted = requestPermission("permission.location", null)
+                    if (granted == null) {
+                        failStart("定位权限申请超时，请重试")
+                        return@launch
+                    }
+                    if (!hasLocationPermission()) {
+                        failStart("需要定位权限（Wi-Fi 规则读取 SSID/BSSID）：请允许位置信息，后台读取需在系统设置中选择「始终允许」")
                         return@launch
                     }
                 }
                 withContext(Dispatchers.IO) { Settings.rebuildServiceMode() }
                 if (Settings.serviceMode == ServiceMode.VPN) {
                     val permission = VpnService.prepare(this@BoxHost)
-                    if (permission != null && withContext(Dispatchers.Main) {
-                            requestUi("permission.vpn", IpcPayload.marshalIntent(permission))
-                        } != true) {
-                        failStart(getString(R.string.error_missing_vpn_permission))
-                        return@launch
+                    if (permission != null) {
+                        val granted = requestPermission(
+                            "permission.vpn", IpcPayload.marshalIntent(permission),
+                        )
+                        if (granted == null) {
+                            failStart("VPN 权限申请超时，请重试")
+                            return@launch
+                        }
+                        if (granted != true) {
+                            failStart(getString(R.string.error_missing_vpn_permission))
+                            return@launch
+                        }
                     }
                 }
                 serviceLaunched = true
                 ContextCompat.startForegroundService(this@BoxHost, Intent(this@BoxHost, Settings.serviceClass()))
                 Settings.startedByUser = true
-                // Second-layer watchdog (the service has its own 60s one):
-                // if no Started/alert callback ever arrives, fail loudly
-                // and stop instead of sitting in Starting forever.
+                // Second-layer watchdog (the service has its own 180s
+                // one). A slow first start downloading providers/
+                // rule-sets is legitimate: warn at 60s without stopping,
+                // and only fail after the service watchdog's bound if no
+                // Started/alert callback ever arrives, instead of
+                // sitting in Starting forever or killing a slow start.
                 startWatchdogJob?.cancel()
                 startWatchdogJob = lifecycleScope.launch {
-                    delay(75_000)
+                    delay(60_000)
+                    if (serviceStatus.value == Status.Starting) {
+                        reportError("启动较慢，仍在等待订阅/规则集或 DNS，请稍候")
+                    }
+                    delay(135_000)
                     if (serviceStatus.value == Status.Starting) {
                         BoxService.stop()
                         failStart("启动超时：服务无响应，可能卡在订阅/规则集下载或 DNS，请检查网络后重试")
@@ -273,6 +408,9 @@ internal class BoxHost(
     }
 
     fun stopService() {
+        if (serviceStatus.value == Status.Stopping) {
+            reportError("服务正在停止，请稍候")
+        }
         val wasLaunched = serviceLaunched
         startWatchdogJob?.cancel()
         startJob?.cancel()
@@ -346,9 +484,14 @@ internal class BoxHost(
             }
             permissionJob = lifecycleScope.launch {
                 try {
-                    val granted = withContext(Dispatchers.Main) { requestUi("permission.location", null) } == true
+                    // Bounded like the pre-start prompts: a lost
+                    // ActivityResult must not wedge permissionJob and
+                    // swallow every later start tap.
+                    val result = requestPermission("permission.location", null)
                     permissionJob = null
-                    if (granted) {
+                    if (result == null) {
+                        failStart("定位权限申请超时，请重试")
+                    } else if (result == true) {
                         // The alerting service instance stops itself; wait
                         // for Stopped so startService()'s guard cannot
                         // silently swallow the restart.
@@ -431,6 +574,7 @@ internal class BoxHost(
     suspend fun awaitClosed() = closeCompleted.await()
 
     companion object {
+        private const val PERMISSION_TIMEOUT_MS = 120_000L
         private val intentAttachMutex = Mutex()
         private val intentHosts = mutableMapOf<String, BoxHost>()
     }

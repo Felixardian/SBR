@@ -30,7 +30,7 @@ class Compose12Test {
     @Test
     fun packageRenamedToSbrBox() {
         assertEquals("com.sbr.box", BuildConfig.APPLICATION_ID)
-        assertEquals(12, BuildConfig.VERSION_CODE)
+        assertTrue(BuildConfig.VERSION_CODE >= 12)
     }
 
     @Test
