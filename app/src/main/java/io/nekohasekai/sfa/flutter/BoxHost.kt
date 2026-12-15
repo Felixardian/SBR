@@ -217,14 +217,16 @@ internal class BoxHost(
         // any permission prompt or service hand-off. failStart() resets
         // this to Stopped (and reports the error) on every failure path.
         serviceStatus.value = Status.Starting
-        startJob = lifecycleScope.launch {
+        // DB/Settings reads run on IO; only the permission prompts
+        // (ActivityResult launchers) hop back to Main.
+        startJob = lifecycleScope.launch(Dispatchers.IO) {
             try {
                 initialize()
                 require(Settings.selectedProfile != -1L) { getString(R.string.error_empty_configuration) }
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !ServiceNotification.checkPermission()) {
                     // Ask on every attempt: a previous denial must not make
                     // later taps fail without ever showing the prompt again.
-                    requestUi("permission.notification", null)
+                    withContext(Dispatchers.Main) { requestUi("permission.notification", null) }
                     if (!ServiceNotification.checkPermission() && Settings.dynamicNotification) {
                         failStart(getString(R.string.notification_permission_required_description))
                         return@launch
@@ -233,7 +235,9 @@ internal class BoxHost(
                 withContext(Dispatchers.IO) { Settings.rebuildServiceMode() }
                 if (Settings.serviceMode == ServiceMode.VPN) {
                     val permission = VpnService.prepare(this@BoxHost)
-                    if (permission != null && requestUi("permission.vpn", IpcPayload.marshalIntent(permission)) != true) {
+                    if (permission != null && withContext(Dispatchers.Main) {
+                            requestUi("permission.vpn", IpcPayload.marshalIntent(permission))
+                        } != true) {
                         failStart(getString(R.string.error_missing_vpn_permission))
                         return@launch
                     }
@@ -275,6 +279,7 @@ internal class BoxHost(
 
     suspend fun applyProfile(restart: Boolean = false, recover: Boolean = false) {
         initialize()
+        Settings.dataStore.initialize()
         if (!recover && serviceStatus.value in setOf(Status.Starting, Status.Stopping)) {
             withTimeout(15_000) { serviceStatus.first { it == Status.Started || it == Status.Stopped } }
         }
@@ -323,7 +328,7 @@ internal class BoxHost(
             }
             permissionJob = lifecycleScope.launch {
                 try {
-                    val granted = requestUi("permission.location", null) == true
+                    val granted = withContext(Dispatchers.Main) { requestUi("permission.location", null) } == true
                     permissionJob = null
                     if (granted) {
                         // The alerting service instance stops itself; wait

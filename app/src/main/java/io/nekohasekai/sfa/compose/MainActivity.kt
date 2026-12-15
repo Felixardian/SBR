@@ -79,7 +79,7 @@ import top.yukonga.miuix.kmp.icon.extended.Backup
 import top.yukonga.miuix.kmp.icon.extended.Copy
 import top.yukonga.miuix.kmp.icon.extended.Download
 import top.yukonga.miuix.kmp.icon.extended.Edit
-import top.yukonga.miuix.kmp.icon.extended.ExpandMore
+import top.yukonga.miuix.kmp.icon.basic.ArrowUpDown
 import top.yukonga.miuix.kmp.icon.extended.File
 import top.yukonga.miuix.kmp.icon.extended.GridView
 import top.yukonga.miuix.kmp.icon.extended.Home
@@ -208,7 +208,7 @@ class MainActivity : ComponentActivity() {
         host = BoxHost(applicationContext) { method, arg -> handleRequestUi(method, arg) }
         // Every start failure (permission, empty config, service alert)
         // must be visible; without this the power button looked dead.
-        host.reportError = { message -> Snack.show(message) }
+        host.reportError = { message -> Snack.show(friendlyError(IllegalStateException(message), "启动失败")) }
         host.updateForeground(true)
         ThemeState.load(applicationContext)
         setContent {
@@ -843,6 +843,26 @@ private fun DestinationPage(
 @Composable
 private fun JsonEditorPage(initial: String, onBack: () -> Unit, onSave: (String) -> Unit) {
     var json by remember(initial) { mutableStateOf(initial) }
+    var status by remember { mutableStateOf<String?>(null) }
+    var statusOk by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    // Line number from org.json ("at character N") or core errors
+    // ("line N" / "file:N:M"), when present.
+    fun errorLine(error: Throwable, text: String): Int? {
+        val message = error.message.orEmpty()
+        Regex("""at character (\d+)""").find(message)?.groupValues?.get(1)?.toIntOrNull()?.let { offset ->
+            return text.take(offset.coerceIn(0, text.length)).count { it == '\n' } + 1
+        }
+        Regex("""line (\d+)""", RegexOption.IGNORE_CASE).find(message)
+            ?.groupValues?.get(1)?.toIntOrNull()?.let { return it }
+        Regex(""":(\d+):\d+""").find(message)?.groupValues?.get(1)?.toIntOrNull()?.let { return it }
+        return null
+    }
+    fun report(ok: Boolean, text: String) {
+        statusOk = ok
+        status = text
+        Snack.show(text)
+    }
     Box(Modifier.fillMaxSize().background(StashColors.background)) {
         Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()
             .padding(horizontal = 16.dp).padding(top = 12.dp, bottom = 16.dp)) {
@@ -856,9 +876,58 @@ private fun JsonEditorPage(initial: String, onBack: () -> Unit, onSave: (String)
                 }
             }
             Spacer(Modifier.height(12.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                Capsule("格式化") {
+                    runCatching {
+                        val trimmed = json.trim()
+                        if (trimmed.startsWith("[")) JSONArray(trimmed).toString(2)
+                        else JSONObject(trimmed).toString(2)
+                    }.onSuccess { formatted ->
+                        json = formatted
+                        report(true, "已格式化")
+                    }.onFailure { error ->
+                        val line = errorLine(error, json)
+                        report(false, "格式化失败：JSON 语法错误" + (line?.let { "（第 $it 行附近）" } ?: ""))
+                    }
+                }
+                Capsule("验证配置") {
+                    val text = json
+                    scope.launch {
+                        runCatching {
+                            withContext(Dispatchers.IO) {
+                                JSONObject(text.trim())
+                                Libbox.checkConfig(text)
+                            }
+                        }.onSuccess {
+                            report(true, "配置验证通过")
+                        }.onFailure { error ->
+                            val line = errorLine(error, text)
+                            val syntax = error is org.json.JSONException
+                            report(
+                                false,
+                                (if (syntax) "JSON 语法错误" else "配置验证失败") +
+                                    (line?.let { "（第 $it 行附近）" } ?: "，请检查配置内容"),
+                            )
+                        }
+                    }
+                }
+                status?.let { text ->
+                    Text(
+                        text,
+                        color = if (statusOk) StashColors.green else StashColors.red,
+                        fontSize = 13.sp,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
+            Spacer(Modifier.height(12.dp))
             StashTextField(
                 json, { json = it },
                 modifier = Modifier.fillMaxSize(),
+                monospace = true,
             )
         }
     }
@@ -952,8 +1021,12 @@ private fun HomePage(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(mode, color = StashColors.text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                    Icon(MiuixIcons.ExpandMore, contentDescription = null,
-                        tint = StashColors.secondary, modifier = Modifier.size(18.dp))
+                    // Basic.ArrowUpDown is the dropdown chevron pair;
+                    // extended.ExpandMore is a fullscreen-expand glyph
+                    // (corners + dot) and looked broken here.
+                    Icon(MiuixIcons.Basic.ArrowUpDown, contentDescription = null,
+                        tint = StashColors.secondary,
+                        modifier = Modifier.width(11.dp).height(17.dp))
                 }
             }
         }

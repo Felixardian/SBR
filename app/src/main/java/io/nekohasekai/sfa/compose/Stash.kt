@@ -49,6 +49,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -327,11 +329,17 @@ fun StashTextField(
     value: String, onValueChange: (String) -> Unit,
     modifier: Modifier = Modifier, label: String = "",
     singleLine: Boolean = false, minLines: Int = 1,
+    monospace: Boolean = false,
 ) {
     TextField(
         value = value, onValueChange = onValueChange, modifier = modifier,
         label = label, useLabelAsPlaceholder = label.isNotEmpty(),
         cornerRadius = 14.dp,
+        textStyle = if (monospace) {
+            TextStyle(fontFamily = FontFamily.Monospace, fontSize = 13.sp, color = StashColors.text)
+        } else {
+            TextStyle(fontSize = 16.sp, color = StashColors.text)
+        },
         colors = TextFieldDefaults.textFieldColors(
             backgroundColor = if (StashColors.dark) Color(0xFF2C2C2E) else Color(0xFFF2F2F7),
             labelColor = StashColors.secondary, borderColor = StashColors.blue),
@@ -381,6 +389,14 @@ fun friendlyError(error: Throwable, fallback: String): String {
         error is java.net.UnknownHostException || error is java.net.ConnectException ||
             error is java.net.SocketTimeoutException ->
             "$fallback：网络连接失败，请检查网络后重试"
+        message.contains("notifications", ignoreCase = true) ->
+            "需要通知权限才能启动，请授权后重试"
+        message.contains("VPN permission", ignoreCase = true) ->
+            "需要 VPN 权限才能启动，请授权后重试"
+        message.contains("location", ignoreCase = true) ->
+            "需要定位权限（Wi-Fi 规则），请授权后重试"
+        message.contains("Empty configuration", ignoreCase = true) ->
+            "尚未选择配置，请先导入或选择配置"
         message.contains("permission", ignoreCase = true) ->
             "$fallback：缺少所需权限"
         message.contains("no longer exists", ignoreCase = true) ->
