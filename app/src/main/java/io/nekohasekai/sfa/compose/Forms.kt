@@ -879,11 +879,18 @@ private fun tlsFields(type: String): List<FieldSpec> = buildList {
     }
 }
 
+/** Transports with a Host concept shown as its own row. grpc/quic have
+ *  none, and protocols without transport support show no transport
+ *  section at all. */
+internal val hostTransportTypes = setOf("ws", "http", "httpupgrade", "xhttp")
+
 /**
  * Transport fields per kernel V2Ray transport type: only fields the
- * selected type supports are shown. There is no separate Host row —
- * Host lives in Headers (one place); a legacy transport.host list is
- * folded into Headers on save.
+ * selected type supports are shown. Host is its own row: for
+ * ws/httpupgrade/xhttp it saves into headers.Host (the Host entry is
+ * pulled out of the Headers editor, other headers are added manually
+ * there); http is the exception — its kernel host field is a separate
+ * list and is edited as such.
  */
 private fun transportFields(transportType: String = ""): List<FieldSpec> = buildList {
     add(FieldSpec("transport.type", "传输类型", FieldKind.ENUM,
@@ -891,13 +898,64 @@ private fun transportFields(transportType: String = ""): List<FieldSpec> = build
     when (transportType) {
         "grpc" -> add(FieldSpec("transport.service_name", "gRPC 服务名"))
         "quic" -> Unit
-        "ws", "http", "httpupgrade", "xhttp" -> {
+        "http" -> {
+            add(FieldSpec("transport.host", "Host", FieldKind.LIST,
+                placeholder = "如 example.com，多个逗号分隔"))
             add(FieldSpec("transport.path", "路径"))
-            add(FieldSpec("transport.headers", "Headers（含 Host）", FieldKind.HEADERS))
+            add(FieldSpec("transport.headers", "Headers", FieldKind.HEADERS))
+        }
+        "ws", "httpupgrade", "xhttp" -> {
+            add(FieldSpec("transport.host_ui", "Host", placeholder = "如 example.com"))
+            add(FieldSpec("transport.path", "路径"))
+            add(FieldSpec("transport.headers", "Headers", FieldKind.HEADERS))
         }
         // No type picked yet: show nothing type-specific.
         else -> Unit
     }
+}
+
+/**
+ * Pull the Host value out of the loaded form state into the dedicated
+ * Host row: headers.Host/host leaves the Headers editor, and a legacy
+ * transport.host (string or list) on non-http transports becomes the
+ * row value. http keeps its kernel host list untouched.
+ */
+internal fun extractTransportHost(
+    base: JSONObject,
+    values: MutableMap<String, String>,
+    headers: MutableMap<String, MutableList<Pair<String, String>>>,
+) {
+    val transport = base.optJSONObject("transport") ?: return
+    if (transport.optString("type") == "http") return
+    val rows = headers["transport.headers"]
+    val fromHeaders = rows?.firstOrNull { it.first.equals("host", ignoreCase = true) }?.second
+    rows?.removeAll { it.first.equals("host", ignoreCase = true) }
+    val legacy = when (val host = transport.opt("host")) {
+        is String -> host
+        is JSONArray -> host.optString(0)
+        else -> ""
+    }
+    values["transport.host_ui"] = fromHeaders?.takeIf { it.isNotBlank() } ?: legacy
+}
+
+/**
+ * Write the dedicated Host row back: ws/httpupgrade/xhttp store it as
+ * headers.Host and drop any legacy transport.host; http/grpc/quic are
+ * left to their own fields (http host list, no Host row otherwise).
+ */
+internal fun applyTransportHost(node: JSONObject, transportType: String, host: String) {
+    if (transportType !in setOf("ws", "httpupgrade", "xhttp")) return
+    val transport = node.optJSONObject("transport") ?: return
+    transport.remove("host")
+    val trimmed = host.trim()
+    val hdrs = transport.optJSONObject("headers") ?: JSONObject()
+    hdrs.remove("host")
+    if (trimmed.isEmpty()) {
+        hdrs.remove("Host")
+    } else {
+        hdrs.put("Host", trimmed)
+    }
+    if (hdrs.length() == 0) transport.remove("headers") else transport.put("headers", hdrs)
 }
 
 /** Union of every transport type's fields, for load/apply only. */
@@ -1111,6 +1169,7 @@ internal fun NodeForm(config: ConfigInfo, index: Int?, onClose: () -> Unit, onSa
         if (!unknownProtocol) {
             val specs = protocolFields(type) + tlsFields(type) + allTransportFields()
             loadFields(base, specs, values, bools, headers)
+            extractTransportHost(base, values, headers)
             bools["udp_forward"] = !isTcpOnlyNetwork(base.opt("network"))
             if (existing != null && type == "vmess" && !base.has("security")) values["security"] = ""
         }
@@ -1182,19 +1241,13 @@ internal fun NodeForm(config: ConfigInfo, index: Int?, onClose: () -> Unit, onSa
                     ?.optString("type").orEmpty().isNotEmpty()
                 when {
                     transportType.isNotEmpty() -> {
-                        applyFields(node, allTransportFields(), values, bools, headers)
-                        // Host lives in Headers only: fold a legacy
-                        // transport.host list into it and drop the dup.
-                        val transport = node.optJSONObject("transport")
-                        val legacyHosts = transport?.optJSONArray("host")
-                        if (transport != null && legacyHosts != null && legacyHosts.length() > 0) {
-                            val hdrs = transport.optJSONObject("headers") ?: JSONObject()
-                            if (!hdrs.has("Host") && !hdrs.has("host")) {
-                                hdrs.put("Host", legacyHosts.optString(0))
-                                transport.put("headers", hdrs)
-                            }
-                            transport.remove("host")
-                        }
+                        applyFields(node,
+                            allTransportFields().filter { it.key != "transport.host_ui" },
+                            values, bools, headers)
+                        // Dedicated Host row: ws/httpupgrade/xhttp save
+                        // into headers.Host; http keeps its host list.
+                        applyTransportHost(node, transportType,
+                            values["transport.host_ui"].orEmpty())
                     }
                     // The user explicitly cleared the transport type.
                     hadTransportType -> node.remove("transport")
@@ -1238,6 +1291,7 @@ internal fun NodeForm(config: ConfigInfo, index: Int?, onClose: () -> Unit, onSa
                         loadFields(existing ?: JSONObject(),
                             protocolFields(newType) + tlsFields(newType) + allTransportFields(),
                             loadedValues, loadedBools, loadedHeaders)
+                        extractTransportHost(existing ?: JSONObject(), loadedValues, loadedHeaders)
                         loadedValues.forEach { (key, value) ->
                             if (key !in values) values[key] = value
                         }
