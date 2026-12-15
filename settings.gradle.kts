@@ -2,7 +2,11 @@ pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal()
 dependencyResolutionManagement {
     repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
     repositories {
-        google(); mavenCentral(); maven { url = uri("https://jitpack.io") }
+        google()
+        // Google's Maven Central mirror first: repo.maven.apache.org
+        // rate-limits (HTTP 429) fresh CI runners fetching new artifacts.
+        maven { url = uri("https://maven-central.storage-download.googleapis.com/maven2") }
+        mavenCentral(); maven { url = uri("https://jitpack.io") }
         ivy {
             url = uri("https://github.com/SagerNet/libghostty-android/releases/download/")
             patternLayout { artifact("v[revision]/library-release.[ext]") }
