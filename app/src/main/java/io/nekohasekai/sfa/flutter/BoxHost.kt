@@ -11,7 +11,6 @@ import android.os.Build
 import android.provider.OpenableColumns
 import android.util.Log
 import androidx.core.content.ContextCompat
-import androidx.core.content.IntentCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.LifecycleRegistry
@@ -21,8 +20,6 @@ import androidx.lifecycle.lifecycleScope
 import io.nekohasekai.libbox.Libbox
 import io.nekohasekai.sfa.Application
 import com.sbr.box.R
-import io.nekohasekai.sfa.backend.tools.TaildropSendFile
-import io.nekohasekai.sfa.backend.tools.TaildropSendManager
 import io.nekohasekai.sfa.bg.BoxService
 import io.nekohasekai.sfa.bg.ServiceConnection
 import io.nekohasekai.sfa.bg.ServiceNotification
@@ -203,18 +200,6 @@ internal class BoxHost(
     suspend fun discardIntentState() { intentState?.discard() }
     fun discardShare(token: String) { intentState?.shares?.remove(token) }
 
-    fun openShare(token: String): List<TaildropSendFile> {
-        val shares = intentState?.shares ?: error("The UI has not attached its Activity state")
-        val shared = shares[token] ?: error("Shared content no longer exists")
-        val uris = if (shared.action == Intent.ACTION_SEND_MULTIPLE) {
-            IntentCompat.getParcelableArrayListExtra(shared, Intent.EXTRA_STREAM, Uri::class.java).orEmpty()
-        } else listOfNotNull(IntentCompat.getParcelableExtra(shared, Intent.EXTRA_STREAM, Uri::class.java))
-        return if (uris.isNotEmpty()) TaildropSendManager.openURIs(uris) else {
-            val text = shared.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()?.takeIf { it.isNotBlank() }
-                ?: error("No shared content")
-            listOf(TaildropSendManager.createTextFile("shared.txt", text))
-        }
-    }
 
     suspend fun openActivity(intent: Intent) {
         requestUi("activity.start", IpcPayload.marshalIntent(intent))
@@ -227,13 +212,8 @@ internal class BoxHost(
     suspend fun pickDocument(saveName: String? = null, mimeType: String = "*/*"): Uri? =
         (requestUi("document.pick", mapOf("name" to saveName, "mimeType" to mimeType)) as? String)?.let(Uri::parse)
 
-    suspend fun installUpdate(file: File): String =
-        requestUi("updates.install", file.absolutePath) as? String ?: error("Android installer returned no result")
-
     suspend fun readClipboard(previousStamp: Long): Map<*, *>? =
         requestUi("clipboard.read", previousStamp) as? Map<*, *>
-
-    suspend fun requestUsbPermission(device: String): Boolean = requestUi("permission.usb", device) == true
 
     suspend fun requestShizukuPermission(): Boolean = requestUi("permission.shizuku", null) == true
 

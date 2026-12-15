@@ -159,7 +159,6 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-process:$lifecycleVersion")
     implementation("androidx.room:room-runtime:$roomVersion")
     implementation("androidx.work:work-runtime-ktx:2.11.2")
-    implementation("androidx.webkit:webkit:1.16.0")
     implementation("androidx.core:core-ktx:1.19.0")
     implementation("com.google.android.material:material:1.14.0")
     ksp("androidx.room:room-compiler:$roomVersion")
@@ -184,9 +183,6 @@ dependencies {
     androidTestImplementation("androidx.compose.ui:ui-test-junit4")
     debugImplementation("androidx.compose.ui:ui-test-manifest")
 
-    val libghosttyVersion = "0.1.0-alpha02"
-    implementation("io.github.sagernet:libghostty-android:$libghosttyVersion")
-    implementation("io.github.sagernet:libghostty-android-extras:$libghosttyVersion")
 }
 
 tasks.withType<KotlinCompile>().configureEach {

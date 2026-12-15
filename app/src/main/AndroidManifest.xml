@@ -12,12 +12,7 @@
         android:name="android.hardware.camera"
         android:required="false" />
 
-    <uses-feature
-        android:name="android.hardware.usb.host"
-        android:required="false" />
-
     <uses-permission android:name="android.permission.INTERNET" />
-    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SYSTEM_EXEMPTED" />
@@ -124,7 +119,7 @@
            
             android:excludeFromRecents="true"
             android:exported="true"
-            android:label="@string/taildrop"
+            android:label="@string/app_name"
             android:taskAffinity=""
             android:hardwareAccelerated="true"
             android:configChanges="orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|locale|layoutDirection|fontScale|screenLayout|density|uiMode"
@@ -170,22 +165,6 @@
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="proxy" />
-        </service>
-        <service
-            android:name="io.nekohasekai.sfa.bg.USBIPService"
-            android:exported="false"
-            android:foregroundServiceType="specialUse">
-            <property
-                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-                android:value="usbip" />
-        </service>
-        <service
-            android:name="io.nekohasekai.sfa.bg.TaildropSendService"
-            android:exported="false"
-            android:foregroundServiceType="specialUse">
-            <property
-                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-                android:value="taildrop" />
         </service>
 
         <receiver

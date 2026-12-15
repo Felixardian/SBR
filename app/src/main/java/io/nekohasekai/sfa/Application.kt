@@ -21,7 +21,6 @@ import io.nekohasekai.sfa.bg.CrashReportManager
 import io.nekohasekai.sfa.bg.OOMReportManager
 import io.nekohasekai.sfa.bg.PowerReportManager
 import io.nekohasekai.sfa.bg.UpdateProfileWork
-import io.nekohasekai.sfa.backend.tools.TaildropFiles
 import io.nekohasekai.sfa.constant.Bugs
 import io.nekohasekai.sfa.database.Settings
 import io.nekohasekai.sfa.utils.AppLifecycleObserver
@@ -77,7 +76,6 @@ class Application : Application() {
                     Log.w("Application", "setup libbox: ${it.message}")
                 }
                 UpdateProfileWork.reconfigureUpdater()
-                TaildropFiles.cleanCache()
             }.onFailure {
                 Log.w("Application", "startup init: ${it.message}")
             }

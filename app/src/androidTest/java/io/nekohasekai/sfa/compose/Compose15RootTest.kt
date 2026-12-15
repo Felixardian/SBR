@@ -27,7 +27,7 @@ class Compose15RootTest {
 
     @Test
     fun versionIs18() {
-        assertEquals(18, BuildConfig.VERSION_CODE)
+        assertEquals(19, BuildConfig.VERSION_CODE)
     }
 
     @Test

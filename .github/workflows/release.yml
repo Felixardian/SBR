@@ -92,7 +92,7 @@ jobs:
           version=$(sed -n 's/^VERSION_NAME=//p' version.properties)
           apk=$(find app/build/outputs/apk -name "*arm64-v8a*.apk" | head -1); test -n "$apk"
           echo "APK: $apk"
-          gh release create "v$version" "$apk" --repo "$GITHUB_REPOSITORY" --title "Singbox R $version" --prerelease --notes "Kotlin + Jetpack Compose + Miuix 新客户端。compose.18：MitM 页删除导出与卸载区（安装到系统/重新生成保留）；日志级别跟配置 log.level 走，不再强制 trace；Tailscale 页按参考改（启用开关写/删 endpoint 且原值保留恢复、前置代理选择器、本机设备名称/临时设备、路由接受子网路由/出口节点局域网/宣告出口节点、登录控制服务器官方或自建/认证密钥或浏览器登录）；主题底栏删玻璃选项（经典/液态玻璃/贴边，旧玻璃自动迁移液态），顶栏玻璃改液态玻璃（折射+高光）。可覆盖 compose.12-.17。" || gh release upload "v$version" "$apk" --repo "$GITHUB_REPOSITORY" --clobber
+          gh release create "v$version" "$apk" --repo "$GITHUB_REPOSITORY" --title "Singbox R $version" --prerelease --notes "Kotlin + Jetpack Compose + Miuix 新客户端。compose.19：App 死代码清理，删除 63 个无人引用文件约 9700 行（抓包/终端/USBIP/Taildrop/OpenConnect/OpenVPN/NetworkQuality/更新/WebDAV/Dashboard 等无入口簇，含 Manifest 中 USBIP/Taildrop 服务声明、USB feature 与安装权限、libghostty/webkit 依赖）；内核不动，现有功能不变。可覆盖 compose.12-.18。" || gh release upload "v$version" "$apk" --repo "$GITHUB_REPOSITORY" --clobber
       - name: Remove signing key
         if: always()
         run: rm -f app/release.keystore
