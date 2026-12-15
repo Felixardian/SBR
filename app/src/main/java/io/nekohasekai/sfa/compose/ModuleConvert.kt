@@ -87,7 +87,7 @@ private fun convertBbmd(
         "panels" to json.optJSONArray("panels").size(),
         "mitm_hosts" to json.optJSONObject("mitm")?.optJSONArray("hosts").size(),
     )
-    require(counts.values.sum() > 0) { "模块里没有可转换的内容（规则/改写/脚本/面板/MITM 均为空）" }
+    // An empty but well-formed .bbmd passes through (kernel accepts it).
     val patterns = mutableListOf<String>()
     listOf("url_rewrite", "header_rewrite", "body_rewrite", "map_local", "map_remote")
         .forEach { key -> rewrite?.optJSONArray(key).objects().forEach { patterns.add(it.optString("pattern")) } }

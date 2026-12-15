@@ -20,7 +20,7 @@ class Compose13Test {
 
     @Test
     fun versionBumped() {
-        assertEquals(13, BuildConfig.VERSION_CODE)
+        assertEquals(14, BuildConfig.VERSION_CODE)
     }
 
     @Test
