@@ -825,6 +825,48 @@ internal fun CondEditor(
 ) {
     val allOptions = if (depth == 0) options + "none" else options
     fun label(key: String) = conditionMeta[key]?.second ?: key
+    // Add-condition flow: tapping add opens the full-screen type picker
+    // first; the chosen type is appended and its value field shown.
+    // No placeholder domain_suffix condition is created beforehand.
+    var showAddChildPicker by remember { mutableStateOf(false) }
+    var showAddExtraPicker by remember { mutableStateOf(false) }
+    if (showAddChildPicker) {
+        FullScreenPicker(
+            title = "添加条件",
+            options = options.map { label(it) },
+            descriptions = options.map { conditionMeta[it]?.third.orEmpty() },
+            groups = options.map { conditionMeta[it]?.first.orEmpty() },
+            selectedIndex = -1,
+            onDismiss = { showAddChildPicker = false },
+            onSelect = { index ->
+                showAddChildPicker = false
+                val key = options[index]
+                state.children.add(
+                    if (key == "logical") CondState(RuleCondData(
+                        "logical",
+                        children = listOf(
+                            RuleCondData("domain_suffix"), RuleCondData("domain_suffix"),
+                        ),
+                    )) else CondState(RuleCondData(key)),
+                )
+            },
+        )
+    }
+    if (showAddExtraPicker) {
+        val leafOptions = options.filter { it != "logical" }
+        FullScreenPicker(
+            title = "添加并列条件",
+            options = leafOptions.map { label(it) },
+            descriptions = leafOptions.map { conditionMeta[it]?.third.orEmpty() },
+            groups = leafOptions.map { conditionMeta[it]?.first.orEmpty() },
+            selectedIndex = -1,
+            onDismiss = { showAddExtraPicker = false },
+            onSelect = { index ->
+                showAddExtraPicker = false
+                state.extraEntries.add(CondEntryState(CondEntry(leafOptions[index], "")))
+            },
+        )
+    }
     Column(Modifier.padding(start = if (depth > 0) 16.dp else 0.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.weight(1f)) {
@@ -861,7 +903,7 @@ internal fun CondEditor(
                 }
                 Hairline()
                 FormRow("＋ 添加条件", "", valueColor = StashColors.blue) {
-                    state.children.add(CondState(RuleCondData("domain_suffix")))
+                    showAddChildPicker = true
                 }
                 Hairline()
                 FormRow("＋ 添加组合（logical）", "", valueColor = StashColors.blue) {
@@ -904,7 +946,7 @@ internal fun CondEditor(
                 }
                 Hairline()
                 FormRow("＋ 添加并列条件", "", valueColor = StashColors.blue) {
-                    state.extraEntries.add(CondEntryState(CondEntry("domain_suffix", "")))
+                    showAddExtraPicker = true
                 }
             }
         }
