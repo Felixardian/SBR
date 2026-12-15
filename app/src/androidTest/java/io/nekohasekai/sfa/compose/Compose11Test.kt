@@ -3,7 +3,10 @@ package io.nekohasekai.sfa.compose
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.onNode
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performClick
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import org.json.JSONObject
@@ -64,6 +67,9 @@ class Compose11Test {
         composeRule.onNodeWithText("域名后缀").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithText("条件类型").assertIsDisplayed()
+        // 网络协议 is below the fold in the grouped list; search for it.
+        composeRule.onNode(hasSetTextAction()).performTextInput("网络协议")
+        composeRule.waitForIdle()
         composeRule.onNodeWithText("网络协议").performClick()
         composeRule.waitForIdle()
         // Back on page 2, default value tcp; confirm with 添加.
