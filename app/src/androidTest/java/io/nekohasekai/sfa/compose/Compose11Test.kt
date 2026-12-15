@@ -2,6 +2,7 @@ package io.nekohasekai.sfa.compose
 
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodes
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.onNodeWithText
@@ -67,7 +68,7 @@ class Compose11Test {
         composeRule.waitForIdle()
         composeRule.onNodeWithText("条件类型").assertIsDisplayed()
         // 网络协议 is below the fold in the grouped list; search for it.
-        composeRule.onNode(hasSetTextAction()).performTextInput("网络协议")
+        composeRule.onAllNodes(hasSetTextAction()).let { it[it.fetchSemanticsNodes().lastIndex] }.performTextInput("网络协议")
         composeRule.waitForIdle()
         composeRule.onNodeWithText("网络协议").performClick()
         composeRule.waitForIdle()
