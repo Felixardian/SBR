@@ -151,3 +151,17 @@ internal class MitmCertificate(context: Context, directory: File = File(context.
         }
     }
 }
+
+/** Atomic write helper (moved from the removed capture settings). */
+internal fun writeCaptureFile(file: AtomicFile, content: String) {
+    val parent = file.baseFile.parentFile ?: error("Missing certificate directory")
+    check(parent.isDirectory || parent.mkdirs()) { "Unable to create certificate directory" }
+    val stream = file.startWrite()
+    try {
+        stream.write(content.toByteArray(Charsets.UTF_8))
+        file.finishWrite(stream)
+    } catch (error: Exception) {
+        file.failWrite(stream)
+        throw error
+    }
+}

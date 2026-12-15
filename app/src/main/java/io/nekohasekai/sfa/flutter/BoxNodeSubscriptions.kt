@@ -964,3 +964,14 @@ internal class BoxNodeSubscriptions(
         true
     }
 }
+
+/** JSONObject to plain map (moved from the removed BoxWire dead code). */
+internal fun jsonObject(value: org.json.JSONObject): Map<String, Any?> =
+    value.keys().asSequence().associateWith { jsonValue(value.get(it)) }
+
+private fun jsonValue(value: Any?): Any? = when (value) {
+    org.json.JSONObject.NULL -> null
+    is org.json.JSONObject -> jsonObject(value)
+    is org.json.JSONArray -> (0 until value.length()).map { jsonValue(value.get(it)) }
+    else -> value
+}

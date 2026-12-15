@@ -8,12 +8,15 @@ import io.nekohasekai.sfa.database.ProfileManager
 import io.nekohasekai.sfa.database.Settings
 import io.nekohasekai.sfa.utils.CommandTarget
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.job
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.Closeable
@@ -142,5 +145,24 @@ internal suspend fun validateProfileRuleSetUpdate(target: RuleSetUpdateProfile) 
             Settings.selectedProfile == target.request.profileId) { "The local profile changed during its rule set update" }
         val profile = ProfileManager.get(target.request.profileId) ?: error("The profile no longer exists")
         require(ProfileContent.revision(File(profile.typed.path).readText()) == target.request.revision) { "Configuration changed; reload it before saving" }
+    }
+}
+
+/** Run a blocking kernel task, closing it if the caller is cancelled. */
+internal suspend fun <T> withScriptDebugTask(close: () -> Unit, wait: () -> T): T = coroutineScope {
+    val owner = coroutineContext
+    val cancellation = launch(Dispatchers.Unconfined, start = CoroutineStart.UNDISPATCHED) {
+        try { awaitCancellation() } finally { close() }
+    }
+    try {
+        withContext(Dispatchers.IO) {
+            owner.ensureActive()
+            try { wait() } catch (error: Exception) {
+                owner.ensureActive()
+                throw error
+            }
+        }
+    } finally {
+        cancellation.cancel()
     }
 }
