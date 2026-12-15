@@ -86,7 +86,7 @@ object ThemeState {
         private set
     /** "floating" (classic opaque capsule), "glass" (blurred capsule),
      *  "liquid" (liquid-glass capsule, API 33+ else classic) or "edge". */
-    var bottomBarStyle by mutableStateOf("glass")
+    var bottomBarStyle by mutableStateOf("liquid")
         private set
     /** "normal" (Miuix Switch) or "liquid" (self-made glass switch;
      *  miuix example has no liquid Switch). */
@@ -108,7 +108,7 @@ object ThemeState {
         haptic = prefs?.getInt("haptic", 1) ?: 1
         blurEnabled = prefs?.getBoolean("blur_enabled", true) ?: true
         topBarStyle = prefs?.getString("top_bar_style", "glass") ?: "glass"
-        bottomBarStyle = prefs?.getString("bottom_bar_style", "glass") ?: "glass"
+        bottomBarStyle = prefs?.getString("bottom_bar_style", "liquid") ?: "liquid"
         switchStyle = prefs?.getString("switch_style", "normal") ?: "normal"
     }
     fun updateMode(value: String) { mode = value; prefs?.edit()?.putString("mode", value)?.apply() }
@@ -488,8 +488,13 @@ fun friendlyError(error: Throwable, fallback: String): String {
             "$fallback：请填写配置名称"
         message.contains("HTTP or HTTPS URL", ignoreCase = true) ->
             "$fallback：链接格式不正确，需要 http/https 链接"
+        message.contains("b-box-module", ignoreCase = true) ||
+            message.contains("module", ignoreCase = true) ->
+            "$fallback：模块内容格式不正确（${message.take(100)}）"
         // Already-Chinese messages from our own code pass through.
         message.any { it in '\u4e00'..'\u9fff' } && message.length <= 60 -> message
+        // Never hide the concrete cause behind a bare fallback.
+        message.isNotEmpty() -> "$fallback：${message.take(140)}"
         else -> fallback
     }
 }

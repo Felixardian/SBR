@@ -73,7 +73,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
-import top.yukonga.miuix.kmp.basic.FloatingNavigationBar
 import top.yukonga.miuix.kmp.basic.NavigationBar
 import top.yukonga.miuix.kmp.blur.LayerBackdrop
 import top.yukonga.miuix.kmp.blur.layerBackdrop
@@ -589,7 +588,7 @@ private fun App(host: BoxHost) {
             // full-screen stack pages have no bottom bar.
             SnackbarHost(
                 Snack.state,
-                modifier = Modifier.padding(bottom = if (stack.isEmpty()) 128.dp else 24.dp),
+                modifier = Modifier.padding(bottom = if (stack.isEmpty()) 116.dp else 24.dp),
             )
         },
     ) {
@@ -614,14 +613,22 @@ private fun App(host: BoxHost) {
                         onToggleSwitch = { title, value ->
                             val root = config.root.deepCopy()
                             val experimental = root.ensureObject("experimental")
-                            when (title) {
-                                "模块" -> experimental.optJSONArray("modules").toObjects()
-                                    .forEach { it.put("enabled", value) }
-                                "改写" -> experimental.ensureObject("http_rewrite").put("enabled", value)
-                                "MitM" -> experimental.ensureObject("mitm").put("enabled", value)
-                                else -> experimental.ensureObject("scripts").put("enabled", value)
+                            if (title == "模块" &&
+                                experimental.optJSONArray("modules").toObjects().isEmpty()
+                            ) {
+                                // No module to enable: say so instead of
+                                // silently saving an unchanged config.
+                                toast("暂无模块，点「模块」卡片添加后再开启")
+                            } else {
+                                when (title) {
+                                    "模块" -> experimental.optJSONArray("modules").toObjects()
+                                        .forEach { it.put("enabled", value) }
+                                    "改写" -> experimental.ensureObject("http_rewrite").put("enabled", value)
+                                    "MitM" -> experimental.ensureObject("mitm").put("enabled", value)
+                                    else -> experimental.ensureObject("scripts").put("enabled", value)
+                                }
+                                saveRoot(root)
                             }
-                            saveRoot(root)
                         },
                         onMode = { label ->
                             val mode = when (label) { "全局" -> "global"; "直连" -> "direct"; else -> "rule" }
@@ -738,24 +745,31 @@ private fun BoxScope.BottomBar(tab: Int, backdrop: LayerBackdrop?, onSelect: (In
             BottomBarItems(tab, onSelect)
         }
     } else {
-        Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth()) {
-            FloatingNavigationBar(
-                modifier = Modifier.fillMaxWidth().navigationBarsPadding()
-                    .padding(horizontal = 16.dp, vertical = 10.dp)
+        // Self-drawn capsule: miuix FloatingNavigationBar hard-codes
+        // 26dp+inset bottom padding (36dp when inset is 0) on top of
+        // ours, which floated the bar far above the bottom edge.
+        val navInset = WindowInsets.navigationBars.only(WindowInsetsSides.Bottom)
+            .asPaddingValues().calculateBottomPadding()
+        Box(
+            Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+                .padding(horizontal = 16.dp)
+                .padding(bottom = if (navInset != 0.dp) navInset + 8.dp else 12.dp),
+        ) {
+            Row(
+                Modifier.fillMaxWidth()
                     .glassBlur(
                         backdrop, RoundedCornerShape(999.dp),
                         StashColors.card.copy(alpha = 0.6f), highlight = highlight,
-                    ),
-                color = if (backdrop != null) Color.Transparent else StashColors.card,
-                cornerRadius = 999.dp,
-                // The glass highlight replaces the drop shadow; the
-                // shadow shape would be wider than the blurred capsule.
-                shadowElevation = if (backdrop != null) 0.dp else 1.dp,
-                defaultWindowInsetsPadding = false,
+                    )
+                    .then(
+                        if (backdrop == null) Modifier.background(
+                            StashColors.card, RoundedCornerShape(999.dp),
+                        ) else Modifier,
+                    )
+                    .padding(4.dp),
+                horizontalArrangement = Arrangement.SpaceEvenly,
             ) {
-                Row(Modifier.fillMaxWidth().padding(4.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
-                    BottomBarItems(tab, onSelect)
-                }
+                BottomBarItems(tab, onSelect)
             }
         }
     }
@@ -1154,7 +1168,7 @@ private fun HomePage(
         "脚本" to (experimental?.optJSONObject("scripts")?.optBoolean("enabled") == true),
     )
     val processingKind = mapOf("模块" to "modules", "改写" to "rewrite", "MitM" to "mitm", "脚本" to "scripts")
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(top = 12.dp, bottom = 116.dp)) {
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(top = 12.dp, bottom = 104.dp)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
             Capsule(profileName) { onProfiles() }
             OverlayIconDropdownMenu(
@@ -1278,7 +1292,7 @@ private fun ProxiesPage(
         Spacer(Modifier.height(10.dp))
         Segmented(listOf("代理", "提供商"), if (providerTab) 1 else 0) { providerTab = it == 1 }
         Spacer(Modifier.height(12.dp))
-        LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(bottom = 116.dp)) {
+        LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(bottom = 104.dp)) {
             if (!providerTab) {
                 if (runtimeGroups.isNotEmpty()) {
                     items(runtimeGroups) { group ->
@@ -1387,7 +1401,7 @@ private fun ProxiesPage(
 
 @Composable
 private fun ToolsPage(onOpenPage: (Dest) -> Unit) {
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(top = 12.dp, bottom = 116.dp)) {
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(top = 12.dp, bottom = 104.dp)) {
         Text("工具", fontSize = 28.sp, fontWeight = FontWeight.Bold, color = StashColors.text)
         GroupTitle("工具")
         StashCard {

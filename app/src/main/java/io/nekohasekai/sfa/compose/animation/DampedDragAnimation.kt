@@ -164,14 +164,20 @@ internal suspend fun PointerInputScope.inspectDragGestures(
     onDrag: (change: PointerInputChange, dragAmount: Offset) -> Unit,
 ) {
     awaitEachGesture {
+        // SBR: the bar overlays full-screen scrollable pages, so consume
+        // every change; otherwise the page scroll cancels the drag and
+        // the capsule snaps back (miuix example has no page underneath).
         val initialDown = awaitFirstDown(false, PointerEventPass.Initial)
+        initialDown.consume()
         val down = awaitFirstDown(false)
+        down.consume()
         onDragStart(down)
         onDrag(initialDown, Offset.Zero)
         val upEvent = drag(
             pointerId = initialDown.id,
-            onDrag = { onDrag(it, it.positionChange()) },
+            onDrag = { it.consume(); onDrag(it, it.positionChange()) },
         )
+        upEvent?.consume()
         if (upEvent == null) {
             onDragCancel()
         } else {
@@ -189,8 +195,8 @@ private suspend inline fun AwaitPointerEventScope.drag(
     var pointer = pointerId
     while (true) {
         val change = awaitDragOrUp(pointer) ?: return null
-        if (change.isConsumed) return null
         if (change.changedToUpIgnoreConsumed()) return change
+        if (change.isConsumed) return null
         onDrag(change)
         pointer = change.id
     }

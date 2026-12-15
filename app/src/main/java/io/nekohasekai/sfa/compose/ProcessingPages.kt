@@ -275,6 +275,77 @@ private fun EntryForm(
     }
 }
 
+
+/**
+ * Kernel modules are B-box JSON documents (.bbmd: format b-box-module,
+ * version 1); Surge .sgmodule text is rejected by checkConfig, which
+ * used to surface as a bare 保存失败. Convert the supported sgmodule
+ * sections ([Rule], [MITM] hostname) to .bbmd on save, pass .bbmd JSON
+ * through, and name anything unsupported instead of failing silently.
+ */
+internal fun convertModuleContent(content: String, fallbackName: String): String {
+    val trimmed = content.trim()
+    require(trimmed.isNotEmpty()) { "模块内容为空，请先粘贴内容或从 URL 拉取" }
+    if (trimmed.startsWith("{")) {
+        val json = runCatching { JSONObject(trimmed) }
+            .getOrElse { throw IllegalArgumentException("模块 JSON 解析失败：${it.message}") }
+        require(json.optString("format") == "b-box-module") {
+            "JSON 模块缺少 format: b-box-module（内核只认 .bbmd 格式，或粘贴 .sgmodule 文本自动转换）"
+        }
+        require(json.optInt("version") == 1) { "模块 version 必须是 1" }
+        return trimmed
+    }
+    var name = fallbackName
+    var description = ""
+    var section = ""
+    val ruleLines = mutableListOf<String>()
+    val hosts = mutableListOf<String>()
+    val unsupported = mutableSetOf<String>()
+    trimmed.lines().forEach { raw ->
+        val line = raw.trim()
+        when {
+            line.isEmpty() || line.startsWith("#") && !line.startsWith("#!") -> Unit
+            line.startsWith("#!name=") -> name = line.substringAfter("=").trim().ifEmpty { name }
+            line.startsWith("#!desc=") -> description = line.substringAfter("=").trim()
+            line.startsWith("#!") -> Unit
+            line.startsWith("[") && line.endsWith("]") ->
+                section = line.trim('[', ']').trim().lowercase()
+            section == "rule" -> ruleLines.add(line)
+            section == "mitm" -> {
+                if (line.lowercase().startsWith("hostname")) {
+                    line.substringAfter("=", "").split(",")
+                        .map { it.trim().removePrefix("%APPEND%").trim() }
+                        .filter { it.isNotEmpty() }.forEach { hosts.add(it) }
+                } else unsupported.add("[MITM] $line")
+            }
+            section.isEmpty() -> unsupported.add(line)
+            else -> unsupported.add("[$section] $line")
+        }
+    }
+    require(unsupported.isEmpty()) {
+        "暂不支持转换的 sgmodule 内容：${unsupported.take(3).joinToString("；")}" +
+            if (unsupported.size > 3) " 等 ${unsupported.size} 行" else ""
+    }
+    val (rules, errors) = parseRuleLines(ruleLines.joinToString("\n"))
+    require(errors.isEmpty()) { "规则解析失败：${errors.take(3).joinToString("；")}" }
+    require(rules.isNotEmpty() || hosts.isNotEmpty()) { "模块里没有可转换的 [Rule] 或 [MITM] 内容" }
+    val module = JSONObject()
+        .put("format", "b-box-module").put("version", 1)
+        .put("name", name.ifEmpty { "模块" })
+    if (description.isNotEmpty()) module.put("description", description)
+    if (rules.isNotEmpty()) {
+        module.put("route", JSONObject().put("rules", JSONArray().also { arr ->
+            rules.forEach { arr.put(it) }
+        }))
+    }
+    if (hosts.isNotEmpty()) {
+        module.put("mitm", JSONObject().put("hosts", JSONArray().also { arr ->
+            hosts.distinct().forEach { arr.put(it) }
+        }))
+    }
+    return module.toString(2)
+}
+
 // ---------- module form ----------
 
 @Composable
@@ -293,14 +364,21 @@ private fun ModuleForm(
     var fetchError by remember { mutableStateOf("") }
     val updatedAt = existing?.optLong("updated_at") ?: 0L
     FormScaffold(if (existing == null) "新建模块" else "编辑模块", onCancel, onDone = {
-        val entry = existing?.deepCopy() ?: JSONObject()
-        if (entry.optString("id").isEmpty()) entry.put("id", UUID.randomUUID().toString())
-        entry.put("name", name.trim().ifEmpty { "模块" })
-        if (url.trim().isEmpty()) entry.remove("url") else entry.put("url", url.trim())
-        entry.put("content", content)
-        entry.put("enabled", enabled)
-        entry.put("updated_at", System.currentTimeMillis())
-        onDone(entry)
+        runCatching { convertModuleContent(content, name.trim()) }
+            .onSuccess { converted ->
+                val entry = existing?.deepCopy() ?: JSONObject()
+                if (entry.optString("id").isEmpty()) entry.put("id", UUID.randomUUID().toString())
+                val moduleName = name.trim().ifEmpty {
+                    runCatching { JSONObject(converted).optString("name") }.getOrDefault("")
+                }
+                entry.put("name", moduleName.ifEmpty { "模块" })
+                if (url.trim().isEmpty()) entry.remove("url") else entry.put("url", url.trim())
+                entry.put("content", converted)
+                entry.put("enabled", enabled)
+                entry.put("updated_at", System.currentTimeMillis())
+                onDone(entry)
+            }
+            .onFailure { fetchError = it.message ?: "模块内容不正确" }
     }) {
         GroupTitle("模块")
         StashCard {
@@ -355,7 +433,7 @@ private fun ModuleForm(
             Text(fetchError, color = StashColors.red, fontSize = 13.sp,
                 modifier = Modifier.padding(start = 4.dp, top = 6.dp))
         }
-        GroupNote("拉取只填充内容，点右上「完成」才写入配置。")
+        GroupNote("支持 .bbmd JSON 与 .sgmodule 文本（[Rule]/[MITM] 自动转换）；拉取只填充内容，点右上「完成」才写入配置。")
         Spacer(Modifier.height(24.dp))
     }
 }

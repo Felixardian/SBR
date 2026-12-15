@@ -331,7 +331,8 @@ internal fun IosLiquidGlassNavigationBar(
         Platform.IOS -> 20.dp
 
         else -> {
-            if (navBarBottomPadding != 0.dp) 8.dp + navBarBottomPadding else 36.dp
+            // SBR compose.8: hug the bottom edge (was 36dp fallback).
+            if (navBarBottomPadding != 0.dp) 8.dp + navBarBottomPadding else 12.dp
         }
     }
 
@@ -392,7 +393,7 @@ internal fun IosLiquidGlassNavigationBar(
     Column(modifier = modifier.fillMaxWidth()) {
         Box(
             modifier = Modifier
-                .padding(bottom = bottomPaddingValue, start = 24.dp, end = 24.dp)
+                .padding(bottom = bottomPaddingValue, start = 16.dp, end = 16.dp)
                 .fillMaxWidth(),
             contentAlignment = Alignment.CenterStart,
         ) {
@@ -447,14 +448,9 @@ internal fun IosLiquidGlassNavigationBar(
                                     .background(containerColor, pillShape)
                             },
                         )
-                        .then(
-                            if (isBlurActive) {
-                                interactiveHighlight.modifier.then(interactiveHighlight.gestureModifier)
-                            } else {
-                                Modifier
-                            },
-                        )
+                        .then(if (isBlurActive) interactiveHighlight.modifier else Modifier)
                         .then(dampedDrag.modifier)
+                        .then(if (isBlurActive) interactiveHighlight.gestureModifier else Modifier)
                         .height(64.dp)
                         .padding(4.dp),
                     verticalAlignment = Alignment.CenterVertically,
