@@ -1,10 +1,14 @@
 package io.nekohasekai.sfa.compose
 
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.Canvas as AndroidCanvas
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -19,6 +23,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -378,6 +385,52 @@ internal fun NodeImportPage(
 }
 
 // ---------- traffic ----------
+private data class TrafficRankRow(
+    val name: String, val up: Long, val down: Long, val requests: Long,
+    val isUnknownHistory: Boolean = false,
+) {
+    val total: Long get() = up + down
+}
+
+private data class TrafficAppInfo(val label: String, val icon: ImageBitmap?)
+
+/** APP tab only: fold every unknown/blank-name row (historical rows with
+ *  no app dimension) into one summed row, then re-sort so the merged
+ *  row lands at its true rank before max/take(100) are computed. */
+private fun mergeUnknownAppRows(rows: List<TrafficRankRow>): List<TrafficRankRow> {
+    val (unknown, known) = rows.partition {
+        it.name.isBlank() || it.name.equals("unknown", ignoreCase = true)
+    }
+    if (unknown.isEmpty()) return rows.sortedByDescending { it.total }
+    val merged = TrafficRankRow(
+        name = "unknown",
+        up = unknown.sumOf { it.up },
+        down = unknown.sumOf { it.down },
+        requests = unknown.sumOf { it.requests },
+        isUnknownHistory = true,
+    )
+    return (known + merged).sortedByDescending { it.total }
+}
+
+/** Resolve one package to its display label + icon. Label and icon are
+ *  looked up independently so one failing does not lose the other;
+ *  an uninstalled/unknown package keeps its package name, no icon. */
+private fun loadTrafficAppInfo(pm: PackageManager, packageName: String): TrafficAppInfo {
+    val label = runCatching {
+        pm.getApplicationLabel(pm.getApplicationInfo(packageName, 0)).toString()
+    }.getOrNull()?.takeIf { it.isNotBlank() } ?: packageName
+    val icon = runCatching {
+        val drawable = pm.getApplicationIcon(packageName).mutate()
+        // 144px covers the 36dp slot up to xxxhdpi; drawing through a
+        // canvas handles BitmapDrawable and AdaptiveIconDrawable alike.
+        val bitmap = Bitmap.createBitmap(144, 144, Bitmap.Config.ARGB_8888)
+        drawable.setBounds(0, 0, bitmap.width, bitmap.height)
+        drawable.draw(AndroidCanvas(bitmap))
+        bitmap.asImageBitmap()
+    }.getOrNull()
+    return TrafficAppInfo(label, icon)
+}
+
 @Composable
 internal fun TrafficPage(onBack: () -> Unit) {
     val context = LocalContext.current
@@ -385,6 +438,26 @@ internal fun TrafficPage(onBack: () -> Unit) {
     var rankTab by remember { mutableIntStateOf(0) }
     var stats by remember { mutableStateOf<Map<String, Any?>?>(null) }
     var error by remember { mutableStateOf("") }
+    // APP ranking: package name -> label/icon, resolved once per package
+    // on IO and cached for the page's lifetime (period switches reuse it),
+    // never queried from row composition.
+    var appInfo by remember { mutableStateOf<Map<String, TrafficAppInfo>>(emptyMap()) }
+    val appPackages = remember(stats) {
+        @Suppress("UNCHECKED_CAST")
+        val rankings = stats?.get("rankings") as? Map<String, List<Map<String, Any?>>> ?: emptyMap()
+        (rankings["APP"] ?: emptyList())
+            .mapNotNull { it["name"]?.toString()?.trim() }
+            .filter { it.isNotEmpty() && !it.equals("unknown", ignoreCase = true) }
+            .distinct()
+    }
+    LaunchedEffect(appPackages) {
+        val missing = appPackages.filter { it !in appInfo }
+        if (missing.isEmpty()) return@LaunchedEffect
+        val loaded = withContext(Dispatchers.IO) {
+            missing.associateWith { loadTrafficAppInfo(context.packageManager, it) }
+        }
+        appInfo = appInfo + loaded
+    }
     LaunchedEffect(period) {
         runCatching {
             withContext(Dispatchers.IO) {
@@ -499,19 +572,61 @@ internal fun TrafficPage(onBack: () -> Unit) {
             Spacer(Modifier.height(10.dp))
             @Suppress("UNCHECKED_CAST")
             val rankings = data["rankings"] as? Map<String, List<Map<String, Any?>>> ?: emptyMap()
-            val rows = rankings[listOf("APP", "HOST", "POLICY")[rankTab]] ?: emptyList()
-            val maxRow = rows.maxOfOrNull {
-                (it["up"] as? Long ?: 0) + (it["down"] as? Long ?: 0)
-            }?.coerceAtLeast(1L) ?: 1L
+            val isAppTab = rankTab == 0
+            val rawRows = (rankings[listOf("APP", "HOST", "POLICY")[rankTab]] ?: emptyList())
+                .map { row ->
+                    TrafficRankRow(
+                        name = row["name"]?.toString()?.trim() ?: "",
+                        up = (row["up"] as? Number)?.toLong() ?: 0L,
+                        down = (row["down"] as? Number)?.toLong() ?: 0L,
+                        requests = (row["requests"] as? Number)?.toLong() ?: 0L,
+                    )
+                }
+            // APP: merge unknown history before sorting/max/take below;
+            // HOST/POLICY keep the store's order and rendering as-is.
+            val rows = if (isAppTab) mergeUnknownAppRows(rawRows) else rawRows
+            val maxRow = rows.maxOfOrNull { it.total }?.coerceAtLeast(1L) ?: 1L
             StashCard {
                 if (rows.isEmpty()) FormRow("暂无数据，运行服务后开始记账", "")
                 rows.take(100).forEachIndexed { index, row ->
                     if (index > 0) Hairline()
-                    val rowTotal = (row["up"] as? Long ?: 0) + (row["down"] as? Long ?: 0)
+                    val rowTotal = row.total
                     Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(row["name"]?.toString() ?: "", fontSize = 15.sp, color = StashColors.text,
-                                modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            if (isAppTab) {
+                                val info = if (row.isUnknownHistory) null else appInfo[row.name]
+                                val icon = info?.icon
+                                // Fixed 36dp slot keeps names aligned whether
+                                // the icon is loading, missing, or the row is
+                                // the icon-less historical merge.
+                                if (icon != null) {
+                                    Image(icon, contentDescription = null,
+                                        modifier = Modifier.size(36.dp)
+                                            .clip(RoundedCornerShape(8.dp)),
+                                        contentScale = ContentScale.Crop)
+                                } else {
+                                    Box(Modifier.size(36.dp))
+                                }
+                                Spacer(Modifier.width(10.dp))
+                                Column(Modifier.weight(1f)) {
+                                    Text(
+                                        if (row.isUnknownHistory) "历史数据（无应用维度）"
+                                        else info?.label ?: row.name,
+                                        fontSize = 15.sp, color = StashColors.text,
+                                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    if (!row.isUnknownHistory && info != null &&
+                                        info.label != row.name) {
+                                        Text(row.name, fontSize = 12.sp,
+                                            color = StashColors.secondary,
+                                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    }
+                                }
+                            } else {
+                                Text(row.name, fontSize = 15.sp, color = StashColors.text,
+                                    modifier = Modifier.weight(1f), maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis)
+                            }
+                            Spacer(Modifier.width(8.dp))
                             Text(formatBytes(rowTotal), fontSize = 15.sp, color = StashColors.text)
                         }
                         Spacer(Modifier.height(6.dp))
@@ -522,7 +637,7 @@ internal fun TrafficPage(onBack: () -> Unit) {
                                 .background(Color(0xFF0A84FF)))
                         }
                         Spacer(Modifier.height(4.dp))
-                        Text("请求 ${row["requests"] ?: 0} · ↑ ${formatBytes(row["up"] as? Long ?: 0)} · ↓ ${formatBytes(row["down"] as? Long ?: 0)}" +
+                        Text("请求 ${row.requests} · ↑ ${formatBytes(row.up)} · ↓ ${formatBytes(row.down)}" +
                             if (total > 0) " · ${rowTotal * 100 / total}%" else "",
                             fontSize = 12.sp, color = StashColors.secondary)
                     }

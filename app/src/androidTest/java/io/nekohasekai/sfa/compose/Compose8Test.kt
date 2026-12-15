@@ -49,14 +49,13 @@ class Compose8Test {
     }
 
     @Test
-    fun unsupportedSectionNamesLines() {
-        try {
-            convertModuleContent("[Script]\nfoo = type=http-request,pattern=^https://x,script-path=https://x.js", "m")
-            fail("expected unsupported error")
-        } catch (error: IllegalArgumentException) {
-            assertTrue(error.message!!.contains("暂不支持转换"))
-            assertTrue(error.message!!.contains("script"))
-        }
+    fun scriptSectionConverts() {
+        // compose.14: [Script] converts instead of being rejected.
+        val converted = convertModuleContent(
+            "[Script]\nfoo = type=http-request,pattern=^https://x,script-path=https://x.js", "m")
+        val http = JSONObject(converted).optJSONObject("scripts")!!.optJSONArray("http")!!
+        assertEquals(1, http.length())
+        assertEquals("foo", http.getJSONObject(0).optString("name"))
     }
 
     @Test

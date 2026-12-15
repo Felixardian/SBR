@@ -47,6 +47,10 @@ private sealed interface ProcRoute {
     data class Category(val key: String) : ProcRoute
     /** category == null is the module form; "limits"/"hosts" are singleton forms. */
     data class Form(val category: String?, val index: Int?) : ProcRoute
+    data object Import : ProcRoute
+    data class ModuleDetail(val index: Int) : ProcRoute
+    /** Manual rewrite/scripts lists, kept inside the module page. */
+    data class Manual(val kind: String) : ProcRoute
 }
 
 private data class ProcCategory(val key: String, val title: String, val icon: androidx.compose.ui.graphics.vector.ImageVector, val color: Color)
@@ -69,10 +73,10 @@ private val scriptCategories = listOf(
 
 // ---------- config access / mutation helpers ----------
 
-private fun sectionOf(config: ConfigInfo, section: String): JSONObject? =
+internal fun sectionOf(config: ConfigInfo, section: String): JSONObject? =
     config.root.optJSONObject("experimental")?.optJSONObject(section)
 
-private fun entriesOf(config: ConfigInfo, section: String, category: String): List<JSONObject> =
+internal fun entriesOf(config: ConfigInfo, section: String, category: String): List<JSONObject> =
     entriesIndexedOf(config, section, category).map { it.second }
 
 /** Filtered position -> raw array index. Non-object entries in the raw
@@ -86,10 +90,10 @@ private fun entriesIndexedOf(
     }
 }
 
-private fun modulesOf(config: ConfigInfo): List<JSONObject> =
+internal fun modulesOf(config: ConfigInfo): List<JSONObject> =
     modulesIndexedOf(config).map { it.second }
 
-private fun modulesIndexedOf(config: ConfigInfo): List<Pair<Int, JSONObject>> {
+internal fun modulesIndexedOf(config: ConfigInfo): List<Pair<Int, JSONObject>> {
     val array = config.root.optJSONObject("experimental")?.optJSONArray("modules")
         ?: return emptyList()
     return (0 until array.length()).mapNotNull { index ->
@@ -107,7 +111,7 @@ private val procMutationScope = CoroutineScope(
 )
 
 /** Deep-copy the root, mutate the copy, hand it to the parent (which reloads). */
-private fun mutate(config: ConfigInfo, onSave: (JSONObject) -> Unit, block: (JSONObject) -> Unit) {
+internal fun mutate(config: ConfigInfo, onSave: (JSONObject) -> Unit, block: (JSONObject) -> Unit) {
     val base = config
     procMutationScope.launch {
         val root = base.root.deepCopy()
@@ -140,7 +144,7 @@ private fun deleteEntry(
 // ---------- small shared widgets ----------
 
 @Composable
-private fun ProcSwitchRow(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+internal fun ProcSwitchRow(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
     Row(
         Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -152,7 +156,7 @@ private fun ProcSwitchRow(label: String, checked: Boolean, onChange: (Boolean) -
 }
 
 @Composable
-private fun MultilineField(
+internal fun MultilineField(
     label: String, value: String, placeholder: String, minLines: Int = 8,
     onChange: (String) -> Unit,
 ) {
@@ -315,83 +319,21 @@ private fun EntryForm(
 
 
 /**
- * Kernel modules are B-box JSON documents (.bbmd: format b-box-module,
- * version 1); Surge .sgmodule text is rejected by checkConfig, which
- * used to surface as a bare 保存失败. Convert the supported sgmodule
- * sections ([Rule], [MITM] hostname) to .bbmd on save, pass .bbmd JSON
- * through, and name anything unsupported instead of failing silently.
+ * Kernel modules are B-box JSON documents (.bbmd). Surge/Loon/QX text
+ * converts through [convertModuleText]; unsupported lines are skipped
+ * and reported by the import preview instead of failing the save.
+ * This wrapper keeps the plain content-in/content-out shape for the
+ * manual module form.
  */
 internal fun convertModuleContent(content: String, fallbackName: String): String {
     val trimmed = content.trim()
-    require(trimmed.isNotEmpty()) { "模块内容为空，请先粘贴内容或从 URL 拉取" }
     if (trimmed.startsWith("{")) {
-        val json = runCatching { JSONObject(trimmed) }
-            .getOrElse { throw IllegalArgumentException("模块 JSON 解析失败：${it.message}") }
-        require(json.optString("format") == "b-box-module") {
-            "JSON 模块缺少 format: b-box-module（内核只认 .bbmd 格式，或粘贴 .sgmodule 文本自动转换）"
-        }
-        require(json.optInt("version") == 1) { "模块 version 必须是 1" }
+        // .bbmd passthrough byte-for-byte when already valid.
+        convertModuleText(trimmed, fallbackName, null, emptySet())
         return trimmed
     }
-    var name = fallbackName
-    var description = ""
-    // #! metadata the .bbmd format has no fields for (author, homepage,
-    // icon, …) and MITM %APPEND% semantics are preserved in the
-    // description instead of being silently dropped on conversion.
-    val preservedMeta = mutableListOf<String>()
-    var mitmAppend = false
-    var section = ""
-    val ruleLines = mutableListOf<String>()
-    val hosts = mutableListOf<String>()
-    val unsupported = mutableSetOf<String>()
-    trimmed.lines().forEach { raw ->
-        val line = raw.trim()
-        when {
-            line.isEmpty() || line.startsWith("#") && !line.startsWith("#!") -> Unit
-            line.startsWith("#!name=") -> name = line.substringAfter("=").trim().ifEmpty { name }
-            line.startsWith("#!desc=") -> description = line.substringAfter("=").trim()
-            line.startsWith("#!") -> preservedMeta.add(line.removePrefix("#!").trim())
-            line.startsWith("[") && line.endsWith("]") ->
-                section = line.trim('[', ']').trim().lowercase()
-            section == "rule" -> ruleLines.add(line)
-            section == "mitm" -> {
-                if (line.lowercase().startsWith("hostname")) {
-                    if (line.contains("%APPEND%", ignoreCase = true)) mitmAppend = true
-                    line.substringAfter("=", "").split(",")
-                        .map { it.trim().removePrefix("%APPEND%").trim() }
-                        .filter { it.isNotEmpty() }.forEach { hosts.add(it) }
-                } else unsupported.add("[MITM] $line")
-            }
-            section.isEmpty() -> unsupported.add(line)
-            else -> unsupported.add("[$section] $line")
-        }
-    }
-    require(unsupported.isEmpty()) {
-        "暂不支持转换的 sgmodule 内容：${unsupported.take(3).joinToString("；")}" +
-            if (unsupported.size > 3) " 等 ${unsupported.size} 行" else ""
-    }
-    val (rules, errors) = parseRuleLines(ruleLines.joinToString("\n"))
-    require(errors.isEmpty()) { "规则解析失败：${errors.take(3).joinToString("；")}" }
-    require(rules.isNotEmpty() || hosts.isNotEmpty()) { "模块里没有可转换的 [Rule] 或 [MITM] 内容" }
-    val module = JSONObject()
-        .put("format", "b-box-module").put("version", 1)
-        .put("name", name.ifEmpty { "模块" })
-    val fullDescription = listOf(description) +
-        preservedMeta.filter { it.isNotEmpty() } +
-        (if (mitmAppend) listOf("MITM hostname 原为 %APPEND% 追加模式") else emptyList())
-    fullDescription.filter { it.isNotEmpty() }.joinToString("\n")
-        .takeIf { it.isNotEmpty() }?.let { module.put("description", it) }
-    if (rules.isNotEmpty()) {
-        module.put("route", JSONObject().put("rules", JSONArray().also { arr ->
-            rules.forEach { arr.put(it) }
-        }))
-    }
-    if (hosts.isNotEmpty()) {
-        module.put("mitm", JSONObject().put("hosts", JSONArray().also { arr ->
-            hosts.distinct().forEach { arr.put(it) }
-        }))
-    }
-    return module.toString(2)
+    val result = convertModuleText(content, fallbackName, null, emptySet())
+    return result.bbmd.toString(2).replace("\\/", "/")
 }
 
 // ---------- module form ----------
@@ -486,7 +428,7 @@ private fun ModuleForm(
             Text(fetchError, color = StashColors.red, fontSize = 13.sp,
                 modifier = Modifier.padding(start = 4.dp, top = 6.dp))
         }
-        GroupNote("支持 .bbmd JSON 与 .sgmodule 文本（[Rule]/[MITM] 自动转换）；拉取只填充内容，点右上「完成」才写入配置。")
+        GroupNote("支持 .bbmd 与 Surge/Loon/QX 文本（规则/改写/脚本/MitM 自动转换，不支持项跳过）；拉取只填充内容，点右上「完成」才写入配置。贴链接导入请用模块页「导入模块链接」看预览。")
         Spacer(Modifier.height(24.dp))
     }
 }
@@ -582,6 +524,12 @@ internal fun ProcessingPage(
                 val modulesIndexed = modulesIndexedOf(config)
                 val modules = modulesIndexed.map { it.second }
                 ListScaffold("模块", onBack = { pop() }, onAdd = { stack.add(ProcRoute.Form(null, null)) }) {
+                    GroupTitle("导入")
+                    StashCard {
+                        FormRow("导入模块链接（Surge / Loon / QX）", "", valueColor = StashColors.blue) {
+                            stack.add(ProcRoute.Import)
+                        }
+                    }
                     GroupTitle("模块")
                     StashCard {
                         if (modules.isEmpty()) FormRow("暂无模块，点右上 ＋ 添加", "")
@@ -598,7 +546,7 @@ internal fun ProcessingPage(
                                 }
                             }) {
                             Row(
-                                Modifier.fillMaxWidth().clickable { stack.add(ProcRoute.Form(null, index)) }
+                                Modifier.fillMaxWidth().clickable { stack.add(ProcRoute.ModuleDetail(index)) }
                                     .padding(horizontal = 16.dp, vertical = 10.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
@@ -623,7 +571,16 @@ internal fun ProcessingPage(
                             }
                         }
                     }
-                    GroupNote("点条目编辑名称、URL 与内容；开关直接启用或停用。")
+                    GroupNote("点条目看贡献项与编辑；开关直接启用或停用。导入自动转换规则/改写/脚本/MitM 主机。")
+                    GroupTitle("手动")
+                    StashCard {
+                        FormRow("手动改写", "${rewriteCategories.sumOf { entriesOf(config, "http_rewrite", it.key).size }}",
+                            chevron = true) { stack.add(ProcRoute.Manual("rewrite")) }
+                        Hairline()
+                        FormRow("手动脚本", "${scriptCategories.sumOf { entriesOf(config, "scripts", it.key).size }}",
+                            chevron = true) { stack.add(ProcRoute.Manual("scripts")) }
+                    }
+                    GroupNote("手动条目与模块贡献项并存；总开关在各自页面内。")
                     Spacer(Modifier.height(24.dp))
                 }
             }
@@ -680,6 +637,7 @@ internal fun ProcessingPage(
                             stack.add(ProcRoute.Form("hosts", null))
                         }
                     }
+                    MitmCaSection()
                     GroupTitle("选项")
                     StashCard {
                         // h2 / block_quic default to true when the key is absent;
@@ -715,6 +673,19 @@ internal fun ProcessingPage(
                 StashCard { FormRow("未知类型：$kind", "") }
             }
         }
+
+        ProcRoute.Import -> ModuleImportPage(config, onBack = { pop() }, onSave = onSave)
+
+        is ProcRoute.ModuleDetail -> ModuleDetailPage(
+            config, route.index, onBack = { pop() },
+            onEdit = { stack.add(ProcRoute.Form(null, route.index)) },
+            onSave = onSave,
+        )
+
+        is ProcRoute.Manual -> ProcessingPage(
+            route.kind, config, onBack = { pop() },
+            onSave = onSave, onSaveQuiet = onSaveQuiet,
+        )
 
         is ProcRoute.Category -> {
             val category = categories.firstOrNull { it.key == route.key }

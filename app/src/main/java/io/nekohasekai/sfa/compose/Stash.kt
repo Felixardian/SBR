@@ -378,13 +378,14 @@ fun FormRow(
     label: String,
     value: String = "",
     valueColor: Color = StashColors.secondary,
+    labelColor: Color = StashColors.text,
     chevron: Boolean = false,
     menu: Boolean = false,
     onClick: (() -> Unit)? = null,
 ) {
     BasicComponent(
         title = label,
-        titleColor = BasicComponentDefaults.titleColor(color = StashColors.text),
+        titleColor = BasicComponentDefaults.titleColor(color = labelColor),
         insideMargin = PaddingValues(horizontal = 16.dp, vertical = 13.dp),
         onClick = onClick,
         endActions = {

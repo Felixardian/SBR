@@ -364,12 +364,28 @@ internal fun outboundSelectorOptions(config: ConfigInfo, includeBlock: Boolean =
         listOf(RefOption("direct", "内置", "直连")) +
         (if (includeBlock) listOf(RefOption("block", "内置", "拦截")) else emptyList())
 
-internal fun ruleSetSelectorOptions(config: ConfigInfo): List<RefOption> =
-    config.ruleSets.map {
+internal fun ruleSetSelectorOptions(config: ConfigInfo): List<RefOption> {
+    // Read route.rule_set straight from the root (the parsed list can be
+    // stale while a reload is in flight) and include rule-sets that
+    // enabled modules contribute, which rules may also reference.
+    val own = config.root.optJSONObject("route")?.optJSONArray("rule_set").toObjects()
+        .ifEmpty { config.ruleSets }
+    val fromModules = config.root.optJSONObject("experimental")?.optJSONArray("modules")
+        .toObjects().filter { it.optBoolean("enabled") }.flatMap { module ->
+            val content = runCatching { JSONObject(module.optString("content")) }.getOrNull()
+            content?.optJSONObject("route")?.optJSONArray("rule_set").toObjects()
+                .map { it to module.optString("name") }
+        }
+    return own.map {
         RefOption(it.optString("tag"), "规则集",
             listOf(it.optString("type"), it.optString("url").ifEmpty { it.optString("path") })
                 .filter { part -> part.isNotEmpty() }.joinToString(" · "))
+    } + fromModules.map { (set, moduleName) ->
+        RefOption(set.optString("tag"), "模块规则集",
+            listOf(set.optString("type"), moduleName)
+                .filter { part -> part.isNotEmpty() }.joinToString(" · "))
     }
+}
 
 internal fun inboundSelectorOptions(config: ConfigInfo): List<RefOption> =
     config.root.optJSONArray("inbounds").toObjects().map {
@@ -2268,7 +2284,7 @@ private fun RulePageScaffold(
         )
     }
     when (val target = pageTarget) {
-        is CondPageTarget.EditNode -> ConditionPage(target.state, options, false,
+        is CondPageTarget.EditNode -> ConditionPage(target.state, options, false, refs,
             onDismiss = { pageTarget = null },
             onConfirm = { edited ->
                 if (target.state === cond) cond.restore(edited.toData())
@@ -2276,7 +2292,7 @@ private fun RulePageScaffold(
                 pageTarget = null
             })
         is CondPageTarget.AddNode -> ConditionPage(
-            CondState(RuleCondData("domain_suffix")), options, true,
+            CondState(RuleCondData("domain_suffix")), options, true, refs,
             onDismiss = { pageTarget = null },
             onConfirm = { added ->
                 val parent = target.parent
@@ -2301,7 +2317,7 @@ private fun RulePageScaffold(
                 pageTarget = null
             })
         is CondPageTarget.AddExtra -> ExtraConditionPage(
-            CondEntryState(CondEntry("domain_suffix", "")), options, true,
+            CondEntryState(CondEntry("domain_suffix", "")), options, true, refs,
             onDismiss = { pageTarget = null },
             onConfirm = { added -> target.parent.extraEntries.add(added); pageTarget = null })
         null -> Unit

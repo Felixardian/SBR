@@ -1731,13 +1731,13 @@ private fun HomePage(
         }.getOrNull()
     }
     val experimental = config.root.optJSONObject("experimental")
+    // 模块 + MitM only: rewrite/scripts live inside modules now (manual
+    // entries remain in the module page), so home keeps two cards.
     val switches = mapOf(
         "模块" to experimental?.optJSONArray("modules").toObjects().any { it.optBoolean("enabled") },
-        "改写" to (experimental?.optJSONObject("http_rewrite")?.optBoolean("enabled") == true),
         "MitM" to (experimental?.optJSONObject("mitm")?.optBoolean("enabled") == true),
-        "脚本" to (experimental?.optJSONObject("scripts")?.optBoolean("enabled") == true),
     )
-    val processingKind = mapOf("模块" to "modules", "改写" to "rewrite", "MitM" to "mitm", "脚本" to "scripts")
+    val processingKind = mapOf("模块" to "modules", "MitM" to "mitm")
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(top = 12.dp, bottom = 104.dp)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
             Capsule(profileName) { onProfiles() }
@@ -1832,8 +1832,8 @@ private fun HomePage(
         }
         Spacer(Modifier.height(12.dp))
         listOf(
-            Triple("模块", MiuixIcons.Layers, StashColors.purple), Triple("改写", MiuixIcons.Edit, StashColors.purple),
-            Triple("MitM", MiuixIcons.Lock, StashColors.blue), Triple("脚本", MiuixIcons.Notes, StashColors.blue),
+            Triple("模块", MiuixIcons.Layers, StashColors.purple),
+            Triple("MitM", MiuixIcons.Lock, StashColors.blue),
         ).chunked(2).forEach { row ->
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 row.forEach { (title, icon, color) ->
@@ -2488,11 +2488,8 @@ private fun EditorPage(config: ConfigInfo, onBack: () -> Unit, onPush: (Dest) ->
             }
             GroupTitle("HTTP 引擎")
             StashCard {
-                // No CA generation/install flow exists in this client
-                // yet: say so instead of presenting a MitM link as CA
-                // management. The row still opens MitM settings.
                 IconRow(MiuixIcons.Lock, Color(0xFF1C3D5A), "CA 证书 / MitM",
-                    if (mitmEnabled) "MitM 已启用 · CA 未配置" else "CA 未配置") {
+                    if (mitmEnabled) "MitM 已启用 · 生成/安装 CA" else "生成/安装 CA") {
                     onPush(Dest.Processing("mitm"))
                 }
                 Hairline(58)
