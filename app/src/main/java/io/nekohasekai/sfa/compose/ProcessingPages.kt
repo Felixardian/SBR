@@ -604,16 +604,7 @@ internal fun ProcessingPage(
                             }
                         }
                     }
-                    GroupNote("点条目看贡献项与编辑；开关直接启用或停用。导入自动转换规则/改写/脚本/MitM 主机。")
-                    GroupTitle("手动")
-                    StashCard {
-                        FormRow("手动改写", "${rewriteCategories.sumOf { entriesOf(config, "http_rewrite", it.key).size }}",
-                            chevron = true) { stack.add(ProcRoute.Manual("rewrite")) }
-                        Hairline()
-                        FormRow("手动脚本", "${scriptCategories.sumOf { entriesOf(config, "scripts", it.key).size }}",
-                            chevron = true) { stack.add(ProcRoute.Manual("scripts")) }
-                    }
-                    GroupNote("手动条目与模块贡献项并存；总开关在各自页面内。")
+                    GroupNote("点条目看参数与贡献项；开关直接启用或停用。导入自动转换规则/改写/脚本/MitM 主机。")
                     Spacer(Modifier.height(24.dp))
                 }
             }

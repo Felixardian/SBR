@@ -48,6 +48,30 @@ class Compose17Test {
     }
 
     @Test
+    fun argumentOverrideReconvert() {
+        val source = """
+            #!name=参数测试
+            #!arguments=屏蔽按钮:true, 语言:zh-Hans
+
+            [Rule]
+            DOMAIN-SUFFIX,{{{语言}}}.example.com,DIRECT
+        """.trimIndent()
+        val defaults = convertModuleText(source, "参数测试", null, emptySet())
+        assertEquals("true", defaults.arguments["屏蔽按钮"])
+        assertEquals("zh-Hans", defaults.arguments["语言"])
+        val changed = convertModuleText(
+            source, "参数测试", null, emptySet(),
+            argumentOverrides = mapOf("屏蔽按钮" to "false", "语言" to "en"),
+        )
+        val rule = changed.bbmd.optJSONObject("route")!!
+            .optJSONArray("rules")!!.getJSONObject(0)
+        assertEquals(
+            "en.example.com",
+            rule.optJSONArray("domain_suffix")?.optString(0),
+        )
+    }
+
+    @Test
     fun noModulesNoHosts() {
         val config = ConfigInfo(root = JSONObject())
         assertEquals(emptyList<String>(), manualMitmHosts(config))

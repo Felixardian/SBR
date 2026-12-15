@@ -26,6 +26,8 @@ internal data class ModuleConversion(
     val needsMitm: Boolean,
     val needsRewrite: Boolean,
     val needsScripts: Boolean,
+    /** #!arguments keys to their defaults (null = no default). */
+    val arguments: Map<String, String?> = emptyMap(),
 )
 
 /**
@@ -42,13 +44,14 @@ internal fun convertModuleText(
     sourceUrl: String?,
     knownOutbounds: Set<String>,
     policyMap: Map<String, String> = emptyMap(),
+    argumentOverrides: Map<String, String> = emptyMap(),
 ): ModuleConversion {
     val trimmed = content.trim()
     require(trimmed.isNotEmpty()) { "模块内容为空，请先粘贴内容或从 URL 拉取" }
     if (trimmed.startsWith("{")) {
         return convertBbmd(trimmed, fallbackName, knownOutbounds, policyMap)
     }
-    return ModuleTextConverter(fallbackName, sourceUrl, knownOutbounds, policyMap)
+    return ModuleTextConverter(fallbackName, sourceUrl, knownOutbounds, policyMap, argumentOverrides)
         .convert(trimmed)
 }
 
@@ -145,6 +148,7 @@ private class ModuleTextConverter(
     private val sourceUrl: String?,
     private val knownOutbounds: Set<String>,
     private val policyMap: Map<String, String>,
+    private val argumentOverrides: Map<String, String> = emptyMap(),
 ) {
     private var name = ""
     private var description = ""
@@ -249,6 +253,7 @@ private class ModuleTextConverter(
             needsRewrite = urlRewrite.isNotEmpty() || headerRewrite.isNotEmpty() ||
                 bodyRewrite.isNotEmpty() || mapLocal.isNotEmpty() || mapRemote.isNotEmpty(),
             needsScripts = scriptCount > 0,
+            arguments = argumentDefaults.toMap(),
         )
     }
 
@@ -338,7 +343,7 @@ private class ModuleTextConverter(
     private fun substituteArguments(line: String): String =
         Regex("""\{\{\{([^{}]+)\}\}\}""").replace(line) { match ->
             val key = match.groupValues[1].trim()
-            val default = argumentDefaults[key]
+            val default = argumentOverrides[key] ?: argumentDefaults[key]
             if (default != null) {
                 filledArguments.add(key)
                 default

@@ -49,6 +49,58 @@ internal fun knownOutboundTags(config: ConfigInfo): Set<String> =
     (config.groups + config.nodes).map { it.optString("tag") }.filter { it.isNotEmpty() }.toSet() +
         setOf("direct", "block")
 
+// The kernel module entry only allows id/name/url/enabled/content/
+// attachments/updated_at, so the original module text and the user's
+// argument values ride in attachments (base64, unreferenced by the
+// kernel) to let the detail page re-convert after parameter edits.
+internal const val MODULE_SOURCE_ATTACHMENT = "sbr-source.txt"
+internal const val MODULE_ARGUMENTS_ATTACHMENT = "sbr-arguments.json"
+
+internal fun moduleAttachments(
+    existing: JSONObject?,
+    source: String?,
+    values: Map<String, String>,
+    policies: Map<String, String>,
+): JSONObject {
+    val attachments = existing?.optJSONObject("attachments")?.let {
+        runCatching { JSONObject(it.toString()) }.getOrNull()
+    } ?: JSONObject()
+    if (source != null && !source.trim().startsWith("{")) {
+        attachments.put(
+            MODULE_SOURCE_ATTACHMENT,
+            android.util.Base64.encodeToString(
+                source.toByteArray(Charsets.UTF_8), android.util.Base64.NO_WRAP),
+        )
+    }
+    val meta = JSONObject()
+        .put("values", JSONObject(values))
+        .put("policies", JSONObject(policies))
+    attachments.put(
+        MODULE_ARGUMENTS_ATTACHMENT,
+        android.util.Base64.encodeToString(
+            meta.toString().toByteArray(Charsets.UTF_8), android.util.Base64.NO_WRAP),
+    )
+    return attachments
+}
+
+internal fun moduleAttachmentText(module: JSONObject, name: String): String? {
+    val encoded = module.optJSONObject("attachments")?.optString(name).orEmpty()
+    if (encoded.isEmpty()) return null
+    return runCatching {
+        String(android.util.Base64.decode(encoded, android.util.Base64.DEFAULT), Charsets.UTF_8)
+    }.getOrNull()
+}
+
+internal fun moduleArgumentMeta(module: JSONObject): Pair<Map<String, String>, Map<String, String>> {
+    val text = moduleAttachmentText(module, MODULE_ARGUMENTS_ATTACHMENT) ?: return emptyMap<String, String>() to emptyMap()
+    val json = runCatching { JSONObject(text) }.getOrNull() ?: return emptyMap<String, String>() to emptyMap()
+    fun read(key: String): Map<String, String> {
+        val obj = json.optJSONObject(key) ?: return emptyMap()
+        return obj.keys().asSequence().associateWith { obj.optString(it) }
+    }
+    return read("values") to read("policies")
+}
+
 /**
  * Module import: paste a Surge/Loon/QX module link (or text), preview
  * what converts and what does not, map unknown policies, then import.
@@ -222,6 +274,10 @@ internal fun ModuleImportPage(
                                     .put("content", final.bbmd.toString(2).replace("\\/", "/"))
                                     .put("enabled", true)
                                     .put("updated_at", System.currentTimeMillis())
+                                    .put("attachments", moduleAttachments(
+                                        null, sourceText, emptyMap(),
+                                        policyChoices.filterValues { it.isNotEmpty() },
+                                    ))
                                 sourceUrl?.let { entry.put("url", it) }
                                 mutate(config, onSave) { root ->
                                     val experimental = root.ensureObject("experimental")
@@ -249,7 +305,11 @@ internal fun ModuleImportPage(
     }
 }
 
-/** Read-only module detail: what this module contributes. */
+/**
+ * Module detail, FlClash-style: parameters (#!arguments, editable and
+ * re-converted on apply), rule groups with counts that expand to their
+ * entries, and the module description.
+ */
 @Composable
 internal fun ModuleDetailPage(
     config: ConfigInfo,
@@ -258,7 +318,44 @@ internal fun ModuleDetailPage(
     onEdit: () -> Unit,
     onSave: (JSONObject) -> Unit,
 ) {
+    val scope = rememberCoroutineScope()
     val module = modulesOf(config).getOrNull(index)
+    var busy by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf("") }
+    var expanded by remember { mutableStateOf("") }
+    // Original text: stored attachment for new imports, fetched from the
+    // module URL on demand for modules imported before compose.17.
+    var sourceText by remember(index) {
+        mutableStateOf(module?.let { moduleAttachmentText(it, MODULE_SOURCE_ATTACHMENT) })
+    }
+    var argumentDefaults by remember(index) { mutableStateOf<Map<String, String?>?>(null) }
+    val argumentValues = remember(index) { mutableStateMapOf<String, String>() }
+    val storedMeta = remember(index) {
+        module?.let { moduleArgumentMeta(it) } ?: (emptyMap<String, String>() to emptyMap())
+    }
+
+    fun loadArguments(source: String) {
+        scope.launch {
+            runCatching {
+                withContext(Dispatchers.Default) {
+                    convertModuleText(
+                        source, module?.optString("name").orEmpty(),
+                        module?.optString("url")?.ifEmpty { null },
+                        knownOutboundTags(config), storedMeta.second,
+                    ).arguments
+                }
+            }.onSuccess { defaults ->
+                argumentDefaults = defaults
+                defaults.forEach { (key, default) ->
+                    if (key !in argumentValues) {
+                        argumentValues[key] = storedMeta.first[key] ?: default ?: ""
+                    }
+                }
+            }.onFailure { error = it.message ?: "参数读取失败" }
+        }
+    }
+    LaunchedEffect(index) { sourceText?.let { loadArguments(it) } }
+
     ListScaffold(module?.optString("name")?.ifEmpty { "模块" } ?: "模块", onBack) {
         if (module == null) {
             GroupTitle("模块")
@@ -287,8 +384,101 @@ internal fun ModuleDetailPage(
             Hairline()
             FormRow("编辑名称 / URL / 内容", "", labelColor = StashColors.blue) { onEdit() }
         }
+
+        // ---- parameters ----
+        GroupTitle("参数")
+        StashCard {
+            val defaults = argumentDefaults
+            when {
+                defaults == null && sourceText != null ->
+                    FormRow("读取参数中…", "")
+                defaults == null && module.optString("url").isNotEmpty() ->
+                    FormRow(if (busy) "拉取中…" else "拉取参数", "", labelColor = StashColors.blue) {
+                        if (!busy) {
+                            busy = true; error = ""
+                            scope.launch {
+                                runCatching { HTTPClient.getString(module.optString("url")) }
+                                    .onSuccess { fetched ->
+                                        sourceText = fetched
+                                        loadArguments(fetched)
+                                    }
+                                    .onFailure { error = friendlyError(it, "拉取失败") }
+                                busy = false
+                            }
+                        }
+                    }
+                defaults == null ->
+                    FormRow("未保存模块原文，重新导入后可改参数", "")
+                defaults.isEmpty() ->
+                    FormRow("此模块没有参数", "")
+                else -> {
+                    defaults.entries.forEachIndexed { position, (key, default) ->
+                        if (position > 0) Hairline()
+                        val value = argumentValues[key] ?: default ?: ""
+                        if (value == "true" || value == "false") {
+                            ProcSwitchRow(key, value == "true") { checked ->
+                                argumentValues[key] = checked.toString()
+                            }
+                        } else {
+                            Row(
+                                Modifier.fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(key, fontSize = 16.sp, color = StashColors.text,
+                                    modifier = Modifier.weight(1f),
+                                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Spacer(Modifier.width(12.dp))
+                                BasicField(value, default ?: "填写参数值",
+                                    Modifier.weight(1.2f)) { argumentValues[key] = it }
+                            }
+                        }
+                    }
+                    Hairline()
+                    FormRow(if (busy) "应用中…" else "应用参数", "",
+                        labelColor = StashColors.blue) {
+                        val source = sourceText
+                        if (!busy && source != null) {
+                            busy = true; error = ""
+                            val values = argumentValues.toMap()
+                            scope.launch {
+                                runCatching {
+                                    withContext(Dispatchers.Default) {
+                                        convertModuleText(
+                                            source, module.optString("name"),
+                                            module.optString("url").ifEmpty { null },
+                                            knownOutboundTags(config), storedMeta.second,
+                                            values,
+                                        )
+                                    }
+                                }.onSuccess { result ->
+                                    val rawIndex = modulesIndexedOf(config)
+                                        .getOrNull(index)?.first
+                                    if (rawIndex != null) mutate(config, onSave) { root ->
+                                        val entry = root.optJSONObject("experimental")
+                                            ?.optJSONArray("modules")
+                                            ?.optJSONObject(rawIndex)
+                                        if (entry != null) {
+                                            entry.put("content",
+                                                result.bbmd.toString(2).replace("\\/", "/"))
+                                            entry.put("attachments", moduleAttachments(
+                                                entry, source, values, storedMeta.second))
+                                            entry.put("updated_at", System.currentTimeMillis())
+                                        }
+                                    }
+                                    Snack.show("参数已应用，重启服务生效")
+                                }.onFailure { error = it.message ?: "应用参数失败" }
+                                busy = false
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        GroupNote("改参数后点「应用参数」重新转换模块，重启服务生效。")
+
         if (bbmd == null) {
-            GroupNote("模块内容不是 .bbmd JSON，无法展示贡献项。")
+            GroupNote("模块内容不是 .bbmd JSON，无法展示规则。")
         } else {
             fun names(section: String, vararg keys: String): List<String> {
                 val obj = bbmd.optJSONObject(section) ?: return emptyList()
@@ -299,40 +489,79 @@ internal fun ModuleDetailPage(
                     }
                 }
             }
-            val rules = bbmd.optJSONObject("route")?.optJSONArray("rules")?.length() ?: 0
             val hosts = bbmd.optJSONObject("mitm")?.optJSONArray("hosts")?.let { array ->
                 (0 until array.length()).map { array.optString(it) }
             } ?: emptyList()
-            val rewrites = names("http_rewrite",
-                "url_rewrite", "header_rewrite", "body_rewrite", "map_local", "map_remote")
+            val mapLocal = names("http_rewrite", "map_local", "map_remote")
+            val rewrites = names("http_rewrite", "url_rewrite", "header_rewrite", "body_rewrite")
             val scripts = names("scripts", "http", "stream", "cron", "event", "generic")
             val panels = bbmd.optJSONArray("panels").toObjects()
                 .map { it.optString("title").ifEmpty { it.optString("name") } }
-            GroupTitle("贡献项（由本模块生成）")
+            val rules = bbmd.optJSONObject("route")?.optJSONArray("rules").toObjects()
+                .map { rule ->
+                    val action = rule.optString("action").ifEmpty { "route" }
+                    val target = rule.optString("outbound")
+                    val condition = rule.keys().asSequence()
+                        .filter { it !in setOf("action", "outbound", "type", "mode", "rules") }
+                        .joinToString(" · ") { key ->
+                            val raw = rule.opt(key)
+                            "$key=" + when (raw) {
+                                is org.json.JSONArray ->
+                                    (0 until raw.length()).joinToString(",") { raw.optString(it) }
+                                else -> raw.toString()
+                            }
+                        }
+                    val logical = if (rule.optString("type") == "logical") {
+                        "${rule.optString("mode").uppercase()}(${rule.optJSONArray("rules")?.length() ?: 0} 个子条件)"
+                    } else condition
+                    listOf(logical, if (target.isEmpty()) action else "$action → $target")
+                        .filter { it.isNotEmpty() }.joinToString("  ")
+                }
+            val groups = listOf(
+                "hosts" to ("主机名" to hosts),
+                "map" to ("本地映射" to mapLocal),
+                "rewrite" to ("改写" to rewrites),
+                "scripts" to ("脚本" to scripts),
+                "panels" to ("面板" to panels),
+                "rules" to ("分流规则" to rules),
+            ).filter { it.second.second.isNotEmpty() || it.first in setOf("hosts", "map", "scripts", "rules") }
+
+            GroupTitle("规则")
             StashCard {
-                FormRow("路由规则", "$rules")
-                Hairline(); FormRow("改写", "${rewrites.size}")
-                Hairline(); FormRow("脚本", "${scripts.size}")
-                Hairline(); FormRow("面板", "${panels.size}")
-                Hairline(); FormRow("MitM 主机", "${hosts.size}")
-            }
-            @Composable fun listCard(title: String, items: List<String>) {
-                if (items.isEmpty()) return
-                GroupTitle(title)
-                StashCard {
-                    items.take(50).forEachIndexed { i, item ->
-                        if (i > 0) Hairline()
-                        Text(item, fontSize = 14.sp, color = StashColors.text,
-                            maxLines = 1, overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
+                groups.forEachIndexed { position, (key, pair) ->
+                    if (position > 0) Hairline()
+                    FormRow(pair.first, "${pair.second.size}", chevron = true) {
+                        expanded = if (expanded == key) "" else key
+                    }
+                    if (expanded == key) {
+                        if (pair.second.isEmpty()) {
+                            Hairline(32); FormRow("暂无条目", "")
+                        }
+                        pair.second.take(100).forEach { item ->
+                            Hairline(32)
+                            Text(item, fontSize = 14.sp, color = StashColors.secondary,
+                                maxLines = 2, overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(
+                                    start = 32.dp, end = 16.dp, top = 8.dp, bottom = 8.dp))
+                        }
                     }
                 }
             }
-            listCard("改写条目", rewrites)
-            listCard("脚本条目", scripts)
-            listCard("MitM 主机", hosts)
-            listCard("面板", panels)
-            GroupNote("贡献项随模块启用/停用生效，不写入基础配置；改写/脚本总开关在模块页手动区管理。")
+
+            val description = bbmd.optString("description")
+            GroupTitle("说明")
+            StashCard {
+                Text(
+                    description.ifEmpty { "此模块没有说明。" },
+                    fontSize = 14.sp, color = StashColors.text,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                )
+            }
+            GroupNote("条目随模块启用/停用生效，不写入基础配置；HTTPS 改写/脚本还需开启 MitM 解密并安装信任 CA。")
+        }
+        if (error.isNotEmpty()) {
+            Text(error, color = StashColors.red, fontSize = 13.sp,
+                modifier = Modifier.padding(start = 4.dp, top = 6.dp))
         }
         Spacer(Modifier.height(24.dp))
     }
