@@ -5,6 +5,7 @@ import android.net.Uri
 import android.os.Build
 import android.provider.Settings as AndroidSettings
 import android.security.KeyChain
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -305,6 +306,85 @@ internal fun ModuleImportPage(
     }
 }
 
+
+/** Rule groups of a converted module: key, title, detail lines. */
+internal fun moduleRuleGroups(bbmd: JSONObject): List<Triple<String, String, List<String>>> {
+    fun entries(section: String, vararg keys: String): List<Pair<String, JSONObject>> {
+        val obj = bbmd.optJSONObject(section) ?: return emptyList()
+        return keys.flatMap { key -> obj.optJSONArray(key).toObjects().map { key to it } }
+    }
+    fun line(vararg parts: String): String =
+        parts.filter { it.isNotEmpty() }.joinToString("\n")
+    val hosts = bbmd.optJSONObject("mitm")?.optJSONArray("hosts")?.let { array ->
+        (0 until array.length()).map { array.optString(it) }
+    } ?: emptyList()
+    val mapLocal = entries("http_rewrite", "map_local", "map_remote").map { (key, entry) ->
+        line(
+            entry.optString("name").ifEmpty { key },
+            entry.optString("pattern"),
+            listOf(
+                if (entry.has("status")) "status ${entry.optInt("status")}" else "",
+                entry.optString("data_type"),
+                entry.optString("replacement"),
+            ).filter { it.isNotEmpty() }.joinToString(" · "),
+        )
+    }
+    val rewrites = entries("http_rewrite", "url_rewrite", "header_rewrite", "body_rewrite")
+        .map { (key, entry) ->
+            line(
+                entry.optString("name").ifEmpty { key },
+                entry.optString("pattern"),
+                listOf(entry.optString("phase"), entry.optString("action"),
+                    entry.optString("replacement")).filter { it.isNotEmpty() }
+                    .joinToString(" · "),
+            )
+        }
+    val scripts = entries("scripts", "http", "stream", "cron", "event", "generic")
+        .map { (key, entry) ->
+            line(
+                entry.optString("name").ifEmpty { key },
+                entry.optString("pattern"),
+                listOf(entry.optString("phase"), entry.optString("cron"),
+                    entry.optString("event"), entry.optString("script_path"))
+                    .filter { it.isNotEmpty() }.joinToString(" · "),
+            )
+        }
+    val panels = bbmd.optJSONArray("panels").toObjects().map { entry ->
+        line(
+            entry.optString("title").ifEmpty { entry.optString("name") },
+            entry.optString("content"),
+        )
+    }
+    val rules = bbmd.optJSONObject("route")?.optJSONArray("rules").toObjects()
+        .map { rule ->
+            val action = rule.optString("action").ifEmpty { "route" }
+            val target = rule.optString("outbound")
+            val condition = rule.keys().asSequence()
+                .filter { it !in setOf("action", "outbound", "type", "mode", "rules") }
+                .joinToString(" · ") { key ->
+                    val raw = rule.opt(key)
+                    "$key=" + when (raw) {
+                        is org.json.JSONArray ->
+                            (0 until raw.length()).joinToString(",") { raw.optString(it) }
+                        else -> raw.toString()
+                    }
+                }
+            val logical = if (rule.optString("type") == "logical") {
+                "${rule.optString("mode").uppercase()}(${rule.optJSONArray("rules")?.length() ?: 0} 个子条件)"
+            } else condition
+            listOf(logical, if (target.isEmpty()) action else "$action → $target")
+                .filter { it.isNotEmpty() }.joinToString("  ")
+        }
+    return listOf(
+        Triple("hosts", "主机名", hosts),
+        Triple("map", "本地映射", mapLocal),
+        Triple("rewrite", "改写", rewrites),
+        Triple("scripts", "脚本", scripts),
+        Triple("panels", "面板", panels),
+        Triple("rules", "分流规则", rules),
+    ).filter { it.third.isNotEmpty() || it.first in setOf("hosts", "map", "scripts", "rules") }
+}
+
 /**
  * Module detail, FlClash-style: parameters (#!arguments, editable and
  * re-converted on apply), rule groups with counts that expand to their
@@ -322,7 +402,7 @@ internal fun ModuleDetailPage(
     val module = modulesOf(config).getOrNull(index)
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf("") }
-    var expanded by remember { mutableStateOf("") }
+    var detailKey by remember { mutableStateOf("") }
     // Original text: stored attachment for new imports, fetched from the
     // module URL on demand for modules imported before compose.17.
     var sourceText by remember(index) {
@@ -355,6 +435,30 @@ internal fun ModuleDetailPage(
         }
     }
     LaunchedEffect(index) { sourceText?.let { loadArguments(it) } }
+
+    val bbmdForGroups = module?.let {
+        runCatching { JSONObject(it.optString("content")) }.getOrNull()
+    }
+    val ruleGroups = bbmdForGroups?.let { moduleRuleGroups(it) } ?: emptyList()
+    val detailGroup = ruleGroups.firstOrNull { it.first == detailKey }
+    if (detailGroup != null) {
+        BackHandler { detailKey = "" }
+        ListScaffold(detailGroup.second, onBack = { detailKey = "" }) {
+            GroupTitle("${detailGroup.second}（${detailGroup.third.size}）")
+            StashCard {
+                if (detailGroup.third.isEmpty()) FormRow("暂无条目", "")
+                detailGroup.third.forEachIndexed { position, item ->
+                    if (position > 0) Hairline()
+                    Text(item, fontSize = 14.sp, color = StashColors.text,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp))
+                }
+            }
+            GroupNote("由本模块生成，随模块启用/停用生效。")
+            Spacer(Modifier.height(24.dp))
+        }
+        return
+    }
+
 
     ListScaffold(module?.optString("name")?.ifEmpty { "模块" } ?: "模块", onBack) {
         if (module == null) {
@@ -480,71 +584,11 @@ internal fun ModuleDetailPage(
         if (bbmd == null) {
             GroupNote("模块内容不是 .bbmd JSON，无法展示规则。")
         } else {
-            fun names(section: String, vararg keys: String): List<String> {
-                val obj = bbmd.optJSONObject(section) ?: return emptyList()
-                return keys.flatMap { key ->
-                    obj.optJSONArray(key).toObjects().map {
-                        it.optString("name").ifEmpty { it.optString("pattern") }
-                            .ifEmpty { key }
-                    }
-                }
-            }
-            val hosts = bbmd.optJSONObject("mitm")?.optJSONArray("hosts")?.let { array ->
-                (0 until array.length()).map { array.optString(it) }
-            } ?: emptyList()
-            val mapLocal = names("http_rewrite", "map_local", "map_remote")
-            val rewrites = names("http_rewrite", "url_rewrite", "header_rewrite", "body_rewrite")
-            val scripts = names("scripts", "http", "stream", "cron", "event", "generic")
-            val panels = bbmd.optJSONArray("panels").toObjects()
-                .map { it.optString("title").ifEmpty { it.optString("name") } }
-            val rules = bbmd.optJSONObject("route")?.optJSONArray("rules").toObjects()
-                .map { rule ->
-                    val action = rule.optString("action").ifEmpty { "route" }
-                    val target = rule.optString("outbound")
-                    val condition = rule.keys().asSequence()
-                        .filter { it !in setOf("action", "outbound", "type", "mode", "rules") }
-                        .joinToString(" · ") { key ->
-                            val raw = rule.opt(key)
-                            "$key=" + when (raw) {
-                                is org.json.JSONArray ->
-                                    (0 until raw.length()).joinToString(",") { raw.optString(it) }
-                                else -> raw.toString()
-                            }
-                        }
-                    val logical = if (rule.optString("type") == "logical") {
-                        "${rule.optString("mode").uppercase()}(${rule.optJSONArray("rules")?.length() ?: 0} 个子条件)"
-                    } else condition
-                    listOf(logical, if (target.isEmpty()) action else "$action → $target")
-                        .filter { it.isNotEmpty() }.joinToString("  ")
-                }
-            val groups = listOf(
-                "hosts" to ("主机名" to hosts),
-                "map" to ("本地映射" to mapLocal),
-                "rewrite" to ("改写" to rewrites),
-                "scripts" to ("脚本" to scripts),
-                "panels" to ("面板" to panels),
-                "rules" to ("分流规则" to rules),
-            ).filter { it.second.second.isNotEmpty() || it.first in setOf("hosts", "map", "scripts", "rules") }
-
             GroupTitle("规则")
             StashCard {
-                groups.forEachIndexed { position, (key, pair) ->
+                ruleGroups.forEachIndexed { position, (key, title, items) ->
                     if (position > 0) Hairline()
-                    FormRow(pair.first, "${pair.second.size}", chevron = true) {
-                        expanded = if (expanded == key) "" else key
-                    }
-                    if (expanded == key) {
-                        if (pair.second.isEmpty()) {
-                            Hairline(32); FormRow("暂无条目", "")
-                        }
-                        pair.second.take(100).forEach { item ->
-                            Hairline(32)
-                            Text(item, fontSize = 14.sp, color = StashColors.secondary,
-                                maxLines = 2, overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.padding(
-                                    start = 32.dp, end = 16.dp, top = 8.dp, bottom = 8.dp))
-                        }
-                    }
+                    FormRow(title, "${items.size}", chevron = true) { detailKey = key }
                 }
             }
 
