@@ -340,6 +340,7 @@ internal data class ConfigInfo(
     val ruleSets: List<JSONObject> = emptyList(),
     val dnsServers: List<JSONObject> = emptyList(),
     val dnsRules: List<JSONObject> = emptyList(),
+    val inbounds: List<JSONObject> = emptyList(),
     /** Raw-array index of each filtered entry, parallel to the lists
      *  above. Filtering (node vs group, non-object entries) shifts
      *  positions, so deletes/edits must address the raw array through
@@ -351,6 +352,7 @@ internal data class ConfigInfo(
     val ruleSetsRaw: List<Int> = emptyList(),
     val dnsServersRaw: List<Int> = emptyList(),
     val dnsRulesRaw: List<Int> = emptyList(),
+    val inboundsRaw: List<Int> = emptyList(),
     /** Revision of the exact file content this config was parsed from;
      *  every save must present it or BoxProfiles rejects the write. */
     val revision: String = "",
@@ -461,6 +463,7 @@ internal fun parseConfig(content: String): ConfigInfo {
     val ruleSets = root.optJSONObject("route")?.optJSONArray("rule_set").indexedObjects()
     val dnsServers = root.optJSONObject("dns")?.optJSONArray("servers").indexedObjects()
     val dnsRules = root.optJSONObject("dns")?.optJSONArray("rules").indexedObjects()
+    val inbounds = root.optJSONArray("inbounds").indexedObjects()
     return ConfigInfo(
         root = root,
         nodes = nodes.map { it.second }, nodesRaw = nodes.map { it.first },
@@ -470,6 +473,7 @@ internal fun parseConfig(content: String): ConfigInfo {
         ruleSets = ruleSets.map { it.second }, ruleSetsRaw = ruleSets.map { it.first },
         dnsServers = dnsServers.map { it.second }, dnsServersRaw = dnsServers.map { it.first },
         dnsRules = dnsRules.map { it.second }, dnsRulesRaw = dnsRules.map { it.first },
+        inbounds = inbounds.map { it.second }, inboundsRaw = inbounds.map { it.first },
         revision = revision,
         lossyWarnings = jsonLossyWarnings(content),
     )
@@ -746,6 +750,7 @@ private sealed interface Dest {
     data object RuleSets : Dest
     data object Dns : Dest
     data object DnsRules : Dest
+    data object Inbounds : Dest
     data object RuleImport : Dest
     data class RenameProfile(val id: Long, val name: String) : Dest
     data object General : Dest
@@ -1393,6 +1398,16 @@ private fun DestinationPage(
                 }
             }
         }
+        Dest.Inbounds -> EditableList("入站", config.inbounds.map {
+            it.optString("tag") to listOf(it.optString("type"),
+                it.optString("listen").ifEmpty { "" },
+                if (it.has("listen_port")) it.optInt("listen_port").toString() else "")
+                .filter { part -> part.isNotEmpty() }.joinToString(" · ")
+        }, onBack = onBack, onAdd = { onPush(Dest.Form("inbound", null)) },
+            onEdit = { onPush(Dest.Form("inbound", it)) },
+            onDelete = { index ->
+                deleteRaw(config.inboundsRaw.getOrNull(index)) { it.optJSONArray("inbounds") }
+            }, makeUndo = makeUndo)
         Dest.Nodes -> EditableList("本地节点", config.nodes.map { it.optString("tag") to it.optString("type") },
             onBack = onBack, onAdd = { onPush(Dest.Form("node", null)) },
             onEdit = { onPush(Dest.Form("node", it)) },
@@ -1469,6 +1484,7 @@ private fun DestinationPage(
             "rule-disabled" -> RuleForm(config, null, onClose = onBack,
                 onSave = { onSaveRoot(it, true) }, disabledIndex = dest.index)
             "dns" -> DnsServerForm(config, dest.index, onClose = onBack) { onSaveRoot(it, true) }
+            "inbound" -> InboundForm(config, dest.index, onClose = onBack) { onSaveRoot(it, true) }
             "dnsrule" -> DnsRuleForm(config, dest.index, onClose = onBack, onSave = { onSaveRoot(it, true) })
             "dnsrule-disabled" -> DnsRuleForm(config, null, onClose = onBack,
                 onSave = { onSaveRoot(it, true) }, disabledIndex = dest.index)
@@ -2445,11 +2461,8 @@ private fun RuleImportPage(config: ConfigInfo, onBack: () -> Unit, onSave: (JSON
 @Composable
 private fun EditorPage(config: ConfigInfo, onBack: () -> Unit, onPush: (Dest) -> Unit) {
     val experimental = config.root.optJSONObject("experimental")
-    fun count(section: String, key: String): Int =
-        experimental?.optJSONObject(section)?.optJSONArray(key)?.length() ?: 0
     val moduleCount = experimental?.optJSONArray("modules")?.length() ?: 0
     val mitmHosts = experimental?.optJSONObject("mitm")?.optJSONArray("hosts")?.length() ?: 0
-    val panelCount = experimental?.optJSONObject("scripts")?.optJSONArray("panel")?.length() ?: 0
     val mitmEnabled = experimental?.optJSONObject("mitm")?.optBoolean("enabled") == true
     Box(Modifier.fillMaxSize().background(StashColors.background)) {
         Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()
@@ -2482,6 +2495,11 @@ private fun EditorPage(config: ConfigInfo, onBack: () -> Unit, onPush: (Dest) ->
                 IconRow(MiuixIcons.File, StashColors.purple, "规则集", "${config.ruleSets.size}") { onPush(Dest.RuleSets) }
             }
             GroupNote("规则决定连接的路由方式。规则集可以汇集大量规则，并可从本地文件或 URL 加载。")
+            GroupTitle("入站")
+            StashCard {
+                IconRow(MiuixIcons.Download, StashColors.blue, "入站", "${config.inbounds.size}") { onPush(Dest.Inbounds) }
+            }
+            GroupNote("入站接收本机或局域网连接，如 TUN、混合端口、SOCKS、HTTP。改写与脚本由模块导入管理，不在此单独编辑。")
             GroupTitle("模块")
             StashCard {
                 IconRow(MiuixIcons.Layers, StashColors.purple, "模块", "$moduleCount") { onPush(Dest.Processing("modules")) }
@@ -2494,40 +2512,6 @@ private fun EditorPage(config: ConfigInfo, onBack: () -> Unit, onPush: (Dest) ->
                 }
                 Hairline(58)
                 IconRow(MiuixIcons.Lock, StashColors.orange, "MitM 主机", "$mitmHosts") { onPush(Dest.Processing("mitm")) }
-            }
-            GroupTitle("HTTP 改写")
-            StashCard {
-                IconRow(MiuixIcons.Link, StashColors.teal, "URL 改写", "${count("http_rewrite", "url_rewrite")}") {
-                    onPush(Dest.Processing("rewrite"))
-                }
-                Hairline(58)
-                IconRow(MiuixIcons.Edit, StashColors.teal, "头部改写", "${count("http_rewrite", "header_rewrite")}") {
-                    onPush(Dest.Processing("rewrite"))
-                }
-                Hairline(58)
-                IconRow(MiuixIcons.Notes, StashColors.teal, "正文改写", "${count("http_rewrite", "body_rewrite")}") {
-                    onPush(Dest.Processing("rewrite"))
-                }
-                Hairline(58)
-                IconRow(MiuixIcons.Reply, StashColors.blue, "模拟响应", "${count("http_rewrite", "map_local")}") {
-                    onPush(Dest.Processing("rewrite"))
-                }
-            }
-            GroupTitle("脚本")
-            StashCard {
-                IconRow(MiuixIcons.Notes, StashColors.purple, "脚本集", "${count("scripts", "generic")}") {
-                    onPush(Dest.Processing("scripts"))
-                }
-                Hairline(58)
-                IconRow(MiuixIcons.Edit, StashColors.purple, "脚本改写", "${count("scripts", "http")}") {
-                    onPush(Dest.Processing("scripts"))
-                }
-                Hairline(58)
-                IconRow(MiuixIcons.GridView, StashColors.purple, "面板", "$panelCount") { onPush(Dest.Processing("scripts")) }
-                Hairline(58)
-                IconRow(MiuixIcons.Timer, StashColors.red, "定时脚本", "${count("scripts", "cron")}") {
-                    onPush(Dest.Processing("scripts"))
-                }
             }
         }
     }
