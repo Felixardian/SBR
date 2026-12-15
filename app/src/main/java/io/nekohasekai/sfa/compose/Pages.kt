@@ -382,16 +382,16 @@ internal fun NodeImportPage(
 internal fun TrafficPage(onBack: () -> Unit) {
     val context = LocalContext.current
     var period by remember { mutableIntStateOf(0) }
-    var group by remember { mutableIntStateOf(0) }
+    var rankTab by remember { mutableIntStateOf(0) }
     var stats by remember { mutableStateOf<Map<String, Any?>?>(null) }
     var error by remember { mutableStateOf("") }
-    LaunchedEffect(period, group) {
+    LaunchedEffect(period) {
         runCatching {
             withContext(Dispatchers.IO) {
                 TrafficStore(context).use { store ->
                     store.stats(
-                        listOf(TrafficPeriod.TODAY, TrafficPeriod.MONTH, TrafficPeriod.LAST_MONTH)[period],
-                        listOf(TrafficGroup.HOST, TrafficGroup.POLICY, TrafficGroup.IFACE)[group],
+                        listOf(TrafficPeriod.TODAY, TrafficPeriod.WEEK, TrafficPeriod.MONTH)[period],
+                        TrafficGroup.HOST,
                         System.currentTimeMillis(),
                     )
                 }
@@ -401,9 +401,7 @@ internal fun TrafficPage(onBack: () -> Unit) {
     }
     ListScaffold("流量统计", onBack) {
         Spacer(Modifier.height(12.dp))
-        Segmented(listOf("今天", "本月", "上月"), period) { period = it }
-        Spacer(Modifier.height(10.dp))
-        Segmented(listOf("主机", "策略", "网络接口"), group) { group = it }
+        Segmented(listOf("日", "周", "月"), period) { period = it }
         val data = stats
         if (error.isNotEmpty()) {
             GroupTitle("提示"); StashCard { FormRow(error, "") }
@@ -412,18 +410,65 @@ internal fun TrafficPage(onBack: () -> Unit) {
         } else {
             val totalUp = data["totalUp"] as? Long ?: 0L
             val totalDown = data["totalDown"] as? Long ?: 0L
+            val proxy = (data["proxyUp"] as? Long ?: 0) + (data["proxyDown"] as? Long ?: 0)
+            val direct = (data["directUp"] as? Long ?: 0) + (data["directDown"] as? Long ?: 0)
+            val total = totalUp + totalDown
             GroupTitle("总览")
             StashCard {
-                FormRow("总流量", formatBytes(totalUp + totalDown))
-                Hairline(); FormRow("↑ 上传", formatBytes(totalUp))
-                Hairline(); FormRow("↓ 下载", formatBytes(totalDown))
-                Hairline(); FormRow("代理", formatBytes((data["proxyUp"] as? Long ?: 0) + (data["proxyDown"] as? Long ?: 0)))
-                Hairline(); FormRow("直连", formatBytes((data["directUp"] as? Long ?: 0) + (data["directDown"] as? Long ?: 0)))
+                Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.size(110.dp), contentAlignment = Alignment.Center) {
+                        Canvas(Modifier.fillMaxSize()) {
+                            val stroke = 14.dp.toPx()
+                            drawArc(Color(0xFF34C759), -90f, 360f, false,
+                                topLeft = Offset(stroke / 2, stroke / 2),
+                                size = Size(size.width - stroke, size.height - stroke),
+                                style = androidx.compose.ui.graphics.drawscope.Stroke(stroke))
+                            if (total > 0) drawArc(Color(0xFF0A84FF), -90f,
+                                360f * proxy.toFloat() / total.toFloat(), false,
+                                topLeft = Offset(stroke / 2, stroke / 2),
+                                size = Size(size.width - stroke, size.height - stroke),
+                                style = androidx.compose.ui.graphics.drawscope.Stroke(stroke))
+                        }
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text(formatBytes(total), fontSize = 17.sp, fontWeight = FontWeight.Bold,
+                                color = StashColors.text)
+                            Text("总流量", fontSize = 12.sp, color = StashColors.secondary)
+                        }
+                    }
+                    Spacer(Modifier.width(16.dp))
+                    Column(Modifier.weight(1f)) {
+                        FormRow("↑ 上传", formatBytes(totalUp))
+                        Hairline(); FormRow("↓ 下载", formatBytes(totalDown))
+                        Hairline()
+                        FormRow("代理占比", if (total > 0) "${proxy * 100 / total}%" else "0%")
+                    }
+                }
+            }
+            Spacer(Modifier.height(12.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                StashCard(Modifier.weight(1f)) {
+                    Column(Modifier.padding(16.dp)) {
+                        Text("代理", fontSize = 14.sp, color = Color(0xFF0A84FF))
+                        Text(formatBytes(proxy), fontSize = 20.sp, fontWeight = FontWeight.Bold,
+                            color = StashColors.text)
+                        Text("↑ ${formatBytes(data["proxyUp"] as? Long ?: 0)} · ↓ ${formatBytes(data["proxyDown"] as? Long ?: 0)}",
+                            fontSize = 12.sp, color = StashColors.secondary)
+                    }
+                }
+                StashCard(Modifier.weight(1f)) {
+                    Column(Modifier.padding(16.dp)) {
+                        Text("直连", fontSize = 14.sp, color = Color(0xFF34C759))
+                        Text(formatBytes(direct), fontSize = 20.sp, fontWeight = FontWeight.Bold,
+                            color = StashColors.text)
+                        Text("↑ ${formatBytes(data["directUp"] as? Long ?: 0)} · ↓ ${formatBytes(data["directDown"] as? Long ?: 0)}",
+                            fontSize = 12.sp, color = StashColors.secondary)
+                    }
+                }
             }
             @Suppress("UNCHECKED_CAST")
             val buckets = data["buckets"] as? List<Map<String, Any?>> ?: emptyList()
             if (buckets.isNotEmpty()) {
-                GroupTitle("趋势（蓝=代理，绿=直连）")
+                GroupTitle(when (period) { 0 -> "时段（蓝=代理，绿=直连）"; 1 -> "近 7 天"; else -> "本月每日" })
                 StashCard {
                     Column(Modifier.padding(16.dp)) {
                         val maxValue = buckets.maxOfOrNull {
@@ -433,11 +478,11 @@ internal fun TrafficPage(onBack: () -> Unit) {
                             val slot = size.width / buckets.size.coerceAtLeast(1)
                             val barWidth = (slot * 0.62f).coerceAtLeast(2f)
                             buckets.forEachIndexed { index, bucket ->
-                                val proxy = (bucket["proxy"] as? Long ?: 0).toFloat()
-                                val direct = (bucket["direct"] as? Long ?: 0).toFloat()
+                                val proxyV = (bucket["proxy"] as? Long ?: 0).toFloat()
+                                val directV = (bucket["direct"] as? Long ?: 0).toFloat()
                                 val x = index * slot + (slot - barWidth) / 2
-                                val proxyHeight = proxy / maxValue * size.height
-                                val directHeight = direct / maxValue * size.height
+                                val proxyHeight = proxyV / maxValue * size.height
+                                val directHeight = directV / maxValue * size.height
                                 drawRect(Color(0xFF0A84FF), Offset(x, size.height - proxyHeight), Size(barWidth, proxyHeight))
                                 drawRect(Color(0xFF34C759), Offset(x, size.height - proxyHeight - directHeight), Size(barWidth, directHeight))
                             }
@@ -449,21 +494,36 @@ internal fun TrafficPage(onBack: () -> Unit) {
                     }
                 }
             }
-            @Suppress("UNCHECKED_CAST")
-            val rows = data["rows"] as? List<Map<String, Any?>> ?: emptyList()
             GroupTitle("排行")
+            Segmented(listOf("应用", "域名", "节点"), rankTab) { rankTab = it }
+            Spacer(Modifier.height(10.dp))
+            @Suppress("UNCHECKED_CAST")
+            val rankings = data["rankings"] as? Map<String, List<Map<String, Any?>>> ?: emptyMap()
+            val rows = rankings[listOf("APP", "HOST", "POLICY")[rankTab]] ?: emptyList()
+            val maxRow = rows.maxOfOrNull {
+                (it["up"] as? Long ?: 0) + (it["down"] as? Long ?: 0)
+            }?.coerceAtLeast(1L) ?: 1L
             StashCard {
                 if (rows.isEmpty()) FormRow("暂无数据，运行服务后开始记账", "")
                 rows.take(100).forEachIndexed { index, row ->
                     if (index > 0) Hairline()
+                    val rowTotal = (row["up"] as? Long ?: 0) + (row["down"] as? Long ?: 0)
                     Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(row["name"]?.toString() ?: "", fontSize = 15.sp, color = StashColors.text,
                                 modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text(formatBytes((row["up"] as? Long ?: 0) + (row["down"] as? Long ?: 0)),
-                                fontSize = 15.sp, color = StashColors.text)
+                            Text(formatBytes(rowTotal), fontSize = 15.sp, color = StashColors.text)
                         }
-                        Text("请求 ${row["requests"] ?: 0} · ↑ ${formatBytes(row["up"] as? Long ?: 0)} · ↓ ${formatBytes(row["down"] as? Long ?: 0)}",
+                        Spacer(Modifier.height(6.dp))
+                        Box(Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp))
+                            .background(StashColors.separator)) {
+                            Box(Modifier.fillMaxWidth(rowTotal.toFloat() / maxRow.toFloat())
+                                .height(6.dp).clip(RoundedCornerShape(3.dp))
+                                .background(Color(0xFF0A84FF)))
+                        }
+                        Spacer(Modifier.height(4.dp))
+                        Text("请求 ${row["requests"] ?: 0} · ↑ ${formatBytes(row["up"] as? Long ?: 0)} · ↓ ${formatBytes(row["down"] as? Long ?: 0)}" +
+                            if (total > 0) " · ${rowTotal * 100 / total}%" else "",
                             fontSize = 12.sp, color = StashColors.secondary)
                     }
                 }
