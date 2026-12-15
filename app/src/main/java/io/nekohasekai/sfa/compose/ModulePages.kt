@@ -304,7 +304,7 @@ internal fun ModuleDetailPage(
                 Hairline(); FormRow("面板", "${panels.size}")
                 Hairline(); FormRow("MitM 主机", "${hosts.size}")
             }
-            fun listCard(title: String, items: List<String>) {
+            @Composable fun listCard(title: String, items: List<String>) {
                 if (items.isEmpty()) return
                 GroupTitle(title)
                 StashCard {
