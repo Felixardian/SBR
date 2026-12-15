@@ -593,7 +593,8 @@ private fun App(host: BoxHost) {
  */
 @Composable
 private fun BoxScope.BottomBar(tab: Int, backdrop: LayerBackdrop?, onSelect: (Int) -> Unit) {
-    val highlight = glassHighlight()
+    // Only touch blur classes when a backdrop exists (API 33+).
+    val highlight = if (backdrop != null) glassHighlight() else null
     if (ThemeState.bottomBarStyle == "edge") {
         NavigationBar(
             modifier = Modifier.align(Alignment.BottomCenter)

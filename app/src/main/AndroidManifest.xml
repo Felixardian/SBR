@@ -3,6 +3,11 @@
     xmlns:tools="http://schemas.android.com/tools">
 
 
+    <!-- miuix-blur declares minSdk 33 (AGSL runtime shaders); the app
+         keeps minSdk 24 and gates every blur call behind
+         isRuntimeShaderSupported(), falling back to opaque bars. -->
+    <uses-sdk tools:overrideLibrary="top.yukonga.miuix.kmp.blur" />
+
     <uses-feature
         android:name="android.hardware.camera"
         android:required="false" />
