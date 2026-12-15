@@ -502,7 +502,7 @@ internal suspend fun importSubscriptionProfile(api: BoxProfiles, name: String, u
         providers.put(JSONObject()
             .put("type", "remote").put("tag", name)
             .put("url", url).put("update_interval", "6h"))
-        api.save(mapOf("name" to name, "content" to root.toString()))
+        api.save(mapOf("name" to name, "content" to prettyJson(root)))
     }
 }
 
@@ -877,7 +877,7 @@ private fun App(host: BoxHost, externalIntents: MutableStateFlow<Intent?>) {
                     withContext(Dispatchers.IO) {
                         profilesApi.save(mapOf(
                             "id" to profile.id, "name" to profile.name,
-                            "content" to root.toString(), "revision" to baseConfig.revision,
+                            "content" to prettyJson(root), "revision" to baseConfig.revision,
                             "url" to profile.typed.remoteURL,
                             "autoUpdate" to profile.typed.autoUpdate,
                             "interval" to profile.typed.autoUpdateInterval,
@@ -1539,6 +1539,13 @@ private fun DestinationPage(
 @Composable
 private fun JsonEditorPage(initial: String, onBack: () -> Unit, onSave: (String) -> Unit) {
     var json by remember(initial) { mutableStateOf(initial) }
+    // Open formatted (2-space, no \/ escapes) even if the file was
+    // saved compressed by an older version; invalid JSON stays as-is
+    // so it can be fixed by hand.
+    LaunchedEffect(initial) {
+        runCatching { withContext(Dispatchers.Default) { prettyJson(initial) } }
+            .onSuccess { if (json == initial) json = it }
+    }
     var status by remember { mutableStateOf<String?>(null) }
     var statusOk by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
