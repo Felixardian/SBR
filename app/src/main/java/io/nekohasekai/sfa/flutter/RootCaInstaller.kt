@@ -3,7 +3,6 @@ package io.nekohasekai.sfa.flutter
 import android.content.Context
 import java.io.File
 import java.security.cert.X509Certificate
-import java.util.concurrent.TimeUnit
 
 /**
  * One-click root installation of the SBR MitM CA into the system trust
@@ -202,9 +201,16 @@ internal object RootCaInstaller {
                 }
             }
         }.apply { isDaemon = true; start() }
-        val finished = process.waitFor(180, TimeUnit.SECONDS)
+        // minSdk 24 has no Process.waitFor(timeout)/destroyForcibly (API 26).
+        val deadline = System.currentTimeMillis() + 180_000
+        var finished = false
+        while (System.currentTimeMillis() < deadline) {
+            finished = runCatching { process.exitValue(); true }.getOrDefault(false)
+            if (finished) break
+            Thread.sleep(200)
+        }
         if (!finished) {
-            process.destroyForcibly()
+            process.destroy()
             return Result(false, "Root 操作超时，已停止；请确认 su 授权弹窗后重试")
         }
         reader.join(2_000)
