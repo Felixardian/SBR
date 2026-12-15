@@ -1,5 +1,7 @@
 package io.nekohasekai.sfa.compose
 
+import top.yukonga.miuix.kmp.basic.InputField
+import top.yukonga.miuix.kmp.basic.SearchBar
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.extended.Download
 import top.yukonga.miuix.kmp.icon.extended.Edit
@@ -457,33 +459,129 @@ internal fun moduleMitmHosts(config: ConfigInfo): List<String> =
         }
         .distinct()
 
-@Composable
-private fun MitmHostsForm(
-    existing: List<String>,
-    moduleHosts: List<String> = emptyList(),
-    onCancel: () -> Unit,
-    onDone: (List<String>) -> Unit,
-) {
-    var text by remember { mutableStateOf(existing.joinToString("\n")) }
-    FormScaffold("MitM 主机", onCancel, onDone = {
-        onDone(text.split("\n", ",").map { it.trim() }.filter { it.isNotEmpty() }.distinct())
-    }) {
-        GroupTitle("解密域名")
-        StashCard {
-            MultilineField("主机列表", text, "每行一个域名，如 example.com\n*.example.com", minLines = 10) { text = it }
+/** Enabled-module hosts grouped by module name, for the hosts page. */
+internal fun moduleMitmHostsByModule(config: ConfigInfo): List<Pair<String, List<String>>> =
+    modulesOf(config)
+        .filter { it.optBoolean("enabled") }
+        .mapNotNull { module ->
+            val bbmd = runCatching { JSONObject(module.optString("content")) }.getOrNull()
+            val array = bbmd?.optJSONObject("mitm")?.optJSONArray("hosts")
+            val hosts = if (array == null) emptyList()
+            else (0 until array.length()).map { array.optString(it) }
+                .filter { it.isNotEmpty() }.distinct()
+            if (hosts.isEmpty()) null
+            else module.optString("name").ifEmpty { "未命名模块" } to hosts
         }
-        GroupNote("每行一个主机，支持 *.example.com 通配；空白行忽略。")
-        if (moduleHosts.isNotEmpty()) {
-            GroupTitle("模块贡献（${moduleHosts.size}，只读）")
+
+/**
+ * MitM hosts page: manual hosts (add via top-right +, tap to edit,
+ * swipe to delete), module hosts grouped by module, search pinned to
+ * the bottom. Changes save immediately.
+ */
+@Composable
+private fun MitmHostsPage(
+    manualHosts: List<String>,
+    moduleGroups: List<Pair<String, List<String>>>,
+    onBack: () -> Unit,
+    onSaveHosts: (List<String>) -> Unit,
+) {
+    var query by remember { mutableStateOf("") }
+    var editing by remember { mutableStateOf<Int?>(null) } // -1 = add
+    val swipeState = rememberSwipeDeleteState()
+    fun matches(host: String) = query.isBlank() || host.contains(query, ignoreCase = true)
+    val visibleManual = manualHosts.withIndex().filter { matches(it.value) }
+    val visibleGroups = moduleGroups.map { (name, hosts) -> name to hosts.filter { matches(it) } }
+        .filter { it.second.isNotEmpty() }
+
+    val editIndex = editing
+    if (editIndex != null) {
+        BackHandler { editing = null }
+        var text by remember(editIndex) {
+            mutableStateOf(if (editIndex >= 0) manualHosts.getOrElse(editIndex) { "" } else "")
+        }
+        FormScaffold(
+            if (editIndex >= 0) "编辑主机" else "添加主机",
+            onCancel = { editing = null },
+            onDone = {
+                val host = text.trim()
+                if (host.isNotEmpty()) {
+                    val updated = manualHosts.toMutableList()
+                    if (editIndex >= 0 && editIndex in updated.indices) updated[editIndex] = host
+                    else updated.add(host)
+                    onSaveHosts(updated.distinct())
+                }
+                editing = null
+            },
+        ) {
+            GroupTitle("解密域名")
             StashCard {
-                moduleHosts.forEachIndexed { index, host ->
-                    if (index > 0) Hairline()
-                    FormRow(host, "")
+                Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)) {
+                    BasicField(text, "example.com 或 *.example.com", Modifier.fillMaxWidth()) {
+                        text = it
+                    }
+                }
+                if (editIndex >= 0) {
+                    Hairline()
+                    FormRow("删除此主机", "", labelColor = StashColors.red) {
+                        onSaveHosts(manualHosts.filterIndexed { i, _ -> i != editIndex })
+                        editing = null
+                    }
                 }
             }
-            GroupNote("由已启用模块提供，随模块启用/停用生效，不写入基础配置。")
+            GroupNote("支持 *.example.com 通配。")
+            Spacer(Modifier.height(24.dp))
         }
-        Spacer(Modifier.height(24.dp))
+        return
+    }
+
+    Box(Modifier.fillMaxSize()) {
+        ListScaffold("MitM 主机", onBack = onBack, onAdd = { editing = -1 }) {
+            GroupTitle("手动添加（${manualHosts.size}）")
+            StashCard {
+                if (visibleManual.isEmpty()) {
+                    FormRow(
+                        if (manualHosts.isEmpty()) "暂无手动主机，点右上 ＋ 添加" else "无匹配结果", "")
+                }
+                visibleManual.forEachIndexed { position, (index, host) ->
+                    if (position > 0) Hairline()
+                    SwipeDeleteRow(swipeState, key = index, onDelete = {
+                        onSaveHosts(manualHosts.filterIndexed { i, _ -> i != index })
+                        Snack.show("已删除")
+                    }) {
+                        FormRow(host, "", chevron = true) { editing = index }
+                    }
+                }
+            }
+            visibleGroups.forEach { (name, hosts) ->
+                GroupTitle("$name（${hosts.size}）")
+                StashCard {
+                    hosts.forEachIndexed { position, host ->
+                        if (position > 0) Hairline()
+                        FormRow(host, "")
+                    }
+                }
+            }
+            if (moduleGroups.isNotEmpty()) {
+                GroupNote("模块主机由已启用模块提供，随模块启用/停用生效，不写入基础配置。")
+            }
+            Spacer(Modifier.height(96.dp))
+        }
+        Box(
+            Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+        ) {
+            SearchBar(
+                inputField = {
+                    InputField(
+                        query = query, onQueryChange = { query = it },
+                        onSearch = {}, expanded = false, onExpandedChange = {},
+                        label = "搜索主机",
+                    )
+                },
+                onExpandedChange = {}, expanded = false,
+            ) {}
+        }
     }
 }
 
@@ -774,16 +872,15 @@ internal fun ProcessingPage(
                         pop()
                     },
                 )
-                route.category == "hosts" -> MitmHostsForm(
-                    existing = manualMitmHosts(config),
-                    moduleHosts = moduleMitmHosts(config),
-                    onCancel = { pop() },
-                    onDone = { hosts ->
+                route.category == "hosts" -> MitmHostsPage(
+                    manualHosts = manualMitmHosts(config),
+                    moduleGroups = moduleMitmHostsByModule(config),
+                    onBack = { pop() },
+                    onSaveHosts = { hosts ->
                         mutate(config, onSave) { root ->
                             root.ensureObject("experimental").ensureObject("mitm")
                                 .put("hosts", JSONArray().also { array -> hosts.forEach { array.put(it) } })
                         }
-                        pop()
                     },
                 )
                 else -> {

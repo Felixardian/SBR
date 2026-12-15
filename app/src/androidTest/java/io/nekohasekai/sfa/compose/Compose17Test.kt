@@ -45,6 +45,12 @@ class Compose17Test {
             3,
             (manualMitmHosts(config) + moduleMitmHosts(config)).distinct().size,
         )
+        val groups = moduleMitmHostsByModule(config)
+        assertEquals(
+            listOf("Youtube (Music) Enhance", "dup"),
+            groups.map { it.first },
+        )
+        assertEquals(listOf("*.googlevideo.com", "youtubei.googleapis.com"), groups[0].second)
     }
 
     @Test
