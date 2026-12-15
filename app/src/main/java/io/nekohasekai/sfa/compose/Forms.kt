@@ -771,11 +771,18 @@ private val tlsRequired = setOf("trojan", "hysteria", "hysteria2", "tuic", "anyt
 private val tlsCapable = tlsRequired + setOf("vmess", "vless", "http")
 private val transportCapable = setOf("vmess", "vless", "trojan")
 
+/** network == tcp only (string or single-element array). */
+private fun isTcpOnlyNetwork(value: Any?): Boolean = when (value) {
+    "tcp" -> true
+    is JSONArray -> value.length() == 1 && value.optString(0) == "tcp"
+    else -> false
+}
+
 internal fun protocolFields(type: String): List<FieldSpec> = when (type) {
     "shadowsocks" -> listOf(
         FieldSpec("method", "加密方式", FieldKind.ENUM, listOf("2022-blake3-aes-128-gcm", "2022-blake3-aes-256-gcm", "2022-blake3-chacha20-poly1305", "aes-128-gcm", "aes-256-gcm", "chacha20-ietf-poly1305", "none")),
         FieldSpec("password", "密码"), FieldSpec("plugin", "插件"), FieldSpec("plugin_opts", "插件选项"),
-        FieldSpec("network", "网络", FieldKind.ENUM, listOf("tcp", "udp")),
+        FieldSpec("udp_forward", "UDP 转发", FieldKind.BOOL),
         FieldSpec("udp_over_tcp", "UDP over TCP", FieldKind.BOOL))
     "snell" -> listOf(
         FieldSpec("version", "版本", FieldKind.NUMBER), FieldSpec("psk", "PSK"), FieldSpec("userkey", "UserKey"),
@@ -784,7 +791,7 @@ internal fun protocolFields(type: String): List<FieldSpec> = when (type) {
     "socks" -> listOf(
         FieldSpec("version", "版本", FieldKind.ENUM, listOf("4", "4a", "5")),
         FieldSpec("username", "用户名"), FieldSpec("password", "密码"),
-        FieldSpec("network", "网络", FieldKind.ENUM, listOf("tcp", "udp")),
+        FieldSpec("udp_forward", "UDP 转发", FieldKind.BOOL),
         FieldSpec("udp_over_tcp", "UDP over TCP", FieldKind.BOOL))
     "http" -> listOf(
         FieldSpec("username", "用户名"), FieldSpec("password", "密码"), FieldSpec("path", "路径"),
@@ -794,27 +801,27 @@ internal fun protocolFields(type: String): List<FieldSpec> = when (type) {
         FieldSpec("uuid", "UUID"), FieldSpec("security", "加密", FieldKind.ENUM, listOf("auto", "none", "zero", "aes-128-gcm", "chacha20-poly1305")),
         FieldSpec("alter_id", "AlterId", FieldKind.NUMBER), FieldSpec("packet_encoding", "包编码", FieldKind.ENUM, listOf("packetaddr", "xudp")),
         FieldSpec("global_padding", "全局填充", FieldKind.BOOL), FieldSpec("authenticated_length", "认证长度", FieldKind.BOOL),
-        FieldSpec("network", "网络", FieldKind.ENUM, listOf("tcp", "udp")))
+        FieldSpec("udp_forward", "UDP 转发", FieldKind.BOOL))
     "vless" -> listOf(
         FieldSpec("uuid", "UUID"), FieldSpec("flow", "Flow", FieldKind.ENUM, listOf("xtls-rprx-vision")),
         FieldSpec("packet_encoding", "包编码", FieldKind.ENUM, listOf("packetaddr", "xudp")),
-        FieldSpec("network", "网络", FieldKind.ENUM, listOf("tcp", "udp")))
-    "trojan" -> listOf(FieldSpec("password", "密码"), FieldSpec("network", "网络", FieldKind.ENUM, listOf("tcp", "udp")))
+        FieldSpec("udp_forward", "UDP 转发", FieldKind.BOOL))
+    "trojan" -> listOf(FieldSpec("password", "密码"), FieldSpec("udp_forward", "UDP 转发", FieldKind.BOOL))
     "hysteria" -> listOf(
         FieldSpec("auth_str", "认证字符串"),
         FieldSpec("up_mbps", "上行 Mbps", FieldKind.NUMBER), FieldSpec("down_mbps", "下行 Mbps", FieldKind.NUMBER),
-        FieldSpec("obfs", "混淆密码"), FieldSpec("network", "网络", FieldKind.ENUM, listOf("tcp", "udp")))
+        FieldSpec("obfs", "混淆密码"), FieldSpec("udp_forward", "UDP 转发", FieldKind.BOOL))
     "hysteria2" -> listOf(
         FieldSpec("password", "密码"), FieldSpec("up_mbps", "上行 Mbps", FieldKind.NUMBER),
         FieldSpec("down_mbps", "下行 Mbps", FieldKind.NUMBER),
         FieldSpec("obfs.type", "混淆类型", FieldKind.ENUM, listOf("salamander", "gecko")), FieldSpec("obfs.password", "混淆密码"),
-        FieldSpec("network", "网络", FieldKind.ENUM, listOf("tcp", "udp")))
+        FieldSpec("udp_forward", "UDP 转发", FieldKind.BOOL))
     "tuic" -> listOf(
         FieldSpec("uuid", "UUID"), FieldSpec("password", "密码"),
         FieldSpec("congestion_control", "拥塞控制", FieldKind.ENUM, listOf("cubic", "new_reno", "bbr")),
         FieldSpec("udp_relay_mode", "UDP 中继", FieldKind.ENUM, listOf("native", "quic")),
         FieldSpec("zero_rtt_handshake", "0-RTT", FieldKind.BOOL), FieldSpec("heartbeat", "心跳"),
-        FieldSpec("network", "网络", FieldKind.ENUM, listOf("tcp", "udp")))
+        FieldSpec("udp_forward", "UDP 转发", FieldKind.BOOL))
     "anytls" -> listOf(
         FieldSpec("password", "密码"), FieldSpec("idle_session_check_interval", "空闲检查间隔"),
         FieldSpec("idle_session_timeout", "空闲超时"), FieldSpec("min_idle_session", "最小空闲会话", FieldKind.NUMBER),
@@ -833,7 +840,7 @@ internal fun protocolFields(type: String): List<FieldSpec> = when (type) {
         FieldSpec("client_version", "客户端版本"))
     "cns" -> listOf(
         FieldSpec("key", "Key（目标地址头名）"), FieldSpec("password", "密码（XOR）"),
-        FieldSpec("flag", "UDP 标记"), FieldSpec("network", "网络", FieldKind.ENUM, listOf("tcp", "udp")),
+        FieldSpec("flag", "UDP 标记"), FieldSpec("udp_forward", "UDP 转发", FieldKind.BOOL),
         FieldSpec("headers", "Headers", FieldKind.HEADERS))
     "tor" -> listOf(FieldSpec("executable_path", "可执行文件路径"), FieldSpec("extra_args", "额外参数", FieldKind.LIST))
     // Unknown protocol: no form fields. The form treats it as read-only
@@ -1088,6 +1095,7 @@ internal fun NodeForm(config: ConfigInfo, index: Int?, onClose: () -> Unit, onSa
         if (!unknownProtocol) {
             val specs = protocolFields(type) + tlsFields(type) + allTransportFields()
             loadFields(base, specs, values, bools, headers)
+            bools["udp_forward"] = !isTcpOnlyNetwork(base.opt("network"))
             if (existing != null && type == "vmess" && !base.has("security")) values["security"] = ""
         }
     }
@@ -1127,7 +1135,17 @@ internal fun NodeForm(config: ConfigInfo, index: Int?, onClose: () -> Unit, onSa
             } else {
                 node.remove("server"); node.remove("server_port")
             }
-            applyFields(node, protocolFields(type), values, bools, headers)
+            applyFields(node, protocolFields(type).filter { it.key != "udp_forward" },
+                values, bools, headers)
+            if (protocolFields(type).any { it.key == "udp_forward" }) {
+                // UDP 转发开 = network 不写（tcp+udp）；关 = 仅 tcp。
+                // An existing udp-only network stays udp-only while on.
+                if (bools["udp_forward"] == false) {
+                    node.put("network", JSONArray().put("tcp"))
+                } else if (isTcpOnlyNetwork(node.opt("network"))) {
+                    node.remove("network")
+                }
+            }
             if (type in tlsCapable) {
                 if (tlsOn) {
                     node.ensureObject("tls").put("enabled", true)
