@@ -1,6 +1,7 @@
 package io.nekohasekai.sfa.compose
 
 import android.os.Build
+import androidx.compose.ui.test.assertExists
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
@@ -86,6 +87,7 @@ class Compose12Test {
         // auth_key is never echoed back.
         composeRule.onNodeWithText("tskey-secret").assertDoesNotExist()
         composeRule.onNodeWithText("添加 Endpoint").assertIsDisplayed()
-        composeRule.onNodeWithText("服务未运行").assertIsDisplayed()
+        // Runtime section is below the fold in the scrolling page.
+        composeRule.onNodeWithText("服务未运行").assertExists()
     }
 }
