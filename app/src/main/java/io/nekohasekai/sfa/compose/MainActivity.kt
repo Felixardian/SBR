@@ -50,6 +50,9 @@ import androidx.lifecycle.lifecycleScope
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupProperties
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -1731,25 +1734,55 @@ private fun HomePage(
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(top = 12.dp, bottom = 104.dp)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
             Capsule(profileName) { onProfiles() }
-            OverlayIconDropdownMenu(
-                entry = DropdownEntry(listOf("规则", "全局", "直连").map { item ->
-                    DropdownItem(text = item, selected = item == mode,
-                        onClick = { onMode(item) })
-                }),
-                backgroundColor = StashColors.card, cornerRadius = 999.dp,
-                minWidth = 0.dp, minHeight = 36.dp,
-            ) {
+            // Mode capsule + anchored menu: menu right edge aligns
+            // with the capsule (and the card edge below), width is
+            // tight, rows follow Miuix dropdown density (44dp).
+            Box {
+                var modeMenuOpen by remember { mutableStateOf(false) }
                 Row(
-                    Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                    Modifier.clip(RoundedCornerShape(999.dp))
+                        .background(StashColors.card)
+                        .clickable { modeMenuOpen = true }
+                        .padding(horizontal = 14.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(mode, color = StashColors.text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                    // Basic.ArrowUpDown is the dropdown chevron pair;
-                    // extended.ExpandMore is a fullscreen-expand glyph
-                    // (corners + dot) and looked broken here.
+                    Spacer(Modifier.width(2.dp))
                     Icon(MiuixIcons.Basic.ArrowUpDown, contentDescription = null,
                         tint = StashColors.secondary,
                         modifier = Modifier.width(11.dp).height(17.dp))
+                }
+                if (modeMenuOpen) {
+                    Popup(
+                        alignment = Alignment.BottomEnd,
+                        offset = IntOffset(0, 8),
+                        onDismissRequest = { modeMenuOpen = false },
+                        properties = PopupProperties(focusable = true),
+                    ) {
+                        Column(
+                            Modifier.width(168.dp)
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(StashColors.card)
+                                .padding(vertical = 6.dp),
+                        ) {
+                            listOf("规则", "全局", "直连").forEachIndexed { index, item ->
+                                if (index > 0) Hairline()
+                                Row(
+                                    Modifier.fillMaxWidth().height(44.dp)
+                                        .clickable { modeMenuOpen = false; onMode(item) }
+                                        .padding(horizontal = 16.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(item, color = StashColors.text, fontSize = 16.sp,
+                                        modifier = Modifier.weight(1f))
+                                    if (item == mode) {
+                                        Text("✓", color = StashColors.blue,
+                                            fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
