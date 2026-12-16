@@ -675,7 +675,7 @@ class BoxService(private val service: Service, private val platformInterface: Pl
 
     private fun sendScriptNotification(title: String, subtitle: String, body: String, link: String) {
         val channel = "notification-script"
-        val resolvedTitle = title.ifBlank { subtitle.ifBlank { "B-box Script" } }
+        val resolvedTitle = title.ifBlank { subtitle.ifBlank { "SBR Script" } }
         val builder = NotificationCompat.Builder(service, channel)
             .setContentTitle(resolvedTitle)
             .setContentText(body)

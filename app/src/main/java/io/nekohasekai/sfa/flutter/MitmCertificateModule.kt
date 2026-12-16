@@ -38,7 +38,7 @@ internal object MitmCertificateModule {
         val fingerprint = MitmCertificate.fingerprint(certificate)
         val shortFingerprint = fingerprint.take(12)
         val versionCode = 30000 + ((fingerprint.take(6).toIntOrNull(16) ?: 0) % 100000)
-        return "id=bbox_mitm_ca\nname=SBR Root CA\nversion=3-$shortFingerprint\n" +
+        return "id=sbr_mitm_ca\nname=SBR Root CA\nversion=3-$shortFingerprint\n" +
             "versionCode=$versionCode\nauthor=SBR\n" +
             "description=SBR MITM CA ($shortFingerprint). Public certificate only; " +
             "remounts the APEX/system CA stores at boot.\n"

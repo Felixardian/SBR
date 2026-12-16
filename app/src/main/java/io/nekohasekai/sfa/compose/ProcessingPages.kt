@@ -321,7 +321,7 @@ private fun EntryForm(
 
 
 /**
- * Kernel modules are B-box JSON documents (.bbmd). Surge/Loon/QX text
+ * Kernel modules are SBR JSON documents (.sbrmd). Surge/Loon/QX text
  * converts through [convertModuleText]; unsupported lines are skipped
  * and reported by the import preview instead of failing the save.
  * This wrapper keeps the plain content-in/content-out shape for the
@@ -330,12 +330,17 @@ private fun EntryForm(
 internal fun convertModuleContent(content: String, fallbackName: String): String {
     val trimmed = content.trim()
     if (trimmed.startsWith("{")) {
-        // .bbmd passthrough byte-for-byte when already valid.
-        convertModuleText(trimmed, fallbackName, null, emptySet())
-        return trimmed
+        // .sbrmd passthrough byte-for-byte when already valid; legacy
+        // .bbmd documents are normalized to the SBR format on save.
+        val result = convertModuleText(trimmed, fallbackName, null, emptySet())
+        return if (result.formatName == ".bbmd") {
+            result.sbrmd.toString(2).replace("\\/", "/")
+        } else {
+            trimmed
+        }
     }
     val result = convertModuleText(content, fallbackName, null, emptySet())
-    return result.bbmd.toString(2).replace("\\/", "/")
+    return result.sbrmd.toString(2).replace("\\/", "/")
 }
 
 // ---------- module form ----------
@@ -430,7 +435,7 @@ private fun ModuleForm(
             Text(fetchError, color = StashColors.red, fontSize = 13.sp,
                 modifier = Modifier.padding(start = 4.dp, top = 6.dp))
         }
-        GroupNote("支持 .bbmd 与 Surge/Loon/QX 文本（规则/改写/脚本/MitM 自动转换，不支持项跳过）；拉取只填充内容，点右上「完成」才写入配置。贴链接导入请用模块页「导入模块链接」看预览。")
+        GroupNote("支持 .sbrmd（旧 .bbmd 兼容）与 Surge/Loon/QX 文本（规则/改写/脚本/MitM 自动转换，不支持项跳过）；拉取只填充内容，点右上「完成」才写入配置。贴链接导入请用模块页「导入模块链接」看预览。")
         Spacer(Modifier.height(24.dp))
     }
 }
@@ -444,7 +449,7 @@ internal fun manualMitmHosts(config: ConfigInfo): List<String> =
     } ?: emptyList()
 
 /**
- * Hosts contributed by enabled modules (.bbmd mitm.hosts). These take
+ * Hosts contributed by enabled modules (.sbrmd mitm.hosts). These take
  * effect without being written into experimental.mitm.hosts, so the
  * MitM page must aggregate them or it shows 0 while modules decrypt.
  */
@@ -452,8 +457,8 @@ internal fun moduleMitmHosts(config: ConfigInfo): List<String> =
     modulesOf(config)
         .filter { it.optBoolean("enabled") }
         .flatMap { module ->
-            val bbmd = runCatching { JSONObject(module.optString("content")) }.getOrNull()
-            val array = bbmd?.optJSONObject("mitm")?.optJSONArray("hosts")
+            val sbrmd = runCatching { JSONObject(module.optString("content")) }.getOrNull()
+            val array = sbrmd?.optJSONObject("mitm")?.optJSONArray("hosts")
             if (array == null) emptyList()
             else (0 until array.length()).map { array.optString(it) }.filter { it.isNotEmpty() }
         }
@@ -464,8 +469,8 @@ internal fun moduleMitmHostsByModule(config: ConfigInfo): List<Pair<String, List
     modulesOf(config)
         .filter { it.optBoolean("enabled") }
         .mapNotNull { module ->
-            val bbmd = runCatching { JSONObject(module.optString("content")) }.getOrNull()
-            val array = bbmd?.optJSONObject("mitm")?.optJSONArray("hosts")
+            val sbrmd = runCatching { JSONObject(module.optString("content")) }.getOrNull()
+            val array = sbrmd?.optJSONObject("mitm")?.optJSONArray("hosts")
             val hosts = if (array == null) emptyList()
             else (0 until array.length()).map { array.optString(it) }
                 .filter { it.isNotEmpty() }.distinct()

@@ -20,7 +20,9 @@ import java.util.concurrent.ConcurrentHashMap
 
 /** Pending Android input is private application state and is excluded from profile/system backups. */
 internal object BoxIntentState {
-    private const val SHARE_PREFIX = "bbox-share:"
+    private const val SHARE_PREFIX = "sbr-share:"
+    // Pending inputs persisted before the SBR rename use this prefix.
+    private const val LEGACY_SHARE_PREFIX = "bbox-share:"
     private val access = Mutex()
     private val states = mutableMapOf<String, State>()
 
@@ -105,7 +107,7 @@ internal object BoxIntentState {
                     val flightIndex = inFlight.indexOfFirst { it.id == id }
                     val flight = if (flightIndex >= 0) inFlight.removeAt(flightIndex) else null
                     val input = flight ?: queued ?: return@acknowledgement
-                    val shareKey = input.uri.takeIf { it.startsWith(SHARE_PREFIX) }?.removePrefix(SHARE_PREFIX)
+                    val shareKey = shareKeyOf(input.uri)
                     val removedShare = shareKey?.let(shares::remove)
                     try {
                         writeSnapshot()
@@ -141,8 +143,14 @@ internal object BoxIntentState {
             }
         }
 
+        private fun shareKeyOf(uri: String): String? = when {
+            uri.startsWith(SHARE_PREFIX) -> uri.removePrefix(SHARE_PREFIX)
+            uri.startsWith(LEGACY_SHARE_PREFIX) -> uri.removePrefix(LEGACY_SHARE_PREFIX)
+            else -> null
+        }
+
         private fun replayable(input: Input): Boolean =
-            !input.uri.startsWith(SHARE_PREFIX) || shares.containsKey(input.uri.removePrefix(SHARE_PREFIX))
+            shareKeyOf(input.uri)?.let(shares::containsKey) ?: true
 
         /** A cancelled ready response may have persisted input Dart never received. */
         suspend fun requeueUnacknowledged() = withContext(Dispatchers.Main.immediate) {
@@ -216,7 +224,7 @@ internal object BoxIntentState {
 
     private fun strings(array: JSONArray): List<String> = (0 until array.length()).map(array::getString)
 
-    /** Store only fields B-box reads. Parcel bytes and arbitrary caller extras cannot be persisted. */
+    /** Store only fields SBR reads. Parcel bytes and arbitrary caller extras cannot be persisted. */
     private fun encodeShare(intent: Intent): JSONObject {
         require(intent.action == Intent.ACTION_SEND || intent.action == Intent.ACTION_SEND_MULTIPLE) {
             "Unsupported shared input"

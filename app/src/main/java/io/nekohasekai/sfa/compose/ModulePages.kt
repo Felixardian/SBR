@@ -171,7 +171,7 @@ internal fun ModuleImportPage(
         }
         GroupTitle("或粘贴内容")
         StashCard {
-            MultilineField("模块内容", text, "粘贴 .sgmodule / .plugin / QX 片段 / .bbmd", minLines = 6) { text = it }
+            MultilineField("模块内容", text, "粘贴 .sgmodule / .plugin / QX 片段 / .sbrmd（旧 .bbmd 兼容）", minLines = 6) { text = it }
             Hairline()
             FormRow("预览转换", "", labelColor = StashColors.blue) {
                 if (!busy && text.isNotBlank()) preview(text, null)
@@ -267,8 +267,8 @@ internal fun ModuleImportPage(
                             }.onSuccess { final ->
                                 val entry = JSONObject()
                                     .put("id", UUID.randomUUID().toString())
-                                    .put("name", final.bbmd.optString("name").ifEmpty { "导入模块" })
-                                    .put("content", final.bbmd.toString(2).replace("\\/", "/"))
+                                    .put("name", final.sbrmd.optString("name").ifEmpty { "导入模块" })
+                                    .put("content", final.sbrmd.toString(2).replace("\\/", "/"))
                                     .put("enabled", true)
                                     .put("updated_at", System.currentTimeMillis())
                                     .put("attachments", moduleAttachments(
@@ -304,14 +304,14 @@ internal fun ModuleImportPage(
 
 
 /** Rule groups of a converted module: key, title, detail lines. */
-internal fun moduleRuleGroups(bbmd: JSONObject): List<Triple<String, String, List<String>>> {
+internal fun moduleRuleGroups(sbrmd: JSONObject): List<Triple<String, String, List<String>>> {
     fun entries(section: String, vararg keys: String): List<Pair<String, JSONObject>> {
-        val obj = bbmd.optJSONObject(section) ?: return emptyList()
+        val obj = sbrmd.optJSONObject(section) ?: return emptyList()
         return keys.flatMap { key -> obj.optJSONArray(key).toObjects().map { key to it } }
     }
     fun line(vararg parts: String): String =
         parts.filter { it.isNotEmpty() }.joinToString("\n")
-    val hosts = bbmd.optJSONObject("mitm")?.optJSONArray("hosts")?.let { array ->
+    val hosts = sbrmd.optJSONObject("mitm")?.optJSONArray("hosts")?.let { array ->
         (0 until array.length()).map { array.optString(it) }
     } ?: emptyList()
     val mapLocal = entries("http_rewrite", "map_local", "map_remote").map { (key, entry) ->
@@ -345,13 +345,13 @@ internal fun moduleRuleGroups(bbmd: JSONObject): List<Triple<String, String, Lis
                     .filter { it.isNotEmpty() }.joinToString(" · "),
             )
         }
-    val panels = bbmd.optJSONArray("panels").toObjects().map { entry ->
+    val panels = sbrmd.optJSONArray("panels").toObjects().map { entry ->
         line(
             entry.optString("title").ifEmpty { entry.optString("name") },
             entry.optString("content"),
         )
     }
-    val rules = bbmd.optJSONObject("route")?.optJSONArray("rules").toObjects()
+    val rules = sbrmd.optJSONObject("route")?.optJSONArray("rules").toObjects()
         .map { rule ->
             val action = rule.optString("action").ifEmpty { "route" }
             val target = rule.optString("outbound")
@@ -432,10 +432,10 @@ internal fun ModuleDetailPage(
     }
     LaunchedEffect(index) { sourceText?.let { loadArguments(it) } }
 
-    val bbmdForGroups = module?.let {
+    val sbrmdForGroups = module?.let {
         runCatching { JSONObject(it.optString("content")) }.getOrNull()
     }
-    val ruleGroups = bbmdForGroups?.let { moduleRuleGroups(it) } ?: emptyList()
+    val ruleGroups = sbrmdForGroups?.let { moduleRuleGroups(it) } ?: emptyList()
     val detailGroup = ruleGroups.firstOrNull { it.first == detailKey }
     if (detailGroup != null) {
         BackHandler { detailKey = "" }
@@ -462,7 +462,7 @@ internal fun ModuleDetailPage(
             StashCard { FormRow("模块已不存在", "") }
             return@ListScaffold
         }
-        val bbmd = runCatching { JSONObject(module.optString("content")) }.getOrNull()
+        val sbrmd = runCatching { JSONObject(module.optString("content")) }.getOrNull()
         GroupTitle("模块")
         StashCard {
             ProcSwitchRow("启用", module.optBoolean("enabled")) { value ->
@@ -560,7 +560,7 @@ internal fun ModuleDetailPage(
                                             ?.optJSONObject(rawIndex)
                                         if (entry != null) {
                                             entry.put("content",
-                                                result.bbmd.toString(2).replace("\\/", "/"))
+                                                result.sbrmd.toString(2).replace("\\/", "/"))
                                             entry.put("attachments", moduleAttachments(
                                                 entry, source, values, storedMeta.second))
                                             entry.put("updated_at", System.currentTimeMillis())
@@ -577,8 +577,8 @@ internal fun ModuleDetailPage(
         }
         GroupNote("改参数后点「应用参数」重新转换模块，重启服务生效。")
 
-        if (bbmd == null) {
-            GroupNote("模块内容不是 .bbmd JSON，无法展示规则。")
+        if (sbrmd == null) {
+            GroupNote("模块内容不是 .sbrmd/.bbmd JSON，无法展示规则。")
         } else {
             GroupTitle("规则")
             StashCard {
@@ -588,7 +588,7 @@ internal fun ModuleDetailPage(
                 }
             }
 
-            val description = bbmd.optString("description")
+            val description = sbrmd.optString("description")
             GroupTitle("说明")
             StashCard {
                 Text(

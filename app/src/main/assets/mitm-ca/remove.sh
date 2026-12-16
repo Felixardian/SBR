@@ -84,10 +84,12 @@ if [ "$1" = --local ]; then
   exit "$result"
 fi
 
-target=${1:-/data/adb/modules/bbox_mitm_ca}
+target=${1:-/data/adb/modules/sbr_mitm_ca}
+# Module directory used before the SBR rename; cleaned up with the new one.
+legacy=/data/adb/modules/bbox_mitm_ca
 staged_cert=$2
 case $target in
-  /data/adb/modules/bbox_mitm_ca) ;;
+  /data/adb/modules/sbr_mitm_ca|/data/adb/modules/bbox_mitm_ca) ;;
   *) printf 'SBR_ROOT_ERROR=拒绝删除非 SBR CA 模块路径：%s\n' "$target"; exit 1 ;;
 esac
 
@@ -107,6 +109,14 @@ hash=
 # the app, the mounted store still contains the old CA.
 if [ -d "$target/cacert" ]; then
   set -- "$target"/cacert/*.0
+  if [ "$#" -eq 1 ] && [ -f "$1" ]; then
+    cert=$1
+    hash=${cert##*/}
+    hash=${hash%.0}
+  fi
+fi
+if [ -z "$cert" ] && [ -d "$legacy/cacert" ]; then
+  set -- "$legacy"/cacert/*.0
   if [ "$#" -eq 1 ] && [ -f "$1" ]; then
     cert=$1
     hash=${cert##*/}
@@ -133,15 +143,17 @@ case $sdk in ''|*[!0-9]*) sdk=0 ;; esac
 
 # Disable and stop the boot reconciliation loop before unmounting, so it
 # cannot remount the CA underneath the restore.
-if [ -d "$target" ]; then
-  : > "$target/disable" 2>/dev/null || true
-  : > "$target/remove" 2>/dev/null || true
-fi
+for module in "$target" "$legacy"; do
+  if [ -d "$module" ]; then
+    : > "$module/disable" 2>/dev/null || true
+    : > "$module/remove" 2>/dev/null || true
+  fi
+done
 for pid in $(pidof sh 2>/dev/null); do
   [ "$pid" = "$$" ] && continue
   cmdline=$(tr '\0' ' ' < "/proc/$pid/cmdline" 2>/dev/null)
   case $cmdline in
-    *"$target/service.sh"*) kill "$pid" 2>/dev/null || true ;;
+    *"$target/service.sh"*|*"$legacy/service.sh"*) kill "$pid" 2>/dev/null || true ;;
   esac
 done
 
@@ -230,11 +242,11 @@ printf 'summary: ready=%s pending=%s failed=%s skipped=%s\n' \
   "$ready" "$pending" "$failed" "$skipped"
 if [ "$failed" -ne 0 ]; then
   printf 'SBR_ROOT_ERROR=部分命名空间未能卸载 SBR CA，模块已停用；请重启后恢复，或检查 Root 隔离策略\n'
-  # Still remove the boot module so a reboot restores the stock stores.
-  rm -rf "$target"
+  # Still remove the boot modules so a reboot restores the stock stores.
+  rm -rf "$target" "$legacy"
   exit 1
 fi
-rm -rf "$target" || {
+rm -rf "$target" "$legacy" || {
   printf 'SBR_ROOT_ERROR=CA 已卸载，但开机模块删除失败\n'
   exit 1
 }

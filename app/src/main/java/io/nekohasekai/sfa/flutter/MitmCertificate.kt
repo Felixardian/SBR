@@ -40,7 +40,7 @@ internal class MitmCertificate(context: Context, directory: File = File(context.
 
     private fun record(): JSONObject = JSONObject(read().ifEmpty { error("Generate a MITM CA first") }).also {
         require(it.getInt("version") == 1) { "Unsupported MITM certificate record" }
-        require(it.getString("alias").matches(Regex("b_box_mitm_v2_[0-9a-f-]{36}"))) { "Invalid MITM key alias" }
+        require(it.getString("alias").matches(Regex("(sbr_mitm|b_box_mitm)_v2_[0-9a-f-]{36}"))) { "Invalid MITM key alias" }
     }
 
     private fun parse(value: JSONObject): X509Certificate = CertificateFactory.getInstance("X.509")
@@ -105,7 +105,7 @@ internal class MitmCertificate(context: Context, directory: File = File(context.
             val old = read()
             require(ProfileContent.revision(old) == expectedRevision) { "MITM certificate changed; refresh before continuing" }
             val oldAlias = old.takeIf(String::isNotEmpty)?.let { record().getString("alias") }
-            val alias = "b_box_mitm_v2_${UUID.randomUUID()}"
+            val alias = "sbr_mitm_v2_${UUID.randomUUID()}"
             try {
                 val pair = KeyPairGenerator.getInstance(KeyProperties.KEY_ALGORITHM_EC, "AndroidKeyStore").run {
                     initialize(KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_SIGN)

@@ -87,7 +87,8 @@ class Compose15RootTest {
         assertTrue(install.contains("Magisk"))
         assertTrue(install.contains("KernelSU"))
         assertTrue(install.contains("APatch"))
-        assertTrue(install.contains("/data/adb/modules/bbox_mitm_ca"))
+        assertTrue(install.contains("/data/adb/modules/sbr_mitm_ca"))
+        assertTrue(install.contains("legacy=/data/adb/modules/bbox_mitm_ca"))
         assertTrue(install.contains("post-fs-data.sh"))
         assertTrue(install.contains("service.sh"))
         assertTrue(install.contains("证书数量校验失败"))
@@ -99,6 +100,7 @@ class Compose15RootTest {
     @Test
     fun removeRestoresStores() {
         val remove = asset("remove.sh")
+        assertTrue(remove.contains("legacy=/data/adb/modules/bbox_mitm_ca"))
         assertTrue(remove.contains("zygote zygote64"))
         assertTrue(remove.contains("visit_pid 1"))
         assertTrue(remove.contains("nsenter --mount"))

@@ -5,10 +5,10 @@ commit 63aa150e23288558074d877f745a6d3b5f6418f6 (2026-11-01),
 android/app/src/main/assets/mitm_ca and SystemCaStore.kt.
 https://github.com/chen08209/FlClash/tree/63aa150e23288558074d877f745a6d3b5f6418f6/android/app/src/main/assets/mitm_ca
 
-GPL-3.0. B-box changes (2026-11-03): export for manual installation by the
+GPL-3.0. SBR changes (2026-11-03): export for manual installation by the
 root manager; per-namespace staging before bind mounts; preserve each target's
 CA set; only a public certificate included.
-B-box changes (2026-11-05): inject Zygotes before enumerating all visible mount
+SBR changes (2026-11-05): inject Zygotes before enumerating all visible mount
 namespaces; bounded fast boot retries followed by periodic reconciliation;
 namespace/root/interpreter/script/certificate descriptors opened before nsenter;
 namespace-local /dev staging; explicit pending/failure status and bounded logs.

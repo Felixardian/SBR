@@ -7,9 +7,11 @@
 # post-fs-data.sh (early) + service.sh (Zygote/app namespace reconcile).
 
 stage=${0%/*}
-target=/data/adb/modules/bbox_mitm_ca
-new=/data/adb/modules/.bbox_mitm_ca.new.$$
-backup=/data/adb/modules/.bbox_mitm_ca.backup.$$
+target=/data/adb/modules/sbr_mitm_ca
+# Module directory used before the SBR rename; removed after a successful install.
+legacy=/data/adb/modules/bbox_mitm_ca
+new=/data/adb/modules/.sbr_mitm_ca.new.$$
+backup=/data/adb/modules/.sbr_mitm_ca.backup.$$
 
 fail() {
   printf 'SBR_ROOT_ERROR=%s\n' "$1"
@@ -63,7 +65,7 @@ stop_service() {
     [ "$pid" = "$$" ] && continue
     cmdline=$(tr '\0' ' ' < "/proc/$pid/cmdline" 2>/dev/null)
     case $cmdline in
-      *"$target/service.sh"*) kill "$pid" 2>/dev/null || true ;;
+      *"$target/service.sh"*|*"$legacy/service.sh"*) kill "$pid" 2>/dev/null || true ;;
     esac
   done
 }
@@ -124,6 +126,6 @@ case $code in
     ;;
 esac
 
-rm -rf "$backup"
+rm -rf "$backup" "$legacy"
 nohup /system/bin/sh "$target/service.sh" >/dev/null 2>&1 &
 printf 'SBR_ROOT_OK=已通过 %s 安装 SBR CA 到系统证书库，开机自动重挂载\n' "$manager"

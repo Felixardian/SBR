@@ -96,7 +96,7 @@ internal object RootCaInstaller {
             } ?: ""
             runSu(
                 "sh ${shellQuote(File(stage, "remove.sh").absolutePath)}" +
-                    " /data/adb/modules/bbox_mitm_ca$certArg",
+                    " /data/adb/modules/sbr_mitm_ca$certArg",
             )
         } finally {
             stage.deleteRecursively()

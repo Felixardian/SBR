@@ -764,7 +764,7 @@ fun friendlyError(error: Throwable, fallback: String): String {
     // Precise phrases / word boundaries only: bare substrings misfire on
     // config content, e.g. "geosite-geolocation-!cn" contains "location",
     // a rule-set URL may contain "permission", and core errors may mention
-    // a "module" that has nothing to do with .bbmd module documents.
+    // a "module" that has nothing to do with module documents.
     // Anything not matched precisely falls through to the original cause.
     fun matches(pattern: String) = Regex(pattern, RegexOption.IGNORE_CASE).containsMatchIn(message)
     return when {
@@ -807,10 +807,10 @@ fun friendlyError(error: Throwable, fallback: String): String {
             "$fallback：请填写配置名称"
         matches("""\bHTTP or HTTPS URL\b""") ->
             "$fallback：链接格式不正确，需要 http/https 链接"
-        // Only the exact .bbmd format token; bare "module" appears in
+        // Only the exact module format tokens; bare "module" appears in
         // unrelated core errors and must not be relabelled as a module
         // format problem.
-        matches("""\bb-box-module\b""") ->
+        matches("""\b(sbr|b-box)-module\b""") ->
             "$fallback：模块内容格式不正确（${message.take(100)}）"
         // Already-Chinese messages from our own code pass through.
         message.any { it in '\u4e00'..'\u9fff' } && message.length <= 60 -> message

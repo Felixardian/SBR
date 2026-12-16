@@ -15,11 +15,11 @@ import org.junit.runner.RunWith
 class Compose17Test {
 
     private fun module(name: String, enabled: Boolean, hosts: List<String>): JSONObject {
-        val bbmd = JSONObject()
-            .put("format", "b-box-module").put("version", 1).put("name", name)
+        val sbrmd = JSONObject()
+            .put("format", "sbr-module").put("version", 1).put("name", name)
             .put("mitm", JSONObject().put("hosts", org.json.JSONArray(hosts)))
         return JSONObject().put("name", name).put("enabled", enabled)
-            .put("content", bbmd.toString())
+            .put("content", sbrmd.toString())
     }
 
     @Test
@@ -69,7 +69,7 @@ class Compose17Test {
             source, "参数测试", null, emptySet(),
             argumentOverrides = mapOf("屏蔽按钮" to "false", "语言" to "en"),
         )
-        val rule = changed.bbmd.optJSONObject("route")!!
+        val rule = changed.sbrmd.optJSONObject("route")!!
             .optJSONArray("rules")!!.getJSONObject(0)
         assertEquals(
             "en.example.com",

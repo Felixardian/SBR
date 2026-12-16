@@ -9,7 +9,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 
 /**
- * compose.8 regressions: sgmodule test module converts to .bbmd JSON
+ * compose.8 regressions: sgmodule test module converts to .sbrmd JSON
  * the kernel accepts; unsupported content names the offending lines;
  * save errors keep their concrete cause.
  */
@@ -29,7 +29,7 @@ class Compose8Test {
             "",
         )
         val module = JSONObject(converted)
-        assertEquals("b-box-module", module.optString("format"))
+        assertEquals("sbr-module", module.optString("format"))
         assertEquals(1, module.optInt("version"))
         assertEquals("测试模块", module.optString("name"))
         val rule = module.optJSONObject("route")!!.optJSONArray("rules")!!.getJSONObject(0)
@@ -59,9 +59,9 @@ class Compose8Test {
     }
 
     @Test
-    fun bbmdPassthroughAndEmptyRejected() {
-        val bbmd = """{"format":"b-box-module","version":1,"name":"x"}"""
-        assertEquals(bbmd, convertModuleContent(bbmd, ""))
+    fun sbrmdPassthroughAndEmptyRejected() {
+        val sbrmd = """{"format":"sbr-module","version":1,"name":"x"}"""
+        assertEquals(sbrmd, convertModuleContent(sbrmd, ""))
         try {
             convertModuleContent("  ", "")
             fail("expected empty error")

@@ -1,6 +1,6 @@
 #!/system/bin/sh
 # Namespace handling references FlClash dev 63aa150e23288558074d877f745a6d3b5f6418f6.
-# B-box prepares each store in its own namespace before binding the complete copy.
+# SBR prepares each store in its own namespace before binding the complete copy.
 # No platform store is emptied, remounted writable, or modified on disk.
 
 has_certificate() {
@@ -31,7 +31,7 @@ install_store() (
   # /data/adb (including this module) can be hidden in an app namespace.
   # The script/certificate arrive over open descriptors; only staging needs a
   # path in that namespace. /dev is writable by the root manager on Android.
-  stage=$(mktemp -d /dev/.bbox-ca.XXXXXX) || exit 1
+  stage=$(mktemp -d /dev/.sbr-ca.XXXXXX) || exit 1
   mounted=0
   # Invoked by the EXIT trap, including failed preparation and signals.
   # shellcheck disable=SC2317,SC2329

@@ -9,6 +9,6 @@ Stash-style UI: light grey background, white grouped cards, hairline
 separators, right-aligned values, capsule navigation, iOS-green switches.
 
 Package `com.sbr.box` (since compose.12). Note: compose.12 also uses a new
-signing key, different from B-box and earlier compose builds — it cannot
+signing key, different from earlier compose builds — it cannot
 install over them; back up your configuration, uninstall the old app, then
 install. Data is not migrated.

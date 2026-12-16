@@ -175,7 +175,7 @@ internal class BoxHost(
         val value = if (intent.action in listOf(Intent.ACTION_SEND, Intent.ACTION_SEND_MULTIPLE)) {
             val token = UUID.randomUUID().toString()
             state.shares[token] = IpcPayload.sanitizeIntent(intent)
-            "bbox-share:$token"
+            "sbr-share:$token"
         } else {
             val uri = intent.data ?: return
             if (intent.action == Action.OPEN_URL) {

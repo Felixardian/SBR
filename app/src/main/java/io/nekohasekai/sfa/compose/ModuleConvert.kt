@@ -6,8 +6,9 @@ import java.net.URI
 
 /**
  * Converts Surge .sgmodule / Loon .plugin / Quantumult X rewrite text
- * (and native .bbmd JSON) into the kernel's .bbmd module document:
- * {format:"b-box-module", version:1, name, description,
+ * (and native .sbrmd JSON; legacy .bbmd documents are accepted and
+ * normalized) into the kernel's .sbrmd module document:
+ * {format:"sbr-module", version:1, name, description,
  *  route:{rules}, mitm:{hosts}, http_rewrite:{...}, scripts:{...}, panels}.
  *
  * Conversion is best-effort per line: anything that cannot be mapped is
@@ -17,7 +18,7 @@ import java.net.URI
  * URLs (relative paths resolved against [sourceUrl] when given).
  */
 internal data class ModuleConversion(
-    val bbmd: JSONObject,
+    val sbrmd: JSONObject,
     val formatName: String,
     val counts: Map<String, Int>,
     val unsupported: List<String>,
@@ -49,17 +50,17 @@ internal fun convertModuleText(
     val trimmed = content.trim()
     require(trimmed.isNotEmpty()) { "模块内容为空，请先粘贴内容或从 URL 拉取" }
     if (trimmed.startsWith("{")) {
-        return convertBbmd(trimmed, fallbackName, knownOutbounds, policyMap)
+        return convertSbrmd(trimmed, fallbackName, knownOutbounds, policyMap)
     }
     return ModuleTextConverter(fallbackName, sourceUrl, knownOutbounds, policyMap, argumentOverrides)
         .convert(trimmed)
 }
 
 // ---------------------------------------------------------------------------
-// .bbmd passthrough
+// .sbrmd passthrough
 // ---------------------------------------------------------------------------
 
-private fun convertBbmd(
+private fun convertSbrmd(
     text: String,
     fallbackName: String,
     knownOutbounds: Set<String>,
@@ -67,9 +68,12 @@ private fun convertBbmd(
 ): ModuleConversion {
     val json = runCatching { JSONObject(text) }
         .getOrElse { throw IllegalArgumentException("模块 JSON 解析失败：${it.message}") }
-    require(json.optString("format") == "b-box-module") {
-        "JSON 模块缺少 format: b-box-module（内核只认 .bbmd 格式，或粘贴 Surge/Loon/QX 模块文本自动转换）"
+    val legacy = json.optString("format") == "b-box-module"
+    require(legacy || json.optString("format") == "sbr-module") {
+        "JSON 模块缺少 format: sbr-module（内核只认 .sbrmd 格式，旧 .bbmd 可兼容导入；或粘贴 Surge/Loon/QX 模块文本自动转换）"
     }
+    // Normalize legacy documents so saved modules carry the SBR format.
+    json.put("format", "sbr-module")
     require(json.optInt("version") == 1) { "模块 version 必须是 1" }
     if (json.optString("name").isBlank()) {
         json.put("name", fallbackName.ifBlank { "模块" })
@@ -90,7 +94,7 @@ private fun convertBbmd(
         "panels" to json.optJSONArray("panels").size(),
         "mitm_hosts" to json.optJSONObject("mitm")?.optJSONArray("hosts").size(),
     )
-    // An empty but well-formed .bbmd passes through (kernel accepts it).
+    // An empty but well-formed module passes through (kernel accepts it).
     val patterns = mutableListOf<String>()
     listOf("url_rewrite", "header_rewrite", "body_rewrite", "map_local", "map_remote")
         .forEach { key -> rewrite?.optJSONArray(key).objects().forEach { patterns.add(it.optString("pattern")) } }
@@ -98,8 +102,8 @@ private fun convertBbmd(
     val warnings = mutableListOf<String>()
     if ((counts["scripts"] ?: 0) > 0) warnings.add(SCRIPT_API_WARNING)
     return ModuleConversion(
-        bbmd = json,
-        formatName = ".bbmd",
+        sbrmd = json,
+        formatName = if (legacy) ".bbmd" else ".sbrmd",
         counts = counts,
         unsupported = emptyList(),
         warnings = warnings,
@@ -243,7 +247,7 @@ private class ModuleTextConverter(
             warnings.add("改写/脚本匹配 HTTPS，但模块未声明 MITM hostname，需另行在 MitM 中添加对应域名")
         }
         return ModuleConversion(
-            bbmd = buildBbmd(),
+            sbrmd = buildSbrmd(),
             formatName = formatName,
             counts = counts,
             unsupported = unsupported.toList(),
@@ -257,9 +261,9 @@ private class ModuleTextConverter(
         )
     }
 
-    private fun buildBbmd(): JSONObject {
+    private fun buildSbrmd(): JSONObject {
         val module = JSONObject()
-            .put("format", "b-box-module").put("version", 1)
+            .put("format", "sbr-module").put("version", 1)
             .put("name", name.ifBlank { fallbackName }.ifBlank { "模块" })
         (listOf(description) + preservedMeta).filter { it.isNotBlank() }
             .joinToString("\n").takeIf { it.isNotEmpty() }

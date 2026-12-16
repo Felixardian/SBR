@@ -25,7 +25,7 @@ class Compose16ProtocolTest {
     )
 
     private fun ModuleConversion.rules(): JSONArray =
-        bbmd.optJSONObject("route")!!.optJSONArray("rules")!!
+        sbrmd.optJSONObject("route")!!.optJSONArray("rules")!!
 
     @Test
     fun youtubeModuleAndProtocolUdpConverts() {

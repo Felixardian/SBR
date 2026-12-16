@@ -12,7 +12,9 @@ import kotlinx.serialization.json.contentOrNull
  * non-sing-box subscription formats (Clash, SIP008, share links, Base64, WireGuard).
  */
 internal object ProfileFormat {
-    private const val LOCAL_NODES_PREFIX = "// b-box-local-nodes:"
+    private const val LOCAL_NODES_PREFIX = "// sbr-local-nodes:"
+    // Configurations written before the SBR rename carry this marker.
+    private const val LEGACY_LOCAL_NODES_PREFIX = "// b-box-local-nodes:"
     private val CONFIG_SECTION_KEYS = setOf(
         "inbounds", "route", "dns", "log", "experimental", "certificate", "ntp", "services", "providers",
     )
@@ -58,7 +60,7 @@ internal object ProfileFormat {
         val normalized = stripBom(raw)
         val trimmed = normalized.trimStart()
         if (!looksLikeJsonDocument(normalized)) return Result.NotConfig
-        val hasLocalNodesMarker = trimmed.startsWith(LOCAL_NODES_PREFIX)
+        val hasLocalNodesMarker = trimmed.startsWith(LOCAL_NODES_PREFIX) || trimmed.startsWith(LEGACY_LOCAL_NODES_PREFIX)
 
         val formatted = runCatching { formatConfig(normalized) }
         if (formatted.isSuccess) {

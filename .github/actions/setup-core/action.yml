@@ -1,5 +1,5 @@
-name: Prepare B-box core
-description: Check out the B-box sing-box fork submodule and verify its upstream version.
+name: Prepare SBR core
+description: Check out the SBR sing-box fork submodule and verify its upstream version.
 
 outputs:
   version:
@@ -40,7 +40,7 @@ runs:
     # The copies are replaced locally, so go.sum no longer covers them.
     - name: Verify the dependency copies against their pinned modules
       shell: bash
-      run: python3 core/.b-box/verify.py
+      run: python3 core/.sbr/verify.py
     - uses: actions/setup-go@v5
       with:
         go-version: ${{ steps.versions.outputs.go_version }}

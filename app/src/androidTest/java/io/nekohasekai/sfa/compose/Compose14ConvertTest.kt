@@ -12,7 +12,7 @@ import org.junit.runner.RunWith
 
 /**
  * compose.14 module converter: Surge .sgmodule / Loon .plugin /
- * Quantumult X text and native .bbmd all land in the kernel module
+ * Quantumult X text and native .sbrmd all land in the kernel module
  * document, with per-line unsupported reporting instead of whole-module
  * failure, arguments defaults, and user policy mapping.
  */
@@ -86,38 +86,38 @@ class Compose14ConvertTest {
         assertTrue(result.needsScripts)
         assertEquals(listOf("ProxyGroup"), result.unmappedPolicies)
 
-        val bbmd = result.bbmd
-        assertEquals("b-box-module", bbmd.optString("format"))
-        assertEquals("Surge 测试模块", bbmd.optString("name"))
-        assertTrue(bbmd.optString("description").contains("转换测试"))
-        assertTrue(bbmd.optString("description").contains("author: Tester"))
+        val sbrmd = result.sbrmd
+        assertEquals("sbr-module", sbrmd.optString("format"))
+        assertEquals("Surge 测试模块", sbrmd.optString("name"))
+        assertTrue(sbrmd.optString("description").contains("转换测试"))
+        assertTrue(sbrmd.optString("description").contains("author: Tester"))
 
-        val rule = bbmd.array("route", "rules").getJSONObject(0)
+        val rule = sbrmd.array("route", "rules").getJSONObject(0)
         assertEquals("example.com", rule.optJSONArray("domain_suffix")?.optString(0))
         assertEquals("ProxyGroup", rule.optString("outbound"))
 
-        val urlRewrite = bbmd.array("http_rewrite", "url_rewrite")
+        val urlRewrite = sbrmd.array("http_rewrite", "url_rewrite")
         assertEquals("302", urlRewrite.getJSONObject(0).optString("action"))
         assertEquals("https://example.com/new", urlRewrite.getJSONObject(0).optString("replacement"))
         assertEquals("reject", urlRewrite.getJSONObject(1).optString("action"))
 
-        val headerRewrite = bbmd.array("http_rewrite", "header_rewrite")
+        val headerRewrite = sbrmd.array("http_rewrite", "header_rewrite")
         // No phase prefix defaults to response.
         assertEquals("response", headerRewrite.getJSONObject(0).optString("phase"))
         assertEquals("delete", headerRewrite.getJSONObject(0).optString("operation"))
         assertEquals("request", headerRewrite.getJSONObject(1).optString("phase"))
         assertEquals("abc", headerRewrite.getJSONObject(1).optString("value"))
 
-        val bodyRewrite = bbmd.array("http_rewrite", "body_rewrite")
+        val bodyRewrite = sbrmd.array("http_rewrite", "body_rewrite")
         assertEquals("response", bodyRewrite.getJSONObject(0).optString("phase"))
         assertTrue(bodyRewrite.getJSONObject(1).optString("jq").contains("select"))
 
-        val mapLocal = bbmd.array("http_rewrite", "map_local").getJSONObject(0)
+        val mapLocal = sbrmd.array("http_rewrite", "map_local").getJSONObject(0)
         assertEquals(201, mapLocal.optInt("status"))
         assertEquals("{\"code\":0}", mapLocal.optString("data"))
         assertEquals(2, mapLocal.optJSONArray("headers")!!.length())
 
-        val httpScript = bbmd.array("scripts", "http").getJSONObject(0)
+        val httpScript = sbrmd.array("scripts", "http").getJSONObject(0)
         assertEquals("api脚本", httpScript.optString("name"))
         assertEquals(
             "https://example.com/modules/scripts/api.js",
@@ -125,15 +125,15 @@ class Compose14ConvertTest {
         )
         assertTrue(httpScript.optBoolean("requires_body"))
         assertEquals(10000L, httpScript.optLong("timeout_ms"))
-        val cronScript = bbmd.array("scripts", "cron").getJSONObject(0)
+        val cronScript = sbrmd.array("scripts", "cron").getJSONObject(0)
         assertEquals("0 8 * * *", cronScript.optString("cron"))
 
-        val panel = bbmd.array("panels").getJSONObject(0)
+        val panel = sbrmd.array("panels").getJSONObject(0)
         assertEquals("good", panel.optString("style"))
         assertEquals("定时脚本", panel.optString("script"))
         assertEquals(60, panel.optInt("update_interval"))
 
-        val hosts = bbmd.array("mitm", "hosts")
+        val hosts = sbrmd.array("mitm", "hosts")
         assertEquals("*.example.com", hosts.optString(0))
         assertEquals("-ads.example.com", hosts.optString(1))
 
@@ -185,20 +185,20 @@ class Compose14ConvertTest {
         assertEquals(listOf("Proxy"), result.unmappedPolicies)
         assertTrue(result.unsupported.any { it.contains("JSON") })
 
-        val bbmd = result.bbmd
-        assertEquals("Loon 测试插件", bbmd.optString("name"))
-        val urlRewrite = bbmd.array("http_rewrite", "url_rewrite")
+        val sbrmd = result.sbrmd
+        assertEquals("Loon 测试插件", sbrmd.optString("name"))
+        val urlRewrite = sbrmd.array("http_rewrite", "url_rewrite")
         assertEquals("307", urlRewrite.getJSONObject(0).optString("action"))
         assertEquals("reject-200", urlRewrite.getJSONObject(1).optString("action"))
-        val header = bbmd.array("http_rewrite", "header_rewrite").getJSONObject(0)
+        val header = sbrmd.array("http_rewrite", "header_rewrite").getJSONObject(0)
         assertEquals("request", header.optString("phase"))
         assertEquals("X-Token", header.optString("header"))
-        val httpScript = bbmd.array("scripts", "http").getJSONObject(0)
+        val httpScript = sbrmd.array("scripts", "http").getJSONObject(0)
         assertEquals("Loon脚本", httpScript.optString("name"))
         assertEquals("foo=bar", httpScript.optString("argument"))
         assertEquals(5000L, httpScript.optLong("timeout_ms"))
-        assertEquals("定时", bbmd.array("scripts", "cron").getJSONObject(0).optString("name"))
-        assertEquals("面板脚本", bbmd.array("scripts", "generic").getJSONObject(0).optString("name"))
+        assertEquals("定时", sbrmd.array("scripts", "cron").getJSONObject(0).optString("name"))
+        assertEquals("面板脚本", sbrmd.array("scripts", "generic").getJSONObject(0).optString("name"))
     }
 
     @Test
@@ -237,21 +237,21 @@ class Compose14ConvertTest {
         assertTrue(result.unsupported.any { it.contains("echo-response") })
         assertTrue(result.unsupported.any { it.contains("geoip") })
 
-        val bbmd = result.bbmd
-        assertEquals("QX 回退名", bbmd.optString("name"))
-        val urlRewrite = bbmd.array("http_rewrite", "url_rewrite")
+        val sbrmd = result.sbrmd
+        assertEquals("QX 回退名", sbrmd.optString("name"))
+        val urlRewrite = sbrmd.array("http_rewrite", "url_rewrite")
         assertEquals("302", urlRewrite.getJSONObject(0).optString("action"))
         assertEquals("reject-tinygif", urlRewrite.getJSONObject(1).optString("action"))
-        val header = bbmd.array("http_rewrite", "header_rewrite").getJSONObject(0)
+        val header = sbrmd.array("http_rewrite", "header_rewrite").getJSONObject(0)
         assertEquals("User-Agent", header.optString("header"))
         assertEquals("QX Agent", header.optString("value"))
-        val httpScript = bbmd.array("scripts", "http").getJSONObject(0)
+        val httpScript = sbrmd.array("scripts", "http").getJSONObject(0)
         assertEquals("response", httpScript.optString("phase"))
         assertTrue(httpScript.optBoolean("requires_body"))
-        val cron = bbmd.array("scripts", "cron").getJSONObject(0)
+        val cron = sbrmd.array("scripts", "cron").getJSONObject(0)
         assertEquals("签到", cron.optString("name"))
         assertEquals("30 7 * * *", cron.optString("cron"))
-        val rules = bbmd.array("route", "rules")
+        val rules = sbrmd.array("route", "rules")
         assertEquals("direct", rules.getJSONObject(0).optString("outbound"))
         assertEquals("Proxy", rules.getJSONObject(1).optString("outbound"))
     }
@@ -270,7 +270,7 @@ class Compose14ConvertTest {
             knownOutbounds = setOf("Keep"),
             policyMap = mapOf("Proxy" to "REJECT", "Other" to "DIRECT"),
         )
-        val rules = result.bbmd.array("route", "rules")
+        val rules = result.sbrmd.array("route", "rules")
         assertEquals("reject", rules.getJSONObject(0).optString("action"))
         assertFalse(rules.getJSONObject(0).has("outbound"))
         assertEquals("direct", rules.getJSONObject(1).optString("outbound"))
@@ -282,10 +282,10 @@ class Compose14ConvertTest {
     }
 
     @Test
-    fun bbmdPassthrough() {
+    fun sbrmdPassthrough() {
         val result = convertModuleText(
             """
-            {"format":"b-box-module","version":1,"name":"原生模块",
+            {"format":"sbr-module","version":1,"name":"原生模块",
              "route":{"rules":[{"domain_suffix":["example.com"],"action":"route","outbound":"Proxy"}]},
              "mitm":{"hosts":["api.example.com"]},
              "http_rewrite":{"url_rewrite":[{"name":"u","pattern":"^https://example.com/","action":"302","replacement":"https://example.net/"}]},
@@ -296,8 +296,8 @@ class Compose14ConvertTest {
             sourceUrl = null,
             knownOutbounds = emptySet(),
         )
-        assertEquals(".bbmd", result.formatName)
-        assertEquals("原生模块", result.bbmd.optString("name"))
+        assertEquals(".sbrmd", result.formatName)
+        assertEquals("原生模块", result.sbrmd.optString("name"))
         assertEquals(1, result.counts["rules"])
         assertEquals(1, result.counts["url_rewrite"])
         assertEquals(1, result.counts["scripts"])
@@ -308,6 +308,18 @@ class Compose14ConvertTest {
         assertTrue(result.needsRewrite)
         assertTrue(result.needsScripts)
         assertTrue(result.unsupported.isEmpty())
+    }
+
+    @Test
+    fun legacyBbmdNormalizedToSbrModule() {
+        val legacy = """{"format":"b-box-module","version":1,"name":"旧模块","mitm":{"hosts":["api.example.com"]}}"""
+        val result = convertModuleText(legacy, "回退名", null, emptySet())
+        assertEquals(".bbmd", result.formatName)
+        assertEquals("sbr-module", result.sbrmd.optString("format"))
+        assertEquals("旧模块", result.sbrmd.optString("name"))
+        val saved = convertModuleContent(legacy, "")
+        assertTrue(saved.contains("\"format\": \"sbr-module\""))
+        assertFalse(saved.contains("b-box-module"))
     }
 
     @Test

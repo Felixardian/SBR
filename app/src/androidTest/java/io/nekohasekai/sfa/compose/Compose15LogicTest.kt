@@ -33,7 +33,7 @@ class Compose15LogicTest {
     )
 
     private fun ModuleConversion.rules(): JSONArray =
-        bbmd.optJSONObject("route")!!.optJSONArray("rules")!!
+        sbrmd.optJSONObject("route")!!.optJSONArray("rules")!!
 
     private fun JSONObject.children(): JSONArray = optJSONArray("rules")!!
 
