@@ -92,7 +92,7 @@ jobs:
           version=$(sed -n 's/^VERSION_NAME=//p' version.properties)
           apk=$(find app/build/outputs/apk -name "*arm64-v8a*.apk" | head -1); test -n "$apk"
           echo "APK: $apk"
-          gh release create "v$version" "$apk" --repo "$GITHUB_REPOSITORY" --title "Singbox R $version" --prerelease --notes "Kotlin + Jetpack Compose + Miuix 新客户端。compose.19：App 死代码清理，删除 63 个无人引用文件约 9700 行（抓包/终端/USBIP/Taildrop/OpenConnect/OpenVPN/NetworkQuality/更新/WebDAV/Dashboard 等无入口簇，含 Manifest 中 USBIP/Taildrop 服务声明、USB feature 与安装权限、libghostty/webkit 依赖）；内核不动，现有功能不变。可覆盖 compose.12-.18。" || gh release upload "v$version" "$apk" --repo "$GITHUB_REPOSITORY" --clobber
+          gh release create "v$version" "$apk" --repo "$GITHUB_REPOSITORY" --title "Singbox R $version" --prerelease --notes "Kotlin + Jetpack Compose + Miuix 新客户端。compose.20：B-box 字样清理（.b-box→.sbr、模块格式 sbr-module/.sbrmd 保留旧 .bbmd 兼容、SBR Root CA/sbr_mitm_ca 含旧模块清理）；代理集表单补 override_dialer 全部内核字段（detour/域名解析服务器选择器等）；加入策略组勾选状态修复；首页模式胶囊默认 Rule 常驻、其余模式读配置 clash_mode。可覆盖 compose.12-.19。" || gh release upload "v$version" "$apk" --repo "$GITHUB_REPOSITORY" --clobber
       - name: Remove signing key
         if: always()
         run: rm -f app/release.keystore

@@ -1061,18 +1061,18 @@ private fun App(host: BoxHost, externalIntents: MutableStateFlow<Intent?>) {
                             if (CommandTarget.isRemote) {
                                 toast("远程控制中，模式切换只作用于本机配置，已取消")
                             } else {
-                            // Kernel mode names are Rule/Global/Direct and
-                            // only exist when clash_mode rules define them;
-                            // lowercase names with no such rules were
-                            // silently ignored (capsule changed nothing).
-                            // The capsule label derives from saved config,
-                            // so a failed save/dispatch never shows the
-                            // new mode as if it took effect.
+                            // "Rule" is the kernel's built-in default
+                            // mode and always exists, rule or not; every
+                            // other mode must be defined by a clash_mode
+                            // rule in the config. The capsule label
+                            // derives from saved config, so a failed
+                            // save/dispatch never shows the new mode as
+                            // if it took effect.
                             val mode = label
                             val base = config
                             scope.launch(Dispatchers.Default) {
                                 val root = base.root.deepCopy()
-                                if (mode !in clashModeValues(root)) {
+                                if (mode != "Rule" && mode !in clashModeValues(root)) {
                                     withContext(Dispatchers.Main) { toast("配置无 clash_mode=$mode 规则，未切换") }
                                 } else {
                                     root.ensureObject("experimental").ensureObject("clash_api")
@@ -1732,12 +1732,11 @@ private fun HomePage(
     // Derived from saved config only: tapping a mode does not relabel
     // the capsule until the save (and core dispatch) actually succeeds,
     // so a failure never displays the new mode as active.
-    // Menu follows the config: only clash_mode values actually present
-    // in route/DNS rules are offered; nothing is injected or hardcoded.
-    val clashModes = clashModeValues(config.root)
+    // "Rule" is the kernel default and always offered first; the rest
+    // of the menu is exactly the clash_mode values the config defines.
+    val clashModes = capsuleClashModes(config.root)
     val mode = config.root.optJSONObject("experimental")?.optJSONObject("clash_api")
-        ?.optString("default_mode")?.ifEmpty { null }
-        ?: clashModes.firstOrNull() ?: "规则"
+        ?.optString("default_mode")?.ifEmpty { null } ?: "Rule"
     val context = LocalContext.current
     var networkLabel by remember { mutableStateOf("检测中") }
     var todayTraffic by remember { mutableStateOf<String?>(null) }
@@ -1808,13 +1807,7 @@ private fun HomePage(
                                 .background(StashColors.card)
                                 .padding(vertical = 6.dp),
                         ) {
-                            if (clashModes.isEmpty()) {
-                                Text("配置无 clash_mode 规则", color = StashColors.secondary,
-                                    fontSize = 14.sp,
-                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp))
-                                Hairline()
-                            }
-                            (clashModes.ifEmpty { listOf(mode) }).forEachIndexed { index, item ->
+                            clashModes.forEachIndexed { index, item ->
                                 if (index > 0) Hairline()
                                 Row(
                                     Modifier.fillMaxWidth().height(44.dp)
@@ -2536,6 +2529,14 @@ private fun EditorPage(config: ConfigInfo, onBack: () -> Unit, onPush: (Dest) ->
         }
     }
 }
+
+/**
+ * Modes offered by the home capsule: the kernel default "Rule" first
+ * (it exists whether or not any rule names it), then every other
+ * clash_mode value defined by the config, in config order.
+ */
+internal fun capsuleClashModes(root: JSONObject): List<String> =
+    listOf("Rule") + clashModeValues(root).filter { it != "Rule" }
 
 /** All clash_mode values defined by route/DNS rules (recursive). */
 internal fun clashModeValues(root: JSONObject): List<String> {

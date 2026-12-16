@@ -193,6 +193,9 @@ internal enum class FieldKind { TEXT, NUMBER, BOOL, ENUM, LIST, HEADERS }
 internal data class FieldSpec(
     val key: String, val label: String, val kind: FieldKind = FieldKind.TEXT,
     val options: List<String> = emptyList(), val placeholder: String = "可选",
+    // Pointer booleans (override_*): absent means "do not override", so
+    // an untouched switch must not materialise an explicit false.
+    val explicitBool: Boolean = false,
 )
 
 /**
@@ -351,16 +354,26 @@ internal fun HeadersEditor(label: String, rows: MutableList<Pair<String, String>
     }
 }
 
+/**
+ * Checkbox rows bound straight to the caller's observable list. The old
+ * snapshot-set bridge (toMutableSet + remember(snapshot) + delegation)
+ * let a tap join the group on save while the checkmark never showed:
+ * the wrapper set was recreated per recomposition and its contains()
+ * read a stale snapshot. Reading [checked] (a SnapshotStateList) here
+ * subscribes this row to the same list the toggle mutates.
+ */
 @Composable
-internal fun CheckRows(title: String, options: List<String>, checked: MutableSet<String>) {
+internal fun CheckRows(
+    title: String, options: List<String>, checked: List<String>,
+    onToggle: (String) -> Unit,
+) {
     GroupTitle(title)
     StashCard {
         if (options.isEmpty()) FormRow("暂无可选项", "")
         options.forEachIndexed { index, option ->
             if (index > 0) Hairline()
-            Row(Modifier.fillMaxWidth().clickable {
-                if (option in checked) checked.remove(option) else checked.add(option)
-            }.padding(horizontal = 16.dp, vertical = 11.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.fillMaxWidth().clickable { onToggle(option) }
+                .padding(horizontal = 16.dp, vertical = 11.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(option, fontSize = 16.sp, color = StashColors.text, modifier = Modifier.weight(1f),
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
                 if (option in checked) Text("✓", color = StashColors.blue, fontSize = 18.sp, fontWeight = FontWeight.Bold)
@@ -594,7 +607,11 @@ internal fun loadFields(obj: JSONObject, specs: List<FieldSpec>,
     headers: MutableMap<String, MutableList<Pair<String, String>>>) {
     specs.forEach { spec ->
         when (spec.kind) {
-            FieldKind.BOOL -> bools[spec.key] = obj.getPath(spec.key) == true
+            FieldKind.BOOL -> {
+                val value = obj.getPath(spec.key)
+                if (spec.explicitBool && value !is Boolean) bools.remove(spec.key)
+                else bools[spec.key] = value == true
+            }
             FieldKind.HEADERS -> {
                 val rows = mutableStateListOf<Pair<String, String>>()
                 (obj.getPath(spec.key) as? JSONObject)?.let { map ->
@@ -659,7 +676,10 @@ internal fun applyFields(obj: JSONObject, specs: List<FieldSpec>,
         val existed = originalExists[spec.key] == true
         when (spec.kind) {
             FieldKind.BOOL -> {
-                if (bools[spec.key] == true) obj.putPath(spec.key, true)
+                if (spec.explicitBool && spec.key !in bools) {
+                    // Untouched pointer boolean: keep the original
+                    // (absent stays absent, explicit stays explicit).
+                } else if (bools[spec.key] == true) obj.putPath(spec.key, true)
                 else {
                     val parentPath = spec.key.substringBeforeLast(".", "")
                     val parent = if (parentPath.isEmpty()) null
@@ -1075,8 +1095,13 @@ internal fun renameReferences(
             root.optJSONObject("dns")?.optJSONArray("servers").toObjects().forEach {
                 if (it.optString("detour") == oldTag) it.put("detour", newTag)
             }
-            root.optJSONArray("providers").toObjects().forEach {
-                if (it.optString("download_detour") == oldTag) it.put("download_detour", newTag)
+            root.optJSONArray("providers").toObjects().forEach { provider ->
+                if (provider.optString("download_detour") == oldTag) {
+                    provider.put("download_detour", newTag)
+                }
+                provider.optJSONObject("override_dialer")?.let { dialer ->
+                    if (dialer.optString("detour") == oldTag) dialer.put("detour", newTag)
+                }
             }
             root.optJSONObject("route")?.let { route ->
                 if (route.optString("final") == oldTag) route.put("final", newTag)
@@ -1390,20 +1415,57 @@ internal fun NodeForm(config: ConfigInfo, index: Int?, onClose: () -> Unit, onSa
                 values["detour"] = it
             }
         }
-        CheckRows("加入策略组", config.groups.map { it.optString("tag") }, joinGroups.toMutableSet().also {
-            // bridge snapshot set back into observable list on toggle via recomposition key
-            LaunchedEffect(it.toList()) { }
-        }.let { snapshot ->
-            remember(snapshot) { object : MutableSet<String> by snapshot {
-                override fun add(element: String): Boolean { joinGroups.add(element); return snapshot.add(element) }
-                override fun remove(element: String): Boolean { joinGroups.remove(element); return snapshot.remove(element) }
-            } }
-        })
+        CheckRows("加入策略组", config.groups.map { it.optString("tag") }, joinGroups) { option ->
+            if (option in joinGroups) joinGroups.remove(option) else joinGroups.add(option)
+        }
         Spacer(Modifier.height(24.dp))
     }
 }
 
 // ---------- provider / subscription form ----------
+/**
+ * override_dialer: dial options forced onto every node the provider
+ * yields (kernel option.OverrideDialerOptions; remote and local
+ * providers both support it). Every field is a pointer in the kernel:
+ * absent = do not override, so blanks stay unwritten and untouched
+ * switches write nothing. The deprecated domain_strategy is not
+ * offered (domain_resolver replaces it); a hand-written one survives
+ * a form save untouched.
+ */
+internal fun overrideDialerFields(): List<FieldSpec> = listOf(
+    FieldSpec("override_dialer.detour", "前置代理"),
+    FieldSpec("override_dialer.bind_interface", "绑定接口"),
+    FieldSpec("override_dialer.inet4_bind_address", "IPv4 绑定地址"),
+    FieldSpec("override_dialer.inet6_bind_address", "IPv6 绑定地址"),
+    FieldSpec("override_dialer.protect_path", "Protect 路径"),
+    FieldSpec("override_dialer.routing_mark", "路由标记", placeholder = "如 0x1234 或数字"),
+    FieldSpec("override_dialer.reuse_addr", "复用地址 reuse_addr", FieldKind.BOOL, explicitBool = true),
+    FieldSpec("override_dialer.connect_timeout", "连接超时", placeholder = "如 5s"),
+    FieldSpec("override_dialer.tcp_fast_open", "TCP Fast Open", FieldKind.BOOL, explicitBool = true),
+    FieldSpec("override_dialer.tcp_multi_path", "TCP MultiPath", FieldKind.BOOL, explicitBool = true),
+    FieldSpec("override_dialer.tcp_keep_alive", "TCP KeepAlive", placeholder = "如 30s"),
+    FieldSpec("override_dialer.tcp_keep_alive_interval", "KeepAlive 间隔", placeholder = "如 15s"),
+    FieldSpec("override_dialer.tcp_keep_alive_count", "KeepAlive 次数", FieldKind.NUMBER),
+    FieldSpec("override_dialer.disable_tcp_keep_alive", "禁用 TCP KeepAlive", FieldKind.BOOL, explicitBool = true),
+    FieldSpec("override_dialer.udp_gso", "UDP GSO", FieldKind.BOOL, explicitBool = true),
+    FieldSpec("override_dialer.udp_fragment", "UDP 分片", FieldKind.BOOL, explicitBool = true),
+    FieldSpec("override_dialer.domain_resolver.server", "域名解析服务器"),
+    FieldSpec("override_dialer.domain_resolver.strategy", "解析策略", FieldKind.ENUM,
+        listOf("prefer_ipv4", "prefer_ipv6", "ipv4_only", "ipv6_only")),
+    FieldSpec("override_dialer.domain_resolver.timeout", "解析超时", placeholder = "如 5s"),
+    FieldSpec("override_dialer.domain_resolver.disable_cache", "禁用解析缓存", FieldKind.BOOL, explicitBool = true),
+    FieldSpec("override_dialer.domain_resolver.disable_optimistic_cache", "禁用乐观缓存", FieldKind.BOOL, explicitBool = true),
+    FieldSpec("override_dialer.domain_resolver.rewrite_ttl", "改写 TTL", FieldKind.NUMBER),
+    FieldSpec("override_dialer.domain_resolver.client_subnet", "客户端子网", placeholder = "如 1.2.3.0/24"),
+    FieldSpec("override_dialer.network_strategy", "网络策略", FieldKind.ENUM,
+        listOf("default", "fallback", "hybrid")),
+    FieldSpec("override_dialer.network_type", "网络类型", FieldKind.LIST,
+        placeholder = "wifi, cellular, ethernet, other"),
+    FieldSpec("override_dialer.fallback_network_type", "回退网络类型", FieldKind.LIST,
+        placeholder = "wifi, cellular, ethernet, other"),
+    FieldSpec("override_dialer.fallback_delay", "回退延迟", placeholder = "如 300ms"),
+)
+
 internal fun providerFields(type: String): List<FieldSpec> = buildList {
     if (type == "remote") {
         add(FieldSpec("url", "订阅链接", placeholder = "https://…"))
@@ -1413,10 +1475,12 @@ internal fun providerFields(type: String): List<FieldSpec> = buildList {
         add(FieldSpec("exclude", "排除关键词（正则）"))
     }
     add(FieldSpec("path", if (type == "local") "文件路径" else "缓存路径"))
-    add(FieldSpec("download_detour", "下载前置代理"))
+    // download_detour exists only on remote providers in the kernel.
+    if (type == "remote") add(FieldSpec("download_detour", "下载前置代理"))
     add(FieldSpec("health_check.enabled", "健康检查", FieldKind.BOOL))
     add(FieldSpec("health_check.interval", "检查间隔", placeholder = "如 5m"))
     add(FieldSpec("health_check.url", "检查链接"))
+    addAll(overrideDialerFields())
 }
 
 @Composable
@@ -1448,6 +1512,12 @@ internal fun ProviderForm(config: ConfigInfo, index: Int?, onClose: () -> Unit, 
         values["tag"] = base.optString("tag")
         if (!unknownType) {
             loadFields(base, providerFields("remote") + providerFields("local"), values, bools, headers)
+            // domain_resolver may be a bare server string; the dotted
+            // subfield load above cannot see into it.
+            val resolver = base.optJSONObject("override_dialer")?.opt("domain_resolver")
+            if (resolver is String) {
+                values["override_dialer.domain_resolver.server"] = resolver
+            }
         }
     }
     FormScaffold(if (existing == null) "新建代理集" else "编辑代理集", onClose, onDone = {
@@ -1465,6 +1535,24 @@ internal fun ProviderForm(config: ConfigInfo, index: Int?, onClose: () -> Unit, 
         if (!unknownType) {
             provider.put("type", type)
             applyFields(provider, providerFields(type), values, bools, headers)
+            // Canonical form: a resolver with only a server is the
+            // bare string; a resolver object without a server is
+            // rejected by the kernel, so drop it instead of saving
+            // a config that will not start.
+            provider.optJSONObject("override_dialer")?.let { dialer ->
+                val resolver = dialer.optJSONObject("domain_resolver")
+                if (resolver != null) {
+                    when {
+                        resolver.optString("server").isEmpty() -> {
+                            dialer.remove("domain_resolver")
+                            if (dialer.length() == 0) provider.remove("override_dialer")
+                            Snack.show("域名解析未选服务器，已不写入 domain_resolver")
+                        }
+                        resolver.length() == 1 ->
+                            dialer.put("domain_resolver", resolver.optString("server"))
+                    }
+                }
+            }
             // Remote-only fields are dropped only on an actual
             // remote -> local conversion, not on every save.
             if (type == "local" && existingType == "remote") {
@@ -1502,6 +1590,7 @@ internal fun ProviderForm(config: ConfigInfo, index: Int?, onClose: () -> Unit, 
             GroupTitle("订阅")
             StashCard {
                 val specs = providerFields(type)
+                    .filter { !it.key.startsWith("override_dialer.") }
                 specs.forEachIndexed { specIndex, spec ->
                     if (specIndex > 0) Hairline()
                     if (spec.key == "download_detour") {
@@ -1512,14 +1601,28 @@ internal fun ProviderForm(config: ConfigInfo, index: Int?, onClose: () -> Unit, 
                     }
                 }
             }
-            GroupNote("空白字段不写入。")
+            GroupTitle("节点拨号覆写 override_dialer")
+            StashCard {
+                overrideDialerFields().forEachIndexed { specIndex, spec ->
+                    if (specIndex > 0) Hairline()
+                    when (spec.key) {
+                        "override_dialer.detour" -> SingleRefRow(
+                            spec.label, values[spec.key].orEmpty(),
+                            outboundSelectorOptions(config),
+                        ) { values[spec.key] = it }
+                        "override_dialer.domain_resolver.server" -> SingleRefRow(
+                            spec.label, values[spec.key].orEmpty(),
+                            dnsServerSelectorOptions(config),
+                        ) { values[spec.key] = it }
+                        else -> FieldRows(listOf(spec), values, bools, headers)
+                    }
+                }
+            }
+            GroupNote("覆写项作用于该代理集的全部节点；空白与未触碰的开关不写入，表示不覆写。")
         }
-        CheckRows("加入策略组", config.groups.map { it.optString("tag") }, joinGroups.toMutableSet().let { snapshot ->
-            remember(snapshot) { object : MutableSet<String> by snapshot {
-                override fun add(element: String): Boolean { joinGroups.add(element); return snapshot.add(element) }
-                override fun remove(element: String): Boolean { joinGroups.remove(element); return snapshot.remove(element) }
-            } }
-        })
+        CheckRows("加入策略组", config.groups.map { it.optString("tag") }, joinGroups) { option ->
+            if (option in joinGroups) joinGroups.remove(option) else joinGroups.add(option)
+        }
         Spacer(Modifier.height(24.dp))
     }
 }
@@ -1598,19 +1701,13 @@ internal fun GroupForm(config: ConfigInfo, index: Int?, onClose: () -> Unit, onS
             listOf("direct", "block")).filter { it.isNotEmpty() }.distinct()
         // Members that are not pickable options (provider node names,
         // old references) stay in the list and are written back.
-        CheckRows("成员节点", (memberOptions + members).distinct(), members.toMutableSet().let { snapshot ->
-            remember(snapshot) { object : MutableSet<String> by snapshot {
-                override fun add(element: String): Boolean { members.add(element); return snapshot.add(element) }
-                override fun remove(element: String): Boolean { members.remove(element); return snapshot.remove(element) }
-            } }
-        })
+        CheckRows("成员节点", (memberOptions + members).distinct(), members) { option ->
+            if (option in members) members.remove(option) else members.add(option)
+        }
         CheckRows("代理集", (config.providers.map { it.optString("tag") } + providerRefs)
-            .filter { it.isNotEmpty() }.distinct(), providerRefs.toMutableSet().let { snapshot ->
-            remember(snapshot) { object : MutableSet<String> by snapshot {
-                override fun add(element: String): Boolean { providerRefs.add(element); return snapshot.add(element) }
-                override fun remove(element: String): Boolean { providerRefs.remove(element); return snapshot.remove(element) }
-            } }
-        })
+            .filter { it.isNotEmpty() }.distinct(), providerRefs) { option ->
+            if (option in providerRefs) providerRefs.remove(option) else providerRefs.add(option)
+        }
         GroupTitle("选项")
         StashCard {
             specs.forEachIndexed { specIndex, spec ->
