@@ -9,13 +9,13 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 import org.junit.runner.RunWith
 
-/** compose.21 UI only: iOS tokens, squircle 28, non-glass bottom bar. */
+/** compose.22: iOS tokens, squircle 28, liquid-glass bottom bar restored. */
 @RunWith(AndroidJUnit4::class)
 class Compose21Test {
 
     @Test
-    fun versionCode21() {
-        assertEquals(21, BuildConfig.VERSION_CODE)
+    fun versionCode22() {
+        assertEquals(22, BuildConfig.VERSION_CODE)
     }
 
     @Test
@@ -35,10 +35,13 @@ class Compose21Test {
     }
 
     @Test
-    fun bottomBarNeverGlass() {
+    fun bottomBarLiquidRestored() {
         ThemeState.updateBottomBarStyle("liquid")
+        assertEquals("liquid", ThemeState.bottomBarStyle)
+        ThemeState.updateBottomBarStyle("floating")
         assertEquals("floating", ThemeState.bottomBarStyle)
         ThemeState.updateBottomBarStyle("edge")
-        assertEquals("floating", ThemeState.bottomBarStyle)
+        assertEquals("edge", ThemeState.bottomBarStyle)
+        ThemeState.updateBottomBarStyle("liquid")
     }
 }

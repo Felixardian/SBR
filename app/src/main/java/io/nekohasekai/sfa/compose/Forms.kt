@@ -3179,7 +3179,7 @@ internal fun ThemePage(onBack: () -> Unit) {
                 verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text("模糊", fontSize = 16.sp, color = StashColors.text)
-                    Text("顶栏透出背景内容，底栏不玻璃", fontSize = 13.sp, color = StashColors.secondary)
+                    Text("顶底栏透出背景内容，液态玻璃折射", fontSize = 13.sp, color = StashColors.secondary)
                 }
                 IosSwitch(ThemeState.blurEnabled) { ThemeState.updateBlurEnabled(it) }
             }
@@ -3192,8 +3192,17 @@ internal fun ThemePage(onBack: () -> Unit) {
                 insideMargin = PaddingValues(horizontal = 16.dp, vertical = 13.dp),
                 onSelectedIndexChange = { ThemeState.updateTopBarStyle(topStyles[it].first) },
             )
+            Hairline()
+            val bottomStyles = listOf("liquid" to "液态玻璃", "floating" to "悬浮胶囊", "edge" to "贴边栏")
+            OverlayDropdownPreference(
+                items = bottomStyles.map { it.second },
+                selectedIndex = bottomStyles.indexOfFirst { it.first == ThemeState.bottomBarStyle }.coerceAtLeast(0),
+                title = "底栏样式",
+                insideMargin = PaddingValues(horizontal = 16.dp, vertical = 13.dp),
+                onSelectedIndexChange = { ThemeState.updateBottomBarStyle(bottomStyles[it].first) },
+            )
         }
-        if (!glassBlurSupported()) GroupNote("当前系统版本不支持模糊（需 Android 13+），顶栏玻璃自动回退不透明。")
+        if (!glassBlurSupported()) GroupNote("当前系统版本不支持模糊（需 Android 13+），玻璃栏自动回退不透明。")
         GroupTitle("开关")
         StashCard {
             val switchStyles = listOf("normal" to "普通", "liquid" to "液态玻璃")

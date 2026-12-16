@@ -2,6 +2,8 @@ package io.nekohasekai.sfa.compose
 
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -103,11 +105,11 @@ object ThemeState {
         private set
     /** "floating" (classic), "liquid" (liquid-glass capsule,
      *  API 33+ else classic) or "edge". Old "glass" migrates to liquid. */
-    var bottomBarStyle by mutableStateOf("floating")
+    var bottomBarStyle by mutableStateOf("liquid")
         private set
     /** "normal" (Miuix Switch) or "liquid" (self-made glass switch;
      *  miuix example has no liquid Switch). */
-    var switchStyle by mutableStateOf("normal")
+    var switchStyle by mutableStateOf("liquid")
         private set
     private var prefs: android.content.SharedPreferences? = null
     val accents = listOf(
@@ -128,11 +130,14 @@ object ThemeState {
         topBarStyle = when (prefs?.getString("top_bar_style", "liquid")) {
             "opaque" -> "opaque"; else -> "liquid"
         }
-        // compose.21: bottom bar is never glass; migrate old styles.
-        bottomBarStyle = "floating"
+        // compose.22: liquid-glass bottom bar restored (compose.21
+        // forced floating; that value migrates back to liquid).
+        bottomBarStyle = when (prefs?.getString("bottom_bar_style", "liquid")) {
+            "edge" -> "edge"; else -> "liquid"
+        }
         prefs?.edit()?.putString("top_bar_style", topBarStyle)
             ?.putString("bottom_bar_style", bottomBarStyle)?.apply()
-        switchStyle = prefs?.getString("switch_style", "normal") ?: "normal"
+        switchStyle = prefs?.getString("switch_style", "liquid") ?: "liquid"
     }
     fun updateMode(value: String) { mode = value; prefs?.edit()?.putString("mode", value)?.apply() }
     fun setAccent(index: Int) { accentIndex = index; prefs?.edit()?.putInt("accent", index)?.apply() }
@@ -141,7 +146,7 @@ object ThemeState {
     fun updateHaptic(value: Int) { haptic = value; prefs?.edit()?.putInt("haptic", value)?.apply() }
     fun updateBlurEnabled(value: Boolean) { blurEnabled = value; prefs?.edit()?.putBoolean("blur_enabled", value)?.apply() }
     fun updateTopBarStyle(value: String) { topBarStyle = if (value == "opaque") value else "liquid"; prefs?.edit()?.putString("top_bar_style", topBarStyle)?.apply() }
-    fun updateBottomBarStyle(value: String) { bottomBarStyle = "floating"; prefs?.edit()?.putString("bottom_bar_style", bottomBarStyle)?.apply() }
+    fun updateBottomBarStyle(value: String) { bottomBarStyle = if (value in setOf("liquid","floating","edge")) value else "liquid"; prefs?.edit()?.putString("bottom_bar_style", bottomBarStyle)?.apply() }
     fun updateSwitchStyle(value: String) { switchStyle = value; prefs?.edit()?.putString("switch_style", value)?.apply() }
 }
 
@@ -362,6 +367,18 @@ fun rememberGlassBackdrop(active: Boolean): LayerBackdrop? {
 /** True when the device can render the glass blur at all (API 33+). */
 fun glassBlurSupported(): Boolean = isRuntimeShaderSupported()
 
+/** iOS press feedback: spring scale to 0.975 while pressed. */
+@Composable
+fun Modifier.pressScale(): Modifier {
+    val interaction = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        if (pressed) 0.975f else 1f,
+        spring(dampingRatio = 0.8f, stiffness = 500f), label = "pressScale",
+    )
+    return this.graphicsLayer { scaleX = scale; scaleY = scale }
+}
+
 @Composable
 fun GroupTitle(title: String, modifier: Modifier = Modifier) {
     Text(title, color = StashColors.secondary, fontSize = 13.sp, modifier = modifier.padding(start = 4.dp, top = 18.dp, bottom = 6.dp))
@@ -403,7 +420,7 @@ fun FormRow(
     BasicComponent(
         title = label,
         titleColor = BasicComponentDefaults.titleColor(color = labelColor),
-        insideMargin = PaddingValues(horizontal = 16.dp, vertical = 13.dp),
+        insideMargin = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
         onClick = onClick,
         endActions = {
             if (value.isNotEmpty()) {

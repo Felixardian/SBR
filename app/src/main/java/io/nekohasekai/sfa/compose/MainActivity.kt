@@ -65,6 +65,13 @@ import android.provider.OpenableColumns
 import io.nekohasekai.sfa.database.ProfileContent
 import io.nekohasekai.sfa.database.ProfileManager
 import io.nekohasekai.sfa.database.TypedProfile
+import io.nekohasekai.sfa.compose.liquid.IosLiquidGlassNavigationBar
+import top.yukonga.miuix.kmp.basic.NavigationItem
+import top.yukonga.miuix.kmp.basic.NavigationBar
+import top.yukonga.miuix.kmp.blur.LayerBackdrop
+import top.yukonga.miuix.kmp.blur.layerBackdrop
+import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.animation.core.spring
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import io.nekohasekai.sfa.database.Settings
@@ -1039,7 +1046,13 @@ private fun App(host: BoxHost, externalIntents: MutableStateFlow<Intent?>) {
         // its glass backdrop (null = opaque bar: blur off, floating
         // style, or API < 33). Tab pages reserve ~116dp at the bottom
         // so the overlay bar never hides the last item.
-        Box(Modifier.fillMaxSize().statusBarsPadding()) {
+        val bottomBackdrop = rememberGlassBackdrop(
+            ThemeState.blurEnabled && ThemeState.bottomBarStyle in setOf("edge", "liquid"),
+        )
+        Box(
+            Modifier.fillMaxSize().statusBarsPadding()
+                .then(if (bottomBackdrop != null) Modifier.layerBackdrop(bottomBackdrop) else Modifier),
+        ) {
                 when (tab) {
                     0 -> HomePage(displayProfileName(selectedProfile?.name ?: "配置"), status, config, groupsState.groups,
                         onProfiles = { push(Dest.Profiles) },
@@ -1179,7 +1192,7 @@ private fun App(host: BoxHost, externalIntents: MutableStateFlow<Intent?>) {
                     else -> ToolsPage(onOpenPage = { push(it) })
                 }
         }
-        BottomBar(tab = tab) { tab = it }
+        BottomBar(tab = tab, backdrop = bottomBackdrop) { tab = it }
 
         // Full-screen page stack with directional slide (push from right,
         // pop back to right, matching the edge gesture direction).
@@ -1187,11 +1200,11 @@ private fun App(host: BoxHost, externalIntents: MutableStateFlow<Intent?>) {
             targetState = stack.lastOrNull(),
             transitionSpec = {
                 if (forward) {
-                    (slideInHorizontally(tween(260)) { it } + fadeIn(tween(260))) togetherWith
-                        (slideOutHorizontally(tween(260)) { -it / 3 } + fadeOut(tween(260)))
+                    (slideInHorizontally(spring(dampingRatio = 0.92f, stiffness = 380f)) { it } + fadeIn(tween(260))) togetherWith
+                        (slideOutHorizontally(spring(dampingRatio = 0.92f, stiffness = 380f)) { -it / 3 } + fadeOut(tween(260)))
                 } else {
-                    (slideInHorizontally(tween(260)) { -it / 3 } + fadeIn(tween(260))) togetherWith
-                        (slideOutHorizontally(tween(260)) { it } + fadeOut(tween(260)))
+                    (slideInHorizontally(spring(dampingRatio = 0.92f, stiffness = 380f)) { -it / 3 } + fadeIn(tween(260))) togetherWith
+                        (slideOutHorizontally(spring(dampingRatio = 0.92f, stiffness = 380f)) { it } + fadeOut(tween(260)))
                 }
             },
             label = "nav",
@@ -1226,26 +1239,51 @@ private fun App(host: BoxHost, externalIntents: MutableStateFlow<Intent?>) {
 }
 
 /**
- * Bottom bar (compose.21): floating opaque capsule only — glass is
- * reserved for the top bar. Selected item uses the iOS grey pill.
+ * Bottom bar (compose.22): liquid-glass capsule with drag/slide
+ * selection by default; floating opaque capsule and edge bar remain
+ * theme options. Liquid needs the blur backdrop (API 33+), otherwise
+ * falls back to the floating capsule.
  */
 @Composable
-private fun BoxScope.BottomBar(tab: Int, onSelect: (Int) -> Unit) {
-    val navInset = WindowInsets.navigationBars.only(WindowInsetsSides.Bottom)
-        .asPaddingValues().calculateBottomPadding()
-    Box(
-        Modifier.align(Alignment.BottomCenter).fillMaxWidth()
-            .padding(horizontal = 34.dp)
-            .padding(bottom = if (navInset != 0.dp) navInset + 8.dp else 20.dp),
-    ) {
-        Row(
-            Modifier.fillMaxWidth()
-                .shadow(12.dp, RoundedCornerShape(999.dp), clip = false)
-                .background(StashColors.card, RoundedCornerShape(999.dp))
-                .padding(5.dp),
-            horizontalArrangement = Arrangement.SpaceEvenly,
+private fun BoxScope.BottomBar(tab: Int, backdrop: LayerBackdrop?, onSelect: (Int) -> Unit) {
+    if (ThemeState.bottomBarStyle == "liquid" && backdrop != null) {
+        IosLiquidGlassNavigationBar(
+            items = listOf(
+                NavigationItem("首页", MiuixIcons.Home),
+                NavigationItem("代理", MiuixIcons.Layers),
+                NavigationItem("工具", MiuixIcons.Tune),
+            ),
+            selectedIndex = tab,
+            onItemClick = onSelect,
+            backdrop = backdrop,
+            isBlurActive = true,
+            modifier = Modifier.align(Alignment.BottomCenter),
+        )
+    } else if (ThemeState.bottomBarStyle == "edge") {
+        NavigationBar(
+            modifier = Modifier.align(Alignment.BottomCenter),
+            color = StashColors.card.copy(alpha = if (backdrop != null) 0.85f else 1f),
+            showDivider = true,
         ) {
             BottomBarItems(tab, onSelect)
+        }
+    } else {
+        val navInset = WindowInsets.navigationBars.only(WindowInsetsSides.Bottom)
+            .asPaddingValues().calculateBottomPadding()
+        Box(
+            Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+                .padding(horizontal = 34.dp)
+                .padding(bottom = if (navInset != 0.dp) navInset + 8.dp else 20.dp),
+        ) {
+            Row(
+                Modifier.fillMaxWidth()
+                    .shadow(12.dp, RoundedCornerShape(999.dp), clip = false)
+                    .background(StashColors.card, RoundedCornerShape(999.dp))
+                    .padding(5.dp),
+                horizontalArrangement = Arrangement.SpaceEvenly,
+            ) {
+                BottomBarItems(tab, onSelect)
+            }
         }
     }
 }
@@ -1878,7 +1916,7 @@ private fun HomePage(
 
 @Composable
 private fun InfoTile(title: String, subtitle: String, modifier: Modifier, onClick: () -> Unit) {
-    Column(modifier.height(96.dp).squircleSurface(StashColors.card, IosTokens.tileRadius)
+    Column(modifier.height(96.dp).pressScale().squircleSurface(StashColors.card, IosTokens.tileRadius)
         .clickable { onClick() }.padding(IosTokens.cardPadding), verticalArrangement = Arrangement.SpaceBetween) {
         Text(title, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, color = StashColors.text)
         Text(subtitle, fontSize = 13.sp, color = StashColors.secondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
