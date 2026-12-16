@@ -43,7 +43,7 @@ fun getVersionProps(propName: String): String {
 android {
     namespace = "com.sbr.box"
     compileSdk = 37
-    compileSdkMinor = 1
+    compileSdkMinor = 2
     ndkVersion = "28.0.13004108"
     System.getenv("ANDROID_NDK_HOME")?.let { ndkPath = it }
 
