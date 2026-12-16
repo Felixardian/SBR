@@ -92,7 +92,7 @@ jobs:
           version=$(sed -n 's/^VERSION_NAME=//p' version.properties)
           apk=$(find app/build/outputs/apk -name "*arm64-v8a*.apk" | head -1); test -n "$apk"
           echo "APK: $apk"
-          gh release create "v$version" "$apk" --repo "$GITHUB_REPOSITORY" --title "Singbox R $version" --prerelease --notes "Kotlin + Jetpack Compose + Miuix 新客户端。compose.20：B-box 字样清理（.b-box→.sbr、模块格式 sbr-module/.sbrmd 保留旧 .bbmd 兼容、SBR Root CA/sbr_mitm_ca 含旧模块清理）；代理集表单补 override_dialer 全部内核字段（detour/域名解析服务器选择器等）；加入策略组勾选状态修复；首页模式胶囊默认 Rule 常驻、其余模式读配置 clash_mode。可覆盖 compose.12-.19。" || gh release upload "v$version" "$apk" --repo "$GITHUB_REPOSITORY" --clobber
+          gh release create "v$version" "$apk" --repo "$GITHUB_REPOSITORY" --title "Singbox R $version" --prerelease --notes "Kotlin + Jetpack Compose + Miuix 新客户端。compose.21（仅 UI）：顶栏换官方 miuix-glass GlassTopAppBar + GlassIconButton（渐进模糊，低版本/关模糊回退不透明）；卡片/瓷砖 squircle 连续圆角 28（miuix-squircle，Miuix Card 内置）；iOS 灰阶与字号 token（底 #F2F2F7/白卡、深色纯黑+#1C1C1E、次级字 60% 灰、分隔线 #C6C6C8/#38383A、大标题 34/卡标题 20/行 16/辅助 13）；底栏不玻璃，改悬浮不透明胶囊（旧液态/贴边样式自动迁移，主题页移除底栏样式）。Miuix 升 0.9.5-rc02（rc03 起移除 miuix-icons），compileSdk 37.2。可覆盖 compose.12-.20。" || gh release upload "v$version" "$apk" --repo "$GITHUB_REPOSITORY" --clobber
       - name: Remove signing key
         if: always()
         run: rm -f app/release.keystore
