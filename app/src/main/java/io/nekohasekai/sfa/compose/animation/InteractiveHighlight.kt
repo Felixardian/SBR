@@ -5,6 +5,7 @@ package io.nekohasekai.sfa.compose.animation
 
 // Adapted from Kyant0/AndroidLiquidGlass — https://github.com/Kyant0/AndroidLiquidGlass (Apache 2.0).
 
+import android.annotation.SuppressLint
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.VectorConverter
 import androidx.compose.animation.core.VisibilityThreshold
@@ -23,6 +24,7 @@ import top.yukonga.miuix.kmp.material.RuntimeShader
 import top.yukonga.miuix.kmp.material.asBrush
 import top.yukonga.miuix.kmp.material.isRuntimeShaderSupported
 
+@SuppressLint("NewApi") // asBrush guarded by isRuntimeShaderSupported()
 internal class InteractiveHighlight(
     private val animationScope: CoroutineScope,
     private val position: (size: Size, offset: Offset) -> Offset = { _, offset -> offset },
