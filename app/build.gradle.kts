@@ -137,6 +137,7 @@ dependencies {
     implementation("top.yukonga.miuix.kmp:miuix-icons-android:0.9.5-rc02")
     implementation("top.yukonga.miuix.kmp:miuix-blur-android:0.9.5-rc02")
     implementation("top.yukonga.miuix.kmp:miuix-glass-android:0.9.5-rc02")
+    implementation("top.yukonga.miuix.kmp:miuix-material-android:0.9.5-rc02")
     implementation("top.yukonga.miuix.kmp:miuix-squircle-android:0.9.5-rc02")
 
     val lifecycleVersion = "2.11.0"

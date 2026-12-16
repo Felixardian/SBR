@@ -4,7 +4,6 @@
 package io.nekohasekai.sfa.compose.liquid
 
 // Adapted from Kyant0/AndroidLiquidGlass — https://github.com/Kyant0/AndroidLiquidGlass (Apache 2.0).
-// Vendored from the miuix v0.9.4 example app for SBR compose.7; package renamed, see git history for adaptations.
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Stable
@@ -36,7 +35,7 @@ class CombinedBackdrop(
         density: Density,
         coordinates: LayoutCoordinates?,
         layerBlock: (GraphicsLayerScope.() -> Unit)?,
-        downscaleFactor: Int,
+        downscaleFactor: Float,
     ) {
         with(first) { drawBackdrop(density, coordinates, layerBlock, downscaleFactor) }
         with(second) { drawBackdrop(density, coordinates, layerBlock, downscaleFactor) }

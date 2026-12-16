@@ -4,7 +4,6 @@
 package io.nekohasekai.sfa.compose.animation
 
 // Adapted from Kyant0/AndroidLiquidGlass — https://github.com/Kyant0/AndroidLiquidGlass (Apache 2.0).
-// Vendored from the miuix v0.9.4 example app for SBR compose.7; package renamed, see git history for adaptations.
 
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.spring
@@ -164,12 +163,6 @@ internal suspend fun PointerInputScope.inspectDragGestures(
     onDrag: (change: PointerInputChange, dragAmount: Offset) -> Unit,
 ) {
     awaitEachGesture {
-        // Verbatim from the miuix example: do NOT consume changes here.
-        // Two detectors share this gesture (damped drag + interactive
-        // highlight); consuming in one makes drag() return null in the
-        // other, cancelling the capsule drag. The bar is the topmost
-        // sibling over the page, so page scrolling never sees touches
-        // that start on the bar.
         val initialDown = awaitFirstDown(false, PointerEventPass.Initial)
         val down = awaitFirstDown(false)
         onDragStart(down)
