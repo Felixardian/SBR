@@ -101,7 +101,7 @@ import top.yukonga.miuix.kmp.theme.LocalContentColor
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.utils.Platform
 import top.yukonga.miuix.kmp.utils.platform
-import ui.isInDarkTheme
+import io.nekohasekai.sfa.compose.StashColors
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.atan2
@@ -211,7 +211,7 @@ internal fun IosLiquidGlassNavigationBar(
     modifier: Modifier = Modifier,
     badge: (Int) -> (@Composable () -> Unit)? = { null },
 ) {
-    val isDark = isInDarkTheme()
+    val isDark = StashColors.dark
     val pillShape = remember { CircleShape }
     val accentColor = MiuixTheme.colorScheme.primary
     val tabContentColor = MiuixTheme.colorScheme.onSurface
