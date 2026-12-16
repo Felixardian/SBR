@@ -36,12 +36,12 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.core.content.ContextCompat
@@ -65,10 +65,8 @@ import android.provider.OpenableColumns
 import io.nekohasekai.sfa.database.ProfileContent
 import io.nekohasekai.sfa.database.ProfileManager
 import io.nekohasekai.sfa.database.TypedProfile
-import io.nekohasekai.sfa.compose.liquid.IosLiquidGlassNavigationBar
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import top.yukonga.miuix.kmp.basic.NavigationItem
 import io.nekohasekai.sfa.database.Settings
 import io.nekohasekai.sfa.flutter.BoxHost
 import io.nekohasekai.sfa.flutter.BoxNodeSubscriptions
@@ -90,9 +88,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
-import top.yukonga.miuix.kmp.basic.NavigationBar
-import top.yukonga.miuix.kmp.blur.LayerBackdrop
-import top.yukonga.miuix.kmp.blur.layerBackdrop
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.SnackbarHost
@@ -130,6 +125,10 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.theme.ThemeController
 import top.yukonga.miuix.kmp.theme.darkColorScheme
 import top.yukonga.miuix.kmp.theme.lightColorScheme
+import top.yukonga.miuix.kmp.theme.defaultTextStyles
+import top.yukonga.miuix.kmp.squircle.squircleSurface
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.unit.em
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
@@ -277,7 +276,9 @@ class MainActivity : ComponentActivity() {
                         primary = ThemeState.accent, primaryVariant = ThemeState.accent,
                         background = Color.White, surface = Color(0xFFF2F2F7),
                         surfaceVariant = Color.White, surfaceContainer = Color.White,
-                        onSurface = Color.Black, dividerLine = Color(0xFFE5E5EA),
+                        surfaceContainerHigh = Color.White,
+                        onSurface = Color.Black, onSurfaceVariantSummary = IosTokens.lightSecondary,
+                        dividerLine = IosTokens.lightSeparator,
                     ),
                     darkColors = darkColorScheme(
                         primary = ThemeState.accent, primaryVariant = ThemeState.accent,
@@ -285,12 +286,32 @@ class MainActivity : ComponentActivity() {
                         surface = if (ThemeState.pureBlack) Color.Black else Color(0xFF242424),
                         surfaceVariant = Color(0xFF242424),
                         surfaceContainer = if (ThemeState.pureBlack) Color(0xFF1C1C1E) else Color(0xFF2C2C2E),
-                        onSurface = Color.White, dividerLine = Color(0xFF38383A),
+                        surfaceContainerHigh = Color(0xFF2C2C2E),
+                        onSurface = Color.White, onSurfaceVariantSummary = IosTokens.darkSecondary,
+                        dividerLine = IosTokens.darkSeparator,
                     ),
                     keyColor = null,
                 )
             }
-            MiuixTheme(controller = controller) { App(host, externalIntents) }
+            MiuixTheme(
+                controller = controller,
+                textStyles = defaultTextStyles(
+                    main = TextStyle(fontSize = 16.sp),
+                    paragraph = TextStyle(fontSize = 16.sp, lineHeight = 1.25f.em),
+                    body1 = TextStyle(fontSize = 16.sp),
+                    body2 = TextStyle(fontSize = 14.sp),
+                    button = TextStyle(fontSize = 15.sp, fontWeight = FontWeight.SemiBold),
+                    footnote1 = TextStyle(fontSize = 13.sp),
+                    footnote2 = TextStyle(fontSize = 11.sp),
+                    headline1 = TextStyle(fontSize = 17.sp, fontWeight = FontWeight.SemiBold),
+                    headline2 = TextStyle(fontSize = 16.sp, fontWeight = FontWeight.Medium),
+                    subtitle = TextStyle(fontSize = 13.sp, fontWeight = FontWeight.Medium),
+                    title1 = TextStyle(fontSize = IosTokens.largeTitle, fontWeight = FontWeight.Bold, letterSpacing = (-0.02f).em),
+                    title2 = TextStyle(fontSize = 28.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.02f).em),
+                    title3 = TextStyle(fontSize = IosTokens.cardTitle, fontWeight = FontWeight.SemiBold),
+                    title4 = TextStyle(fontSize = 17.sp, fontWeight = FontWeight.SemiBold),
+                ),
+            ) { App(host, externalIntents) }
         }
         // Only a fresh create handles the launching intent; recreation
         // after rotation/process death must not re-import the same share.
@@ -1018,13 +1039,7 @@ private fun App(host: BoxHost, externalIntents: MutableStateFlow<Intent?>) {
         // its glass backdrop (null = opaque bar: blur off, floating
         // style, or API < 33). Tab pages reserve ~116dp at the bottom
         // so the overlay bar never hides the last item.
-        val bottomBackdrop = rememberGlassBackdrop(
-            ThemeState.blurEnabled && ThemeState.bottomBarStyle in setOf("edge", "liquid"),
-        )
-        Box(
-            Modifier.fillMaxSize().statusBarsPadding()
-                .then(if (bottomBackdrop != null) Modifier.layerBackdrop(bottomBackdrop) else Modifier),
-        ) {
+        Box(Modifier.fillMaxSize().statusBarsPadding()) {
                 when (tab) {
                     0 -> HomePage(displayProfileName(selectedProfile?.name ?: "配置"), status, config, groupsState.groups,
                         onProfiles = { push(Dest.Profiles) },
@@ -1164,7 +1179,7 @@ private fun App(host: BoxHost, externalIntents: MutableStateFlow<Intent?>) {
                     else -> ToolsPage(onOpenPage = { push(it) })
                 }
         }
-        BottomBar(tab = tab, backdrop = bottomBackdrop) { tab = it }
+        BottomBar(tab = tab) { tab = it }
 
         // Full-screen page stack with directional slide (push from right,
         // pop back to right, matching the edge gesture direction).
@@ -1211,66 +1226,26 @@ private fun App(host: BoxHost, externalIntents: MutableStateFlow<Intent?>) {
 }
 
 /**
- * Bottom bar in three styles: floating classic capsule, liquid-glass
- * capsule, or edge-to-edge full-width bar
- * (blurred when blur is on). Falls back to opaque when [backdrop] is
- * null. Capsule aligns with the 16dp card margin.
+ * Bottom bar (compose.21): floating opaque capsule only — glass is
+ * reserved for the top bar. Selected item uses the iOS grey pill.
  */
 @Composable
-private fun BoxScope.BottomBar(tab: Int, backdrop: LayerBackdrop?, onSelect: (Int) -> Unit) {
-    // Only touch blur classes when a backdrop exists (API 33+).
-    val highlight = if (backdrop != null) glassHighlight() else null
-    if (ThemeState.bottomBarStyle == "liquid" && backdrop != null) {
-        // Liquid-glass capsule (vendored miuix example). Needs the blur
-        // backdrop, so API < 33 / blur off falls through to classic below.
-        IosLiquidGlassNavigationBar(
-            items = listOf(
-                NavigationItem("首页", MiuixIcons.Home),
-                NavigationItem("代理", MiuixIcons.Layers),
-                NavigationItem("工具", MiuixIcons.Tune),
-            ),
-            selectedIndex = tab,
-            onItemClick = onSelect,
-            backdrop = backdrop,
-            isBlurActive = true,
-            modifier = Modifier.align(Alignment.BottomCenter),
-        )
-    } else if (ThemeState.bottomBarStyle == "edge") {
-        NavigationBar(
-            modifier = Modifier.align(Alignment.BottomCenter)
-                .glassBlur(backdrop, RectangleShape, StashColors.card.copy(alpha = 0.8f)),
-            color = if (backdrop != null) Color.Transparent else StashColors.card,
-            showDivider = true,
+private fun BoxScope.BottomBar(tab: Int, onSelect: (Int) -> Unit) {
+    val navInset = WindowInsets.navigationBars.only(WindowInsetsSides.Bottom)
+        .asPaddingValues().calculateBottomPadding()
+    Box(
+        Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+            .padding(horizontal = 34.dp)
+            .padding(bottom = if (navInset != 0.dp) navInset + 8.dp else 20.dp),
+    ) {
+        Row(
+            Modifier.fillMaxWidth()
+                .shadow(12.dp, RoundedCornerShape(999.dp), clip = false)
+                .background(StashColors.card, RoundedCornerShape(999.dp))
+                .padding(5.dp),
+            horizontalArrangement = Arrangement.SpaceEvenly,
         ) {
             BottomBarItems(tab, onSelect)
-        }
-    } else {
-        // Self-drawn capsule: miuix FloatingNavigationBar hard-codes
-        // 26dp+inset bottom padding (36dp when inset is 0) on top of
-        // ours, which floated the bar far above the bottom edge.
-        val navInset = WindowInsets.navigationBars.only(WindowInsetsSides.Bottom)
-            .asPaddingValues().calculateBottomPadding()
-        Box(
-            Modifier.align(Alignment.BottomCenter).fillMaxWidth()
-                .padding(horizontal = 16.dp)
-                .padding(bottom = if (navInset != 0.dp) navInset + 8.dp else 12.dp),
-        ) {
-            Row(
-                Modifier.fillMaxWidth()
-                    .glassBlur(
-                        backdrop, RoundedCornerShape(999.dp),
-                        StashColors.card.copy(alpha = 0.6f), highlight = highlight,
-                    )
-                    .then(
-                        if (backdrop == null) Modifier.background(
-                            StashColors.card, RoundedCornerShape(999.dp),
-                        ) else Modifier,
-                    )
-                    .padding(4.dp),
-                horizontalArrangement = Arrangement.SpaceEvenly,
-            ) {
-                BottomBarItems(tab, onSelect)
-            }
         }
     }
 }
@@ -1284,7 +1259,7 @@ private fun RowScope.BottomBarItems(tab: Int, onSelect: (Int) -> Unit) {
     ).forEachIndexed { index, (label, icon) ->
         Column(
             Modifier.weight(1f).clip(RoundedCornerShape(999.dp))
-                .background(if (tab == index) StashColors.blue.copy(alpha = 0.12f) else Color.Transparent)
+                .background(if (tab == index) (if (StashColors.dark) Color(0xFF2C2C2E) else Color(0xFFE9E9EE)) else Color.Transparent)
                 .clickable { onSelect(index) }.padding(vertical = 6.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
@@ -1803,8 +1778,7 @@ private fun HomePage(
                     ) {
                         Column(
                             Modifier.width(168.dp)
-                                .clip(RoundedCornerShape(16.dp))
-                                .background(StashColors.card)
+                                .squircleSurface(StashColors.card, 24.dp)
                                 .padding(vertical = 6.dp),
                         ) {
                             clashModes.forEachIndexed { index, item ->
@@ -1828,9 +1802,9 @@ private fun HomePage(
                 }
             }
         }
-        Spacer(Modifier.height(12.dp))
+        Spacer(Modifier.height(IosTokens.cardSpacing))
         StashCard {
-            Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.fillMaxWidth().padding(IosTokens.cardPadding), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text(when (status) { Status.Started -> "运行中"; Status.Starting -> "启动中"; Status.Stopping -> "停止中"; else -> "未连接" },
                         fontSize = 20.sp, fontWeight = FontWeight.Bold, color = StashColors.text,
@@ -1859,12 +1833,12 @@ private fun HomePage(
                 }
             }
         }
-        Spacer(Modifier.height(12.dp))
+        Spacer(Modifier.height(IosTokens.cardSpacing))
         listOf(
             Triple("模块", MiuixIcons.Layers, StashColors.purple),
             Triple("MitM", MiuixIcons.Lock, StashColors.blue),
         ).chunked(2).forEach { row ->
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(IosTokens.cardSpacing)) {
                 row.forEach { (title, icon, color) ->
                     SwitchTile(icon, color, title, switches[title] == true,
                         onToggle = { onToggleSwitch(title, it) },
@@ -1872,7 +1846,7 @@ private fun HomePage(
                         modifier = Modifier.weight(1f))
                 }
             }
-            Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(IosTokens.cardSpacing))
         }
         StashCard {
             FormRow("代理", runtimeGroups.firstOrNull()?.selected ?: "${config.groups.size} 个策略组", chevron = true) {
@@ -1885,8 +1859,8 @@ private fun HomePage(
                 onOpenPage(Dest.Connections)
             }
         }
-        Spacer(Modifier.height(12.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Spacer(Modifier.height(IosTokens.cardSpacing))
+        Row(horizontalArrangement = Arrangement.spacedBy(IosTokens.cardSpacing)) {
             InfoTile("规则", "${config.rules.size} 条 · ${config.ruleSets.size} 规则集", Modifier.weight(1f)) {
                 onOpenPage(Dest.Rules)
             }
@@ -1894,8 +1868,8 @@ private fun HomePage(
                 onOpenPage(Dest.Dns)
             }
         }
-        Spacer(Modifier.height(12.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Spacer(Modifier.height(IosTokens.cardSpacing))
+        Row(horizontalArrangement = Arrangement.spacedBy(IosTokens.cardSpacing)) {
             InfoTile("流量统计", todayTraffic?.let { "今天 $it" } ?: "查看", Modifier.weight(1f)) { onOpenPage(Dest.Traffic) }
             InfoTile("日志", "查看", Modifier.weight(1f)) { onOpenPage(Dest.Logs) }
         }
@@ -1904,8 +1878,8 @@ private fun HomePage(
 
 @Composable
 private fun InfoTile(title: String, subtitle: String, modifier: Modifier, onClick: () -> Unit) {
-    Column(modifier.height(84.dp).clip(RoundedCornerShape(20.dp)).background(StashColors.card)
-        .clickable { onClick() }.padding(16.dp), verticalArrangement = Arrangement.SpaceBetween) {
+    Column(modifier.height(96.dp).squircleSurface(StashColors.card, IosTokens.tileRadius)
+        .clickable { onClick() }.padding(IosTokens.cardPadding), verticalArrangement = Arrangement.SpaceBetween) {
         Text(title, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, color = StashColors.text)
         Text(subtitle, fontSize = 13.sp, color = StashColors.secondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
@@ -1927,7 +1901,7 @@ private fun ProxiesPage(
     var providerTab by remember { mutableStateOf(false) }
     val expanded = remember { mutableStateMapOf<String, Boolean>() }
     Column(Modifier.fillMaxSize().padding(horizontal = 16.dp).padding(top = 12.dp)) {
-        Text("代理", fontSize = 28.sp, fontWeight = FontWeight.Bold, color = StashColors.text)
+        Text("代理", fontSize = IosTokens.largeTitle, fontWeight = FontWeight.Bold, color = StashColors.text)
         Spacer(Modifier.height(10.dp))
         Segmented(listOf("代理", "提供商"), if (providerTab) 1 else 0) { providerTab = it == 1 }
         Spacer(Modifier.height(12.dp))
@@ -2170,7 +2144,7 @@ private fun ProxiesPage(
 @Composable
 private fun ToolsPage(onOpenPage: (Dest) -> Unit) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(top = 12.dp, bottom = 104.dp)) {
-        Text("工具", fontSize = 28.sp, fontWeight = FontWeight.Bold, color = StashColors.text)
+        Text("工具", fontSize = IosTokens.largeTitle, fontWeight = FontWeight.Bold, color = StashColors.text)
         GroupTitle("工具")
         StashCard {
             listOf(

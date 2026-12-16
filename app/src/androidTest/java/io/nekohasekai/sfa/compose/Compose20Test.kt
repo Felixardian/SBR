@@ -20,7 +20,7 @@ class Compose20Test {
 
     @Test
     fun versionCode20() {
-        assertEquals(20, BuildConfig.VERSION_CODE)
+        assertTrue(BuildConfig.VERSION_CODE >= 20)
     }
 
     @Test

@@ -33,6 +33,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
+import top.yukonga.miuix.kmp.squircle.squircleClip
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -161,7 +162,7 @@ internal fun QrScannerPage(title: String, onBack: () -> Unit, onResult: (String)
             else -> {
                 Box(
                     Modifier.fillMaxWidth().aspectRatio(3f / 4f)
-                        .clip(RoundedCornerShape(24.dp)).background(Color.Black),
+                        .squircleClip(IosTokens.cardRadius).background(Color.Black),
                 ) {
                     key(bindAttempt) {
                         CameraPreview(
@@ -173,7 +174,7 @@ internal fun QrScannerPage(title: String, onBack: () -> Unit, onResult: (String)
                     }
                     Box(
                         Modifier.align(Alignment.Center).size(220.dp)
-                            .border(2.dp, Color.White.copy(alpha = 0.9f), RoundedCornerShape(24.dp)),
+                            .border(2.dp, Color.White.copy(alpha = 0.9f), RoundedCornerShape(IosTokens.cardRadius)),
                     )
                 }
                 Spacer(Modifier.height(12.dp))

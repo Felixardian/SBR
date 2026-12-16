@@ -7,10 +7,13 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
-import top.yukonga.miuix.kmp.basic.SmallTopAppBar
+import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
+import top.yukonga.miuix.kmp.glass.GlassTopAppBar
+import top.yukonga.miuix.kmp.glass.GlassTopAppBarDefaults
+import top.yukonga.miuix.kmp.glass.GlassIconButton
+import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.InputField
 import top.yukonga.miuix.kmp.basic.SearchBar
 import top.yukonga.miuix.kmp.icon.MiuixIcons
@@ -22,7 +25,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalContext
@@ -30,11 +32,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import android.content.Context
 import java.security.MessageDigest
-import top.yukonga.miuix.kmp.blur.blur
-import top.yukonga.miuix.kmp.blur.drawBackdrop
 import top.yukonga.miuix.kmp.blur.layerBackdrop
-import io.nekohasekai.sfa.compose.liquid.lens
-import io.nekohasekai.sfa.compose.liquid.vibrancy
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -199,12 +197,11 @@ internal data class FieldSpec(
 )
 
 /**
- * Full-screen page scaffold with an overlay top bar. The scroll content
- * extends behind the bar and is captured as the glass backdrop, so with
- * blur on (API 33+) the bar shows the blurred content scrolling under
- * it; with blur off / unsupported / opaque style the bar is solid and
- * the layout is identical to the pre-glass version. The content top
- * reserve is the measured bar height, so GroupTitle spacing is kept.
+ * Full-screen page scaffold with the official Miuix GlassTopAppBar
+ * (miuix-glass, compose.21). Scroll content extends behind the bar and
+ * is captured as its backdrop, so the glass band/buttons blur content
+ * scrolling under them; blur off / opaque style passes no backdrop and
+ * the bar falls back to its opaque fill. Bottom bar stays non-glass.
  */
 @Composable
 private fun GlassTopScaffold(
@@ -213,9 +210,10 @@ private fun GlassTopScaffold(
     actions: @Composable RowScope.() -> Unit,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    val backdrop = rememberGlassBackdrop(
-        ThemeState.blurEnabled && ThemeState.topBarStyle == "liquid",
-    )
+    val glass = ThemeState.blurEnabled && ThemeState.topBarStyle == "liquid"
+    val backdrop = rememberGlassBackdrop(glass)
+    val scrollState = rememberScrollState()
+    val scrollBehavior = MiuixScrollBehavior()
     val density = LocalDensity.current
     var barHeight by remember { mutableStateOf(96.dp) }
     Box(Modifier.fillMaxSize().background(StashColors.background)) {
@@ -223,45 +221,28 @@ private fun GlassTopScaffold(
             Modifier.fillMaxSize()
                 .then(if (backdrop != null) Modifier.layerBackdrop(backdrop) else Modifier)
                 .navigationBarsPadding()
-                .padding(horizontal = 16.dp).padding(bottom = 16.dp)
-                .verticalScroll(rememberScrollState()),
+                .padding(horizontal = IosTokens.pagePadding).padding(bottom = 16.dp)
+                .verticalScroll(scrollState),
         ) {
             Spacer(Modifier.height(barHeight))
             content()
         }
-        val topShape = RoundedCornerShape(bottomStart = 24.dp, bottomEnd = 24.dp)
-        val topBlend = StashColors.background.copy(alpha = 0.55f)
-        val topHighlight = if (backdrop != null) glassHighlight() else null
         Box(
             Modifier.fillMaxWidth()
-                .then(
-                    if (backdrop != null) {
-                        // Liquid glass top bar: same vibrancy + blur + lens
-                        // refraction + highlight as the liquid bottom bar.
-                        Modifier.drawBackdrop(
-                            backdrop = backdrop,
-                            shape = { topShape },
-                            effects = {
-                                padding = maxOf(padding, 24.dp.toPx())
-                                vibrancy()
-                                blur(4.dp.toPx(), 4.dp.toPx())
-                                lens(
-                                    refractionHeight = 16.dp.toPx(),
-                                    refractionAmount = 16.dp.toPx(),
-                                )
-                            },
-                            highlight = { topHighlight!! },
-                            onDrawSurface = { drawRect(topBlend) },
-                        )
-                    } else Modifier.background(StashColors.background)
-                )
-                .onSizeChanged { barHeight = with(density) { it.height.toDp() } }
-                .statusBarsPadding()
-                .padding(horizontal = 16.dp).padding(top = 12.dp, bottom = 8.dp),
+                .onSizeChanged { barHeight = with(density) { it.height.toDp() } },
         ) {
-            SmallTopAppBar(
-                title = title, color = Color.Transparent, titleColor = StashColors.text,
+            GlassTopAppBar(
+                title = title,
+                largeTitle = title,
+                expandable = false,
+                progressiveBlur = backdrop != null,
+                isContentScrolled = scrollState.canScrollBackward,
+                backdrop = backdrop,
+                scrollBehavior = scrollBehavior,
+                bandBrush = GlassTopAppBarDefaults.bandBrush(StashColors.background),
                 defaultWindowInsetsPadding = false,
+                modifier = Modifier.statusBarsPadding()
+                    .padding(horizontal = 4.dp).padding(top = 8.dp, bottom = 4.dp),
                 navigationIcon = navigationIcon,
                 actions = actions,
             )
@@ -283,8 +264,16 @@ internal fun FormScaffold(title: String, onCancel: () -> Unit, onDone: () -> Uni
 internal fun ListScaffold(title: String, onBack: () -> Unit, onAdd: (() -> Unit)? = null, content: @Composable ColumnScope.() -> Unit) {
     GlassTopScaffold(
         title = title,
-        navigationIcon = { IconCapsule(MiuixIcons.Back, "返回") { onBack() } },
-        actions = { if (onAdd != null) IconCapsule(MiuixIcons.Add, "添加") { onAdd() } },
+        navigationIcon = {
+            GlassIconButton(onClick = onBack) {
+                Icon(MiuixIcons.Back, contentDescription = "返回", tint = StashColors.text, modifier = Modifier.size(22.dp))
+            }
+        },
+        actions = {
+            if (onAdd != null) GlassIconButton(onClick = onAdd) {
+                Icon(MiuixIcons.Add, contentDescription = "添加", tint = StashColors.text, modifier = Modifier.size(22.dp))
+            }
+        },
         content = content,
     )
 }
@@ -3190,7 +3179,7 @@ internal fun ThemePage(onBack: () -> Unit) {
                 verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text("模糊", fontSize = 16.sp, color = StashColors.text)
-                    Text("顶栏与底栏透出背景内容", fontSize = 13.sp, color = StashColors.secondary)
+                    Text("顶栏透出背景内容，底栏不玻璃", fontSize = 13.sp, color = StashColors.secondary)
                 }
                 IosSwitch(ThemeState.blurEnabled) { ThemeState.updateBlurEnabled(it) }
             }
@@ -3203,18 +3192,8 @@ internal fun ThemePage(onBack: () -> Unit) {
                 insideMargin = PaddingValues(horizontal = 16.dp, vertical = 13.dp),
                 onSelectedIndexChange = { ThemeState.updateTopBarStyle(topStyles[it].first) },
             )
-            Hairline()
-            val bottomStyles = listOf("floating" to "经典",
-                "liquid" to "液态玻璃", "edge" to "贴边")
-            OverlayDropdownPreference(
-                items = bottomStyles.map { it.second },
-                selectedIndex = bottomStyles.indexOfFirst { it.first == ThemeState.bottomBarStyle }.coerceAtLeast(0),
-                title = "底栏样式",
-                insideMargin = PaddingValues(horizontal = 16.dp, vertical = 13.dp),
-                onSelectedIndexChange = { ThemeState.updateBottomBarStyle(bottomStyles[it].first) },
-            )
         }
-        if (!glassBlurSupported()) GroupNote("当前系统版本不支持模糊（需 Android 13+），液态玻璃栏自动回退不透明/经典。")
+        if (!glassBlurSupported()) GroupNote("当前系统版本不支持模糊（需 Android 13+），顶栏玻璃自动回退不透明。")
         GroupTitle("开关")
         StashCard {
             val switchStyles = listOf("normal" to "普通", "liquid" to "液态玻璃")

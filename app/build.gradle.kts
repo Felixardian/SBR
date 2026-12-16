@@ -122,7 +122,9 @@ dependencies {
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.5")
     implementation(files("libs/libbox.aar"))
 
-    // Compose + Miuix (pinned; experimental API)
+    // Compose + Miuix (pinned; experimental API). 0.9.5-rc02 is the
+    // last release with miuix-icons (removed in rc03) and the first
+    // line with official miuix-glass GlassTopAppBar + miuix-squircle.
     val composeBom = platform("androidx.compose:compose-bom:2026.06.01")
     implementation(composeBom)
     implementation("androidx.compose.ui:ui")
@@ -130,10 +132,12 @@ dependencies {
     implementation("androidx.compose.foundation:foundation")
     implementation("androidx.compose.material3:material3")
     implementation("androidx.activity:activity-compose:1.13.0")
-    implementation("top.yukonga.miuix.kmp:miuix-ui-android:0.9.4")
-    implementation("top.yukonga.miuix.kmp:miuix-preference-android:0.9.4")
-    implementation("top.yukonga.miuix.kmp:miuix-icons-android:0.9.4")
-    implementation("top.yukonga.miuix.kmp:miuix-blur-android:0.9.4")
+    implementation("top.yukonga.miuix.kmp:miuix-ui-android:0.9.5-rc02")
+    implementation("top.yukonga.miuix.kmp:miuix-preference-android:0.9.5-rc02")
+    implementation("top.yukonga.miuix.kmp:miuix-icons-android:0.9.5-rc02")
+    implementation("top.yukonga.miuix.kmp:miuix-blur-android:0.9.5-rc02")
+    implementation("top.yukonga.miuix.kmp:miuix-glass-android:0.9.5-rc02")
+    implementation("top.yukonga.miuix.kmp:miuix-squircle-android:0.9.5-rc02")
 
     val lifecycleVersion = "2.11.0"
     val roomVersion = "2.8.4"

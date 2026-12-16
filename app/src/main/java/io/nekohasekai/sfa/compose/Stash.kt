@@ -55,13 +55,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.Shape
-import top.yukonga.miuix.kmp.blur.BlendColorEntry
-import top.yukonga.miuix.kmp.blur.BlurColors
 import top.yukonga.miuix.kmp.blur.LayerBackdrop
-import top.yukonga.miuix.kmp.blur.highlight.Highlight
-import top.yukonga.miuix.kmp.blur.isRuntimeShaderSupported
+import top.yukonga.miuix.kmp.material.isRuntimeShaderSupported
 import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
-import top.yukonga.miuix.kmp.blur.textureBlur
 import android.content.Context
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
@@ -107,7 +103,7 @@ object ThemeState {
         private set
     /** "floating" (classic), "liquid" (liquid-glass capsule,
      *  API 33+ else classic) or "edge". Old "glass" migrates to liquid. */
-    var bottomBarStyle by mutableStateOf("liquid")
+    var bottomBarStyle by mutableStateOf("floating")
         private set
     /** "normal" (Miuix Switch) or "liquid" (self-made glass switch;
      *  miuix example has no liquid Switch). */
@@ -132,9 +128,8 @@ object ThemeState {
         topBarStyle = when (prefs?.getString("top_bar_style", "liquid")) {
             "opaque" -> "opaque"; else -> "liquid"
         }
-        bottomBarStyle = when (val saved = prefs?.getString("bottom_bar_style", "liquid")) {
-            "floating", "edge" -> saved; else -> "liquid"
-        }
+        // compose.21: bottom bar is never glass; migrate old styles.
+        bottomBarStyle = "floating"
         prefs?.edit()?.putString("top_bar_style", topBarStyle)
             ?.putString("bottom_bar_style", bottomBarStyle)?.apply()
         switchStyle = prefs?.getString("switch_style", "normal") ?: "normal"
@@ -146,8 +141,30 @@ object ThemeState {
     fun updateHaptic(value: Int) { haptic = value; prefs?.edit()?.putInt("haptic", value)?.apply() }
     fun updateBlurEnabled(value: Boolean) { blurEnabled = value; prefs?.edit()?.putBoolean("blur_enabled", value)?.apply() }
     fun updateTopBarStyle(value: String) { topBarStyle = if (value == "opaque") value else "liquid"; prefs?.edit()?.putString("top_bar_style", topBarStyle)?.apply() }
-    fun updateBottomBarStyle(value: String) { bottomBarStyle = if (value in setOf("floating", "edge")) value else "liquid"; prefs?.edit()?.putString("bottom_bar_style", bottomBarStyle)?.apply() }
+    fun updateBottomBarStyle(value: String) { bottomBarStyle = "floating"; prefs?.edit()?.putString("bottom_bar_style", bottomBarStyle)?.apply() }
     fun updateSwitchStyle(value: String) { switchStyle = value; prefs?.edit()?.putString("switch_style", value)?.apply() }
+}
+
+/** iOS design tokens (compose.21 preview): squircle 28 cards/tiles,
+ *  system grey scale, 34/20/16/13 type hierarchy. */
+object IosTokens {
+    val cardRadius = 28.dp
+    val tileRadius = 28.dp
+    val pagePadding = 16.dp
+    val cardPadding = 20.dp
+    val cardSpacing = 14.dp
+    val largeTitle = 34.sp
+    val cardTitle = 20.sp
+    val rowTitle = 16.sp
+    val secondaryText = 13.sp
+    val lightBackground = Color(0xFFF2F2F7)
+    val lightCard = Color.White
+    val lightSecondary = Color(0x9E3C3C43)
+    val lightSeparator = Color(0xFFC6C6C8)
+    val darkBackground = Color.Black
+    val darkCard = Color(0xFF1C1C1E)
+    val darkSecondary = Color(0x99EBEBF5)
+    val darkSeparator = Color(0xFF38383A)
 }
 
 object StashColors {
@@ -156,12 +173,28 @@ object StashColors {
     }
     // Page colors read the live Miuix colorScheme (ThemeController), so
     // Monet / accent changes repaint the whole app, not just blue text.
-    val background: Color @Composable get() =
-        if (dark && ThemeState.pureBlack) Color.Black else MiuixTheme.colorScheme.surface
-    val card: Color @Composable get() = MiuixTheme.colorScheme.surfaceContainer
-    val text: Color @Composable get() = MiuixTheme.colorScheme.onSurface
-    val secondary: Color @Composable get() = MiuixTheme.colorScheme.onSurfaceVariantSummary
-    val separator: Color @Composable get() = MiuixTheme.colorScheme.dividerLine
+    val background: Color @Composable get() = when {
+        ThemeState.monet -> if (dark && ThemeState.pureBlack) Color.Black else MiuixTheme.colorScheme.surface
+        dark -> if (ThemeState.pureBlack) IosTokens.darkBackground else Color(0xFF242424)
+        else -> IosTokens.lightBackground
+    }
+    val card: Color @Composable get() = when {
+        ThemeState.monet -> MiuixTheme.colorScheme.surfaceContainer
+        dark -> if (ThemeState.pureBlack) IosTokens.darkCard else Color(0xFF2C2C2E)
+        else -> IosTokens.lightCard
+    }
+    val text: Color @Composable get() =
+        if (ThemeState.monet) MiuixTheme.colorScheme.onSurface else if (dark) Color.White else Color.Black
+    val secondary: Color @Composable get() = when {
+        ThemeState.monet -> MiuixTheme.colorScheme.onSurfaceVariantSummary
+        dark -> IosTokens.darkSecondary
+        else -> IosTokens.lightSecondary
+    }
+    val separator: Color @Composable get() = when {
+        ThemeState.monet -> MiuixTheme.colorScheme.dividerLine
+        dark -> IosTokens.darkSeparator
+        else -> IosTokens.lightSeparator
+    }
     val blue: Color @Composable get() = MiuixTheme.colorScheme.primary
     val green = Color(0xFF34C759)
     val orange = Color(0xFFFF9500)
@@ -316,41 +349,18 @@ fun SwipeDeleteRow(
 }
 
 /**
- * Glass-bar backdrop: captures the page content behind a bar for
- * [textureBlur]. Returns null when blur is off or the device lacks
- * runtime-shader support (API < 33); callers then draw the bar opaque.
- * Follows the miuix 0.9.4 example (rememberBlurBackdrop / BlurredBar).
+ * Glass top-bar backdrop: captures page content behind GlassTopAppBar.
+ * Returns null when blur is off or the device lacks runtime-shader
+ * support (API < 33); the bar then uses its opaque fallback fill.
  */
 @Composable
 fun rememberGlassBackdrop(active: Boolean): LayerBackdrop? {
     if (!active || !isRuntimeShaderSupported()) return null
-    val background = StashColors.background
-    return rememberLayerBackdrop {
-        drawRect(background)
-        drawContent()
-    }
+    return rememberLayerBackdrop(backgroundColor = StashColors.background)
 }
 
 /** True when the device can render the glass blur at all (API 33+). */
 fun glassBlurSupported(): Boolean = isRuntimeShaderSupported()
-
-/** Applies the glass blur when [backdrop] exists; no-op (opaque) otherwise. */
-fun Modifier.glassBlur(
-    backdrop: LayerBackdrop?,
-    shape: Shape = RectangleShape,
-    blend: Color,
-    highlight: Highlight? = null,
-): Modifier = if (backdrop == null) this else textureBlur(
-    backdrop = backdrop,
-    shape = shape,
-    blurRadius = 25f,
-    colors = BlurColors(blendColors = listOf(BlendColorEntry(color = blend))),
-    highlight = highlight,
-)
-
-@Composable
-fun glassHighlight(): Highlight =
-    if (StashColors.dark) Highlight.GlassStrokeMiddleDark else Highlight.GlassStrokeMiddleLight
 
 @Composable
 fun GroupTitle(title: String, modifier: Modifier = Modifier) {
@@ -364,10 +374,10 @@ fun GroupNote(text: String) {
 
 @Composable
 fun StashCard(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
-    // Miuix Card with Stash metrics: white/deep-grey, 20dp radius, no inner margin.
+    // Miuix Card (squircleSurface internally in 0.9.5) at iOS 28 radius.
     Card(
         modifier = modifier.fillMaxWidth(),
-        cornerRadius = 20.dp,
+        cornerRadius = IosTokens.cardRadius,
         insideMargin = PaddingValues(0.dp),
         colors = CardDefaults.defaultColors(color = StashColors.card, contentColor = StashColors.text),
         content = content,
@@ -737,8 +747,8 @@ fun DelayChip(delay: Int) {
 fun SwitchTile(icon: ImageVector, iconColor: Color, title: String, checked: Boolean, onToggle: (Boolean) -> Unit, onOpen: () -> Unit, modifier: Modifier = Modifier) {
     // Miuix Card (clickable) + Miuix Switch, Stash tile layout.
     Card(
-        modifier = modifier.height(104.dp), cornerRadius = 20.dp,
-        insideMargin = PaddingValues(16.dp),
+        modifier = modifier.height(112.dp), cornerRadius = IosTokens.tileRadius,
+        insideMargin = PaddingValues(IosTokens.cardPadding),
         colors = CardDefaults.defaultColors(color = StashColors.card, contentColor = StashColors.text),
         onClick = onOpen,
     ) {

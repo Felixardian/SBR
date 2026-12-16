@@ -9,6 +9,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
+import top.yukonga.miuix.kmp.squircle.squircleSurface
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
@@ -621,8 +622,7 @@ private fun InstallCaDialog(
     Dialog(onDismissRequest = onDismiss) {
         Column(
             Modifier.fillMaxWidth()
-                .clip(RoundedCornerShape(24.dp))
-                .background(StashColors.card)
+                .squircleSurface(StashColors.card, IosTokens.cardRadius)
                 .padding(20.dp),
         ) {
             Text("安装到系统", fontSize = 18.sp, fontWeight = FontWeight.Bold,
