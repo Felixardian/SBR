@@ -70,6 +70,7 @@ object CrashReportManager {
         this.baseDir = baseDir
         synchronized(archiveAccess) {
             archivePendingJvmCrashReport()
+            archivePendingNativeCrashReport()
             archivePendingUiJvmCrashReports()
         }
         val previous = Thread.getDefaultUncaughtExceptionHandler()
@@ -117,6 +118,7 @@ object CrashReportManager {
 
     suspend fun refresh() = withContext(Dispatchers.IO) {
         synchronized(archiveAccess) {
+            archivePendingNativeCrashReport()
             archivePendingUiJvmCrashReports()
             val reports = scanCrashReports()
             _reports.value = reports
@@ -160,6 +162,29 @@ object CrashReportManager {
         }
     }
 
+    /** Rust kernel panic hook appends to crash.log in the working
+     * directory; archive it as the native crash log so it is
+     * visible on the crash report page after a native crash. */
+    private fun archivePendingNativeCrashReport() {
+        runCatching {
+            val crashFile = File(workingDir, "crash.log")
+            if (!crashFile.exists() || crashFile.length() == 0L) return
+            val crashDate = Date(crashFile.lastModified())
+            val reportDir = nextAvailableReportDir(crashDate)
+            reportDir.mkdirs()
+            crashFile.copyTo(File(reportDir, GO_LOG_FILE_NAME), overwrite = true)
+            crashFile.delete()
+            val metadata = JSONObject().apply {
+                put("source", "RustCore")
+                put("crashedAt", formatTimestampISO8601(crashDate))
+                put("exceptionName", "native panic")
+                put("appVersion", BuildConfig.VERSION_CODE.toString())
+                put("appMarketingVersion", BuildConfig.VERSION_NAME)
+            }
+            File(reportDir, METADATA_FILE_NAME).writeText(metadata.toString())
+        }
+    }
+
     private fun scanCrashReports(): List<CrashReport> {
         val crashReportsDir = File(workingDir, CRASH_REPORTS_DIR_NAME)
         if (!crashReportsDir.isDirectory) return emptyList()
@@ -183,7 +208,7 @@ object CrashReportManager {
         }
         val goLogFile = File(report.directory, GO_LOG_FILE_NAME)
         if (goLogFile.exists()) {
-            files.add(CrashReportFile(CrashReportFile.Kind.GO_LOG, "Go Crash Log", goLogFile))
+            files.add(CrashReportFile(CrashReportFile.Kind.GO_LOG, "Native Crash Log", goLogFile))
         }
         val jvmLogFile = File(report.directory, JVM_LOG_FILE_NAME)
         if (jvmLogFile.exists()) {

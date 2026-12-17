@@ -1,15 +1,15 @@
 name: Build Rust core (sing-box-rust ffi)
 description: >
-  Check out the private Felixardian/sing-box-rust kernel at a pinned
+  Check out the Felixardian/netlab-core kernel at a pinned
   SHA and build libsingbox_ffi.so for the requested ABI (default arm64-v8a). Requires the
   SING_BOX_RUST_TOKEN secret (fine-grained PAT, read-only Contents
-  on Felixardian/sing-box-rust only). Only ever used from
+  on Felixardian/netlab-core only). Only ever used from
   workflow_dispatch / push workflows on the rust-core branch, never
   pull_request_target.
 
 inputs:
   token:
-    description: PAT with read access to Felixardian/sing-box-rust
+    description: PAT with read access to Felixardian/netlab-core
     required: true
   abi:
     description: Android ABI to build (arm64-v8a or x86_64)
@@ -25,15 +25,15 @@ runs:
         SING_BOX_RUST_TOKEN: ${{ inputs.token }}
       run: |
         if [[ -z "$SING_BOX_RUST_TOKEN" ]]; then
-          echo "::error::Missing secret SING_BOX_RUST_TOKEN. Create a fine-grained PAT (Repository access: Felixardian/sing-box-rust only, Permissions: Contents read-only) and add it as the SING_BOX_RUST_TOKEN Actions secret on Felixardian/SBR."
+          echo "::error::Missing secret SING_BOX_RUST_TOKEN. Create a fine-grained PAT (Repository access: Felixardian/netlab-core only, Permissions: Contents read-only) and add it as the SING_BOX_RUST_TOKEN Actions secret on Felixardian/SBR."
           exit 1
         fi
-    - name: Check out sing-box-rust (pinned)
+    - name: Check out kernel (pinned)
       uses: actions/checkout@v5
       with:
-        repository: Felixardian/sing-box-rust
+        repository: Felixardian/netlab-core
         # Pinned kernel commit; bump deliberately, not by branch.
-        ref: 2ea1bb21f49da0ee6e688dcaa40f0b61d68c26fd
+        ref: 705290bd1ca49597c39d938e3bacfbd9b68c3bf0
         path: rust-core
         token: ${{ inputs.token }}
         persist-credentials: false
@@ -51,10 +51,10 @@ runs:
           /home/runner/.cargo/registry
           /home/runner/.cargo/git
           /home/runner/work/SBR/SBR/rust-core/target
-        key: cargo-rustcore-${{ runner.os }}-2ea1bb2-${{ inputs.abi }}-${{ hashFiles('rust-core/Cargo.lock') }}
+        key: cargo-rustcore-${{ runner.os }}-705290b-${{ inputs.abi }}-${{ hashFiles('rust-core/Cargo.lock') }}
         restore-keys: |
-          cargo-rustcore-${{ runner.os }}-2ea1bb2-${{ inputs.abi }}-
-          cargo-rustcore-${{ runner.os }}-2ea1bb2-
+          cargo-rustcore-${{ runner.os }}-705290b-${{ inputs.abi }}-
+          cargo-rustcore-${{ runner.os }}-705290b-
           cargo-rustcore-${{ runner.os }}-
     - name: Build libsingbox_ffi.so (release, ${{ inputs.abi }})
       shell: bash
