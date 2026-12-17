@@ -33,7 +33,7 @@ runs:
       with:
         repository: Felixardian/sing-box-rust
         # Pinned kernel commit; bump deliberately, not by branch.
-        ref: 7bb89db3985019f83c6bf179bb4b16a8d76a2ead
+        ref: 2ea1bb21f49da0ee6e688dcaa40f0b61d68c26fd
         path: rust-core
         token: ${{ inputs.token }}
         persist-credentials: false
@@ -51,10 +51,10 @@ runs:
           /home/runner/.cargo/registry
           /home/runner/.cargo/git
           /home/runner/work/SBR/SBR/rust-core/target
-        key: cargo-rustcore-${{ runner.os }}-7bb89db-${{ inputs.abi }}-${{ hashFiles('rust-core/Cargo.lock') }}
+        key: cargo-rustcore-${{ runner.os }}-2ea1bb2-${{ inputs.abi }}-${{ hashFiles('rust-core/Cargo.lock') }}
         restore-keys: |
-          cargo-rustcore-${{ runner.os }}-7bb89db-${{ inputs.abi }}-
-          cargo-rustcore-${{ runner.os }}-7bb89db-
+          cargo-rustcore-${{ runner.os }}-2ea1bb2-${{ inputs.abi }}-
+          cargo-rustcore-${{ runner.os }}-2ea1bb2-
           cargo-rustcore-${{ runner.os }}-
     - name: Build libsingbox_ffi.so (release, ${{ inputs.abi }})
       shell: bash

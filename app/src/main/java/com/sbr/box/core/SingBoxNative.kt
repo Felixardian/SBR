@@ -109,6 +109,7 @@ object SingBoxNative {
     )
 
     external fun nativeSetProcessingDirectory(handle: Long, directory: String)
+    external fun nativeSetWorkingDirectory(handle: Long, directory: String)
     external fun nativeNotifyScriptEvent(handle: Long, json: String)
 
     // SBR ui_* config transforms (kernel ffi sbffi_ui_*).

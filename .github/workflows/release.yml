@@ -102,7 +102,7 @@ jobs:
           apk=$(find app/build/outputs/apk -name "*arm64-v8a*.apk" | head -1); test -n "$apk"
           echo "APK: $apk"
           case "$version" in *rusttest*) ;; *) echo "::error::version $version is not a rusttest version; refusing to publish"; exit 1;; esac
-          gh release create "v$version" "$apk" --repo "$GITHUB_REPOSITORY" --title "SBR Rust 测试 $version" --draft --notes "Rust 内核隔离测试包（applicationId com.sbr.box.rusttest，与正式版共存，不覆盖 compose 线）。内核 sing-box-rust @7bb89db，Kotlin shim 直调 JNI。修复：DoH 无 close_notify 响应被丢弃导致 rule-set 初始下载 DNS 失败、route resolve/match_only、selector 手动测速、切换节点 cache panic 与中断唤醒、测速中状态不结束。已知不可用：MitM CA 生成/注入、远程控制、STUN/Tailscale 状态、shell/bridge/auto-redirect。" || gh release upload "v$version" "$apk" --repo "$GITHUB_REPOSITORY" --clobber
+          gh release create "v$version" "$apk" --repo "$GITHUB_REPOSITORY" --title "SBR Rust 测试 $version" --draft --notes "Rust 内核隔离测试包（applicationId com.sbr.box.rusttest，与正式版共存，不覆盖 compose 线）。内核 sing-box-rust @2ea1bb2，Kotlin shim 直调 JNI。修复：DoH 无 close_notify 响应被丢弃导致 rule-set 初始下载 DNS 失败、route resolve/match_only、selector 手动测速、切换节点 cache panic 与中断唤醒、测速中状态不结束。已知不可用：MitM CA 生成/注入、远程控制、STUN/Tailscale 状态、shell/bridge/auto-redirect。" || gh release upload "v$version" "$apk" --repo "$GITHUB_REPOSITORY" --clobber
       - name: Remove signing key
         if: always()
         run: rm -f app/release.keystore

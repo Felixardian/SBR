@@ -135,6 +135,12 @@ class CommandServer(
                     overrides?.processingDirectory?.takeIf { it.isNotEmpty() }?.let { directory ->
                         SingBoxNative.nativeSetProcessingDirectory(newHandle, directory)
                     }
+                    // Relative cache paths (./source/*.json) resolve
+                    // under the working dir in the kernel; Android
+                    // process cwd is "/" and not writable.
+                    Libbox.workingPath.takeIf { it.isNotEmpty() }?.let { directory ->
+                        SingBoxNative.nativeSetWorkingDirectory(newHandle, directory)
+                    }
                     SingBoxNative.nativeStart(newHandle)
                     break
                 } catch (error: Exception) {

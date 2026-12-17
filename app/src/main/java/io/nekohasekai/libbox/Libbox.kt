@@ -59,6 +59,8 @@ object Libbox {
     @Volatile
     private var setupOptions: SetupOptions? = null
 
+    val workingPath: String get() = setupOptions?.workingPath.orEmpty()
+
     fun setLocale(locale: String) {
         Log.d(TAG, "setLocale($locale): Rust 测试包无 locale JNI，忽略")
     }
