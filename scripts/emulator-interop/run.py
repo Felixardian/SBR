@@ -714,8 +714,10 @@ def run_checks(args, out_dir, nonce, dns):
         ok, attempts = False, 0
         max_attempts = 3 if TUN_OK else 1
         for attempts in range(1, max_attempts + 1):
-            ok, _ = http_via_app(dns.target_ip, path, nonce,
-                                 host_header="interop.test")
+            # By name: exercises DNS hijack on every reload too.
+            # interop.test -> 203.0.113.10 (unroutable), so success
+            # still proves TUN + protocol + server override.
+            ok, _ = http_via_app("interop.test", path, nonce)
             if ok:
                 break
             time.sleep(3)

@@ -20,6 +20,8 @@ on:
       - "scripts/emulator-interop/**"
       - "app/src/debug/**"
       - "interop-fetch/**"
+      - "app/src/main/java/io/nekohasekai/sfa/bg/VPNService.kt"
+      - "app/src/main/java/io/nekohasekai/libbox/**"
 permissions:
   contents: read
 concurrency:
