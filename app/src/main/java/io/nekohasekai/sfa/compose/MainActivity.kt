@@ -1621,7 +1621,10 @@ private fun JsonEditorPage(initial: String, onBack: () -> Unit, onSave: (String)
         Snack.show(text)
     }
     Box(Modifier.fillMaxSize().background(StashColors.background)) {
-        Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()
+        // imePadding: edge-to-edge + adjustResize does not shrink
+        // the Compose window, so without it the keyboard covers
+        // the cursor line at the bottom of the editor.
+        Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().imePadding()
             .padding(horizontal = 16.dp).padding(top = 12.dp, bottom = 16.dp)) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically) {

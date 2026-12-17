@@ -220,7 +220,7 @@ private fun GlassTopScaffold(
         Column(
             Modifier.fillMaxSize()
                 .then(if (backdrop != null) Modifier.layerBackdrop(backdrop) else Modifier)
-                .navigationBarsPadding()
+                .navigationBarsPadding().imePadding()
                 .padding(horizontal = IosTokens.pagePadding).padding(bottom = 16.dp)
                 .verticalScroll(scrollState),
         ) {
