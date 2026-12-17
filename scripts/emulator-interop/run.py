@@ -705,6 +705,22 @@ def run_checks(args, out_dir, nonce, dns):
                ok and hit,
                f"attempts={attempts} app-uid fetch ok={ok} "
                f"server_hit={hit} dns_queries_delta={dns_delta}")
+        # Isolation: same outbound via mixed inbound (no TUN).
+        # Mixed PASS + TUN FAIL attributes the fault to the TUN
+        # bridge/route path; both FAIL attributes it to the
+        # outbound dial itself.
+        rc, proxies = clash_get("/proxies")
+        print(f"clash proxies after {proto} apply: {proxies[:400]}",
+              flush=True)
+        mixed_path = f"/proto-{proto}-mixed-{nonce}"
+        proc = run(["curl", "-sS", "-m", "15", "--socks5",
+                    "127.0.0.1:12080",
+                    f"http://{dns.target_ip}:{HTTP_PORT}{mixed_path}"],
+                   timeout=25)
+        record(f"protocol-{proto}-mixed", f"protocol:{proto}",
+               nonce in proc.stdout and mixed_path in EchoHandler.hits,
+               f"rc={proc.returncode} body={proc.stdout.strip()[:100]!r} "
+               f"{proc.stderr.strip()[:100]}")
 
     # --- negative control: after stop, the fetch must fail
     result = broadcast("STOP", "stop", timeout=120)
