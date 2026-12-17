@@ -46,7 +46,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.core.content.ContextCompat
 import androidx.core.content.IntentCompat
-import androidx.lifecycle.lifecycleScope
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -256,7 +255,6 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        Snack.scope = lifecycleScope
         host = BoxHost(applicationContext) { method, arg -> handleRequestUi(method, arg) }
         // Every start failure (permission, empty config, service alert)
         // must be visible; without this the power button looked dead.
@@ -552,7 +550,7 @@ private suspend fun importSharedText(
 ) {
     val trimmed = text.trim()
     if (trimmed.isEmpty()) { toast("分享内容为空，未导入"); return }
-    runCatching {
+    runCatchingNotCancelled {
         when {
             trimmed.startsWith("{") -> {
                 JSONObject(trimmed) // validate before saving anything
@@ -615,7 +613,7 @@ private suspend fun handleExternalImport(
                 toast("分享内容为空，未导入"); return
             }
             uris.forEach { uri ->
-                runCatching {
+                runCatchingNotCancelled {
                     val name = displayNameForUri(context, uri)
                     val content = withContext(Dispatchers.IO) {
                         context.contentResolver.openInputStream(uri)?.use { stream ->
@@ -632,7 +630,7 @@ private suspend fun handleExternalImport(
             }
         }
         data != null && data.scheme in setOf("file", "content") -> {
-            runCatching {
+            runCatchingNotCancelled {
                 val name = displayNameForUri(context, data)
                 val content = withContext(Dispatchers.IO) {
                     context.contentResolver.openInputStream(data)?.use { stream ->
@@ -844,7 +842,7 @@ private fun App(host: BoxHost, externalIntents: MutableStateFlow<Intent?>) {
     val reloadGeneration = remember { java.util.concurrent.atomic.AtomicLong(0) }
     suspend fun reload() {
         val generation = reloadGeneration.incrementAndGet()
-        runCatching {
+        runCatchingNotCancelled {
           withContext(Dispatchers.IO) {
             Settings.dataStore.initialize()
             runCatching { profilesApi.ensureDefault() }
@@ -923,10 +921,14 @@ private fun App(host: BoxHost, externalIntents: MutableStateFlow<Intent?>) {
             toast("注意：${baseConfig.lossyWarnings.joinToString("；")}。再次操作确认保存")
             return
         }
-        scope.launch {
+        // AppScope, not the composition scope: popping the page (or the
+        // activity being recreated) must not cancel a save the user
+        // already confirmed, nor turn that cancellation into a
+        // 保存失败 toast per queued save.
+        AppScope.scope.launch {
             saveMutex.withLock {
                 if (profile == null) { toast("无选中配置"); return@withLock }
-                runCatching {
+                runCatchingNotCancelled {
                     withContext(Dispatchers.IO) {
                         profilesApi.save(mapOf(
                             "id" to profile.id, "name" to profile.name,
@@ -954,8 +956,8 @@ private fun App(host: BoxHost, externalIntents: MutableStateFlow<Intent?>) {
         if (ruleSet?.optString("type") != "remote") { toast("本地/直接写入规则集无需更新"); return }
         if (status != Status.Started) { toast("启动服务后可更新规则集"); return }
         toast("更新规则集 $tag 中…")
-        scope.launch {
-            runCatching {
+        AppScope.scope.launch {
+            runCatchingNotCancelled {
                 withContext(Dispatchers.IO) {
                     ruleSetsApi.update(RuleSetUpdateRequest(selectedId, config.revision, tag))
                 }
@@ -965,9 +967,9 @@ private fun App(host: BoxHost, externalIntents: MutableStateFlow<Intent?>) {
     }
     fun refreshProvider(tag: String) {
         val provider = config.providers.firstOrNull { it.optString("tag") == tag }
-        scope.launch {
+        AppScope.scope.launch {
             var stoppedNote: String? = null
-            runCatching {
+            runCatchingNotCancelled {
                 if (status == Status.Started) {
                     withContext(Dispatchers.IO) { subscriptionsApi.updateProvider(selectedId, tag) }
                     kotlinx.coroutines.delay(1200)
@@ -1013,7 +1015,7 @@ private fun App(host: BoxHost, externalIntents: MutableStateFlow<Intent?>) {
             handleExternalImport(
                 context = context, intent = intent, profilesApi = profilesApi,
                 toast = ::toast,
-                onImported = { scope.launch { reload() } },
+                onImported = { AppScope.scope.launch { reload() } },
                 onNodeLinks = { text -> push(Dest.NodeImport(text)) },
             )
         }
@@ -1025,7 +1027,6 @@ private fun App(host: BoxHost, externalIntents: MutableStateFlow<Intent?>) {
     // system handle it (exit). Inner pages with their own stack register a
     // later BackHandler and win while they have sub-pages.
     BackHandler(enabled = stack.isNotEmpty()) { pop() }
-    SideEffect { Snack.scope = scope }
 
     // Miuix Scaffold hosts Overlay dropdowns/dialogs + Snackbar for the
     // whole app (root scaffold, popups render above the page stack).
@@ -1062,7 +1063,7 @@ private fun App(host: BoxHost, externalIntents: MutableStateFlow<Intent?>) {
                         onToggleSwitch = { title, value ->
                             // Whole-config deep copy off the main thread.
                             val base = config
-                            scope.launch(Dispatchers.Default) {
+                            AppScope.scope.launch(Dispatchers.Default) {
                                 val root = base.root.deepCopy()
                                 val experimental = root.ensureObject("experimental")
                                 if (title == "模块" &&
@@ -1098,7 +1099,7 @@ private fun App(host: BoxHost, externalIntents: MutableStateFlow<Intent?>) {
                             // if it took effect.
                             val mode = label
                             val base = config
-                            scope.launch(Dispatchers.Default) {
+                            AppScope.scope.launch(Dispatchers.Default) {
                                 val root = base.root.deepCopy()
                                 if (mode != "Rule" && mode !in clashModeValues(root)) {
                                     withContext(Dispatchers.Main) { toast("配置无 clash_mode=$mode 规则，未切换") }
@@ -1107,11 +1108,11 @@ private fun App(host: BoxHost, externalIntents: MutableStateFlow<Intent?>) {
                                         .put("default_mode", mode)
                                     withContext(Dispatchers.Main) {
                                         saveRoot(root, quiet = true) {
-                                            if (status == Status.Started) scope.launch(Dispatchers.IO) {
+                                            if (status == Status.Started) AppScope.scope.launch(Dispatchers.IO) {
                                                 // Save reloads the core with the new
                                                 // rules/default; dispatch again so the
                                                 // running mode and its cache agree.
-                                                runCatching { Libbox.newStandaloneCommandClient().setClashMode(mode) }
+                                                runCatchingNotCancelled { Libbox.newStandaloneCommandClient().setClashMode(mode) }
                                                     .onSuccess { withContext(Dispatchers.Main) { toast("已切换到 $label 模式") } }
                                                     .onFailure { error ->
                                                         // Revert default_mode so the
@@ -1134,7 +1135,7 @@ private fun App(host: BoxHost, externalIntents: MutableStateFlow<Intent?>) {
                     1 -> ProxiesPage(config, groupsState.groups, status, providerInfo,
                         groupsLoading = groupsState.isLoading,
                         remoteActive = remoteServer != null,
-                        onRetryGroups = { scope.launch { reload() } },
+                        onRetryGroups = { AppScope.scope.launch { reload() } },
                         testingGroups = testingGroups,
                         onTest = { tag ->
                             testingGroups[tag] = System.currentTimeMillis()
@@ -1145,7 +1146,7 @@ private fun App(host: BoxHost, externalIntents: MutableStateFlow<Intent?>) {
                                 // urlTest blocks until probes finish;
                                 // clear the testing state as soon as
                                 // it returns (success or failure).
-                                runCatching { CommandTarget.standaloneClient().urlTest(tag) }
+                                runCatchingNotCancelled { CommandTarget.standaloneClient().urlTest(tag) }
                                     .onFailure { withContext(Dispatchers.Main) { toast(it.message ?: "测速失败") } }
                                 withContext(Dispatchers.Main) {
                                     testingGroups.remove(tag)
@@ -1166,12 +1167,12 @@ private fun App(host: BoxHost, externalIntents: MutableStateFlow<Intent?>) {
                                 // Runtime selection on the remote core,
                                 // not a local config edit.
                                 scope.launch(Dispatchers.IO) {
-                                    runCatching { CommandTarget.standaloneClient().selectOutbound(group, node) }
+                                    runCatchingNotCancelled { CommandTarget.standaloneClient().selectOutbound(group, node) }
                                         .onFailure { withContext(Dispatchers.Main) { toast(it.message ?: "选择失败") } }
                                 }
                             } else {
                                 val base = config
-                                scope.launch(Dispatchers.Default) {
+                                AppScope.scope.launch(Dispatchers.Default) {
                                     val root = base.root.deepCopy()
                                     // Only the first same-tag group is the
                                     // target; setting default on every
@@ -1190,7 +1191,7 @@ private fun App(host: BoxHost, externalIntents: MutableStateFlow<Intent?>) {
                             }
                         }) { group, node ->
                         scope.launch(Dispatchers.IO) {
-                            runCatching { CommandTarget.standaloneClient().selectOutbound(group, node) }
+                            runCatchingNotCancelled { CommandTarget.standaloneClient().selectOutbound(group, node) }
                                 .onFailure { withContext(Dispatchers.Main) { toast(it.message ?: "选择失败") } }
                         }
                     }
@@ -1222,10 +1223,10 @@ private fun App(host: BoxHost, externalIntents: MutableStateFlow<Intent?>) {
                         onBack = ::pop, onPush = ::push,
                         onSaveRoot = { root, popAfter -> saveRoot(root, popAfter) },
                         onSaveRootQuiet = { root -> saveRoot(root, quiet = true) },
-                        onReload = { scope.launch { reload() } },
+                        onReload = { AppScope.scope.launch { reload() } },
                         onSelectProfile = { id ->
-                            scope.launch {
-                                runCatching {
+                            AppScope.scope.launch {
+                                runCatchingNotCancelled {
                                     withContext(Dispatchers.IO) { profilesApi.select(id) { host.serviceStatus.value } }
                                 }.onFailure { toast(friendlyError(it, "切换失败")) }
                                 reload()
@@ -1341,7 +1342,7 @@ private fun DestinationPage(
     fun deleteRaw(rawIndex: Int?, arrayOf: (JSONObject) -> JSONArray?) {
         val base = config
         if (rawIndex == null) { toast("条目已变化，请刷新后重试"); return }
-        scope.launch(Dispatchers.Default) {
+        AppScope.scope.launch(Dispatchers.Default) {
             val root = base.root.deepCopy()
             val array = arrayOf(root)
             if (array == null || rawIndex !in 0 until array.length()) {
@@ -1396,6 +1397,7 @@ private fun DestinationPage(
             // never as an empty "{}" the user could save over the file.
             var initial by remember(current?.id, config.revision) { mutableStateOf<String?>(null) }
             var loadError by remember(current?.id, config.revision) { mutableStateOf<String?>(null) }
+            var jsonSaving by remember(current?.id, config.revision) { mutableStateOf(false) }
             LaunchedEffect(current?.id, config.revision) {
                 if (current == null) { loadError = "无选中配置"; return@LaunchedEffect }
                 runCatching { withContext(Dispatchers.IO) { File(current.typed.path).readText() } }
@@ -1414,8 +1416,14 @@ private fun DestinationPage(
                     StashCard { FormRow("正在读取配置…", "") }
                 }
                 else -> JsonEditorPage(initial = loaded, onBack = onBack) { json ->
-                    scope.launch {
-                        runCatching {
+                    // Ignore repeat taps while a save is in flight: each
+                    // extra tap used to queue another save, and popping
+                    // after the first success cancelled the rest into a
+                    // stack of 保存失败 toasts.
+                    if (jsonSaving) return@JsonEditorPage
+                    jsonSaving = true
+                    AppScope.scope.launch {
+                        runCatchingNotCancelled {
                             val profile = current ?: error("无选中配置")
                             // Refuse syntactically invalid JSON here with a
                             // clear message instead of a core save error.
@@ -1431,7 +1439,7 @@ private fun DestinationPage(
                                 ))
                             }
                         }.onSuccess { toast("已保存"); onBack(); onReload() }
-                            .onFailure { toast(friendlyError(it, "保存失败")) }
+                            .onFailure { jsonSaving = false; toast(friendlyError(it, "保存失败")) }
                     }
                 }
             }
@@ -1541,7 +1549,7 @@ private fun DestinationPage(
                     // Config URL, subscription link, raw JSON or node
                     // links: the shared importer saves the subscription
                     // as a provider instead of dropping the link.
-                    scope.launch {
+                    AppScope.scope.launch {
                         importSharedText(
                             text = text, nameHint = null, profilesApi = profilesApi,
                             toast = toast,
@@ -1564,8 +1572,8 @@ private fun DestinationPage(
                 displayProfileName(profiles.firstOrNull { it.id == selectedId }?.name ?: "配置"),
                 config.root, onBack = onBack,
             ) { name, content ->
-                scope.launch {
-                    runCatching {
+                AppScope.scope.launch {
+                    runCatchingNotCancelled {
                         withContext(Dispatchers.IO) { profilesApi.save(mapOf("name" to name, "content" to content)) }
                     }.onSuccess { toast("已恢复为新配置"); onReload() }
                         .onFailure { toast(friendlyError(it, "恢复失败")) }
@@ -1708,8 +1716,8 @@ private fun ProfileInputPage(kind: String, api: BoxProfiles, onBack: () -> Unit,
     FormScaffold(title, onBack, onDone = {
         if (busy) return@FormScaffold
         busy = true
-        scope.launch {
-            runCatching {
+        AppScope.scope.launch {
+            runCatchingNotCancelled {
               withContext(Dispatchers.IO) {
                 val profileName = name.ifBlank { "新配置" }
                 when (kind) {
@@ -2236,8 +2244,8 @@ private fun ProfilePage(
     var confirmDelete by remember { mutableStateOf<Profile?>(null) }
     val swipeState = rememberSwipeDeleteState()
     val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
-        if (uri != null) scope.launch {
-            runCatching {
+        if (uri != null) AppScope.scope.launch {
+            runCatchingNotCancelled {
                 // Real display name from the provider; lastPathSegment is
                 // an opaque document id like "msf:29" on many pickers.
                 val displayName = withContext(Dispatchers.IO) {
@@ -2274,11 +2282,11 @@ private fun ProfilePage(
         }
         if (remote.isEmpty()) { toast("没有可更新的远程配置"); onChanged(); return }
         refreshing = true
-        scope.launch {
+        AppScope.scope.launch {
             var ok = 0
             var failed = 0
             for (profile in remote) {
-                runCatching { withContext(Dispatchers.IO) { api.update(profile.id) } }
+                runCatchingNotCancelled { withContext(Dispatchers.IO) { api.update(profile.id) } }
                     .onSuccess { ok++ }.onFailure { failed++ }
             }
             refreshing = false
@@ -2310,8 +2318,8 @@ private fun ProfilePage(
                             Box(Modifier.clip(RoundedCornerShape(999.dp)).background(StashColors.red)
                                 .clickable {
                                     confirmDelete = null
-                                    scope.launch {
-                                        runCatching {
+                                    AppScope.scope.launch {
+                                        runCatchingNotCancelled {
                                             withContext(Dispatchers.IO) { api.delete(target.id) }
                                         }.onSuccess { toast("已删除"); onChanged() }
                                             .onFailure { toast(friendlyError(it, "删除失败")) }
@@ -2382,8 +2390,8 @@ private fun ProfilePage(
                 Hairline(58)
                 IconRow(MiuixIcons.Copy, StashColors.green, "复制当前配置", blueLabel = true) {
                     val current = profiles.firstOrNull { it.id == selectedId }
-                    if (current != null) scope.launch {
-                        runCatching {
+                    if (current != null) AppScope.scope.launch {
+                        runCatchingNotCancelled {
                             val content = withContext(Dispatchers.IO) { File(current.typed.path).readText() }
                             withContext(Dispatchers.IO) {
                                 api.save(mapOf("name" to "${current.name} 副本", "content" to content))
@@ -2407,8 +2415,8 @@ private fun RenameProfilePage(
     var name by remember(id) { mutableStateOf(currentName) }
     FormScaffold("改名", onBack, onDone = {
         if (name.isBlank()) { toast("请填写配置名称"); return@FormScaffold }
-        scope.launch {
-            runCatching { withContext(Dispatchers.IO) { api.rename(id, name) } }
+        AppScope.scope.launch {
+            runCatchingNotCancelled { withContext(Dispatchers.IO) { api.rename(id, name) } }
                 .onSuccess { toast("已改名"); onDone() }
                 .onFailure { toast(friendlyError(it, "改名失败")) }
         }
@@ -2477,11 +2485,10 @@ private fun RuleImportPage(config: ConfigInfo, onBack: () -> Unit, onSave: (JSON
                 }
             }
             Spacer(Modifier.height(12.dp))
-            val importScope = rememberCoroutineScope()
             Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(StashColors.blue)
                 .clickable {
                     val base = config; val additions = preview
-                    importScope.launch(Dispatchers.Default) {
+                    AppScope.scope.launch(Dispatchers.Default) {
                         val root = base.root.deepCopy()
                         val rules = root.ensureObject("route").ensureArray("rules")
                         additions.forEach { rules.put(it) }

@@ -139,7 +139,7 @@ internal fun GeneralPage(config: ConfigInfo, onBack: () -> Unit, onSave: (JSONOb
         val base = config
         val snapshotValues = values.toMap(); val snapshotBools = bools.toMap()
         val snapshotHeaders = headers.toMap()
-        scope.launch(Dispatchers.Default) {
+        AppScope.scope.launch(Dispatchers.Default) {
             val root = base.root.deepCopy()
             applyFields(root, specs, snapshotValues, snapshotBools, snapshotHeaders)
             if (rawResolver != null &&
@@ -203,7 +203,7 @@ internal fun DnsPage(config: ConfigInfo, onBack: () -> Unit, onSave: (JSONObject
                     if (rawIndex == null) {
                         Snack.show("条目已变化，请刷新后重试")
                     } else {
-                        scope.launch(Dispatchers.Default) {
+                        AppScope.scope.launch(Dispatchers.Default) {
                             val root = base.root.deepCopy()
                             root.optJSONObject("dns")?.optJSONArray("servers")?.remove(rawIndex)
                             withContext(Dispatchers.Main) { onSaveQuiet(root) }
@@ -236,7 +236,7 @@ internal fun DnsPage(config: ConfigInfo, onBack: () -> Unit, onSave: (JSONObject
                 val base = config
                 val snapshotValues = values.toMap(); val snapshotBools = bools.toMap()
                 val snapshotHeaders = headers.toMap()
-                scope.launch(Dispatchers.Default) {
+                AppScope.scope.launch(Dispatchers.Default) {
                     val root = base.root.deepCopy()
                     applyFields(root.ensureObject("dns"), specs, snapshotValues, snapshotBools, snapshotHeaders)
                     withContext(Dispatchers.Main) { onSave(root) }
@@ -281,7 +281,7 @@ internal fun DnsServerForm(config: ConfigInfo, index: Int?, onClose: () -> Unit,
         val snapshotHeaders = headers.toMap()
         // Filtered index -> raw array index for the replacement.
         val rawIndex = index?.let { config.dnsServersRaw.getOrNull(it) }
-        scope.launch(Dispatchers.Default) {
+        AppScope.scope.launch(Dispatchers.Default) {
             val root = base.root.deepCopy()
             val servers = root.ensureObject("dns").ensureArray("servers")
             val server = existingSnapshot?.deepCopy() ?: JSONObject()
@@ -370,8 +370,8 @@ internal fun NodeImportPage(
             Spacer(Modifier.height(12.dp))
             Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(StashColors.blue)
                 .clickable {
-                    scope.launch {
-                        runCatching {
+                    AppScope.scope.launch {
+                        runCatchingNotCancelled {
                             withContext(Dispatchers.IO) {
                                 val parsed = JSONObject(Libbox.parseUINodes(text.trim()).value)
                                 val nodes = parsed.optJSONArray("nodes") ?: JSONArray()
@@ -864,7 +864,7 @@ internal fun TailscalePage(
 
     fun saveRoot(transform: (JSONObject) -> Unit) {
         val base = config
-        scope.launch(Dispatchers.Default) {
+        AppScope.scope.launch(Dispatchers.Default) {
             val root = base.root.deepCopy()
             transform(root)
             withContext(Dispatchers.Main) { onSave(root) }
@@ -874,7 +874,7 @@ internal fun TailscalePage(
         formError = ""
         val base = config
         val currentStash = stash
-        scope.launch(Dispatchers.Default) {
+        AppScope.scope.launch(Dispatchers.Default) {
             val root = base.root.deepCopy()
             val newStash = setTailscaleEnabled(root, value, currentStash)
             withContext(Dispatchers.Main) {
@@ -1091,8 +1091,8 @@ internal fun WarpPage(
                     .clickable {
                         if (!busy) {
                             busy = true; result = ""
-                            scope.launch {
-                                runCatching {
+                            AppScope.scope.launch {
+                                runCatchingNotCancelled {
                                     val profiles = BoxWarpProfiles(applySelected = applySelected)
                                     val warp = BoxWarp(prepare = profiles::prepare, commit = profiles::commit)
                                     try {
@@ -1238,8 +1238,8 @@ internal fun SettingsPage(onBack: () -> Unit) {
     // Persist with failure surfaced and the switch reverted, instead of
     // silently keeping an optimistic value that was never saved.
     fun save(label: String, revert: () -> Unit, block: () -> Unit) {
-        scope.launch {
-            runCatching { withContext(Dispatchers.IO) { block() } }
+        AppScope.scope.launch {
+            runCatchingNotCancelled { withContext(Dispatchers.IO) { block() } }
                 .onFailure {
                     revert()
                     Snack.show(friendlyError(it, "$label 保存失败"))
@@ -1299,8 +1299,8 @@ internal fun BackupPage(profileName: String, root: JSONObject, onBack: () -> Uni
     val scope = rememberCoroutineScope()
     val exporter = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("application/json")) { uri: Uri? ->
-        if (uri != null) scope.launch {
-            runCatching {
+        if (uri != null) AppScope.scope.launch {
+            runCatchingNotCancelled {
                 withContext(Dispatchers.IO) {
                     // Serialize the whole config off the main thread.
                     val content = prettyJson(root)
@@ -1312,8 +1312,8 @@ internal fun BackupPage(profileName: String, root: JSONObject, onBack: () -> Uni
         }
     }
     val importer = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
-        if (uri != null) scope.launch {
-            runCatching {
+        if (uri != null) AppScope.scope.launch {
+            runCatchingNotCancelled {
                 // Real display name; lastPathSegment is an opaque id
                 // like "msf:29" on many pickers.
                 val name = displayNameForUri(context, uri) ?: "导入配置"
@@ -1376,14 +1376,14 @@ internal fun RemotePage(onBack: () -> Unit) {
             servers.forEachIndexed { index, server ->
                 if (index > 0) Hairline()
                 SwipeDeleteRow(swipeState, key = server.id, onDelete = {
-                    scope.launch {
-                        runCatching {
+                    AppScope.scope.launch {
+                        runCatchingNotCancelled {
                             withContext(Dispatchers.IO) { RemoteServerManager.delete(server) }
                         }.onSuccess {
                             reload()
                             Snack.showUndo("已删除") {
-                                scope.launch {
-                                    runCatching {
+                                AppScope.scope.launch {
+                                    runCatchingNotCancelled {
                                         withContext(Dispatchers.IO) {
                                             RemoteServerManager.create(RemoteServer().apply {
                                                 name = server.name; url = server.url; secret = server.secret
@@ -1435,8 +1435,8 @@ internal fun RemotePage(onBack: () -> Unit) {
                 Capsule("添加") {
                     val error = RemoteServer.validateURL(url)
                     if (error != null) Snack.show(error)
-                    else scope.launch {
-                        runCatching {
+                    else AppScope.scope.launch {
+                        runCatchingNotCancelled {
                             withContext(Dispatchers.IO) {
                                 RemoteServerManager.create(RemoteServer().apply {
                                     this.name = name.trim(); this.url = RemoteServer.normalizeURL(url); this.secret = secret

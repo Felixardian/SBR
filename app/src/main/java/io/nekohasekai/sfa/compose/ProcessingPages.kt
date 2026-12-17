@@ -362,8 +362,8 @@ private fun ModuleForm(
     val updatedAt = existing?.optLong("updated_at") ?: 0L
     FormScaffold(if (existing == null) "新建模块" else "编辑模块", onCancel, onDone = {
         val contentSnapshot = content; val nameSnapshot = name
-        scope.launch {
-        runCatching {
+        AppScope.scope.launch {
+        runCatchingNotCancelled {
             withContext(Dispatchers.Default) { convertModuleContent(contentSnapshot, nameSnapshot.trim()) }
         }
             .onSuccess { converted ->

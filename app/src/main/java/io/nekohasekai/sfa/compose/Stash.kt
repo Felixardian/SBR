@@ -52,8 +52,10 @@ import androidx.compose.ui.unit.IntOffset
 import kotlin.math.roundToInt
 import top.yukonga.miuix.kmp.preference.OverlayDropdownPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.Shape
@@ -208,22 +210,62 @@ object StashColors {
     val teal = Color(0xFF30B0C7)
 }
 
-/** App-wide Miuix Snackbar host state; App() binds its scope once. */
+/**
+ * Application-lifetime scope for saves and other persistence work.
+ *
+ * A page's rememberCoroutineScope is cancelled when the page leaves
+ * composition (AnimatedContent pop, tab switch, activity recreate).
+ * Saving on it therefore aborted in-flight writes, and the surrounding
+ * runCatching turned the CancellationException ("The coroutine was
+ * canceled because it left the composition") into a 保存失败 toast —
+ * one per queued save, i.e. the toast spam seen on device. Work that
+ * must finish once the user tapped save runs here instead; it only
+ * ends with the process.
+ */
+internal object AppScope {
+    val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+}
+
+/**
+ * runCatching that never swallows cancellation: a cancelled coroutine
+ * is not a failure to report, and catching CancellationException also
+ * breaks structured concurrency (the block keeps running past its
+ * cancellation point and reports a bogus error).
+ */
+internal suspend inline fun <T> runCatchingNotCancelled(
+    block: suspend () -> T,
+): Result<T> = try {
+    Result.success(block())
+} catch (error: CancellationException) {
+    throw error
+} catch (error: Throwable) {
+    Result.failure(error)
+}
+
+/** App-wide Miuix Snackbar host state, shown from [AppScope]. */
 object Snack {
     val state = SnackbarHostState()
-    var scope: CoroutineScope? = null
+    // SnackbarHostState queues every showSnackbar call, so N identical
+    // failures used to replay as N toasts back to back. Collapse repeats
+    // of the same kind of message (text before the first ：) arriving
+    // within one display window into a single toast.
+    private const val DEDUPE_WINDOW_MS = 4000L
+    private var lastKey: String? = null
+    private var lastAtMs: Long = 0L
     fun show(message: String) {
         if (message.isBlank()) return
-        // Never drop a message just because no composition bound a scope
-        // yet (e.g. a service start failure during startup): fall back to
-        // a Main-dispatcher scope so the error is always surfaced.
-        val target = scope ?: CoroutineScope(Dispatchers.Main)
-        target.launch { runCatching { state.showSnackbar(message) } }
+        val key = message.substringBefore("：")
+        val now = System.currentTimeMillis()
+        synchronized(this) {
+            if (key == lastKey && now - lastAtMs < DEDUPE_WINDOW_MS) return
+            lastKey = key
+            lastAtMs = now
+        }
+        AppScope.scope.launch { runCatching { state.showSnackbar(message) } }
     }
     /** Delete feedback with an undo action (long duration so it is tappable). */
     fun showUndo(message: String, onUndo: () -> Unit) {
-        val target = scope ?: CoroutineScope(Dispatchers.Main)
-        target.launch {
+        AppScope.scope.launch {
             val result = runCatching {
                 state.showSnackbar(message, actionLabel = "撤销", duration = SnackbarDuration.Long)
             }.getOrNull()
@@ -787,7 +829,21 @@ fun SwitchTile(icon: ImageVector, iconColor: Color, title: String, checked: Bool
  * operation-specific message (e.g. "导入失败").
  */
 fun friendlyError(error: Throwable, fallback: String): String {
+    // Cancellation is not an error to surface: the page leaving
+    // composition used to produce "保存失败：The coroutine was canceled
+    // because it left the composition" toasts. Blank is dropped by
+    // Snack.show and renders as no error in inline error slots. This
+    // is the safety net for call sites still using plain runCatching.
+    var cause: Throwable? = error
+    while (cause != null) {
+        if (cause is CancellationException) return ""
+        cause = cause.cause
+    }
     val message = error.message.orEmpty()
+    if (message.contains("left the composition") ||
+        message.contains("coroutine was canceled") ||
+        message.contains("coroutine was cancelled")
+    ) return ""
     // Precise phrases / word boundaries only: bare substrings misfire on
     // config content, e.g. "geosite-geolocation-!cn" contains "location",
     // a rule-set URL may contain "permission", and core errors may mention

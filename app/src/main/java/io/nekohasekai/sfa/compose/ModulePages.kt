@@ -256,8 +256,8 @@ internal fun ModuleImportPage(
                 FormRow("确认导入", "", labelColor = StashColors.blue) {
                     if (!busy) {
                         busy = true
-                        scope.launch {
-                            runCatching {
+                        AppScope.scope.launch {
+                            runCatchingNotCancelled {
                                 withContext(Dispatchers.Default) {
                                     convertModuleText(
                                         sourceText, "导入模块", sourceUrl,
@@ -542,8 +542,8 @@ internal fun ModuleDetailPage(
                         if (!busy && source != null) {
                             busy = true; error = ""
                             val values = argumentValues.toMap()
-                            scope.launch {
-                                runCatching {
+                            AppScope.scope.launch {
+                                runCatchingNotCancelled {
                                     withContext(Dispatchers.Default) {
                                         convertModuleText(
                                             source, module.optString("name"),
@@ -696,8 +696,8 @@ internal fun MitmCaSection() {
 
     val exportCrt = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("application/x-x509-ca-cert")) { uri: Uri? ->
-        if (uri != null) scope.launch {
-            runCatching {
+        if (uri != null) AppScope.scope.launch {
+            runCatchingNotCancelled {
                 withContext(Dispatchers.IO) {
                     val cert = MitmCertificate(context)
                     val revision = cert.snapshot()["revision"] as String
@@ -714,8 +714,8 @@ internal fun MitmCaSection() {
     fun generate() {
         if (busy) return
         busy = true; error = ""
-        scope.launch {
-            runCatching {
+        AppScope.scope.launch {
+            runCatchingNotCancelled {
                 withContext(Dispatchers.IO) {
                     val cert = MitmCertificate(context)
                     val revision = cert.snapshot()["revision"] as String
@@ -732,8 +732,8 @@ internal fun MitmCaSection() {
     fun rootInstall() {
         if (rootBusy) return
         rootBusy = true; error = ""; rootMessage = ""
-        scope.launch {
-            runCatching {
+        AppScope.scope.launch {
+            runCatchingNotCancelled {
                 withContext(Dispatchers.IO) {
                     val cert = MitmCertificate(context)
                     val revision = cert.snapshot()["revision"] as String
