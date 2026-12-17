@@ -285,8 +285,9 @@ def client_config(outbound):
     """Template shape (tun+mixed+selector+dns hijack+clash_api)
     with the selector defaulting to the given outbound."""
     members = ["direct"] if outbound is None else ["node", "direct"]
+    selector_tag = "proxy" if outbound is None else f"proxy-{outbound['type']}"
     outbounds = [{
-        "type": "selector", "tag": "proxy",
+        "type": "selector", "tag": selector_tag,
         "outbounds": members, "default": members[0],
     }]
     if outbound is not None:
@@ -317,7 +318,7 @@ def client_config(outbound):
         "route": {
             "rules": [{"action": "sniff"},
                       {"action": "hijack-dns", "protocol": "dns"}],
-            "final": "proxy",
+            "final": selector_tag,
             "default_domain_resolver": "remote",
         },
         "experimental": {
