@@ -629,14 +629,20 @@ class TailscalePeer {
 // ------------------------------------------------------------------
 
 /** Result of addUIConfigNodes. */
-class UIConfigNodesUpdate internal constructor(val config: String)
+class UIConfigNodesUpdate internal constructor(
+    val config: String,
+    val added: Int = 0,
+    val skipped: Int = 0,
+    val warnings: String = "[]",
+)
 
 /** Result of applyUISubscriptionNodes. */
 class UISubscriptionUpdate internal constructor(
     val config: String,
     val tags: String,
-    val skipped: Int,
-    val warnings: String,
+    val added: Int = 0,
+    val skipped: Int = 0,
+    val warnings: String = "[]",
 )
 
 /** Result of decodeProfileContent. */
