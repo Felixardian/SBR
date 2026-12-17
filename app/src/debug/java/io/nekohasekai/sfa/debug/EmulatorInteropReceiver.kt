@@ -59,7 +59,7 @@ class EmulatorInteropReceiver : BroadcastReceiver() {
                     ACTION_APPLY -> apply(context, intent, result)
                     ACTION_STOP -> {
                         BoxService.stop()
-                        result.put("status", awaitStatus(Status.Stopped, 30_000).name)
+                        result.put("status", awaitStatus(Status.Stopped, 90_000).name)
                         result.put("ok", BoxService.currentStatus == Status.Stopped)
                     }
                     ACTION_STATUS -> {

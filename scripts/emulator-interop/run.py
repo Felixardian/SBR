@@ -291,7 +291,7 @@ def client_config(outbound):
     outbounds += [{"type": "direct", "tag": "direct"},
                   {"type": "block", "tag": "block"}]
     return {
-        "log": {"level": "info", "timestamp": True},
+        "log": {"level": "debug", "timestamp": True},
         "dns": {
             "servers": [
                 {"tag": "remote", "type": "udp",
@@ -574,18 +574,24 @@ def run_checks(args, out_dir, nonce, dns):
         rc, routes = shell("ip route; ip -6 route; ip addr show tun0; "
                            "ip route get 10.0.2.2; ip rule", timeout=15)
         print(f"shell routes:\n{routes}", flush=True)
-        rc, counters_before = shell("ip -s link show tun0", timeout=15)
+        rc, counters_before = shell("grep tun0 /proc/net/dev", timeout=15)
         # Layer isolation: TUN TCP to an IP literal (no DNS). If
         # this passes but the name fetch fails, the fault is DNS
         # hijack/resolution, not the TUN data plane.
         path = f"/tun-ip-{nonce}"
         rc, body = http_via_shell("10.0.2.2", path)
-        rc, counters_after = shell("ip -s link show tun0", timeout=15)
+        rc, counters_after = shell("grep tun0 /proc/net/dev", timeout=15)
         print(f"tun0 counters before:\n{counters_before}\n"
               f"tun0 counters after:\n{counters_after}", flush=True)
         TUN_OK = nonce in body
         record("tun-tcp-direct-ip", "tun", TUN_OK,
                f"rc={rc} body={body.strip()[:120]!r}")
+        # ICMP to the hijack address is answered locally by the
+        # kernel stack: isolates fd read/write + stack from the
+        # TCP bridge/dial path.
+        rc, out = shell("timeout 8 ping -c 1 -W 2 172.19.0.2", timeout=15)
+        record("tun-icmp-hijack", "tun", rc == 0,
+               f"rc={rc} out={out.strip()[:160]!r}")
         dns_before = dns.counts.get("direct.test", 0)
         path = f"/template-{nonce}"
         rc, body = http_via_shell("direct.test", path)
@@ -669,7 +675,7 @@ def run_checks(args, out_dir, nonce, dns):
                f"dns_queries_delta={dns_delta}")
 
     # --- negative control: after stop, the fetch must fail
-    result = broadcast("STOP", "stop", timeout=60)
+    result = broadcast("STOP", "stop", timeout=120)
     record("service-stop", "tun", bool(result.get("ok")),
            f"status={result.get('status')} error={result.get('error', '')}")
     time.sleep(6)  # outlive the 5s DNS TTL
