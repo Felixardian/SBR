@@ -6,6 +6,8 @@ import android.net.ProxyInfo
 import android.net.VpnService
 import android.os.Build
 import android.os.IBinder
+import android.system.Os
+import android.system.OsConstants
 import android.util.Log
 import io.nekohasekai.libbox.Libbox
 import io.nekohasekai.libbox.Notification
@@ -199,7 +201,24 @@ class VPNService :
         // Rust kernel takes ownership of the fd it is given and closes
         // it on stop; BoxService closes the original pfd. Hand over a
         // dup so the two closes cannot race on the same fd number.
-        return android.os.ParcelFileDescriptor.dup(pfd.fileDescriptor).detachFd()
+        val dup = android.os.ParcelFileDescriptor.dup(pfd.fileDescriptor)
+        // The kernel's TUN fd reader is a blocking-read thread that
+        // exits on the first read error. Android hands out the VPN
+        // fd in non-blocking mode (the Go libbox stack set it up
+        // for its netpoller itself), so a bare fd makes the reader
+        // die on EAGAIN before any packet arrives and the whole
+        // TUN data plane silently blackholes while the service
+        // reports Started. Clear O_NONBLOCK on the dup we hand over.
+        val flags = Os.fcntlInt(dup.fileDescriptor, OsConstants.F_GETFL, 0)
+        Log.i(TAG, "openTun fd flags=$flags nonblock=${flags and OsConstants.O_NONBLOCK != 0}")
+        if (flags and OsConstants.O_NONBLOCK != 0) {
+            Os.fcntlInt(
+                dup.fileDescriptor,
+                OsConstants.F_SETFL,
+                flags and OsConstants.O_NONBLOCK.inv(),
+            )
+        }
+        return dup.detachFd()
     }
 
     override fun sendNotification(notification: Notification) = service.sendNotification(notification)
