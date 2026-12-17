@@ -1,7 +1,7 @@
 name: Build Rust core (sing-box-rust ffi)
 description: >
   Check out the private Felixardian/sing-box-rust kernel at a pinned
-  SHA and build libsingbox_ffi.so for arm64-v8a. Requires the
+  SHA and build libsingbox_ffi.so for the requested ABI (default arm64-v8a). Requires the
   SING_BOX_RUST_TOKEN secret (fine-grained PAT, read-only Contents
   on Felixardian/sing-box-rust only). Only ever used from
   workflow_dispatch / push workflows on the rust-core branch, never
@@ -11,6 +11,10 @@ inputs:
   token:
     description: PAT with read access to Felixardian/sing-box-rust
     required: true
+  abi:
+    description: Android ABI to build (arm64-v8a or x86_64)
+    required: false
+    default: arm64-v8a
 
 runs:
   using: composite
@@ -29,13 +33,13 @@ runs:
       with:
         repository: Felixardian/sing-box-rust
         # Pinned kernel commit; bump deliberately, not by branch.
-        ref: 65ec9449752857e2d933ccf2cec67c55709e6c19
+        ref: c1e6b780a4675b740a47351d98462d6d0b86cd1d
         path: rust-core
         token: ${{ inputs.token }}
         persist-credentials: false
     - uses: dtolnay/rust-toolchain@stable
       with:
-        targets: aarch64-linux-android
+        targets: ${{ inputs.abi == 'x86_64' && 'x86_64-linux-android' || 'aarch64-linux-android' }}
     - uses: android-actions/setup-android@v3
       with:
         log-accepted-android-sdk-licenses: false
@@ -47,27 +51,38 @@ runs:
           /home/runner/.cargo/registry
           /home/runner/.cargo/git
           /home/runner/work/SBR/SBR/rust-core/target
-        key: cargo-rustcore-${{ runner.os }}-65ec944-${{ hashFiles('rust-core/Cargo.lock') }}
+        key: cargo-rustcore-${{ runner.os }}-c1e6b78-${{ inputs.abi }}-${{ hashFiles('rust-core/Cargo.lock') }}
         restore-keys: |
-          cargo-rustcore-${{ runner.os }}-65ec944-
+          cargo-rustcore-${{ runner.os }}-c1e6b78-${{ inputs.abi }}-
+          cargo-rustcore-${{ runner.os }}-c1e6b78-
           cargo-rustcore-${{ runner.os }}-
-    - name: Build libsingbox_ffi.so (release, arm64-v8a)
+    - name: Build libsingbox_ffi.so (release, ${{ inputs.abi }})
       shell: bash
       working-directory: rust-core
+      env:
+        ABI: ${{ inputs.abi }}
       run: |
+        case "$ABI" in
+          arm64-v8a) TARGET=aarch64-linux-android ;;
+          x86_64) TARGET=x86_64-linux-android ;;
+          *) echo "::error::unsupported abi '$ABI' (expected arm64-v8a or x86_64)"; exit 1 ;;
+        esac
         NDK_BIN="$ANDROID_SDK_ROOT/ndk/26.3.11579264/toolchains/llvm/prebuilt/linux-x86_64/bin"
-        ls "$NDK_BIN/aarch64-linux-android21-clang"
-        export CC_aarch64_linux_android="$NDK_BIN/aarch64-linux-android21-clang"
-        export CXX_aarch64_linux_android="$NDK_BIN/aarch64-linux-android21-clang++"
-        export AR_aarch64_linux_android="$NDK_BIN/llvm-ar"
-        export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$NDK_BIN/aarch64-linux-android21-clang"
-        cargo build --release -p sing-box-ffi --target aarch64-linux-android
-        SO="target/aarch64-linux-android/release/libsingbox_ffi.so"
+        CLANG="$NDK_BIN/${TARGET}21-clang"
+        ls "$CLANG"
+        TARGET_UNDERSCORE="${TARGET//-/_}"
+        TARGET_UPPER="$(printf '%s' "$TARGET_UNDERSCORE" | tr '[:lower:]' '[:upper:]')"
+        export "CC_${TARGET_UNDERSCORE}=$CLANG"
+        export "CXX_${TARGET_UNDERSCORE}=${CLANG}++"
+        export "AR_${TARGET_UNDERSCORE}=$NDK_BIN/llvm-ar"
+        export "CARGO_TARGET_${TARGET_UPPER}_LINKER=$CLANG"
+        cargo build --release -p sing-box-ffi --target "$TARGET"
+        SO="target/$TARGET/release/libsingbox_ffi.so"
         test -f "$SO"
         "$NDK_BIN/llvm-strip" "$SO"
         echo "JNI exports:"
         "$NDK_BIN/llvm-nm" -D "$SO" | grep -c "Java_com_sbr_box_core_SingBoxNative_" || true
         "$NDK_BIN/llvm-nm" -D "$SO" | grep "Java_com_sbr_box_core_SingBoxNative_" || true
-        mkdir -p ../app/src/main/jniLibs/arm64-v8a
-        cp "$SO" ../app/src/main/jniLibs/arm64-v8a/libsingbox_ffi.so
-        ls -l ../app/src/main/jniLibs/arm64-v8a/libsingbox_ffi.so
+        mkdir -p "../app/src/main/jniLibs/$ABI"
+        cp "$SO" "../app/src/main/jniLibs/$ABI/libsingbox_ffi.so"
+        ls -l "../app/src/main/jniLibs/$ABI/libsingbox_ffi.so"
