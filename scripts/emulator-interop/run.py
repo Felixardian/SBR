@@ -88,7 +88,10 @@ def adb(*args, timeout=60):
 
 def shell(cmd, timeout=60):
     """adb shell with reliable remote exit code via marker."""
-    proc = adb("shell", f"{cmd}; echo __RC__$?", timeout=timeout)
+    try:
+        proc = adb("shell", f"{cmd}; echo __RC__$?", timeout=timeout)
+    except subprocess.TimeoutExpired:
+        return -1, f"timeout after {timeout}s: {cmd}"
     out = proc.stdout
     match = re.search(r"__RC__(\d+)\s*$", out.strip())
     rc = int(match.group(1)) if match else proc.returncode
@@ -467,7 +470,7 @@ def main():
                 server_proc.wait(timeout=5)
             except subprocess.TimeoutExpired:
                 server_proc.kill()
-        rc, logcat = shell("logcat -d -t 4000", timeout=60)
+        rc, logcat = shell("logcat -d -t 20000", timeout=60)
         (out_dir / "logcat.txt").write_text(logcat)
         rc, conn = shell("dumpsys connectivity", timeout=60)
         (out_dir / "dumpsys-connectivity.txt").write_text(conn)
@@ -555,6 +558,15 @@ def run_checks(args, out_dir, nonce, dns):
         rc, conn = shell("dumpsys connectivity | grep -i -m 20 "
                          "'172.19\\|DnsAddresses\\|VPN'", timeout=30)
         print(f"dumpsys connectivity (filtered):\n{conn}", flush=True)
+        rc, routes = shell("ip route; ip -6 route; ip addr show tun0", timeout=15)
+        print(f"shell routes:\n{routes}", flush=True)
+        # Layer isolation: TUN TCP to an IP literal (no DNS). If
+        # this passes but the name fetch fails, the fault is DNS
+        # hijack/resolution, not the TUN data plane.
+        path = f"/tun-ip-{nonce}"
+        rc, body = http_via_shell("10.0.2.2", path)
+        record("tun-tcp-direct-ip", "tun", nonce in body,
+               f"rc={rc} body={body.strip()[:120]!r}")
         dns_before = dns.counts.get("direct.test", 0)
         path = f"/template-{nonce}"
         rc, body = http_via_shell("direct.test", path)
@@ -564,7 +576,7 @@ def run_checks(args, out_dir, nonce, dns):
                f"rc={rc} body={body.strip()[:120]!r} "
                f"dns_queries_delta={dns_delta}")
         if TOOLS.get("ping"):
-            rc, out = shell("ping -c 1 -W 2 interop.test", timeout=20)
+            rc, out = shell("timeout 8 ping -c 1 -W 2 interop.test", timeout=15)
             resolved = re.search(r"\((\d+\.\d+\.\d+\.\d+)\)", out)
             record("system-dns-resolution", "dns",
                    bool(resolved) and resolved.group(1) == dns.target_ip,
@@ -602,6 +614,10 @@ def run_checks(args, out_dir, nonce, dns):
                nonce in proc.stdout,
                f"rc={proc.returncode} body={proc.stdout.strip()[:120]!r} "
                f"{proc.stderr.strip()[:120]}")
+
+    result = broadcast("STATUS", "after-template", timeout=60)
+    print(f"native_status after template: "
+          f"{json.dumps(result.get('native_status'))}", flush=True)
 
     # --- 8 protocols: reload config per protocol, fetch via shell
     for proto in PROTOCOLS:

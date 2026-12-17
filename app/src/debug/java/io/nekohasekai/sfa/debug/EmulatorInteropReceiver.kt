@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.util.Base64
 import android.util.Log
+import com.sbr.box.core.SingBoxNative
 import io.nekohasekai.libbox.Libbox
 import io.nekohasekai.sfa.Application
 import io.nekohasekai.sfa.bg.BoxService
@@ -64,6 +65,18 @@ class EmulatorInteropReceiver : BroadcastReceiver() {
                     ACTION_STATUS -> {
                         result.put("status", BoxService.currentStatus.name)
                         result.put("ok", true)
+                        // Raw kernel snapshot (traffic totals,
+                        // connections, tun_inbounds) for layer
+                        // attribution in the harness log.
+                        val server = BoxService.dashboardServer
+                        if (server != null && server.handle != 0L) {
+                            result.put(
+                                "native_status",
+                                runCatching {
+                                    JSONObject(SingBoxNative.nativeStatus(server.handle))
+                                }.getOrElse { JSONObject().put("error", it.message) },
+                            )
+                        }
                     }
                     else -> {
                         result.put("ok", false)
