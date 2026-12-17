@@ -3,7 +3,10 @@
 service (x86_64 emulator) against official sing-box servers.
 
 Topology (all deterministic, no internet):
-  adb shell (uid 2000, not excluded from the VPN)
+  instrumentation test process (own uid, not excluded from the
+  VPN; adb shell uid 2000 sockets may be routed around the VPN by
+  Android despite `ip route get` showing tun0, verified on the
+  emulator: tun0 counters did not move for shell traffic)
     -> TUN (172.19.0.1/30, DNS hijack at 172.19.0.2)
     -> Rust kernel in com.sbr.box.rusttest (app itself excluded)
     -> protocol outbound to 10.0.2.2:<port> (host)
@@ -400,6 +403,22 @@ def http_via_shell(host, path, timeout=25):
     return shell(cmd, timeout=timeout)
 
 
+def http_via_app(host, path, expect, timeout=60):
+    """Fetch from the instrumentation test process (own uid, in
+    the VPN). Returns (ok, output). This is the authoritative
+    data-plane probe; adb shell sockets may bypass the VPN."""
+    rc, out = shell(
+        "am instrument -w -r "
+        "-e class io.nekohasekai.sfa.compose.EmulatorInteropFetchTest "
+        f"-e host {host} -e port {HTTP_PORT} -e path {path} "
+        f"-e expect {expect} "
+        f"{PKG}.test/androidx.test.runner.AndroidJUnitRunner",
+        timeout=timeout)
+    ok = "OK (1 test)" in out
+    print(f"app fetch {host}{path} ok={ok}:\n{out[-800:]}", flush=True)
+    return ok, out
+
+
 def clash_get(path, timeout=10):
     proc = run(["curl", "-sS", "-m", str(timeout),
                 f"http://127.0.0.1:19090{path}"], timeout=timeout + 5)
@@ -410,6 +429,7 @@ def clash_get(path, timeout=10):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--apk", required=True)
+    parser.add_argument("--test-apk", default="")
     parser.add_argument("--official-bin", required=True)
     parser.add_argument("--out-dir", required=True)
     args = parser.parse_args()
@@ -551,6 +571,17 @@ def run_checks(args, out_dir, nonce, dns):
            bool(version) and "unavailable" not in version,
            f"version={version} status={result.get('status')}")
 
+    if args.test_apk:
+        proc = adb("install", "-r", "-g", args.test_apk, timeout=300)
+        record("test-apk-install", "emulator", "Success" in proc.stdout,
+               (proc.stdout + proc.stderr).strip()[:200])
+    # Baseline (no VPN yet): shell -> host echo over emulator NAT.
+    # If this fails, the shell probe method itself is broken and
+    # shell results below are diagnostics only.
+    rc, body = http_via_shell("10.0.2.2", f"/baseline-{nonce}")
+    record("shell-host-baseline", "emulator", nonce in body,
+           f"rc={rc} body={body.strip()[:120]!r}")
+
     # --- template config: selector direct, TUN + DNS hijack
     template = client_config(None)
     (out_dir / "client-template.json").write_text(
@@ -579,34 +610,33 @@ def run_checks(args, out_dir, nonce, dns):
         # this passes but the name fetch fails, the fault is DNS
         # hijack/resolution, not the TUN data plane.
         path = f"/tun-ip-{nonce}"
-        rc, body = http_via_shell("10.0.2.2", path)
+        ok, body = http_via_app("10.0.2.2", path, nonce)
+        rc = 0 if ok else 1
         rc, counters_after = shell("grep tun0 /proc/net/dev", timeout=15)
         print(f"tun0 counters before:\n{counters_before}\n"
               f"tun0 counters after:\n{counters_after}", flush=True)
-        TUN_OK = nonce in body
+        TUN_OK = ok
         record("tun-tcp-direct-ip", "tun", TUN_OK,
-               f"rc={rc} body={body.strip()[:120]!r}")
+               f"app-uid fetch ok={ok}")
         # ICMP to the hijack address is answered locally by the
         # kernel stack: isolates fd read/write + stack from the
         # TCP bridge/dial path.
         rc, out = shell("timeout 8 ping -c 1 -W 2 172.19.0.2", timeout=15)
-        record("tun-icmp-hijack", "tun", rc == 0,
-               f"rc={rc} out={out.strip()[:160]!r}")
+        print(f"diagnostic shell ping hijack addr rc={rc}: {out.strip()[:200]}",
+              flush=True)
         dns_before = dns.counts.get("direct.test", 0)
         path = f"/template-{nonce}"
-        rc, body = http_via_shell("direct.test", path)
+        ok, body = http_via_app("direct.test", path, nonce)
         dns_delta = dns.counts.get("direct.test", 0) - dns_before
         record("dns-hijack-direct-fetch", "dns",
-               nonce in body and dns_delta > 0,
-               f"rc={rc} body={body.strip()[:120]!r} "
-               f"dns_queries_delta={dns_delta}")
+               ok and dns_delta > 0,
+               f"app-uid fetch ok={ok} dns_queries_delta={dns_delta}")
         if TOOLS.get("ping"):
             rc, out = shell("timeout 8 ping -c 1 -W 2 interop.test", timeout=15)
             resolved = re.search(r"\((\d+\.\d+\.\d+\.\d+)\)", out)
-            record("system-dns-resolution", "dns",
-                   bool(resolved) and resolved.group(1) == dns.target_ip,
-                   f"ping resolved={resolved.group(1) if resolved else '?'} "
-                   f"expected={dns.target_ip} (ICMP result ignored)")
+            print(f"diagnostic shell ping interop.test resolved="
+                  f"{resolved.group(1) if resolved else '?'} "
+                  f"expected={dns.target_ip}", flush=True)
         # Clash API + traffic counters.
         rc, version_body = clash_get("/version")
         record("clash-api-version", "clash-api", rc == 0 and bool(version_body),
@@ -659,20 +689,19 @@ def run_checks(args, out_dir, nonce, dns):
             continue
         path = f"/proto-{proto}-{nonce}"
         dns_before = dns.counts.get("interop.test", 0)
-        body, rc, attempts = "", -1, 0
+        ok, attempts = False, 0
         max_attempts = 3 if TUN_OK else 1
         for attempts in range(1, max_attempts + 1):
-            rc, body = http_via_shell("interop.test", path)
-            if nonce in body:
+            ok, _ = http_via_app("interop.test", path, nonce)
+            if ok:
                 break
             time.sleep(3)
         dns_delta = dns.counts.get("interop.test", 0) - dns_before
         hit = path in EchoHandler.hits
         record(f"protocol-{proto}", f"protocol:{proto}",
-               nonce in body and hit,
-               f"attempts={attempts} rc={rc} "
-               f"body={body.strip()[:100]!r} server_hit={hit} "
-               f"dns_queries_delta={dns_delta}")
+               ok and hit,
+               f"attempts={attempts} app-uid fetch ok={ok} "
+               f"server_hit={hit} dns_queries_delta={dns_delta}")
 
     # --- negative control: after stop, the fetch must fail
     result = broadcast("STOP", "stop", timeout=120)
@@ -680,9 +709,9 @@ def run_checks(args, out_dir, nonce, dns):
            f"status={result.get('status')} error={result.get('error', '')}")
     time.sleep(6)  # outlive the 5s DNS TTL
     path = f"/leak-{nonce}"
-    rc, body = http_via_shell("interop.test", path)
-    record("no-leak-after-stop", "tun", nonce not in body,
-           f"rc={rc} body={body.strip()[:100]!r}")
+    ok, _ = http_via_app("interop.test", path, nonce)
+    record("no-leak-after-stop", "tun", not ok,
+           f"app-uid fetch ok={ok} (must be False)")
 
 
 if __name__ == "__main__":
