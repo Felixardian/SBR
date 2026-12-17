@@ -403,17 +403,18 @@ def http_via_shell(host, path, timeout=25):
     return shell(cmd, timeout=timeout)
 
 
-def http_via_app(host, path, expect, timeout=60):
+def http_via_app(host, path, expect, timeout=60, host_header=""):
     """Fetch from the instrumentation test process (own uid, in
     the VPN). Returns (ok, output). This is the authoritative
     data-plane probe; adb shell sockets may bypass the VPN."""
-    rc, out = shell(
-        "am instrument --no-restart -w -r "
-        "-e class io.nekohasekai.sfa.compose.EmulatorInteropFetchTest "
-        f"-e host {host} -e port {HTTP_PORT} -e path {path} "
-        f"-e expect {expect} "
-        f"{PKG}.test/androidx.test.runner.AndroidJUnitRunner",
-        timeout=timeout)
+    cmd = ("am instrument --no-restart -w -r "
+           "-e class io.nekohasekai.sfa.compose.EmulatorInteropFetchTest "
+           f"-e host {host} -e port {HTTP_PORT} -e path {path} "
+           f"-e expect {expect} ")
+    if host_header:
+        cmd += f"-e hostHeader {host_header} "
+    cmd += f"{PKG}.test/androidx.test.runner.AndroidJUnitRunner"
+    rc, out = shell(cmd, timeout=timeout)
     ok = "OK (1 test)" in out
     print(f"app fetch {host}{path} ok={ok}:\n{out[-800:]}", flush=True)
     return ok, out
@@ -692,7 +693,8 @@ def run_checks(args, out_dir, nonce, dns):
         ok, attempts = False, 0
         max_attempts = 3 if TUN_OK else 1
         for attempts in range(1, max_attempts + 1):
-            ok, _ = http_via_app("interop.test", path, nonce)
+            ok, _ = http_via_app(dns.target_ip, path, nonce,
+                                 host_header="interop.test")
             if ok:
                 break
             time.sleep(3)
@@ -709,7 +711,8 @@ def run_checks(args, out_dir, nonce, dns):
            f"status={result.get('status')} error={result.get('error', '')}")
     time.sleep(6)  # outlive the 5s DNS TTL
     path = f"/leak-{nonce}"
-    ok, _ = http_via_app("interop.test", path, nonce)
+    ok, _ = http_via_app(dns.target_ip, path, nonce,
+                         host_header="interop.test")
     record("no-leak-after-stop", "tun", not ok,
            f"app-uid fetch ok={ok} (must be False)")
 

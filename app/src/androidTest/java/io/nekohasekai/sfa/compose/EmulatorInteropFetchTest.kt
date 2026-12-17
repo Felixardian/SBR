@@ -33,12 +33,13 @@ class EmulatorInteropFetchTest {
         val port = (args.getString("port") ?: "18080").toInt()
         val path = args.getString("path") ?: "/"
         val expect = args.getString("expect") ?: error("missing expect argument")
+        val hostHeader = args.getString("hostHeader") ?: host
         val address = java.net.InetAddress.getByName(host)
         println("INTEROP_FETCH resolved $host -> ${address.hostAddress}")
         Socket().use { socket ->
             socket.connect(InetSocketAddress(address, port), 15_000)
             socket.soTimeout = 15_000
-            val request = "GET $path HTTP/1.0\r\nHost: $host\r\n\r\n"
+            val request = "GET $path HTTP/1.0\r\nHost: $hostHeader\r\n\r\n"
             socket.getOutputStream().write(request.toByteArray())
             socket.getOutputStream().flush()
             val body = socket.getInputStream().readBytes().decodeToString()
