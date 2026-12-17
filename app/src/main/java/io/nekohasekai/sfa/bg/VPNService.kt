@@ -48,9 +48,7 @@ class VPNService :
         }
     }
 
-    override fun autoDetectInterfaceControl(fd: Int) {
-        protect(fd)
-    }
+    override fun autoDetectInterfaceControl(fd: Int): Boolean = protect(fd)
 
     var systemProxyAvailable = false
     var systemProxyEnabled = false
@@ -126,6 +124,8 @@ class VPNService :
                         val address = inet4RouteAddress.next()
                         builder.addRoute(address.address(), address.prefix())
                     }
+                } else if (options.inet4Address.hasNext()) {
+                    builder.addRoute("0.0.0.0", 0)
                 }
 
                 val inet6RouteAddress = options.inet6RouteRange
@@ -134,27 +134,39 @@ class VPNService :
                         val address = inet6RouteAddress.next()
                         builder.addRoute(address.address(), address.prefix())
                     }
+                } else if (options.inet6Address.hasNext()) {
+                    builder.addRoute("::", 0)
                 }
             }
 
+            // Rust test package: always keep this app itself out of
+            // the VPN. The Rust kernel has no LocalDNSTransport
+            // platform callback yet, so its `dns local` resolver
+            // (getaddrinfo in-process) would query through the TUN
+            // and hijack itself into a loop; bypassing the VPN lets
+            // it resolve on the underlying network. Kernel dials
+            // still protect() every socket. Remove once the kernel
+            // gains a local-DNS host callback.
             val includePackage = options.includePackage
             if (includePackage.hasNext()) {
                 while (includePackage.hasNext()) {
+                    val nextPackage = includePackage.next()
+                    if (nextPackage == packageName) continue
                     try {
-                        val nextPackage = includePackage.next()
                         builder.addAllowedApplication(nextPackage)
                         Log.d("VPNService", "addAllowedApplication: $nextPackage")
                     } catch (e: NameNotFoundException) {
                         Log.e("VPNService", "addAllowedApplication failed", e)
                     }
                 }
-            }
-
-            val excludePackage = options.excludePackage
-            if (excludePackage.hasNext()) {
+            } else {
+                val excluded = mutableSetOf(packageName)
+                val excludePackage = options.excludePackage
                 while (excludePackage.hasNext()) {
+                    excluded.add(excludePackage.next())
+                }
+                for (nextPackage in excluded) {
                     try {
-                        val nextPackage = excludePackage.next()
                         builder.addDisallowedApplication(nextPackage)
                         Log.d("VPNService", "addDisallowedApplication: $nextPackage")
                     } catch (e: NameNotFoundException) {

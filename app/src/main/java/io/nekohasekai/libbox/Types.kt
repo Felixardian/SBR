@@ -446,7 +446,7 @@ interface AutoRedirectSession {
  */
 interface PlatformInterface {
     fun usePlatformAutoDetectInterfaceControl(): Boolean
-    fun autoDetectInterfaceControl(fd: Int)
+    fun autoDetectInterfaceControl(fd: Int): Boolean
     fun openTun(options: TunOptions): Int
     fun findConnectionOwner(
         ipProtocol: Int,

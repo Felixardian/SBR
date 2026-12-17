@@ -51,8 +51,7 @@ private var neighborCallback: INeighborTableCallback.Stub? = null
 interface PlatformInterfaceWrapper : PlatformInterface {
     override fun usePlatformAutoDetectInterfaceControl(): Boolean = true
 
-    override fun autoDetectInterfaceControl(fd: Int) {
-    }
+    override fun autoDetectInterfaceControl(fd: Int): Boolean = true
 
     override fun openTun(options: TunOptions): Int {
         error("android: tun inbound requires VPN service")

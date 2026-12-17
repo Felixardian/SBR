@@ -106,6 +106,9 @@ class CommandServer(
             unsupported("MitM CA 注入（证书生成/注入未接 JNI）")
         }
         val effective = applyOverrides(content, overrides)
+        // The Rust kernel emits almost no lifecycle logs; synthesize
+        // them so the log page proves how far start got.
+        RustCore.dispatchLog(4, "rust-core: starting service")
         // Registering publishes the current default interface
         // synchronously; on first start there is no handle yet, so
         // the listener drops it and the kernel pulls platform state
@@ -122,6 +125,7 @@ class CommandServer(
                 }
                 SingBoxNative.nativeStart(newHandle)
             } catch (error: Exception) {
+                RustCore.dispatchLog(2, "rust-core: start failed: ${error.message}")
                 // Leave no half-started handle behind; the next start
                 // creates a fresh service (kernel start failure drops
                 // its engine the same way).
@@ -136,10 +140,28 @@ class CommandServer(
             try {
                 SingBoxNative.nativeReload(currentHandle, effective)
             } catch (error: Exception) {
+                RustCore.dispatchLog(2, "rust-core: reload failed: ${error.message}")
                 running = false
                 startedAtSeconds = 0L
                 RustCore.dispatchServiceStopped()
                 throw error
+            }
+        }
+        // Probe before reporting Started: nativeStart not throwing
+        // is not proof the data plane came up.
+        val probeHandle = handle
+        if (probeHandle != 0L) {
+            val status = runCatching { JSONObject(SingBoxNative.nativeStatus(probeHandle)) }.getOrNull()
+            val tunInbounds = status?.optJSONArray("tun_inbounds")?.length() ?: 0
+            val wantsTun = effective.contains("\"tun\"")
+            RustCore.dispatchLog(
+                4,
+                "rust-core: started (tun_inbounds=$tunInbounds, " +
+                    "inbounds=${status?.optJSONArray("inbounds")?.length() ?: 0}, " +
+                    "listen=${status?.optString("listen", "")})",
+            )
+            if (wantsTun && tunInbounds == 0) {
+                RustCore.dispatchLog(2, "rust-core: config has tun inbound but kernel reports none")
             }
         }
         config = effective
@@ -189,6 +211,7 @@ class CommandServer(
     }
 
     fun closeService() {
+        RustCore.dispatchLog(4, "rust-core: stopping service")
         val currentHandle = handle
         running = false
         startedAtSeconds = 0L

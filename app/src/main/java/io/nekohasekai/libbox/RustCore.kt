@@ -63,6 +63,9 @@ internal object RustCore {
     fun bufferedLogs(): List<LogEntry> = synchronized(logLock) { logBuffer.toList() }
 
     internal fun dispatchLog(level: Int, message: String) {
+        // Mirror to logcat: if the log page is blank on device, this
+        // distinguishes "kernel never logged" from "UI never showed".
+        Log.i(TAG, "[$level] $message")
         val entry = LogEntry(level, message)
         synchronized(logLock) {
             logBuffer.addLast(entry)
@@ -95,7 +98,9 @@ internal object RustCore {
 
     /** Configured log level (0 panic .. 6 trace) from the running config, default info. */
     fun configuredLogLevel(config: String?): Int {
-        if (config.isNullOrEmpty()) return 4
+        // Kernel default with no log.level is trace (common/log.rs);
+        // defaulting to info here silently filtered debug/trace.
+        if (config.isNullOrEmpty()) return 6
         val level = runCatching {
             JSONObject(config).optJSONObject("log")?.optString("level").orEmpty()
         }.getOrDefault("")
@@ -106,7 +111,8 @@ internal object RustCore {
             "warn", "warning" -> 3
             "debug" -> 5
             "trace" -> 6
-            else -> 4
+            "info" -> 4
+            else -> 6
         }
     }
 }
@@ -125,7 +131,6 @@ internal class PlatformCallbacksAdapter(
         if (!platform.usePlatformAutoDetectInterfaceControl()) return true
         return runCatching {
             platform.autoDetectInterfaceControl(fd)
-            true
         }.getOrElse {
             Log.w("RustCore", "protectSocket($fd) failed", it)
             false
@@ -257,9 +262,22 @@ internal class PlatformCallbacksAdapter(
         val dnsMode = root.optString("dns_mode", "disabled")
         // dns_address entries may carry a port (host:port); the
         // Android builder wants bare addresses.
-        val dnsServers = strings("dns_address").map { entry ->
+        val rawDnsServers = strings("dns_address").map { entry ->
             val trimmed = entry.trim().removePrefix("[").removeSuffix("]")
             if (trimmed.count { it == ':' } == 1) trimmed.substringBefore(':') else trimmed
+        }
+        // Official libbox dnsServerAddress returns the hijack
+        // addresses (tun address + 1) when dns_address is unset;
+        // the Rust ffi passes the raw empty list, so synthesize
+        // here or Builder.addDnsServer is never called and Android
+        // gives apps no DNS server at all.
+        val dnsServers = if (rawDnsServers.isNotEmpty() || dnsMode == "disabled") {
+            rawDnsServers
+        } else {
+            listOfNotNull(
+                inet4.firstOrNull()?.let { nextAddress(it) },
+                inet6.firstOrNull()?.let { nextAddress(it) },
+            )
         }
         return TunOptions(
             mtu = root.optInt("effective_mtu", root.optInt("mtu", 9000)).takeIf { it > 0 } ?: 9000,
@@ -280,6 +298,22 @@ internal class PlatformCallbacksAdapter(
             httpProxyBypassDomains = strings("http_proxy_bypass_domain"),
         )
     }
+}
+
+/** Next address inside a tun prefix (hijack DNS address). */
+private fun nextAddress(prefix: RoutePrefix): String? {
+    val address = prefix.address()
+    return runCatching {
+        val bytes = java.net.InetAddress.getByName(address).address
+        var carry = 1
+        for (index in bytes.indices.reversed()) {
+            val value = (bytes[index].toInt() and 0xff) + carry
+            bytes[index] = (value and 0xff).toByte()
+            carry = value shr 8
+            if (carry == 0) break
+        }
+        if (carry != 0) null else java.net.InetAddress.getByAddress(bytes).hostAddress
+    }.getOrNull()
 }
 
 /** Snapshot JSON helpers shared by CommandServer/CommandClient. */
