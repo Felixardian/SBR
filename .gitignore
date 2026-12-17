@@ -9,3 +9,5 @@ local.properties
 # Rust test package: kernel checkout + built .so come from CI
 rust-core/
 app/src/main/jniLibs/**/*.so
+
+__pycache__/
