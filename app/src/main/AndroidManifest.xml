@@ -179,10 +179,10 @@
         <receiver
             android:name="io.nekohasekai.sfa.bg.ServiceWidgetProvider"
             android:exported="false"
-            android:label="Singbox R">
+            android:label="SBR Rust 测试">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
-                <action android:name="com.sbr.box.WIDGET_TOGGLE" />
+                <action android:name="com.sbr.box.rusttest.WIDGET_TOGGLE" />
             </intent-filter>
 
             <meta-data

@@ -1,7 +1,11 @@
-name: CI
+name: CI (rust-core)
+# Rust test package branch only. The android compile job is
+# independent of the rust-core job so Kotlin/unit-test verification
+# stays green even before the SING_BOX_RUST_TOKEN secret exists;
+# the rust-core job then fails explicitly on the missing secret.
 on:
   push:
-    branches: [main]
+    branches: [rust-core]
   workflow_dispatch:
 permissions:
   contents: read
@@ -9,29 +13,27 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 jobs:
-  core:
+  rust-core:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v5
         with: { persist-credentials: false }
-      - uses: ./.github/actions/build-libbox
-        with: { platform: android/arm64 }
+      - uses: ./.github/actions/build-rust-core
+        with:
+          token: ${{ secrets.SING_BOX_RUST_TOKEN }}
       - uses: actions/upload-artifact@v4
         with:
-          name: libbox-aar-arm64
-          path: app/libs/libbox.aar
+          name: libsingbox-ffi-arm64
+          path: app/src/main/jniLibs/arm64-v8a/libsingbox_ffi.so
           compression-level: 0
           retention-days: 1
   android:
-    needs: core
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v5
         with: { persist-credentials: false }
-      - uses: actions/download-artifact@v5
-        with: { name: libbox-aar-arm64, path: app/libs }
       - uses: actions/setup-java@v5
         with: { distribution: temurin, java-version: '21' }
       - uses: android-actions/setup-android@v3
@@ -72,14 +74,11 @@ jobs:
           ./gradlew --build-cache :app:compileOtherDebugKotlin :app:testOtherDebugUnitTest -Parm64Only=true --no-daemon --console=plain --max-workers=2 '-Dorg.gradle.jvmargs=-Xmx4g -Dfile.encoding=UTF-8' -Pkotlin.compiler.execution.strategy=in-process
 
   smoke:
-    needs: core
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v5
         with: { persist-credentials: false }
-      - uses: actions/download-artifact@v5
-        with: { name: libbox-aar-arm64, path: app/libs }
       - uses: actions/setup-java@v5
         with: { distribution: temurin, java-version: '21' }
       - uses: android-actions/setup-android@v3

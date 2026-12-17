@@ -1,0 +1,110 @@
+package com.sbr.box.core
+
+/**
+ * Host callbacks invoked by the Rust kernel (sing-box-rust ffi crate,
+ * `ffi/src/jni.rs`). The JNI layer resolves these methods by name and
+ * signature on the concrete object, so names/signatures must match
+ * jni.rs exactly and R8 must keep them (see proguard-rules.pro).
+ *
+ * Callbacks run on kernel worker threads. Implementations must never
+ * synchronously call back into [SingBoxNative] snapshot/control
+ * methods: the native service lock is held across start/stop/reload
+ * and snapshot calls, so a synchronous re-entry deadlocks. Queue the
+ * work onto another thread instead.
+ */
+interface PlatformCallbacks {
+    /** VpnService.protect(fd); true when the socket is protected. */
+    fun protectSocket(fd: Int): Boolean
+
+    /**
+     * Create the TUN interface from the kernel's TunOptions JSON and
+     * return its fd, or -1 on failure. Ownership of the fd transfers
+     * to the kernel (it detaches/closes it); the host must not close
+     * the same fd number afterwards.
+     */
+    fun openTun(tag: String, optionsJson: String): Int
+
+    /** JSON array of interfaces, or null when unavailable. */
+    fun getInterfacesJson(): String?
+
+    /** [ssid, bssid], or null when unavailable. */
+    fun readWifiState(): Array<String>?
+
+    /** JSON {user_id,user_name,process_path,package_names[]}, or null. */
+    fun findConnectionOwnerJson(
+        ipProtocol: Int,
+        source: String,
+        sourcePort: Int,
+        destination: String,
+        destinationPort: Int,
+    ): String?
+
+    fun sendNotification(
+        identifier: String,
+        typeName: String,
+        typeId: Int,
+        title: String,
+        body: String,
+        openUrl: String,
+    ): Boolean
+
+    fun clearDnsCache()
+    fun onLog(level: Int, message: String)
+    fun onClashMode(mode: String)
+    fun onSelect(group: String, member: String)
+}
+
+/**
+ * Direct JNI bindings to libsingbox_ffi.so (sing-box-rust `ffi`
+ * crate). Method names are hard-coded in jni.rs as
+ * `Java_com_sbr_box_core_SingBoxNative_*`; the Kotlin package must
+ * stay `com.sbr.box.core` even though the test package's
+ * applicationId is isolated.
+ *
+ * Errors throw IllegalStateException with the kernel message.
+ * Blocking calls (nativeStart/Stop/Reload/UrlTest/Refresh*) must run
+ * on a background thread.
+ */
+object SingBoxNative {
+    init {
+        System.loadLibrary("singbox_ffi")
+    }
+
+    external fun nativeVersion(): String
+    external fun nativeCheckConfig(config: String)
+    external fun nativeCreate(config: String, callbacks: PlatformCallbacks?): Long
+    external fun nativeStart(handle: Long)
+    external fun nativeStop(handle: Long)
+    external fun nativeReload(handle: Long, config: String)
+    external fun nativeDestroy(handle: Long)
+    external fun nativeSelectOutbound(handle: Long, group: String, member: String)
+    external fun nativeUrlTest(handle: Long, group: String): String
+    external fun nativeSetClashMode(handle: Long, mode: String)
+    external fun nativeClashMode(handle: Long): String
+    external fun nativeGroups(handle: Long): String
+    external fun nativeOutbounds(handle: Long): String
+    external fun nativeProviders(handle: Long): String
+    external fun nativeRefreshProvider(handle: Long, tag: String)
+    external fun nativeProviderHealthCheck(handle: Long, tag: String): String
+    external fun nativeRuleSets(handle: Long): String
+    external fun nativeRefreshRuleSet(handle: Long, tag: String)
+    external fun nativeConnections(handle: Long): String
+    external fun nativeCloseConnection(handle: Long, id: String)
+    external fun nativeCloseConnections(handle: Long)
+    external fun nativeStatus(handle: Long): String
+    external fun nativeClearLogs(handle: Long)
+    external fun nativeProcessingStatus(handle: Long): String
+    external fun nativeUpdateHostEnvironment(handle: Long, json: String)
+    external fun nativeRefreshPlatformState(handle: Long)
+    external fun nativeUpdateDefaultInterface(
+        handle: Long,
+        name: String,
+        index: Int,
+        type: Int,
+        expensive: Boolean,
+        constrained: Boolean,
+    )
+
+    external fun nativeSetProcessingDirectory(handle: Long, directory: String)
+    external fun nativeNotifyScriptEvent(handle: Long, json: String)
+}

@@ -579,7 +579,7 @@ internal class BoxNodeSubscriptions(
         val createdId = profiles.savePrepared(
             BoxProfiles.PreparedSave(
                 id = 0L, name = "默认配置", url = "", interval = 360, autoUpdate = false,
-                content = Libbox.getUIDefaultConfig().value, updatedAt = null, expectedRevision = null,
+                content = BoxProfiles.RUST_TEST_SEED_CONFIG, updatedAt = null, expectedRevision = null,
             ),
             beforeCommit = beforeCommit,
         )

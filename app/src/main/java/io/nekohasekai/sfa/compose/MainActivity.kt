@@ -529,7 +529,7 @@ internal suspend fun displayNameForUri(context: android.content.Context, uri: Ur
  */
 internal suspend fun importSubscriptionProfile(api: BoxProfiles, name: String, url: String) {
     withContext(Dispatchers.IO) {
-        val root = JSONObject(Libbox.getUIDefaultConfig().value)
+        val root = JSONObject(BoxProfiles.RUST_TEST_SEED_CONFIG)
         val providers = root.optJSONArray("providers") ?: JSONArray().also { root.put("providers", it) }
         providers.put(JSONObject()
             .put("type", "remote").put("tag", name)

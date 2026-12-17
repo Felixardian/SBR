@@ -53,7 +53,7 @@ android {
     }
 
     defaultConfig {
-        applicationId = "com.sbr.box"
+        applicationId = "com.sbr.box.rusttest"
         minSdk = 24
         targetSdk = 37
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
@@ -120,7 +120,9 @@ android {
 
 dependencies {
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.5")
-    implementation(files("libs/libbox.aar"))
+    // Rust test package: libbox.aar (Go) replaced by the Kotlin shim in
+    // io.nekohasekai.libbox + libsingbox_ffi.so in jniLibs (built by CI
+    // from the private sing-box-rust repo). No gomobile artifact.
 
     // Compose + Miuix (pinned; experimental API). 0.9.5-rc02 is the
     // last release with miuix-icons (removed in rc03) and the first

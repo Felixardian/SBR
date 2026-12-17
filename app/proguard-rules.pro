@@ -16,3 +16,11 @@
 -dontwarn com.google.android.gms.internal.mlkit_**
 # ML Kit / CameraX read generic signatures and annotations reflectively.
 -keepattributes Signature, InnerClasses, EnclosingMethod, *Annotation*
+
+# Rust kernel JNI: jni.rs resolves SingBoxNative native methods by
+# mangled name and PlatformCallbacks methods by name+signature on the
+# concrete adapter object. Keep both surfaces verbatim.
+-keep class com.sbr.box.core.SingBoxNative { *; }
+-keep class com.sbr.box.core.PlatformCallbacks { *; }
+-keep interface com.sbr.box.core.PlatformCallbacks { *; }
+-keep class * implements com.sbr.box.core.PlatformCallbacks { *; }

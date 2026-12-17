@@ -58,7 +58,7 @@ internal class BoxProfiles(
         }
         return savePrepared(PreparedSave(
             id = 0L, name = "默认配置", url = "", interval = 360, autoUpdate = false,
-            content = Libbox.getUIDefaultConfig().value, updatedAt = null, expectedRevision = null, isDefault = true,
+            content = RUST_TEST_SEED_CONFIG, updatedAt = null, expectedRevision = null, isDefault = true,
         ))
     }
 
@@ -102,8 +102,11 @@ internal class BoxProfiles(
 
     private suspend fun configLocked(id: Long): Map<String, Any?> {
         val content = File(get(id).typed.path).readText()
-        val formatted = Libbox.formatConfig(content).value
-        val root = JSONObject(formatted)
+        // Rust test package: formatConfig is a JSON reformat only and
+        // can fail on JSONC; fall back to the raw content for display
+        // instead of failing to open the profile.
+        val formatted = runCatching { Libbox.formatConfig(content).value }.getOrDefault(content)
+        val root = runCatching { JSONObject(formatted) }.getOrDefault(JSONObject())
         return mapOf("content" to content, "formatted" to formatted, "revision" to revision(content), "stats" to statsFromRoot(root))
     }
 
@@ -306,9 +309,11 @@ internal class BoxProfiles(
         require(interval >= 15) { "Update interval must be at least 15 minutes" }
         val content = (args["content"] as? String)?.let(ProfileFormat::stripBom) ?: if (id == 0L) {
             require(url.isEmpty()) { "Import node subscriptions into the selected profile" }
-            Libbox.getUIDefaultConfig().value
+            // Rust test package: no ui_* default template; new local
+            // profiles start from the minimal seed config.
+            RUST_TEST_SEED_CONFIG
         } else null
-        content?.let { validate(Libbox.removeUIRetiredCaptureOptions(it)) }
+        content?.let { validate(it) }
         return PreparedSave(id, name, url, interval, url.isNotEmpty() && args["autoUpdate"] == true,
             content, (args["updatedAt"] as? Number)?.toLong()?.takeIf { it >= 0L && args["content"] is String },
             args["revision"] as? String)
@@ -334,14 +339,13 @@ internal class BoxProfiles(
         val file = if (id == 0L) File(Application.application.filesDir, "configs/${UUID.randomUUID()}.json")
             else File(previousProfile!!.typed.path)
         val oldContent = if (file.exists()) file.readText() else null
+        // Rust test package direct pass-through (see ProfileContent):
+        // complete configs are validated and saved as supplied; ui_*
+        // node preservation/template normalization is unavailable.
         val supplied = ProfileFormat.stripBom(request.content ?: oldContent ?: error("Profile file is missing"))
-        val cleaned = Libbox.preserveUIConfigNodes(supplied, Libbox.removeUIRetiredCaptureOptions(supplied)).value
-        val preserved = Libbox.preserveUIConfigNodes(oldContent.orEmpty(), cleaned).value
         val profileType = if (request.url.isEmpty()) TypedProfile.Type.Local else TypedProfile.Type.Remote
         val defaultProfile = previousProfile?.typed?.isDefault ?: request.isDefault
-        val content = if (request.content != null) {
-            ProfileDefaultTemplate.normalizeAutoGroup(preserved, profileType, defaultProfile)
-        } else preserved
+        val content = supplied
         validate(content)
         val changed = content != oldContent
         val previousSubscriptions = previousProfile?.typed?.subscriptions.orEmpty()
@@ -508,6 +512,27 @@ internal class BoxProfiles(
     }
 
     companion object {
+        /**
+         * Minimal seed replacing the ui_* default template in the
+         * Rust test package. Validated against the Rust kernel
+         * (sing-box check). TUN + mixed inbound, selector/direct/
+         * block outbounds; import a complete config to do real work.
+         */
+        internal const val RUST_TEST_SEED_CONFIG = """{
+  "log": {"level": "info", "timestamp": true},
+  "inbounds": [
+    {"type": "tun", "tag": "tun-in", "address": ["172.19.0.1/24"], "mtu": 9000, "auto_route": true, "strict_route": true},
+    {"type": "mixed", "tag": "mixed-in", "listen": "127.0.0.1", "listen_port": 2080}
+  ],
+  "outbounds": [
+    {"type": "selector", "tag": "proxy", "outbounds": ["direct"], "default": "direct"},
+    {"type": "direct", "tag": "direct"},
+    {"type": "block", "tag": "block"}
+  ],
+  "route": {"final": "proxy"},
+  "experimental": {"clash_api": {"default_mode": "Rule"}}
+}"""
+
         fun revision(content: String): String = ProfileContent.revision(content)
         fun validate(content: String) = ProfileContent.validate(content)
 

@@ -8,6 +8,6 @@
         <intent
             android:action="android.intent.action.MAIN"
             android:targetClass="io.nekohasekai.sfa.ui.ShortcutActivity"
-            android:targetPackage="com.sbr.box" />
+            android:targetPackage="com.sbr.box.rusttest" />
     </shortcut>
 </shortcuts>

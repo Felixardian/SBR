@@ -55,12 +55,13 @@ internal object ProfileContent {
         if (expectedRevision != null) {
             require(previous != null && revision(previous) == expectedRevision) { "Configuration changed; reload it before saving" }
         }
-        val normalized = ProfileFormat.stripBom(content)
-        val removed = Libbox.preserveUIConfigNodes(normalized, Libbox.removeUIRetiredCaptureOptions(normalized)).value
-        val preserved = if (preserveLocalNodes) Libbox.preserveUIConfigNodes(previous.orEmpty(), removed).value else removed
-        val cleaned = if (normalizeTemplateAuto) {
-            ProfileDefaultTemplate.normalizeAutoGroup(preserved, profile.typed.type, profile.typed.isDefault)
-        } else preserved
+        // Rust test package direct pass-through: ui_* config editing
+        // (preserve local nodes / retired capture cleanup / template
+        // auto-group normalization) has no Rust JNI surface yet, so a
+        // complete config is saved as supplied after BOM stripping
+        // and kernel validation below. Local-node preservation across
+        // subscription updates is therefore NOT done in this package.
+        val cleaned = ProfileFormat.stripBom(content)
         validate(cleaned)
         val changed = previous != cleaned
         val previousSubscriptions = profile.typed.subscriptions

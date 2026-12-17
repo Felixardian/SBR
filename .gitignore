@@ -5,3 +5,7 @@ app/libs/*.aar
 app/release.keystore
 local.properties
 *.iml
+
+# Rust test package: kernel checkout + built .so come from CI
+rust-core/
+app/src/main/jniLibs/**/*.so

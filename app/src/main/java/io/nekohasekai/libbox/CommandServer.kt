@@ -1,0 +1,346 @@
+package io.nekohasekai.libbox
+
+import android.util.Log
+import com.sbr.box.core.SingBoxNative
+import org.json.JSONArray
+import org.json.JSONObject
+import java.util.concurrent.atomic.AtomicBoolean
+
+/**
+ * libbox CommandServer shim over one Rust service handle.
+ *
+ * Lifecycle mirrors BoxService's usage: [start] registers the
+ * platform/default-interface monitor, [startOrReloadService]
+ * creates (first time) or reloads (later) the Rust service with the
+ * profile config, [closeService] stops it, [close] destroys the
+ * handle. All native calls here are blocking; BoxService already
+ * calls them on IO threads.
+ */
+class CommandServer(
+    private val handler: CommandServerHandler,
+    private val platform: PlatformInterface,
+) {
+    @Volatile
+    internal var handle: Long = 0L
+        private set
+
+    @Volatile
+    internal var running: Boolean = false
+        private set
+
+    @Volatile
+    internal var config: String? = null
+        private set
+
+    @Volatile
+    internal var startedAtSeconds: Long = 0L
+        private set
+
+    @Volatile
+    private var clashMode: String = ""
+
+    private val closed = AtomicBoolean(false)
+    private val callbacks = PlatformCallbacksAdapter(platform, this)
+
+    /**
+     * Default-interface monitor events from the client. The monitor
+     * callback signature carries no interface type, so the type is
+     * resolved from the platform interface list by name; the event
+     * also triggers a wifi/interface refresh in the kernel. This
+     * runs on the monitor worker thread, never inside a native
+     * callback, so calling native here is safe — but it can race a
+     * blocking native start holding the service lock, so the native
+     * calls are queued on the push executor to keep the monitor
+     * thread free.
+     */
+    private val interfaceListener = object : InterfaceUpdateListener {
+        override fun updateDefaultInterface(
+            interfaceName: String,
+            interfaceIndex: Int,
+            isExpensive: Boolean,
+            isConstrained: Boolean,
+        ) {
+            val currentHandle = handle
+            if (currentHandle == 0L || closed.get()) return
+            RustCore.pushExecutor.execute {
+                if (closed.get() || handle != currentHandle) return@execute
+                runCatching {
+                    val type = resolveInterfaceType(interfaceName)
+                    SingBoxNative.nativeUpdateDefaultInterface(
+                        currentHandle,
+                        interfaceName,
+                        interfaceIndex,
+                        type,
+                        isExpensive,
+                        isConstrained,
+                    )
+                    SingBoxNative.nativeRefreshPlatformState(currentHandle)
+                }.onFailure { Log.w(TAG, "updateDefaultInterface failed", it) }
+            }
+        }
+    }
+
+    private fun resolveInterfaceType(name: String): Int {
+        if (name.isEmpty()) return Libbox.InterfaceTypeOther.toInt()
+        return runCatching {
+            val iterator = platform.getInterfaces()
+            while (iterator.hasNext()) {
+                val iface = iterator.next()
+                if (iface.name == name) return@runCatching iface.type.toInt()
+            }
+            Libbox.InterfaceTypeOther.toInt()
+        }.getOrDefault(Libbox.InterfaceTypeOther.toInt())
+    }
+
+    fun start() {
+        RustCore.activeServer = this
+        // The default-interface monitor is registered in
+        // startOrReloadService: BoxService starts the command server
+        // before DefaultNetworkMonitor, and registering earlier
+        // would be rejected (and never retried).
+    }
+
+    fun startOrReloadService(content: String, overrides: OverrideOptions?) {
+        check(!closed.get()) { "command server is closed" }
+        if (overrides?.mitmCertificate != null || overrides?.mitmSigner != null) {
+            unsupported("MitM CA 注入（证书生成/注入未接 JNI）")
+        }
+        val effective = applyOverrides(content, overrides)
+        // Registering publishes the current default interface
+        // synchronously; on first start there is no handle yet, so
+        // the listener drops it and the kernel pulls platform state
+        // itself during nativeStart.
+        runCatching { platform.startDefaultInterfaceMonitor(interfaceListener) }
+            .onFailure { Log.w(TAG, "startDefaultInterfaceMonitor failed", it) }
+        val currentHandle = handle
+        if (currentHandle == 0L) {
+            val newHandle = SingBoxNative.nativeCreate(effective, callbacks)
+            handle = newHandle
+            try {
+                overrides?.processingDirectory?.takeIf { it.isNotEmpty() }?.let { directory ->
+                    SingBoxNative.nativeSetProcessingDirectory(newHandle, directory)
+                }
+                SingBoxNative.nativeStart(newHandle)
+            } catch (error: Exception) {
+                // Leave no half-started handle behind; the next start
+                // creates a fresh service (kernel start failure drops
+                // its engine the same way).
+                runCatching { SingBoxNative.nativeDestroy(newHandle) }
+                if (handle == newHandle) handle = 0L
+                running = false
+                throw error
+            }
+        } else {
+            // Reload stops and restarts inside the kernel; on failure
+            // the service is left stopped with the new config stored.
+            try {
+                SingBoxNative.nativeReload(currentHandle, effective)
+            } catch (error: Exception) {
+                running = false
+                startedAtSeconds = 0L
+                RustCore.dispatchServiceStopped()
+                throw error
+            }
+        }
+        config = effective
+        running = true
+        startedAtSeconds = System.currentTimeMillis() / 1000
+        RustCore.activeServer = this
+    }
+
+    /**
+     * Per-app proxy overrides are tun inbound fields in sing-box;
+     * inject them into every tun inbound. autoRedirect is a tun
+     * field the Rust kernel rejects explicitly at start when set,
+     * which is the honest degradation (no silent ignore).
+     */
+    private fun applyOverrides(content: String, overrides: OverrideOptions?): String {
+        if (overrides == null) return content
+        val include = overrides.includePackage?.drain().orEmpty()
+        val exclude = overrides.excludePackage?.drain().orEmpty()
+        if (include.isEmpty() && exclude.isEmpty() && !overrides.autoRedirect) return content
+        val root = runCatching { JSONObject(content) }.getOrElse { return content }
+        val inbounds = root.optJSONArray("inbounds") ?: return content
+        var changed = false
+        for (index in 0 until inbounds.length()) {
+            val inbound = inbounds.optJSONObject(index) ?: continue
+            if (inbound.optString("type") != "tun") continue
+            if (include.isNotEmpty()) {
+                inbound.put("include_package", JSONArray(mergePackages(inbound, "include_package", include)))
+                changed = true
+            }
+            if (exclude.isNotEmpty()) {
+                inbound.put("exclude_package", JSONArray(mergePackages(inbound, "exclude_package", exclude)))
+                changed = true
+            }
+            if (overrides.autoRedirect) {
+                inbound.put("auto_redirect", true)
+                changed = true
+            }
+        }
+        return if (changed) root.toString() else content
+    }
+
+    private fun mergePackages(inbound: JSONObject, key: String, packages: List<String>): List<String> {
+        val existing = inbound.optJSONArray(key)?.let { array ->
+            (0 until array.length()).map { array.optString(it) }
+        }.orEmpty()
+        return (existing + packages).distinct()
+    }
+
+    fun closeService() {
+        val currentHandle = handle
+        running = false
+        startedAtSeconds = 0L
+        if (currentHandle != 0L) {
+            SingBoxNative.nativeStop(currentHandle)
+        }
+        RustCore.dispatchServiceStopped()
+    }
+
+    fun close() {
+        if (!closed.compareAndSet(false, true)) return
+        runCatching { platform.closeDefaultInterfaceMonitor(interfaceListener) }
+        val currentHandle = handle
+        handle = 0L
+        running = false
+        startedAtSeconds = 0L
+        if (RustCore.activeServer === this) RustCore.activeServer = null
+        if (currentHandle != 0L) {
+            // nativeDestroy stops first; safe after closeService.
+            runCatching { SingBoxNative.nativeDestroy(currentHandle) }
+                .onFailure { Log.w(TAG, "nativeDestroy failed", it) }
+        }
+        RustCore.dispatchServiceStopped()
+    }
+
+    /** Device idle pause/wake: no Rust JNI surface; explicit no-op. */
+    fun pause() {
+        Log.d(TAG, "pause: Rust 测试包无 pause/wake JNI，忽略（服务继续运行）")
+    }
+
+    fun wake() {
+        Log.d(TAG, "wake: Rust 测试包无 pause/wake JNI，忽略")
+    }
+
+    fun setError(message: String) {
+        Log.e(TAG, message)
+        RustCore.dispatchLog(2, message)
+    }
+
+    /** Whether the running config uses wifi_ssid/wifi_bssid conditions. */
+    fun needWIFIState(): Boolean {
+        val current = config ?: return false
+        return current.contains("\"wifi_ssid\"") || current.contains("\"wifi_bssid\"")
+    }
+
+    internal fun noteClashMode(mode: String) {
+        clashMode = mode
+    }
+
+    internal fun currentClashMode(): String = clashMode
+
+    // --------------------------------------------------------------
+    // Dashboard/runtime queries used directly by the UI layer
+    // --------------------------------------------------------------
+
+    /** Runtime provider state in the shape BoxNodeSubscriptions reads. */
+    fun listUIProviders(): String {
+        val currentHandle = requireRunningHandle()
+        val providers = JSONArray(SingBoxNative.nativeProviders(currentHandle))
+        val outboundsByTag = runCatching {
+            val outbounds = JSONArray(SingBoxNative.nativeOutbounds(currentHandle))
+            (0 until outbounds.length()).associate { index ->
+                val item = outbounds.getJSONObject(index)
+                item.optString("tag") to item.optString("type")
+            }
+        }.getOrDefault(emptyMap())
+        val result = JSONArray()
+        for (index in 0 until providers.length()) {
+            val provider = providers.getJSONObject(index)
+            val nodes = provider.optJSONArray("nodes") ?: JSONArray()
+            val nodeEntries = JSONArray()
+            for (nodeIndex in 0 until nodes.length()) {
+                val nodeTag = nodes.optString(nodeIndex)
+                nodeEntries.put(
+                    JSONObject()
+                        .put("tag", nodeTag)
+                        .put("type", outboundsByTag[nodeTag] ?: ""),
+                )
+            }
+            val subscription = provider.optJSONObject("subscription")
+            result.put(
+                JSONObject()
+                    .put("tag", provider.optString("tag"))
+                    .put("type", provider.optString("type"))
+                    .put("nodes", nodeEntries)
+                    .put("nodeCount", nodes.length())
+                    .put("updatedAt", provider.optLong("updated_at", 0) * 1000)
+                    .put("canUpdate", provider.optString("type") == "remote")
+                    .put("hasSubscriptionInfo", subscription != null)
+                    .put("upload", subscription?.optLong("upload", 0) ?: 0)
+                    .put("download", subscription?.optLong("download", 0) ?: 0)
+                    .put("total", subscription?.optLong("total", 0) ?: 0)
+                    .put("expire", subscription?.optLong("expire", 0) ?: 0),
+            )
+        }
+        return JSONObject().put("providers", result).toString()
+    }
+
+    fun updateUIProvider(tag: String) {
+        SingBoxNative.nativeRefreshProvider(requireRunningHandle(), tag)
+    }
+
+    fun newUIRuleSetUpdateTask(tag: String): UIRuleSetUpdateTask {
+        val currentHandle = requireRunningHandle()
+        return object : UIRuleSetUpdateTask {
+            @Volatile
+            private var closedTask = false
+
+            override fun run() {
+                if (closedTask) throw IllegalStateException("rule set update cancelled")
+                SingBoxNative.nativeRefreshRuleSet(currentHandle, tag)
+            }
+
+            override fun close() {
+                // The native refresh is one blocking call with no
+                // cancellation surface; close only prevents a run
+                // that has not started yet.
+                closedTask = true
+            }
+
+            override fun join() {}
+        }
+    }
+
+    fun newUIWARPRegistrationTask(): UIWARPRegistrationTask = unsupported("WARP 注册")
+
+    fun testUIRouteMatch(request: String): String = unsupported("路由匹配诊断")
+    fun probeUIEndpoint(request: String): String = unsupported("端点探测诊断")
+    fun queryUIDNS(request: String): String = unsupported("DNS 查询诊断")
+
+    fun clearUIDNSCache() {
+        // Kernel DNS cache clears on clash-mode change; the host
+        // side cache clear is the platform callback.
+        platform.clearDNSCache()
+    }
+
+    /** Standalone client serviceReload: BoxService re-reads the profile. */
+    internal fun reloadFromHandler() {
+        handler.serviceReload()
+    }
+
+    internal fun stopFromHandler() {
+        handler.serviceStop()
+    }
+
+    internal fun requireRunningHandle(): Long {
+        val currentHandle = handle
+        check(currentHandle != 0L && running) { "service is not started" }
+        return currentHandle
+    }
+
+    companion object {
+        private const val TAG = "CommandServer"
+    }
+}

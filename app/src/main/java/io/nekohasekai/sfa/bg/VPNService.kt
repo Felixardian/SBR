@@ -184,7 +184,10 @@ class VPNService :
         val pfd =
             builder.establish() ?: error("android: the application is not prepared or is revoked")
         service.fileDescriptor = pfd
-        return pfd.fd
+        // Rust kernel takes ownership of the fd it is given and closes
+        // it on stop; BoxService closes the original pfd. Hand over a
+        // dup so the two closes cannot race on the same fd number.
+        return android.os.ParcelFileDescriptor.dup(pfd.fileDescriptor).detachFd()
     }
 
     override fun sendNotification(notification: Notification) = service.sendNotification(notification)

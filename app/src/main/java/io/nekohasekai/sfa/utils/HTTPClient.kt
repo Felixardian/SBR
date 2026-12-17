@@ -1,17 +1,19 @@
 package io.nekohasekai.sfa.utils
 
 import io.nekohasekai.libbox.Libbox
-import io.nekohasekai.libbox.UIHTTPTask
-import io.nekohasekai.sfa.ktx.unwrap
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.CoroutineStart
-import kotlinx.coroutines.awaitCancellation
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.net.HttpURLConnection
+import java.net.URL
 import java.util.Locale
+import kotlin.coroutines.coroutineContext
 
+/**
+ * Rust test package: the Go UIHTTPTask is gone, profile/subscription
+ * downloads go through HttpURLConnection directly so URL import of a
+ * complete config keeps working without ui_*.
+ */
 object HTTPClient {
     val userAgent by lazy {
         var userAgent = "SFA (sing-box "
@@ -22,34 +24,20 @@ object HTTPClient {
         userAgent
     }
 
-    suspend fun getString(url: String): String = withTask { it.profileGet(url, userAgent).unwrap }
-
-    suspend fun <T> withTask(block: (UIHTTPTask) -> T): T = coroutineScope {
-        val task = Libbox.newUIHTTPTask()
-        val ownerContext = coroutineContext
-        // Cancellation must reach Go while its blocking JNI call is still in
-        // progress. This child closes the task as soon as the parent cancels.
-        val cancellation = launch(Dispatchers.Unconfined, start = CoroutineStart.UNDISPATCHED) {
-            try { awaitCancellation() } finally { task.close() }
-        }
+    suspend fun getString(url: String): String = withContext(Dispatchers.IO) {
+        val connection = URL(url).openConnection() as HttpURLConnection
+        connection.connectTimeout = 15_000
+        connection.readTimeout = 30_000
+        connection.instanceFollowRedirects = true
+        connection.setRequestProperty("User-Agent", userAgent)
         try {
-            withContext(Dispatchers.IO) {
-                ownerContext.ensureActive()
-                val result = try {
-                    block(task)
-                } catch (error: Exception) {
-                    // The cancellation child can close Go before this IO child
-                    // is notified. Check their common owner, whose cancellation
-                    // is already visible, before propagating a bound Go error.
-                    ownerContext.ensureActive()
-                    throw error
-                }
-                ownerContext.ensureActive()
-                result
-            }
+            val code = connection.responseCode
+            require(code in 200..299) { "HTTP $code for $url" }
+            val body = connection.inputStream.use { it.readBytes() }
+            coroutineContext.ensureActive()
+            body.toString(Charsets.UTF_8)
         } finally {
-            task.close()
-            cancellation.cancel()
+            connection.disconnect()
         }
     }
 }
