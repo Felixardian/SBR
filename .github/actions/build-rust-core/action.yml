@@ -29,7 +29,7 @@ runs:
       with:
         repository: Felixardian/sing-box-rust
         # Pinned kernel commit; bump deliberately, not by branch.
-        ref: 65ec944
+        ref: 65ec9449752857e2d933ccf2cec67c55709e6c19
         path: rust-core
         token: ${{ inputs.token }}
         persist-credentials: false
