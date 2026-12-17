@@ -40,6 +40,10 @@ class CommandServer(
     private var clashMode: String = ""
 
     private val closed = AtomicBoolean(false)
+    // Serializes start/reload: concurrent applyProfile + toggle
+    // starts raced two native instances onto the same clash_api
+    // port (9090 Address already in use, then a retry succeeded).
+    private val startLock = Any()
     private val callbacks = PlatformCallbacksAdapter(platform, this)
 
     /**
@@ -100,7 +104,11 @@ class CommandServer(
         // would be rejected (and never retried).
     }
 
-    fun startOrReloadService(content: String, overrides: OverrideOptions?) {
+    fun startOrReloadService(content: String, overrides: OverrideOptions?) = synchronized(startLock) {
+        startOrReloadServiceLocked(content, overrides)
+    }
+
+    private fun startOrReloadServiceLocked(content: String, overrides: OverrideOptions?) {
         check(!closed.get()) { "command server is closed" }
         if (overrides?.mitmCertificate != null || overrides?.mitmSigner != null) {
             unsupported("MitM CA 注入（证书生成/注入未接 JNI）")
@@ -117,22 +125,39 @@ class CommandServer(
             .onFailure { Log.w(TAG, "startDefaultInterfaceMonitor failed", it) }
         val currentHandle = handle
         if (currentHandle == 0L) {
-            val newHandle = SingBoxNative.nativeCreate(effective, callbacks)
-            handle = newHandle
-            try {
-                overrides?.processingDirectory?.takeIf { it.isNotEmpty() }?.let { directory ->
-                    SingBoxNative.nativeSetProcessingDirectory(newHandle, directory)
+            preflightControllerPort(effective)
+            var attempt = 0
+            while (true) {
+                attempt++
+                val newHandle = SingBoxNative.nativeCreate(effective, callbacks)
+                handle = newHandle
+                try {
+                    overrides?.processingDirectory?.takeIf { it.isNotEmpty() }?.let { directory ->
+                        SingBoxNative.nativeSetProcessingDirectory(newHandle, directory)
+                    }
+                    SingBoxNative.nativeStart(newHandle)
+                    break
+                } catch (error: Exception) {
+                    runCatching { SingBoxNative.nativeDestroy(newHandle) }
+                    if (handle == newHandle) handle = 0L
+                    running = false
+                    val addressInUse = error.message?.contains("Address already in use") == true
+                    if (addressInUse && attempt == 1) {
+                        // Previous instance's clash_api listener may
+                        // still be releasing (stop/start toggle in
+                        // the same second); wait and retry once
+                        // instead of surfacing a false failure that
+                        // the UI then auto-restarts over.
+                        RustCore.dispatchLog(3, "rust-core: listen address in use, retrying once after release wait: ${error.message}")
+                        Thread.sleep(800)
+                        continue
+                    }
+                    val hint = if (addressInUse) {
+                        "（端口被占用：日常版 SBR 可能还在运行，请先关闭日常版 VPN，或修改配置 external_controller 端口）"
+                    } else ""
+                    RustCore.dispatchLog(2, "rust-core: start failed: ${error.message}$hint")
+                    throw IllegalStateException("${error.message}$hint", error)
                 }
-                SingBoxNative.nativeStart(newHandle)
-            } catch (error: Exception) {
-                RustCore.dispatchLog(2, "rust-core: start failed: ${error.message}")
-                // Leave no half-started handle behind; the next start
-                // creates a fresh service (kernel start failure drops
-                // its engine the same way).
-                runCatching { SingBoxNative.nativeDestroy(newHandle) }
-                if (handle == newHandle) handle = 0L
-                running = false
-                throw error
             }
         } else {
             // Reload stops and restarts inside the kernel; on failure
@@ -168,6 +193,56 @@ class CommandServer(
         running = true
         startedAtSeconds = System.currentTimeMillis() / 1000
         RustCore.activeServer = this
+        scheduleTrafficProbe(handle)
+    }
+
+    /**
+     * If the clash_api controller port is already bound by another
+     * process (typically the daily SBR still running), fail before
+     * creating the kernel with an actionable message instead of a
+     * raw bind error after TUN came up. Skipped on reload: our own
+     * running instance legitimately holds the port.
+     */
+    private fun preflightControllerPort(content: String) {
+        val controller = runCatching {
+            JSONObject(content).optJSONObject("experimental")
+                ?.optJSONObject("clash_api")?.optString("external_controller").orEmpty()
+        }.getOrDefault("")
+        if (controller.isEmpty()) return
+        val port = controller.substringAfterLast(':').toIntOrNull() ?: return
+        val host = controller.substringBeforeLast(':').trim('[', ']')
+            .ifEmpty { "127.0.0.1" }
+        runCatching {
+            java.net.ServerSocket().use { socket ->
+                socket.reuseAddress = true
+                socket.bind(java.net.InetSocketAddress(host, port))
+            }
+        }.onFailure {
+            val message = "external_controller $controller 端口被占用：" +
+                "日常版 SBR 可能还在运行，请先关闭日常版 VPN，或修改配置 external_controller 端口"
+            RustCore.dispatchLog(2, "rust-core: start failed: $message")
+            throw IllegalStateException(message)
+        }
+    }
+
+    /** Post-start observability: proves whether packets/dials move. */
+    private fun scheduleTrafficProbe(probeHandle: Long) {
+        if (probeHandle == 0L) return
+        Thread({
+            for (delayMs in longArrayOf(5_000, 15_000)) {
+                Thread.sleep(delayMs)
+                if (closed.get() || handle != probeHandle || !running) return@Thread
+                val status = runCatching {
+                    JSONObject(SingBoxNative.nativeStatus(probeHandle))
+                }.getOrNull() ?: return@Thread
+                RustCore.dispatchLog(
+                    4,
+                    "rust-core: traffic probe up=${status.optLong("traffic_up")} " +
+                        "down=${status.optLong("traffic_down")} " +
+                        "connections=${status.optInt("connections")}",
+                )
+            }
+        }, "rust-core-traffic-probe").apply { isDaemon = true }.start()
     }
 
     /**

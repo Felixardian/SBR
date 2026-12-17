@@ -127,14 +127,20 @@ internal class PlatformCallbacksAdapter(
     private val server: CommandServer,
 ) : PlatformCallbacks {
 
+    private val protectFailures = java.util.concurrent.atomic.AtomicInteger(0)
+
     override fun protectSocket(fd: Int): Boolean {
         if (!platform.usePlatformAutoDetectInterfaceControl()) return true
-        return runCatching {
+        val ok = runCatching {
             platform.autoDetectInterfaceControl(fd)
         }.getOrElse {
             Log.w("RustCore", "protectSocket($fd) failed", it)
             false
         }
+        if (!ok && protectFailures.incrementAndGet() <= 5) {
+            RustCore.dispatchLog(2, "rust-core: protectSocket failed fd=$fd (dial may loop into TUN)")
+        }
+        return ok
     }
 
     override fun openTun(tag: String, optionsJson: String): Int {
@@ -279,6 +285,12 @@ internal class PlatformCallbacksAdapter(
                 inet6.firstOrNull()?.let { nextAddress(it) },
             )
         }
+        RustCore.dispatchLog(
+            4,
+            "rust-core: openTun dns_mode=$dnsMode dns_servers=$dnsServers " +
+                "address=${address.map { it.address() + "/" + it.prefix() }} " +
+                "auto_route=${root.optBoolean("auto_route", false)}",
+        )
         return TunOptions(
             mtu = root.optInt("effective_mtu", root.optInt("mtu", 9000)).takeIf { it > 0 } ?: 9000,
             inet4 = inet4,

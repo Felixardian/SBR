@@ -1768,15 +1768,21 @@ private fun HomePage(
                 }
             }.getOrDefault("未知")
         }
-        todayTraffic = runCatching {
-            withContext(Dispatchers.IO) {
-                TrafficStore(context).use { store ->
-                    val stats = store.stats(TrafficPeriod.TODAY, TrafficGroup.HOST,
-                        System.currentTimeMillis())
-                    formatBytes((stats["totalUp"] as? Long ?: 0) + (stats["totalDown"] as? Long ?: 0))
+        // Refresh periodically while running; a one-shot read on
+        // status change left the home tile at 0 B all session.
+        while (true) {
+            todayTraffic = runCatching {
+                withContext(Dispatchers.IO) {
+                    TrafficStore(context).use { store ->
+                        val stats = store.stats(TrafficPeriod.TODAY, TrafficGroup.HOST,
+                            System.currentTimeMillis())
+                        formatBytes((stats["totalUp"] as? Long ?: 0) + (stats["totalDown"] as? Long ?: 0))
+                    }
                 }
-            }
-        }.getOrNull()
+            }.getOrNull()
+            if (status != Status.Started) break
+            kotlinx.coroutines.delay(5_000)
+        }
     }
     val experimental = config.root.optJSONObject("experimental")
     // 模块 + MitM only: rewrite/scripts live inside modules now (manual
