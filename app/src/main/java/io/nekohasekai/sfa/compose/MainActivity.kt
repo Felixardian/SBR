@@ -1142,10 +1142,15 @@ private fun App(host: BoxHost, externalIntents: MutableStateFlow<Intent?>) {
                                 // CommandTarget routes to the remote server
                                 // in remote control; a fresh local client
                                 // tested the wrong (local) core.
+                                // urlTest blocks until probes finish;
+                                // clear the testing state as soon as
+                                // it returns (success or failure).
                                 runCatching { CommandTarget.standaloneClient().urlTest(tag) }
                                     .onFailure { withContext(Dispatchers.Main) { toast(it.message ?: "测速失败") } }
-                                kotlinx.coroutines.delay(15000)
-                                withContext(Dispatchers.Main) { testingGroups.remove(tag) }
+                                withContext(Dispatchers.Main) {
+                                    testingGroups.remove(tag)
+                                    reload()
+                                }
                             }
                         },
                         onEditGroup = { tag ->
