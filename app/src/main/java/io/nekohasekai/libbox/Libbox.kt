@@ -20,7 +20,8 @@ import java.util.zip.ZipOutputStream
  * proxyDisplayType, standalone local command client, processing
  * status (when running).
  *
- * Everything ui_* (config document editing), MitM CA generation,
+ * ui_* config transforms call the kernel JNI surface.
+ * MitM CA generation,
  * remote command, shell/bridge/auto-redirect/neighbor sessions
  * throws [unsupported] with an explicit message. The UI entries
  * stay; they fail loudly instead of silently doing nothing.
@@ -330,52 +331,79 @@ object Libbox {
     // Explicitly unsupported surfaces
     // --------------------------------------------------------------
 
-    fun getUIDefaultConfig(): StringBox = unsupported("默认配置模板生成（getUIDefaultConfig）")
-    fun parseUINodes(content: String): StringBox = unsupported("节点链接/订阅解析（parseUINodes）")
-    fun addUIConfigNodes(config: String, nodes: String, normalizeAuto: Boolean): UIConfigNodesUpdate =
-        unsupported("节点写入配置（addUIConfigNodes）")
+    fun getUIDefaultConfig(): StringBox = StringBox(SingBoxNative.nativeUiDefaultConfig())
+    fun parseUINodes(content: String): StringBox = StringBox(SingBoxNative.nativeUiParseNodes(content))
+    fun addUIConfigNodes(config: String, nodes: String, normalizeAuto: Boolean): UIConfigNodesUpdate {
+        val root = JSONObject(SingBoxNative.nativeUiAddConfigNodes(config, nodes, normalizeAuto))
+        return UIConfigNodesUpdate(root.optString("config"), root.optInt("added"), root.optInt("skipped"), root.optJSONArray("warnings")?.toString() ?: "[]")
+    }
 
     fun preserveUIConfigNodes(previous: String, next: String): StringBox =
-        unsupported("本地节点保留合并（preserveUIConfigNodes）")
+        StringBox(SingBoxNative.nativeUiPreserveConfigNodes(previous, next))
 
     fun removeUIRetiredCaptureOptions(config: String): String =
-        unsupported("旧 capture 选项清理（removeUIRetiredCaptureOptions）")
+        SingBoxNative.nativeUiRemoveRetiredCaptureOptions(config)
 
     fun removeUIConfigNodes(config: String, tags: String, normalizeAuto: Boolean): StringBox =
-        unsupported("节点删除（removeUIConfigNodes）")
+        StringBox(SingBoxNative.nativeUiRemoveConfigNodes(config, tags, normalizeAuto))
 
     fun setUIConfigNode(config: String, tag: String, node: String): StringBox =
-        unsupported("节点编辑（setUIConfigNode）")
+        StringBox(SingBoxNative.nativeUiSetConfigNode(config, tag, node))
 
     fun setUILANProxyEnabled(config: String, enabled: Boolean, initialPort: Int): StringBox =
-        unsupported("局域网代理开关写入（setUILANProxyEnabled）")
+        StringBox(SingBoxNative.nativeUiSetLanProxyEnabled(config, enabled, initialPort))
 
     fun describeProfileModule(content: String, moduleId: String): String =
-        unsupported("模块详情（describeProfileModule）")
+        SingBoxNative.nativeUiDescribeProfileModule(content, moduleId)
 
     fun describeProfileModulePanels(content: String): String =
-        unsupported("模块面板（describeProfileModulePanels）")
+        SingBoxNative.nativeUiDescribeProfileModulePanels(content)
 
-    fun decodeProfileContent(data: ByteArray): ProfileContentResult =
-        unsupported("sing-box profile 文件解码（decodeProfileContent）")
+    fun decodeProfileContent(data: ByteArray): ProfileContentResult {
+        val root = JSONObject(SingBoxNative.nativeUiDecodeProfileContent(data))
+        return ProfileContentResult(
+            root.optLong("type"), root.optString("name"), root.optString("config"),
+            root.optString("remotePath"), root.optBoolean("autoUpdate"),
+            root.optInt("autoUpdateInterval"), root.optLong("lastUpdated"),
+        )
+    }
 
     fun applyUIProviderSubscription(config: String, entry: String, groups: String): String =
-        unsupported("provider 订阅写入（applyUIProviderSubscription）")
+        SingBoxNative.nativeUiApplyProviderSubscription(config, entry, groups)
 
     fun removeUIProviderSubscription(config: String, tag: String): String =
-        unsupported("provider 删除（removeUIProviderSubscription）")
+        SingBoxNative.nativeUiRemoveProviderSubscription(config, tag)
 
     fun applyUISubscriptionNodes(
         config: String,
         incoming: String,
         previousTags: String,
         normalizeAuto: Boolean,
-    ): UISubscriptionUpdate = unsupported("订阅节点合并（applyUISubscriptionNodes）")
+    ): UISubscriptionUpdate {
+        val root = JSONObject(SingBoxNative.nativeUiApplySubscriptionNodes(config, incoming, previousTags, normalizeAuto))
+        return UISubscriptionUpdate(
+            root.optString("config"), root.optJSONArray("tags")?.toString() ?: "[]",
+            root.optInt("added"), root.optInt("skipped"),
+            root.optJSONArray("warnings")?.toString() ?: "[]",
+        )
+    }
 
     fun retainUISubscriptionNodes(config: String, tags: String): StringBox =
-        unsupported("订阅节点保留（retainUISubscriptionNodes）")
+        StringBox(SingBoxNative.nativeUiRetainSubscriptionNodes(config, tags))
 
-    fun newUIWARPRegistrationTask(): UIWARPRegistrationTask = unsupported("WARP 注册")
+    fun newUIWARPRegistrationTask(): UIWARPRegistrationTask {
+        val task = SingBoxNative.nativeUiWarpTaskCreate()
+        return object : UIWARPRegistrationTask {
+            override fun register(name: String, version: Int): String =
+                SingBoxNative.nativeUiWarpTaskRegister(task, name, version)
+            override fun registerWireGuard(name: String): String =
+                SingBoxNative.nativeUiWarpTaskRegisterWireGuard(task, name)
+            override fun close() {
+                runCatching { SingBoxNative.nativeUiWarpTaskClose(task) }
+                runCatching { SingBoxNative.nativeUiWarpTaskDestroy(task) }
+            }
+        }
+    }
 
     fun newSTUNTest(): STUNTest = STUNTest()
 

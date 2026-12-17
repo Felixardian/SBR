@@ -226,6 +226,35 @@ internal class PlatformCallbacksAdapter(
         runCatching { platform.clearDNSCache() }
     }
 
+    override fun localDnsRaw(): Boolean? =
+        runCatching { platform.localDNSTransport()?.raw() }.getOrNull()
+
+    override fun localDnsExchange(query: ByteArray): ByteArray? {
+        val transport = runCatching { platform.localDNSTransport() }.getOrNull() ?: return null
+        var answer: ByteArray? = null
+        val ctx = object : ExchangeContext {
+            override fun onCancel(handler: () -> Unit) {}
+            override fun success(result: String) {}
+            override fun rawSuccess(result: ByteArray) { answer = result }
+            override fun errorCode(code: Int) {}
+            override fun errnoCode(code: Int) {}
+        }
+        return runCatching { transport.exchange(ctx, query); answer }.getOrNull()
+    }
+
+    override fun localDnsLookup(network: String, domain: String): String? {
+        val transport = runCatching { platform.localDNSTransport() }.getOrNull() ?: return null
+        var answer: String? = null
+        val ctx = object : ExchangeContext {
+            override fun onCancel(handler: () -> Unit) {}
+            override fun success(result: String) { answer = result }
+            override fun rawSuccess(result: ByteArray) {}
+            override fun errorCode(code: Int) {}
+            override fun errnoCode(code: Int) {}
+        }
+        return runCatching { transport.lookup(ctx, network, domain); answer }.getOrNull()
+    }
+
     override fun onLog(level: Int, message: String) {
         RustCore.dispatchLog(level, message)
     }

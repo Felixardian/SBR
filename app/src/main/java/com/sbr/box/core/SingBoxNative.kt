@@ -49,6 +49,9 @@ interface PlatformCallbacks {
     ): Boolean
 
     fun clearDnsCache()
+    fun localDnsRaw(): Boolean?
+    fun localDnsExchange(query: ByteArray): ByteArray?
+    fun localDnsLookup(network: String, domain: String): String?
     fun onLog(level: Int, message: String)
     fun onClashMode(mode: String)
     fun onSelect(group: String, member: String)
@@ -107,4 +110,27 @@ object SingBoxNative {
 
     external fun nativeSetProcessingDirectory(handle: Long, directory: String)
     external fun nativeNotifyScriptEvent(handle: Long, json: String)
+
+    // SBR ui_* config transforms (kernel ffi sbffi_ui_*).
+    external fun nativeUiDefaultConfig(): String
+    external fun nativeUiParseNodes(content: String): String
+    external fun nativeUiAddConfigNodes(config: String, nodes: String, defaultProfile: Boolean): String
+    external fun nativeUiSetConfigNode(config: String, tag: String, node: String): String
+    external fun nativeUiRemoveConfigNodes(config: String, tags: String, defaultProfile: Boolean): String
+    external fun nativeUiPreserveConfigNodes(previous: String, edited: String): String
+    external fun nativeUiApplySubscriptionNodes(config: String, subscription: String, previousTags: String, defaultProfile: Boolean): String
+    external fun nativeUiRetainSubscriptionNodes(config: String, tags: String): String
+    external fun nativeUiApplyProviderSubscription(config: String, provider: String, groups: String): String
+    external fun nativeUiRemoveProviderSubscription(config: String, tag: String): String
+    external fun nativeUiListConfigProviders(config: String): String
+    external fun nativeUiSetLanProxyEnabled(config: String, enabled: Boolean, initialPort: Int): String
+    external fun nativeUiRemoveRetiredCaptureOptions(config: String): String
+    external fun nativeUiDecodeProfileContent(data: ByteArray): String
+    external fun nativeUiDescribeProfileModule(config: String, id: String): String
+    external fun nativeUiDescribeProfileModulePanels(config: String): String
+    external fun nativeUiWarpTaskCreate(): Long
+    external fun nativeUiWarpTaskRegister(task: Long, name: String, httpVersion: Int): String
+    external fun nativeUiWarpTaskRegisterWireGuard(task: Long, name: String): String
+    external fun nativeUiWarpTaskClose(task: Long)
+    external fun nativeUiWarpTaskDestroy(task: Long)
 }
