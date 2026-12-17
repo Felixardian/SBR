@@ -29,8 +29,10 @@ class Compose12Test {
 
     @Test
     fun packageRenamedToSbrBox() {
-        assertEquals("com.sbr.box", BuildConfig.APPLICATION_ID)
-        assertTrue(BuildConfig.VERSION_CODE >= 12)
+        // rust-core branch: isolated test package coexists with the
+        // formal com.sbr.box install.
+        assertEquals("com.sbr.box.rusttest", BuildConfig.APPLICATION_ID)
+        assertTrue(BuildConfig.VERSION_CODE >= 1001)
     }
 
     @Test
