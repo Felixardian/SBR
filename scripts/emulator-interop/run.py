@@ -75,8 +75,14 @@ def record(name, layer, ok, detail=""):
 
 
 def run(cmd, timeout=60, check=False):
-    proc = subprocess.run(cmd, capture_output=True, text=True,
-                          timeout=timeout)
+    try:
+        proc = subprocess.run(cmd, capture_output=True, text=True,
+                              timeout=timeout)
+    except subprocess.TimeoutExpired as error:
+        proc = subprocess.CompletedProcess(
+            cmd, -1, (error.stdout or b"").decode(errors="replace")
+            if isinstance(error.stdout, bytes) else (error.stdout or ""),
+            f"timeout after {timeout}s")
     if check and proc.returncode != 0:
         raise RuntimeError(f"{cmd} rc={proc.returncode}: {proc.stdout} {proc.stderr}")
     return proc
@@ -378,16 +384,17 @@ def tap_vpn_consent():
 
 
 TOOLS = {}
+TUN_OK = False
 
 
 def http_via_shell(host, path, timeout=25):
     """Fetch http://host:18080/path from adb shell (uid 2000)."""
     url = f"http://{host}:{HTTP_PORT}{path}"
     if TOOLS.get("wget"):
-        cmd = f"wget -O - -T 15 {url} 2>/dev/null"
+        cmd = f"wget -O - -T 8 {url} 2>/dev/null"
     elif TOOLS.get("nc"):
         cmd = (f"printf 'GET {path} HTTP/1.0\\r\\nHost: {host}\\r\\n\\r\\n' "
-               f"| nc -w 15 {host} {HTTP_PORT}")
+               f"| nc -w 8 {host} {HTTP_PORT}")
     else:
         return -1, "no wget/nc in shell"
     return shell(cmd, timeout=timeout)
@@ -463,6 +470,11 @@ def main():
 
     try:
         run_checks(args, out_dir, nonce, dns)
+    except Exception as error:  # harness bug: still report layers
+        import traceback
+        traceback.print_exc()
+        record("harness-completed", "emulator", False,
+               f"{type(error).__name__}: {error}")
     finally:
         if server_proc.poll() is None:
             server_proc.terminate()
@@ -498,6 +510,7 @@ def main():
 
 
 def run_checks(args, out_dir, nonce, dns):
+    global TUN_OK
     # --- emulator / shell tooling probe
     rc, abi = shell("getprop ro.product.cpu.abi", timeout=15)
     rc, sdk = shell("getprop ro.build.version.sdk", timeout=15)
@@ -558,14 +571,20 @@ def run_checks(args, out_dir, nonce, dns):
         rc, conn = shell("dumpsys connectivity | grep -i -m 20 "
                          "'172.19\\|DnsAddresses\\|VPN'", timeout=30)
         print(f"dumpsys connectivity (filtered):\n{conn}", flush=True)
-        rc, routes = shell("ip route; ip -6 route; ip addr show tun0", timeout=15)
+        rc, routes = shell("ip route; ip -6 route; ip addr show tun0; "
+                           "ip route get 10.0.2.2; ip rule", timeout=15)
         print(f"shell routes:\n{routes}", flush=True)
+        rc, counters_before = shell("ip -s link show tun0", timeout=15)
         # Layer isolation: TUN TCP to an IP literal (no DNS). If
         # this passes but the name fetch fails, the fault is DNS
         # hijack/resolution, not the TUN data plane.
         path = f"/tun-ip-{nonce}"
         rc, body = http_via_shell("10.0.2.2", path)
-        record("tun-tcp-direct-ip", "tun", nonce in body,
+        rc, counters_after = shell("ip -s link show tun0", timeout=15)
+        print(f"tun0 counters before:\n{counters_before}\n"
+              f"tun0 counters after:\n{counters_after}", flush=True)
+        TUN_OK = nonce in body
+        record("tun-tcp-direct-ip", "tun", TUN_OK,
                f"rc={rc} body={body.strip()[:120]!r}")
         dns_before = dns.counts.get("direct.test", 0)
         path = f"/template-{nonce}"
@@ -635,7 +654,8 @@ def run_checks(args, out_dir, nonce, dns):
         path = f"/proto-{proto}-{nonce}"
         dns_before = dns.counts.get("interop.test", 0)
         body, rc, attempts = "", -1, 0
-        for attempts in range(1, 4):
+        max_attempts = 3 if TUN_OK else 1
+        for attempts in range(1, max_attempts + 1):
             rc, body = http_via_shell("interop.test", path)
             if nonce in body:
                 break
