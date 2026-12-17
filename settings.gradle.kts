@@ -23,3 +23,4 @@ dependencyResolutionManagement {
 }
 rootProject.name = "Singbox-R"
 include(":app")
+include(":interop-fetch")

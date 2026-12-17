@@ -3,10 +3,11 @@
 service (x86_64 emulator) against official sing-box servers.
 
 Topology (all deterministic, no internet):
-  instrumentation test process (own uid, not excluded from the
-  VPN; adb shell uid 2000 sockets may be routed around the VPN by
-  Android despite `ip route get` showing tun0, verified on the
-  emulator: tun0 counters did not move for shell traffic)
+  standalone interop-fetch app (own uid, not excluded from the
+  VPN; adb shell uid 2000 sockets are routed around the VPN by
+  Android despite `ip route get` showing tun0, and instrumentation
+  runs with the VPN app's excluded uid -- both verified on the
+  emulator)
     -> TUN (172.19.0.1/30, DNS hijack at 172.19.0.2)
     -> Rust kernel in com.sbr.box.rusttest (app itself excluded)
     -> protocol outbound to 10.0.2.2:<port> (host)
@@ -405,20 +406,39 @@ def http_via_shell(host, path, timeout=25):
 
 
 def http_via_app(host, path, expect, timeout=60, host_header=""):
-    """Fetch from the instrumentation test process (own uid, in
+    """Fetch from the standalone interop-fetch app (own uid, in
     the VPN). Returns (ok, output). This is the authoritative
-    data-plane probe; adb shell sockets may bypass the VPN."""
-    cmd = ("am instrument --no-restart -w -r "
-           "-e class io.nekohasekai.sfa.compose.EmulatorInteropFetchTest "
-           f"-e host {host} -e port {HTTP_PORT} -e path {path} "
-           f"-e expect {expect} ")
+    data-plane probe: the VPN app excludes itself, adb shell
+    sockets bypass the VPN, and instrumentation would run with
+    the VPN app's uid."""
+    nonce = secrets.token_hex(6)
+    cmd = ("am start -n com.sbr.interop.fetch/.FetchActivity "
+           f"--es host {host} --ei port {HTTP_PORT} --es path {path} "
+           f"--es expect {expect} --es nonce {nonce} ")
     if host_header:
-        cmd += f"-e hostHeader {host_header} "
-    cmd += f"{PKG}.test/androidx.test.runner.AndroidJUnitRunner"
-    rc, out = shell(cmd, timeout=timeout)
-    ok = "OK (1 test)" in out
-    print(f"app fetch {host}{path} ok={ok}:\n{out[-800:]}", flush=True)
-    return ok, out
+        cmd += f"--es hostHeader {host_header} "
+    rc, out = shell(cmd, timeout=30)
+    result_path = ("/storage/emulated/0/Android/data/"
+                   "com.sbr.interop.fetch/files/interop-fetch-result.json")
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        rc, body = shell(f"cat {result_path} 2>/dev/null", timeout=15)
+        if rc == 0 and body:
+            try:
+                result = json.loads(body)
+            except json.JSONDecodeError:
+                result = None
+            if result and result.get("nonce") == nonce:
+                ok = bool(result.get("ok"))
+                print(f"app fetch {host}{path} ok={ok} "
+                      f"resolved={result.get('resolved')} "
+                      f"local={result.get('local')} "
+                      f"error={result.get('error', '')}", flush=True)
+                return ok, json.dumps(result)
+        time.sleep(1)
+    print(f"app fetch {host}{path} timed out waiting for result",
+          flush=True)
+    return False, "timeout"
 
 
 def clash_get(path, timeout=10):
@@ -431,7 +451,7 @@ def clash_get(path, timeout=10):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--apk", required=True)
-    parser.add_argument("--test-apk", default="")
+    parser.add_argument("--fetch-apk", default="")
     parser.add_argument("--official-bin", required=True)
     parser.add_argument("--out-dir", required=True)
     args = parser.parse_args()
@@ -573,9 +593,9 @@ def run_checks(args, out_dir, nonce, dns):
            bool(version) and "unavailable" not in version,
            f"version={version} status={result.get('status')}")
 
-    if args.test_apk:
-        proc = adb("install", "-r", "-g", args.test_apk, timeout=300)
-        record("test-apk-install", "emulator", "Success" in proc.stdout,
+    if args.fetch_apk:
+        proc = adb("install", "-r", "-g", args.fetch_apk, timeout=300)
+        record("fetch-apk-install", "emulator", "Success" in proc.stdout,
                (proc.stdout + proc.stderr).strip()[:200])
     # Baseline (no VPN yet): shell -> host echo over emulator NAT.
     # If this fails, the shell probe method itself is broken and
