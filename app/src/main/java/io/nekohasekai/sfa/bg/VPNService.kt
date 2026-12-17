@@ -209,14 +209,18 @@ class VPNService :
         // die on EAGAIN before any packet arrives and the whole
         // TUN data plane silently blackholes while the service
         // reports Started. Clear O_NONBLOCK on the dup we hand over.
-        val flags = Os.fcntlInt(dup.fileDescriptor, OsConstants.F_GETFL, 0)
-        Log.i(TAG, "openTun fd flags=$flags nonblock=${flags and OsConstants.O_NONBLOCK != 0}")
-        if (flags and OsConstants.O_NONBLOCK != 0) {
-            Os.fcntlInt(
-                dup.fileDescriptor,
-                OsConstants.F_SETFL,
-                flags and OsConstants.O_NONBLOCK.inv(),
-            )
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
+            val flags = Os.fcntlInt(dup.fileDescriptor, OsConstants.F_GETFL, 0)
+            Log.i(TAG, "openTun fd flags=$flags nonblock=${flags and OsConstants.O_NONBLOCK != 0}")
+            if (flags and OsConstants.O_NONBLOCK != 0) {
+                Os.fcntlInt(
+                    dup.fileDescriptor,
+                    OsConstants.F_SETFL,
+                    flags and OsConstants.O_NONBLOCK.inv(),
+                )
+            }
+        } else {
+            Log.w(TAG, "openTun: API <30 cannot clear O_NONBLOCK (Os.fcntlInt), TUN may blackhole")
         }
         return dup.detachFd()
     }
