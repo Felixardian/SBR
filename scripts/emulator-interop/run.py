@@ -408,7 +408,7 @@ def http_via_app(host, path, expect, timeout=60):
     the VPN). Returns (ok, output). This is the authoritative
     data-plane probe; adb shell sockets may bypass the VPN."""
     rc, out = shell(
-        "am instrument -w -r "
+        "am instrument --no-restart -w -r "
         "-e class io.nekohasekai.sfa.compose.EmulatorInteropFetchTest "
         f"-e host {host} -e port {HTTP_PORT} -e path {path} "
         f"-e expect {expect} "
