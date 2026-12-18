@@ -258,13 +258,34 @@ class CommandServer(
      * which is the honest degradation (no silent ignore).
      */
     private fun applyOverrides(content: String, overrides: OverrideOptions?): String {
-        if (overrides == null) return content
-        val include = overrides.includePackage?.drain().orEmpty()
-        val exclude = overrides.excludePackage?.drain().orEmpty()
-        if (include.isEmpty() && exclude.isEmpty() && !overrides.autoRedirect) return content
+        val include = overrides?.includePackage?.drain().orEmpty()
+        val exclude = overrides?.excludePackage?.drain().orEmpty()
         val root = runCatching { JSONObject(content) }.getOrElse { return content }
-        val inbounds = root.optJSONArray("inbounds") ?: return content
         var changed = false
+        // Selector selections (and clash mode / fakeip) persist
+        // only through cache_file; imported configs rarely carry
+        // one, so every import/restart reset groups to default.
+        // Inject an enabled cache_file under the working dir
+        // unless the config explicitly disables it. The stored
+        // profile file is untouched; this is runtime-only.
+        val experimental = root.optJSONObject("experimental")
+            ?: JSONObject().also { root.put("experimental", it) }
+        val cacheFile = experimental.optJSONObject("cache_file")
+        if (cacheFile == null) {
+            experimental.put(
+                "cache_file",
+                JSONObject()
+                    .put("enabled", true)
+                    .put("path", "cache.db")
+                    .put("store_fakeip", true),
+            )
+            changed = true
+        } else if (!cacheFile.has("enabled")) {
+            cacheFile.put("enabled", true)
+            changed = true
+        }
+        val inbounds = root.optJSONArray("inbounds")
+        if (inbounds == null) return if (changed) root.toString() else content
         for (index in 0 until inbounds.length()) {
             val inbound = inbounds.optJSONObject(index) ?: continue
             if (inbound.optString("type") != "tun") continue
@@ -276,7 +297,7 @@ class CommandServer(
                 inbound.put("exclude_package", JSONArray(mergePackages(inbound, "exclude_package", exclude)))
                 changed = true
             }
-            if (overrides.autoRedirect) {
+            if (overrides?.autoRedirect == true) {
                 inbound.put("auto_redirect", true)
                 changed = true
             }
