@@ -33,7 +33,7 @@ runs:
       with:
         repository: Felixardian/netlab-core
         # Pinned kernel commit; bump deliberately, not by branch.
-        ref: adee4cf163c414f95bb9378f9f25c5f58a3dccfa
+        ref: 48bdd549c25ba96d2a85a7608a96081596616b0d
         path: rust-core
         token: ${{ inputs.token }}
         persist-credentials: false
@@ -51,10 +51,10 @@ runs:
           /home/runner/.cargo/registry
           /home/runner/.cargo/git
           /home/runner/work/SBR/SBR/rust-core/target
-        key: cargo-rustcore-${{ runner.os }}-adee4cf-${{ inputs.abi }}-${{ hashFiles('rust-core/Cargo.lock') }}
+        key: cargo-rustcore-${{ runner.os }}-48bdd54-${{ inputs.abi }}-${{ hashFiles('rust-core/Cargo.lock') }}
         restore-keys: |
-          cargo-rustcore-${{ runner.os }}-adee4cf-${{ inputs.abi }}-
-          cargo-rustcore-${{ runner.os }}-adee4cf-
+          cargo-rustcore-${{ runner.os }}-48bdd54-${{ inputs.abi }}-
+          cargo-rustcore-${{ runner.os }}-48bdd54-
           cargo-rustcore-${{ runner.os }}-
     - name: Build libsingbox_ffi.so (release, ${{ inputs.abi }})
       shell: bash
