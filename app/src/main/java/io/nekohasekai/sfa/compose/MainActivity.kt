@@ -834,6 +834,11 @@ private fun App(host: BoxHost, externalIntents: MutableStateFlow<Intent?>) {
     fun push(dest: Dest) { stack.add(dest) }
     fun pop() { if (stack.isNotEmpty()) stack.removeAt(stack.lastIndex) }
     val testingGroups = remember { mutableStateMapOf<String, Long>() }
+    // Optimistic node selection: tapping during a speed test must
+    // respond instantly even before the runtime groups snapshot
+    // catches up (the kernel no longer holds its service lock
+    // during probes, so the select itself is not queued either).
+    val optimisticSelections = remember { mutableStateMapOf<String, String>() }
     val profilesApi = remember { BoxProfiles(applySelected = { host.applyProfile() }) }
     val subscriptionsApi = remember { BoxNodeSubscriptions(applySelected = { host.applyProfile() }) }
     fun toast(text: String) { Snack.show(text) }
@@ -1137,7 +1142,9 @@ private fun App(host: BoxHost, externalIntents: MutableStateFlow<Intent?>) {
                         remoteActive = remoteServer != null,
                         onRetryGroups = { AppScope.scope.launch { reload() } },
                         testingGroups = testingGroups,
+                        optimisticSelections = optimisticSelections,
                         onTest = { tag ->
+                            if (!testingGroups.containsKey(tag)) {
                             testingGroups[tag] = System.currentTimeMillis()
                             scope.launch(Dispatchers.IO) {
                                 // CommandTarget routes to the remote server
@@ -1152,6 +1159,7 @@ private fun App(host: BoxHost, externalIntents: MutableStateFlow<Intent?>) {
                                     testingGroups.remove(tag)
                                     reload()
                                 }
+                            }
                             }
                         },
                         onEditGroup = { tag ->
@@ -1190,9 +1198,17 @@ private fun App(host: BoxHost, externalIntents: MutableStateFlow<Intent?>) {
                                 }
                             }
                         }) { group, node ->
+                        optimisticSelections[group] = node
                         scope.launch(Dispatchers.IO) {
                             runCatchingNotCancelled { CommandTarget.standaloneClient().selectOutbound(group, node) }
-                                .onFailure { withContext(Dispatchers.Main) { toast(it.message ?: "选择失败") } }
+                                .onFailure {
+                                    withContext(Dispatchers.Main) {
+                                        if (optimisticSelections[group] == node) {
+                                            optimisticSelections.remove(group)
+                                        }
+                                        toast(it.message ?: "选择失败")
+                                    }
+                                }
                         }
                     }
                     else -> ToolsPage(onOpenPage = { push(it) })
@@ -1953,6 +1969,7 @@ private fun ProxiesPage(
     groupsLoading: Boolean = false, remoteActive: Boolean = false,
     onRetryGroups: () -> Unit = {},
     testingGroups: Map<String, Long>, onTest: (String) -> Unit,
+    optimisticSelections: Map<String, String> = emptyMap(),
     onEditGroup: (String) -> Unit, onEditProvider: (Int) -> Unit, onAddProvider: () -> Unit,
     onRefreshProvider: (String) -> Unit,
     onSelectDefault: (String, String) -> Unit,
@@ -2008,7 +2025,7 @@ private fun ProxiesPage(
                                     .padding(vertical = 7.dp)) {
                                     Text(group.tag, fontSize = 16.sp, color = StashColors.text,
                                         maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    Text(group.selected, fontSize = 13.sp, color = StashColors.secondary,
+                                    Text(optimisticSelections[group.tag] ?: group.selected, fontSize = 13.sp, color = StashColors.secondary,
                                         maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 }
                                 Text(if (testingGroups.containsKey(group.tag)) "测速中…" else "测速",
@@ -2022,7 +2039,7 @@ private fun ProxiesPage(
                                     Hairline(32)
                                     Row(Modifier.fillMaxWidth().clickable { onSelect(group.tag, item.tag) }
                                         .padding(horizontal = 16.dp, vertical = 11.dp), verticalAlignment = Alignment.CenterVertically) {
-                                        Text(if (item.tag == group.selected) "✓" else "",
+                                        Text(if (item.tag == (optimisticSelections[group.tag] ?: group.selected)) "✓" else "",
                                             color = StashColors.blue, fontSize = 15.sp, fontWeight = FontWeight.Bold,
                                             modifier = Modifier.width(20.dp))
                                         Column(Modifier.weight(1f)) {
@@ -2167,7 +2184,7 @@ private fun ProxiesPage(
                                         .clickable { onSelect(group.tag, item.tag) }
                                         .padding(horizontal = 16.dp, vertical = 11.dp),
                                         verticalAlignment = Alignment.CenterVertically) {
-                                        Text(if (item.tag == group.selected) "✓" else "",
+                                        Text(if (item.tag == (optimisticSelections[group.tag] ?: group.selected)) "✓" else "",
                                             color = StashColors.blue, fontSize = 15.sp, fontWeight = FontWeight.Bold,
                                             modifier = Modifier.width(20.dp))
                                         Column(Modifier.weight(1f)) {
