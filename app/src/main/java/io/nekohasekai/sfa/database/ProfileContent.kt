@@ -36,6 +36,28 @@ internal object ProfileContent {
         }
     }
 
+    /**
+     * Bounded wait for Starting/Stopping to settle, then the same
+     * check as [requireStableService]. A profile switch tapped
+     * during a normal (seconds-long) stop/start used to fail
+     * immediately with "Wait for the service...", forcing the user
+     * to guess when to retry; waiting here makes the switch just
+     * take as long as the transition. Still bounded: a start stuck
+     * on downloads reports the same error after [timeoutMs].
+     * Callers must not hold a lock the start/stop path needs
+     * (snapshotMutex); ProfileContent.mutex is fine.
+     */
+    suspend fun awaitStableService(timeoutMs: Long = 15_000, uiStatus: () -> Status = { BoxService.currentStatus }) {
+        val deadline = System.currentTimeMillis() + timeoutMs
+        while (BoxService.currentStatus !in setOf(Status.Stopped, Status.Started) ||
+            uiStatus() !in setOf(Status.Stopped, Status.Started)
+        ) {
+            if (System.currentTimeMillis() >= deadline) break
+            kotlinx.coroutines.delay(100)
+        }
+        requireStableService(uiStatus())
+    }
+
     /** Caller holds [mutex] until the save, service application and any recovery finish. */
     suspend fun replaceLocked(
         profile: Profile,

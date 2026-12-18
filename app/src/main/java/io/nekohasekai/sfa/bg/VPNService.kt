@@ -195,13 +195,31 @@ class VPNService :
             systemProxyEnabled = false
         }
 
+        // Reload/switch re-enters openTun on the same service object
+        // while the previous VPN fd is still open (the Rust reload
+        // path never calls handler.serviceStop, which is what closed
+        // it in libbox). Close the previous interface first: leaving
+        // it open leaks one fd per reload and can make establish()
+        // return null ("not prepared or revoked") while the old
+        // interface is still the active VPN.
+        service.fileDescriptor?.let { previous ->
+            service.fileDescriptor = null
+            runCatching { previous.close() }
+                .onFailure { Log.w(TAG, "Unable to close previous VPN fd", it) }
+        }
         val pfd =
             builder.establish() ?: error("android: the application is not prepared or is revoked")
         service.fileDescriptor = pfd
         // Rust kernel takes ownership of the fd it is given and closes
         // it on stop; BoxService closes the original pfd. Hand over a
         // dup so the two closes cannot race on the same fd number.
-        val dup = android.os.ParcelFileDescriptor.dup(pfd.fileDescriptor)
+        val dup = try {
+            android.os.ParcelFileDescriptor.dup(pfd.fileDescriptor)
+        } catch (error: Exception) {
+            service.fileDescriptor = null
+            runCatching { pfd.close() }
+            throw error
+        }
         // The kernel's TUN fd reader is a blocking-read thread that
         // exits on the first read error. Android hands out the VPN
         // fd in non-blocking mode (the Go libbox stack set it up

@@ -272,7 +272,9 @@ internal class BoxProfiles(
         Settings.dataStore.initialize()
         mutex.withLock {
         get(id)
-        ProfileContent.requireStableService(serviceStatus())
+        // Wait out a normal start/stop transition instead of
+        // failing the switch tap with "Wait for the service...".
+        ProfileContent.awaitStableService(uiStatus = serviceStatus)
         val previous = Settings.selectedProfile
         val previousMode = Settings.serviceMode
         ProfileChange.apply(

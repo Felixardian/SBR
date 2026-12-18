@@ -303,8 +303,13 @@ class BoxService(private val service: Service, private val platformInterface: Pl
                 notification.start()
                 if (!stopRequested) updateStatus(Status.Started)
             }
-        } catch (e: Exception) {
-            stopAndAlert(generation, Alert.StartService, e.message, e)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            // Throwable: a native load/link Error must settle the
+            // service instead of leaving it in Starting until the
+            // 180s watchdog (switches then fail with Wait...).
+            stopAndAlert(generation, Alert.StartService, e.message ?: e.toString(), e as? Exception)
             return
         }
     }
@@ -315,11 +320,9 @@ class BoxService(private val service: Service, private val platformInterface: Pl
         lastStatus = Status.Starting
         status.postValue(Status.Starting)
         val pfd = fileDescriptor
-        if (pfd != null) {
-            pfd.close()
-            fileDescriptor = null
-        }
-        closeService()
+        fileDescriptor = null
+        if (pfd != null) runCatching { pfd.close() }
+        if (::commandServer.isInitialized) closeService(commandServer)
     }
 
     override fun serviceReload() {
@@ -469,9 +472,11 @@ class BoxService(private val service: Service, private val platformInterface: Pl
         }
         notification.close()
         val startupAtStop = startupJob
+        val generationAtStop = serviceGeneration
         val serverAtStop = if (::commandServer.isInitialized) commandServer else null
         teardownJob = GlobalScope.launch(Dispatchers.IO) {
             var forced = false
+            try {
             // A native core start stuck on downloads must not wedge the
             // stop path in Stopping forever: give it a bounded join,
             // then tear down anyway.
@@ -479,24 +484,40 @@ class BoxService(private val service: Service, private val platformInterface: Pl
                 forced = true
                 Log.w(TAG, "Startup still running after ${STOP_JOIN_TIMEOUT_MS}ms; forcing teardown")
             }
+            // Only close the fd if it is still the one this generation
+            // owned: a forced teardown can publish Stopped and a new
+            // start can establish a fresh VPN fd on this same service
+            // object before a late teardown step runs.
             val pfd = fileDescriptor
-            if (pfd != null) {
-                pfd.close()
+            if (pfd != null && generationAtStop == serviceGeneration) {
                 fileDescriptor = null
+                runCatching { pfd.close() }
+                    .onFailure { Log.w(TAG, "Unable to close VPN fd", it) }
             }
-            DefaultNetworkMonitor.stop()
+            // Bounded + best-effort: a wedged monitor must not keep
+            // the service in Stopping (which then blocks every
+            // profile switch with "Wait for the service...").
+            runCatching {
+                if (withTimeoutOrNull(2_000) { DefaultNetworkMonitor.stop() } == null) {
+                    Log.w(TAG, "DefaultNetworkMonitor.stop timed out; continuing teardown")
+                }
+            }.onFailure { Log.w(TAG, "DefaultNetworkMonitor.stop failed", it) }
             if (serverAtStop != null) {
                 // Native close can block behind a stuck start; run it
                 // aside with a bound so Stopped is always reached.
+                // Identity matters: closeService(serverAtStop), never
+                // the mutable commandServer field -- a new generation
+                // may already have replaced it, and closing through
+                // the field would kill the freshly started core.
                 val closing = async(Dispatchers.IO) {
-                    closeService()
+                    closeService(serverAtStop)
                     runCatching { serverAtStop.close() }
                 }
                 if (withTimeoutOrNull(STOP_JOIN_TIMEOUT_MS) { closing.await() } == null) {
                     forced = true
                     Log.w(TAG, "Core close timed out; continuing teardown")
                 }
-                trafficRecorder.stop()
+                runCatching { trafficRecorder.stop() }
             }
             if (forced && serverAtStop != null) {
                 // Forced teardown published Stopped while native work
@@ -516,28 +537,43 @@ class BoxService(private val service: Service, private val platformInterface: Pl
                     }
                 }
             }
-            Libbox.discardPowerReportDraft()
-            PowerReportManager.refresh()
+            runCatching { Libbox.discardPowerReportDraft() }
+            runCatching { PowerReportManager.refresh() }
             Settings.startedByUser = false
             runCatching { Settings.dataStore.flush() }.onFailure { Log.e(TAG, "Unable to persist stopped state", it) }
-            withContext(Dispatchers.Main) {
-                broadcastPendingAlert()
-                updateStatus(Status.Stopped)
-                service.stopSelf()
+            } catch (error: Throwable) {
+                // Teardown must always settle: an exception here used
+                // to leave the service in Stopping forever, blocking
+                // every later start/switch until process death.
+                Log.e(TAG, "Teardown failed; settling to Stopped anyway", error)
+            } finally {
+                withContext(Dispatchers.Main) {
+                    // A newer generation may already be Starting on
+                    // this same service object (forced teardown +
+                    // fast restart); only settle/stopSelf for the
+                    // generation this teardown belonged to.
+                    if (generationAtStop == serviceGeneration) {
+                        broadcastPendingAlert()
+                        updateStatus(Status.Stopped)
+                        service.stopSelf()
+                    } else {
+                        broadcastPendingAlert()
+                    }
+                }
             }
         }
     }
 
-    private fun closeService() {
-        if (dashboardConfig.value?.server === commandServer) _dashboardConfig.value = null
-        if (dashboardServer === commandServer) {
+    private fun closeService(server: CommandServer) {
+        if (dashboardConfig.value?.server === server) _dashboardConfig.value = null
+        if (dashboardServer === server) {
             dashboardServer = null
             Libbox.setUIScriptNotificationHandler(null)
         }
         runCatching {
-            commandServer.closeService()
+            server.closeService()
         }.onFailure {
-            commandServer.setError("android: close service: ${it.message}")
+            server.setError("android: close service: ${it.message}")
         }
     }
 
@@ -583,8 +619,8 @@ class BoxService(private val service: Service, private val platformInterface: Pl
             try {
                 Application.application.setupLibbox()
                 startCommandServer()
-            } catch (e: Exception) {
-                stopAndAlert(generation, Alert.StartCommandServer, e.message, e)
+            } catch (e: Throwable) {
+                stopAndAlert(generation, Alert.StartCommandServer, e.message ?: e.toString(), e as? Exception)
                 return@launch
             }
             startService(generation)

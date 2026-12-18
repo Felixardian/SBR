@@ -33,7 +33,7 @@ runs:
       with:
         repository: Felixardian/netlab-core
         # Pinned kernel commit; bump deliberately, not by branch.
-        ref: 48bdd549c25ba96d2a85a7608a96081596616b0d
+        ref: 02a4132
         path: rust-core
         token: ${{ inputs.token }}
         persist-credentials: false
@@ -51,10 +51,10 @@ runs:
           /home/runner/.cargo/registry
           /home/runner/.cargo/git
           /home/runner/work/SBR/SBR/rust-core/target
-        key: cargo-rustcore-${{ runner.os }}-48bdd54-${{ inputs.abi }}-${{ hashFiles('rust-core/Cargo.lock') }}
+        key: cargo-rustcore-${{ runner.os }}-02a4132-${{ inputs.abi }}-${{ hashFiles('rust-core/Cargo.lock') }}
         restore-keys: |
-          cargo-rustcore-${{ runner.os }}-48bdd54-${{ inputs.abi }}-
-          cargo-rustcore-${{ runner.os }}-48bdd54-
+          cargo-rustcore-${{ runner.os }}-02a4132-${{ inputs.abi }}-
+          cargo-rustcore-${{ runner.os }}-02a4132-
           cargo-rustcore-${{ runner.os }}-
     - name: Build libsingbox_ffi.so (release, ${{ inputs.abi }})
       shell: bash
@@ -76,6 +76,21 @@ runs:
         export "CXX_${TARGET_UNDERSCORE}=${CLANG}++"
         export "AR_${TARGET_UNDERSCORE}=$NDK_BIN/llvm-ar"
         export "CARGO_TARGET_${TARGET_UPPER}_LINKER=$CLANG"
+        # rquickjs-sys has no bundled Android bindings; the kernel's
+        # android target enables bindgen, which needs libclang plus
+        # the NDK sysroot. NDK layout varies (lib64/ vs lib/), so
+        # locate libclang instead of hard-coding a directory.
+        NDK_LLVM="$ANDROID_SDK_ROOT/ndk/26.3.11579264/toolchains/llvm/prebuilt/linux-x86_64"
+        LIBCLANG_SO="$(find "$NDK_LLVM" -maxdepth 3 -name 'libclang.so*' -print -quit)"
+        if [[ -n "$LIBCLANG_SO" ]]; then
+          export LIBCLANG_PATH="$(dirname "$LIBCLANG_SO")"
+        else
+          sudo apt-get update
+          sudo apt-get install -y libclang-dev
+          export LIBCLANG_PATH="$(llvm-config --libdir)"
+        fi
+        ls "$LIBCLANG_PATH"/libclang.so*
+        export BINDGEN_EXTRA_CLANG_ARGS="--target=${TARGET}21 --sysroot=$NDK_LLVM/sysroot"
         cargo build --release -p sing-box-ffi --target "$TARGET"
         SO="target/$TARGET/release/libsingbox_ffi.so"
         test -f "$SO"

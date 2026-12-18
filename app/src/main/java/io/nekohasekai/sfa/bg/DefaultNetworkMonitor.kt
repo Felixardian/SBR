@@ -196,5 +196,10 @@ object DefaultNetworkMonitor {
     private val DefaultNetworkListener.NetworkState.isReady: Boolean
         get() = !linkProperties?.interfaceName.isNullOrEmpty()
 
-    private const val ACTIVE_NETWORK_GRACE_MS = 1_500L
+    // Seed/callback delivery is near-instant when a usable network
+    // exists; when activeNetwork is a VPN (previous instance still
+    // tearing down, or another VPN app) the NOT_VPN listener can
+    // still deliver the underlying network, but 1.5s of grace made
+    // every such start feel stuck. 500ms covers callback delivery.
+    private const val ACTIVE_NETWORK_GRACE_MS = 500L
 }

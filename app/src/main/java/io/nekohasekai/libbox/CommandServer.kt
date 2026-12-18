@@ -168,14 +168,31 @@ class CommandServer(
         } else {
             // Reload stops and restarts inside the kernel; on failure
             // the service is left stopped with the new config stored.
-            try {
-                SingBoxNative.nativeReload(currentHandle, effective)
-            } catch (error: Exception) {
-                RustCore.dispatchLog(2, "rust-core: reload failed: ${error.message}")
-                running = false
-                startedAtSeconds = 0L
-                RustCore.dispatchServiceStopped()
-                throw error
+            // The stop half releases listeners asynchronously in the
+            // kernel runtime, so an immediate rebind of 9090/mixed
+            // can hit Address already in use from our own previous
+            // instance; retry once after a release wait (same as
+            // the fresh-create path) instead of killing the service
+            // on a config switch.
+            var attempt = 0
+            while (true) {
+                attempt++
+                try {
+                    SingBoxNative.nativeReload(currentHandle, effective)
+                    break
+                } catch (error: Exception) {
+                    val addressInUse = error.message?.contains("Address already in use") == true
+                    if (addressInUse && attempt == 1) {
+                        RustCore.dispatchLog(3, "rust-core: reload listen address in use, retrying once after release wait: ${error.message}")
+                        Thread.sleep(800)
+                        continue
+                    }
+                    RustCore.dispatchLog(2, "rust-core: reload failed: ${error.message}")
+                    running = false
+                    startedAtSeconds = 0L
+                    RustCore.dispatchServiceStopped()
+                    throw error
+                }
             }
         }
         // Probe before reporting Started: nativeStart not throwing
@@ -218,17 +235,28 @@ class CommandServer(
         val port = controller.substringAfterLast(':').toIntOrNull() ?: return
         val host = controller.substringBeforeLast(':').trim('[', ']')
             .ifEmpty { "127.0.0.1" }
-        runCatching {
-            java.net.ServerSocket().use { socket ->
-                socket.reuseAddress = true
-                socket.bind(java.net.InetSocketAddress(host, port))
+        // Wait briefly for our own previous instance to release
+        // the port (stop/start toggle, mode switch): kernel
+        // listener sockets are dropped asynchronously on runtime
+        // shutdown, so an instant probe false-positives as "daily
+        // SBR still running" and the start fails outright. Only a
+        // port still held after the wait is reported as occupied.
+        var lastError: Throwable? = null
+        repeat(15) { attempt ->
+            val bound = runCatching {
+                java.net.ServerSocket().use { socket ->
+                    socket.reuseAddress = true
+                    socket.bind(java.net.InetSocketAddress(host, port))
+                }
             }
-        }.onFailure {
-            val message = "external_controller $controller 端口被占用：" +
-                "日常版 SBR 可能还在运行，请先关闭日常版 VPN，或修改配置 external_controller 端口"
-            RustCore.dispatchLog(2, "rust-core: start failed: $message")
-            throw IllegalStateException(message)
+            if (bound.isSuccess) return
+            lastError = bound.exceptionOrNull()
+            if (attempt < 14) Thread.sleep(100)
         }
+        val message = "external_controller $controller 端口被占用：" +
+            "日常版 SBR 可能还在运行，请先关闭日常版 VPN，或修改配置 external_controller 端口"
+        RustCore.dispatchLog(2, "rust-core: start failed: $message (${lastError?.message})")
+        throw IllegalStateException(message)
     }
 
     /** Post-start observability: proves whether packets/dials move. */
@@ -238,9 +266,14 @@ class CommandServer(
             for (delayMs in longArrayOf(5_000, 15_000)) {
                 Thread.sleep(delayMs)
                 if (closed.get() || handle != probeHandle || !running) return@Thread
-                val status = runCatching {
-                    JSONObject(SingBoxNative.nativeStatus(probeHandle))
-                }.getOrNull() ?: return@Thread
+                // Under startLock so nativeDestroy cannot free the
+                // handle mid-status.
+                val status = synchronized(startLock) {
+                    if (closed.get() || handle != probeHandle || !running) return@Thread
+                    runCatching {
+                        JSONObject(SingBoxNative.nativeStatus(probeHandle))
+                    }.getOrNull()
+                } ?: return@Thread
                 RustCore.dispatchLog(
                     4,
                     "rust-core: traffic probe up=${status.optLong("traffic_up")} " +
@@ -312,19 +345,23 @@ class CommandServer(
         return (existing + packages).distinct()
     }
 
-    fun closeService() {
+    fun closeService() = synchronized(startLock) {
+        // Serialized with start/reload/close on startLock: a forced
+        // teardown's closing thread and the orphan-closer thread
+        // can both land here, and nativeDestroy must never free
+        // the handle while another thread is inside nativeStop.
         RustCore.dispatchLog(4, "rust-core: stopping service")
         val currentHandle = handle
         running = false
         startedAtSeconds = 0L
-        if (currentHandle != 0L) {
+        if (currentHandle != 0L && !closed.get()) {
             SingBoxNative.nativeStop(currentHandle)
         }
         RustCore.dispatchServiceStopped()
     }
 
-    fun close() {
-        if (!closed.compareAndSet(false, true)) return
+    fun close() = synchronized(startLock) {
+        if (!closed.compareAndSet(false, true)) return@synchronized
         runCatching { platform.closeDefaultInterfaceMonitor(interfaceListener) }
         val currentHandle = handle
         handle = 0L

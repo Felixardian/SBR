@@ -128,14 +128,29 @@ internal class PlatformCallbacksAdapter(
 ) : PlatformCallbacks {
 
     private val protectFailures = java.util.concurrent.atomic.AtomicInteger(0)
+    private val protectCalls = java.util.concurrent.atomic.AtomicInteger(0)
 
     override fun protectSocket(fd: Int): Boolean {
         if (!platform.usePlatformAutoDetectInterfaceControl()) return true
+        // Synchronous Binder call (VpnService.protect) on a kernel
+        // worker thread, before connect. Time it: a slow/blocking
+        // protect stalls every dial on that worker, and success
+        // was previously invisible in logs, so "is protect even
+        // running for TCP?" could not be answered from a log.
+        val started = System.nanoTime()
         val ok = runCatching {
             platform.autoDetectInterfaceControl(fd)
         }.getOrElse {
             Log.w("RustCore", "protectSocket($fd) failed", it)
             false
+        }
+        val elapsedMs = (System.nanoTime() - started) / 1_000_000
+        val call = protectCalls.incrementAndGet()
+        if (call <= 3 || elapsedMs >= 100) {
+            Log.i("RustCore", "protectSocket#$call fd=$fd ok=$ok ${elapsedMs}ms")
+            if (elapsedMs >= 100) {
+                RustCore.dispatchLog(3, "rust-core: protectSocket slow fd=$fd ok=$ok ${elapsedMs}ms")
+            }
         }
         if (!ok && protectFailures.incrementAndGet() <= 5) {
             RustCore.dispatchLog(2, "rust-core: protectSocket failed fd=$fd (dial may loop into TUN)")
