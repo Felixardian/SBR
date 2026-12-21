@@ -29,8 +29,8 @@ class Compose21Test {
         assertEquals(20.sp, IosTokens.cardTitle)
         assertEquals(16.sp, IosTokens.rowTitle)
         assertEquals(13.sp, IosTokens.secondaryText)
-        assertEquals(Color(0xFFF2F2F7), IosTokens.lightBackground)
-        assertEquals(Color.White, IosTokens.lightCard)
+        assertEquals(Color(0xFFF0F7FA), IosTokens.lightBackground)
+        assertEquals(Color(0xCCFFFFFF), IosTokens.lightCard)
         assertEquals(Color.Black, IosTokens.darkBackground)
         assertEquals(Color(0xFF1C1C1E), IosTokens.darkCard)
     }
