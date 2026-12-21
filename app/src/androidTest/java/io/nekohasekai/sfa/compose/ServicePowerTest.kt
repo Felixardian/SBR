@@ -16,7 +16,7 @@ import org.junit.runner.RunWith
  * permission request was never actually shown and every start failure
  * was swallowed, so the button appeared dead on a fresh install.
  *
- * After the tap, either the status leaves 未连接 (启动中 while a
+ * After the tap, either the status leaves 未运行 (启动中 while a
  * permission prompt is up, or 运行中), or a Snackbar error appears.
  * On the emulator the system VPN/notification prompt may be showing;
  * the status text stays 启动中 behind it, which satisfies the wait.
@@ -41,7 +41,7 @@ class ServicePowerTest {
     fun tappingPowerIsNeverSilent() {
         // Home must load and show the power button + stopped status.
         composeRule.waitUntil(timeoutMillis = 20_000) {
-            statusText() == "未连接"
+            statusText() == "未运行"
         }
         // Let async initialization + default-profile creation settle so
         // the tap exercises the permission path, not an empty config.
@@ -49,7 +49,7 @@ class ServicePowerTest {
         composeRule.onNodeWithTag("service-power").performClick()
         composeRule.waitUntil(timeoutMillis = 15_000) {
             val status = statusText()
-            (status != null && status != "未连接") || snackbarShown()
+            (status != null && status != "未运行") || snackbarShown()
         }
     }
 }
