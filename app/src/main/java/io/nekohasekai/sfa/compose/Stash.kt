@@ -80,6 +80,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -383,7 +384,10 @@ fun SwipeDeleteRow(
         },
     ) {
         // Delete button behind the content, revealed by the left swipe.
-        Box(Modifier.matchParentSize()) {
+        // Only composed while the row is actually offset: the card color
+        // is translucent (gradient theme), so an always-drawn red layer
+        // would show through as a permanent pink block at rest.
+        if (offset.value < 0f) Box(Modifier.matchParentSize()) {
             Box(
                 Modifier.align(Alignment.CenterEnd).width(revealWidth).fillMaxHeight()
                     .background(StashColors.red)
@@ -399,7 +403,10 @@ fun SwipeDeleteRow(
         Box(
             Modifier.fillMaxWidth()
                 .offset { IntOffset(offset.value.roundToInt(), 0) }
-                .background(StashColors.card)
+                // Opaque composite of the (translucent) card color over the
+                // page background: same resting look, but the red delete
+                // layer cannot tint through during a partial swipe.
+                .background(StashColors.card.compositeOver(StashColors.background))
                 .pointerInput(key) {
                     detectHorizontalDragGestures(
                         onDragStart = {

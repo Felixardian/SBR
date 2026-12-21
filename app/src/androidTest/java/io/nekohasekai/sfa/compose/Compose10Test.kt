@@ -7,7 +7,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Text
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
@@ -53,8 +52,9 @@ class Compose10Test {
                 }
             }
         }
-        // Delete buttons exist but are disabled until revealed.
-        composeRule.onAllNodesWithText("删除")[0].assertIsNotEnabled()
+        // Delete layer is not composed at rest (translucent card color
+        // would let the red show through as a permanent pink block).
+        assertEquals(0, composeRule.onAllNodesWithText("删除").fetchSemanticsNodes().size)
 
         composeRule.onNodeWithText("规则一").performTouchInput { swipeLeft() }
         composeRule.waitForIdle()
