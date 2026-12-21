@@ -19,7 +19,6 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
@@ -28,7 +27,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
@@ -37,11 +35,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.core.content.ContextCompat
@@ -1789,6 +1783,7 @@ private fun HomePage(
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(top = 12.dp, bottom = 104.dp)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
             Capsule(profileName) { onProfiles() }
+            Row(verticalAlignment = Alignment.CenterVertically) {
             // Mode capsule + anchored menu: menu right edge aligns
             // with the capsule (and the card edge below), width is
             // tight, rows follow Miuix dropdown density (44dp).
@@ -1839,6 +1834,13 @@ private fun HomePage(
                     }
                 }
             }
+            Spacer(Modifier.width(10.dp))
+            PowerSwitch(
+                checked = status == Status.Started || status == Status.Starting,
+                busy = status == Status.Starting || status == Status.Stopping,
+                modifier = Modifier.testTag("service-power"),
+            ) { onToggleService() }
+            }
         }
         Spacer(Modifier.height(IosTokens.cardSpacing))
         StashCard {
@@ -1847,27 +1849,8 @@ private fun HomePage(
                     Text(when (status) { Status.Started -> "运行中"; Status.Starting -> "启动中"; Status.Stopping -> "停止中"; else -> "未连接" },
                         fontSize = 20.sp, fontWeight = FontWeight.Bold, color = StashColors.text,
                         modifier = Modifier.testTag("service-status"))
-                    Text(runtimeGroups.firstOrNull()?.let { "${it.tag} → ${it.selected}" } ?: "轻点连接",
+                    Text(runtimeGroups.firstOrNull()?.let { "${it.tag} → ${it.selected}" } ?: "轻点右上角开关连接",
                         color = StashColors.secondary, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-                Box(Modifier.size(56.dp).testTag("service-power").clip(CircleShape)
-                    .background(if (status == Status.Started) StashColors.blue else StashColors.separator)
-                    .clickable { onToggleService() }, contentAlignment = Alignment.Center) {
-                    Canvas(Modifier.size(26.dp)) {
-                        val stroke = 2.6.dp.toPx()
-                        drawArc(
-                            color = Color.White, startAngle = -55f, sweepAngle = 290f, useCenter = false,
-                            topLeft = Offset(stroke, stroke),
-                            size = Size(size.width - stroke * 2, size.height - stroke * 2),
-                            style = Stroke(width = stroke, cap = StrokeCap.Round),
-                        )
-                        drawLine(
-                            color = Color.White,
-                            start = Offset(size.width / 2, stroke / 2),
-                            end = Offset(size.width / 2, size.height * 0.42f),
-                            strokeWidth = stroke, cap = StrokeCap.Round,
-                        )
-                    }
                 }
             }
         }

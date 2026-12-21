@@ -3,6 +3,10 @@ package io.nekohasekai.sfa.compose
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.RepeatMode
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
@@ -686,6 +690,50 @@ fun IosSwitch(checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
                 uncheckedTrackColor = if (StashColors.dark) Color(0xFF48484A) else Color(0xFFC7C7CC),
                 uncheckedThumbColor = Color.White,
             ),
+        )
+    }
+}
+
+/**
+ * Home service power switch, iOS capsule style: grey track with a
+ * white thumb when off, blue track with the thumb slid right when on.
+ * While the service is starting/stopping the track pulses so the
+ * transition state is visible; tapping still toggles (same logic as
+ * the old power button).
+ */
+@Composable
+fun PowerSwitch(checked: Boolean, busy: Boolean, modifier: Modifier = Modifier, onToggle: () -> Unit) {
+    val dark = StashColors.dark
+    val offset by animateDpAsState(
+        targetValue = if (checked) 22.dp else 2.dp,
+        animationSpec = spring(dampingRatio = 0.8f, stiffness = 500f),
+        label = "powerSwitchThumb",
+    )
+    val trackColor by animateColorAsState(
+        targetValue = if (checked) StashColors.blue
+            else if (dark) Color(0xFF48484A) else Color(0xFFC7CDD6),
+        label = "powerSwitchTrack",
+    )
+    val pulse = if (busy) {
+        val transition = rememberInfiniteTransition(label = "powerSwitchBusy")
+        transition.animateFloat(
+            initialValue = 1f, targetValue = 0.45f,
+            animationSpec = infiniteRepeatable(tween(450), RepeatMode.Reverse),
+            label = "powerSwitchPulse",
+        ).value
+    } else 1f
+    Box(
+        modifier.size(width = 51.dp, height = 31.dp)
+            .clip(RoundedCornerShape(999.dp))
+            .background(trackColor.copy(alpha = pulse))
+            .clickable { onToggle() },
+    ) {
+        Box(
+            Modifier.offset(x = offset, y = 2.dp)
+                .size(27.dp)
+                .shadow(3.dp, RoundedCornerShape(999.dp), clip = false)
+                .clip(RoundedCornerShape(999.dp))
+                .background(Color.White),
         )
     }
 }
