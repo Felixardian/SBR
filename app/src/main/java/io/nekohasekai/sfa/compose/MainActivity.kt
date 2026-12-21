@@ -1851,7 +1851,16 @@ private fun HomePage(
                     .padding(IosTokens.cardPadding),
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("状态", fontSize = 17.sp, fontWeight = FontWeight.SemiBold, color = StashColors.text)
+                    Box(
+                        Modifier.size(30.dp).clip(RoundedCornerShape(9.dp))
+                            .background(StashColors.blue.copy(alpha = 0.12f)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(MiuixIcons.Location, contentDescription = null,
+                            tint = StashColors.blue, modifier = Modifier.size(17.dp))
+                    }
+                    Spacer(Modifier.width(9.dp))
+                    Text("状态", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = StashColors.text)
                     Spacer(Modifier.width(8.dp))
                     Box(
                         Modifier.clip(RoundedCornerShape(999.dp))
@@ -1882,11 +1891,11 @@ private fun HomePage(
                 Spacer(Modifier.height(14.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Box(
-                        Modifier.size(46.dp).clip(RoundedCornerShape(999.dp))
+                        Modifier.size(56.dp).clip(RoundedCornerShape(999.dp))
                             .background(if (StashColors.dark) Color(0xFF2C2C2E) else Color(0xFFF0F0F3)),
                         contentAlignment = Alignment.Center,
                     ) {
-                        Text(exitInfo?.flagEmoji ?: "🌐", fontSize = 24.sp)
+                        Text(exitInfo?.flagEmoji ?: "🌐", fontSize = 34.sp)
                     }
                     Spacer(Modifier.width(12.dp))
                     Column(Modifier.weight(1f)) {
@@ -1897,34 +1906,48 @@ private fun HomePage(
                                 exitFailed && exitInfo == null -> "查询失败，点卡片重试"
                                 else -> exitInfo?.ip ?: "—"
                             },
-                            fontSize = 22.sp, fontWeight = FontWeight.Bold, color = StashColors.text,
+                            fontSize = 25.sp, fontWeight = FontWeight.Bold,
+                            color = if (StashColors.dark) StashColors.text else Color(0xFF16324F),
                             maxLines = 1, overflow = TextOverflow.Ellipsis,
                         )
-                        Text(
-                            exitInfo?.let { listOf(it.country, it.city).filter { v -> v.isNotEmpty() }.joinToString(" · ") }
-                                ?.ifEmpty { null }
-                                ?: if (status == Status.Started) "出口 IP" else "未运行",
-                            color = StashColors.secondary, fontSize = 13.sp,
-                            maxLines = 1, overflow = TextOverflow.Ellipsis,
-                        )
+                        Spacer(Modifier.height(6.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            StatusBadge(exitInfo?.typeLabel ?: "类型未知")
+                            StatusBadge(
+                                exitInfo?.qualityLabel ?: "质量未知",
+                                color = when (exitInfo?.qualityLabel) {
+                                    "优" -> StashColors.green; "良" -> StashColors.blue
+                                    "差" -> StashColors.red; else -> StashColors.secondary
+                                },
+                                filled = exitInfo?.qualityLabel == "优",
+                            )
+                        }
+                        exitInfo?.let { listOf(it.country, it.city).filter { v -> v.isNotEmpty() }.joinToString(" · ") }
+                            ?.ifEmpty { null }?.let { place ->
+                                Spacer(Modifier.height(5.dp))
+                                Text(place, color = StashColors.secondary, fontSize = 13.sp,
+                                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                    }
+                }
+                Spacer(Modifier.height(16.dp))
+                Row(Modifier.fillMaxWidth()) {
+                    Column(Modifier.weight(1f)) {
+                        Text("运行时间", color = StashColors.secondary, fontSize = 13.sp)
+                        Spacer(Modifier.height(4.dp))
+                        Text(uptimeSeconds?.let { formatUptime(it) } ?: "—",
+                            color = StashColors.text, fontSize = 16.sp, fontWeight = FontWeight.SemiBold,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    Column(Modifier.weight(1.4f)) {
+                        Text("组织", color = StashColors.secondary, fontSize = 13.sp)
+                        Spacer(Modifier.height(4.dp))
+                        Text(exitInfo?.org?.ifEmpty { null } ?: "—",
+                            color = StashColors.text, fontSize = 16.sp, fontWeight = FontWeight.SemiBold,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
                 Spacer(Modifier.height(12.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    StatusBadge(exitInfo?.typeLabel ?: "类型未知")
-                    StatusBadge(
-                        exitInfo?.qualityLabel ?: "质量未知",
-                        color = when (exitInfo?.qualityLabel) {
-                            "优" -> StashColors.green; "良" -> StashColors.blue
-                            "差" -> StashColors.red; else -> StashColors.secondary
-                        },
-                    )
-                }
-                Spacer(Modifier.height(12.dp))
-                Hairline()
-                StatusRow("运行时间", uptimeSeconds?.let { formatUptime(it) } ?: "—")
-                Hairline()
-                StatusRow("组织", exitInfo?.org?.ifEmpty { null } ?: "—")
                 Hairline()
                 StatusRow(
                     "出站",
@@ -2077,14 +2100,14 @@ private fun formatUptime(totalSeconds: Long): String {
 }
 
 @Composable
-private fun StatusBadge(text: String, color: Color? = null) {
+private fun StatusBadge(text: String, color: Color? = null, filled: Boolean = false) {
     val badgeColor = color ?: StashColors.secondary
     Box(
         Modifier.clip(RoundedCornerShape(999.dp))
-            .background(badgeColor.copy(alpha = 0.14f))
+            .background(if (filled) badgeColor else badgeColor.copy(alpha = 0.14f))
             .padding(horizontal = 10.dp, vertical = 4.dp),
     ) {
-        Text(text, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = badgeColor)
+        Text(text, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = if (filled) Color.White else badgeColor)
     }
 }
 
