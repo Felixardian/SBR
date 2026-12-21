@@ -1746,6 +1746,36 @@ private fun HomePage(
     val context = LocalContext.current
     var networkLabel by remember { mutableStateOf("检测中") }
     var todayTraffic by remember { mutableStateOf<String?>(null) }
+    var exitInfo by remember { mutableStateOf<ExitInfo?>(null) }
+    var exitLoading by remember { mutableStateOf(false) }
+    var exitFailed by remember { mutableStateOf(false) }
+    var exitRefresh by remember { mutableStateOf(0) }
+    var uptimeSeconds by remember { mutableStateOf<Long?>(null) }
+    val selectedNode = runtimeGroups.firstOrNull()?.selected
+    LaunchedEffect(status, selectedNode, exitRefresh) {
+        if (status != Status.Started) {
+            exitInfo = null; exitFailed = false; exitLoading = false
+            return@LaunchedEffect
+        }
+        exitLoading = true; exitFailed = false
+        // Real query through the current outbound path (system stack,
+        // so it follows TUN routing unless this app is excluded).
+        // Failure is shown as failure; nothing is fabricated.
+        val info = runCatching { fetchExitInfo() }.getOrNull()
+        exitLoading = false
+        if (info == null) exitFailed = true else exitInfo = info
+    }
+    LaunchedEffect(status) {
+        if (status != Status.Started) { uptimeSeconds = null; return@LaunchedEffect }
+        while (true) {
+            val startedAt = withContext(Dispatchers.IO) {
+                runCatching { CommandTarget.standaloneClient().startedAt }.getOrNull()
+            }
+            uptimeSeconds = startedAt?.takeIf { it > 0 }
+                ?.let { (System.currentTimeMillis() / 1000 - it).coerceAtLeast(0) }
+            kotlinx.coroutines.delay(1_000)
+        }
+    }
     LaunchedEffect(status) {
         networkLabel = withContext(Dispatchers.IO) {
             runCatching {
@@ -1788,14 +1818,90 @@ private fun HomePage(
         }
         Spacer(Modifier.height(IosTokens.cardSpacing))
         StashCard {
-            Row(Modifier.fillMaxWidth().padding(IosTokens.cardPadding), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text(when (status) { Status.Started -> "运行中"; Status.Starting -> "启动中"; Status.Stopping -> "停止中"; else -> "未连接" },
-                        fontSize = 20.sp, fontWeight = FontWeight.Bold, color = StashColors.text,
-                        modifier = Modifier.testTag("service-status"))
-                    Text(runtimeGroups.firstOrNull()?.let { "${it.tag} → ${it.selected}" } ?: "轻点右上角开关连接",
-                        color = StashColors.secondary, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Column(
+                Modifier.fillMaxWidth().clickable { if (status == Status.Started) exitRefresh++ }
+                    .padding(IosTokens.cardPadding),
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("状态", fontSize = 17.sp, fontWeight = FontWeight.SemiBold, color = StashColors.text)
+                    Spacer(Modifier.width(8.dp))
+                    Box(
+                        Modifier.clip(RoundedCornerShape(999.dp))
+                            .background(
+                                when (status) {
+                                    Status.Started -> StashColors.green.copy(alpha = 0.15f)
+                                    Status.Starting, Status.Stopping -> Color(0xFFFF9500).copy(alpha = 0.15f)
+                                    else -> StashColors.separator.copy(alpha = 0.5f)
+                                },
+                            )
+                            .padding(horizontal = 9.dp, vertical = 3.dp),
+                    ) {
+                        Text(
+                            when (status) {
+                                Status.Started -> "运行中"; Status.Starting -> "启动中"
+                                Status.Stopping -> "停止中"; else -> "未运行"
+                            },
+                            fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
+                            color = when (status) {
+                                Status.Started -> StashColors.green
+                                Status.Starting, Status.Stopping -> Color(0xFFFF9500)
+                                else -> StashColors.secondary
+                            },
+                            modifier = Modifier.testTag("service-status"),
+                        )
+                    }
                 }
+                Spacer(Modifier.height(14.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(
+                        Modifier.size(46.dp).clip(RoundedCornerShape(999.dp))
+                            .background(if (StashColors.dark) Color(0xFF2C2C2E) else Color(0xFFF0F0F3)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(exitInfo?.flagEmoji ?: "🌐", fontSize = 24.sp)
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            when {
+                                status != Status.Started -> "—"
+                                exitLoading && exitInfo == null -> "查询中…"
+                                exitFailed && exitInfo == null -> "查询失败，点卡片重试"
+                                else -> exitInfo?.ip ?: "—"
+                            },
+                            fontSize = 22.sp, fontWeight = FontWeight.Bold, color = StashColors.text,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            exitInfo?.let { listOf(it.country, it.city).filter { v -> v.isNotEmpty() }.joinToString(" · ") }
+                                ?.ifEmpty { null }
+                                ?: if (status == Status.Started) "出口 IP" else "未运行",
+                            color = StashColors.secondary, fontSize = 13.sp,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+                Spacer(Modifier.height(12.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    StatusBadge(exitInfo?.typeLabel ?: "类型未知")
+                    StatusBadge(
+                        exitInfo?.qualityLabel ?: "质量未知",
+                        color = when (exitInfo?.qualityLabel) {
+                            "优" -> StashColors.green; "良" -> StashColors.blue
+                            "差" -> StashColors.red; else -> StashColors.secondary
+                        },
+                    )
+                }
+                Spacer(Modifier.height(12.dp))
+                Hairline()
+                StatusRow("运行时间", uptimeSeconds?.let { formatUptime(it) } ?: "—")
+                Hairline()
+                StatusRow("组织", exitInfo?.org?.ifEmpty { null } ?: "—")
+                Hairline()
+                StatusRow(
+                    "出站",
+                    runtimeGroups.firstOrNull()?.let { "${it.tag} → ${it.selected}" } ?: "轻点右上角开关连接",
+                )
             }
         }
         Spacer(Modifier.height(IosTokens.cardSpacing))
@@ -1872,6 +1978,99 @@ private fun HomePage(
             InfoTile("流量统计", todayTraffic?.let { "今天 $it" } ?: "查看", Modifier.weight(1f)) { onOpenPage(Dest.Traffic) }
             InfoTile("日志", "查看", Modifier.weight(1f)) { onOpenPage(Dest.Logs) }
         }
+    }
+}
+
+
+private data class ExitInfo(
+    val ip: String, val country: String, val city: String, val org: String,
+    val flagEmoji: String, val typeLabel: String, val qualityLabel: String,
+)
+
+/**
+ * Exit IP / country / organisation from ipwho.is, connection type
+ * from proxycheck.io (type + proxy + risk fields). Type and quality
+ * are derived only from those fields; when the type lookup is
+ * unavailable they stay 未知 instead of being invented.
+ * Quality rule: residential & not proxy = 优, hosting/mobile & not
+ * proxy = 良, proxy/VPN flagged or high risk = 差.
+ */
+private suspend fun fetchExitInfo(): ExitInfo {
+    val root = JSONObject(HTTPClient.getString("https://ipwho.is/"))
+    check(root.optBoolean("success", true)) { "ipwho.is lookup failed" }
+    val ip = root.optString("ip").ifEmpty { error("no ip in response") }
+    val code = root.optString("country_code")
+    val flag = if (code.length == 2) {
+        code.uppercase().map { Character.toChars(0x1F1E6 + (it - 'A')).concatToString() }
+            .joinToString("")
+    } else "🌐"
+    var typeLabel = "类型未知"
+    var qualityLabel = "质量未知"
+    runCatching {
+        val check = JSONObject(
+            HTTPClient.getString("https://proxycheck.io/v2/$ip?vpn=1&risk=1"),
+        )
+        val entry = check.optJSONObject(ip)
+        if (entry != null) {
+            val type = entry.optString("type")
+            val proxy = entry.optString("proxy") == "yes"
+            val risk = entry.optInt("risk", -1)
+            typeLabel = when {
+                type.contains("Residential", true) -> "住宅"
+                type.contains("Hosting", true) || type.contains("Business", true) -> "机房"
+                type.contains("Mobile", true) || type.contains("Wireless", true) -> "移动网络"
+                type.isNotEmpty() -> type
+                else -> "类型未知"
+            }
+            qualityLabel = when {
+                proxy || risk >= 66 -> "差"
+                typeLabel == "住宅" -> "优"
+                typeLabel == "机房" || typeLabel == "移动网络" -> "良"
+                else -> "质量未知"
+            }
+        }
+    }
+    return ExitInfo(
+        ip = ip,
+        country = root.optString("country"),
+        city = root.optString("city"),
+        org = root.optJSONObject("connection")?.optString("org").orEmpty(),
+        flagEmoji = flag,
+        typeLabel = typeLabel,
+        qualityLabel = qualityLabel,
+    )
+}
+
+private fun formatUptime(totalSeconds: Long): String {
+    val h = totalSeconds / 3600
+    val m = (totalSeconds % 3600) / 60
+    val sec = totalSeconds % 60
+    return if (h > 0) "%d:%02d:%02d".format(h, m, sec) else "%02d:%02d".format(m, sec)
+}
+
+@Composable
+private fun StatusBadge(text: String, color: Color? = null) {
+    val badgeColor = color ?: StashColors.secondary
+    Box(
+        Modifier.clip(RoundedCornerShape(999.dp))
+            .background(badgeColor.copy(alpha = 0.14f))
+            .padding(horizontal = 10.dp, vertical = 4.dp),
+    ) {
+        Text(text, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = badgeColor)
+    }
+}
+
+@Composable
+private fun StatusRow(label: String, value: String) {
+    Row(
+        Modifier.fillMaxWidth().padding(vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(label, color = StashColors.secondary, fontSize = 14.sp)
+        Spacer(Modifier.weight(1f))
+        Text(value, color = StashColors.text, fontSize = 14.sp,
+            maxLines = 1, overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(2f, fill = false))
     }
 }
 
