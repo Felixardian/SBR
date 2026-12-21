@@ -10,6 +10,7 @@ import android.system.Os
 import android.system.OsConstants
 import android.util.Log
 import io.nekohasekai.libbox.Libbox
+import io.nekohasekai.libbox.RustCore
 import io.nekohasekai.libbox.Notification
 import io.nekohasekai.libbox.TunOptions
 import io.nekohasekai.sfa.database.Settings
@@ -206,10 +207,20 @@ class VPNService :
             service.fileDescriptor = null
             runCatching { previous.close() }
                 .onFailure { Log.w(TAG, "Unable to close previous VPN fd", it) }
+            // Previous routes withdrawn; until the new
+            // interface establishes, egress is not captured.
+            RustCore.reportVpnLifecycle(RustCore.VpnLifecycle.STARTING, true)
         }
         val pfd =
             builder.establish() ?: error("android: the application is not prepared or is revoked")
         service.fileDescriptor = pfd
+        // Routes now capture egress: every kernel socket must
+        // protect() successfully before connect/send, or the
+        // dial is blocked (R5 fail-closed). Reported here,
+        // inside the openTun callback, before the kernel
+        // resumes dialling; the native call takes no service
+        // lock, so this cannot deadlock against nativeStart.
+        RustCore.reportVpnLifecycle(RustCore.VpnLifecycle.RUNNING, false)
         // Hand the pfd's own fd number to the kernel WITHOUT
         // dup+detach: packet_channel_from_fd dups it again inside
         // the kernel and owns only that dup, assuming the host

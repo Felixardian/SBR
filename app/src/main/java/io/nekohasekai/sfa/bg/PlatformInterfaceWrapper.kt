@@ -51,7 +51,12 @@ private var neighborCallback: INeighborTableCallback.Stub? = null
 interface PlatformInterfaceWrapper : PlatformInterface {
     override fun usePlatformAutoDetectInterfaceControl(): Boolean = true
 
-    override fun autoDetectInterfaceControl(fd: Int): Boolean = true
+    // Fail closed: only VPNService overrides this with the real
+    // VpnService.protect(fd). A non-VPN platform must never
+    // claim a socket is protected; proxy/no-TUN direct egress
+    // is authorised by the lifecycle routes-withdrawn report,
+    // not by a fake protect success.
+    override fun autoDetectInterfaceControl(fd: Int): Boolean = false
 
     override fun openTun(options: TunOptions): Int {
         error("android: tun inbound requires VPN service")

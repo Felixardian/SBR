@@ -23,6 +23,7 @@ import io.nekohasekai.libbox.Libbox
 import io.nekohasekai.libbox.Notification
 import io.nekohasekai.libbox.OverrideOptions
 import io.nekohasekai.libbox.PlatformInterface
+import io.nekohasekai.libbox.RustCore
 import io.nekohasekai.libbox.SystemProxyStatus
 import io.nekohasekai.sfa.Application
 import com.sbr.box.R
@@ -148,6 +149,26 @@ class BoxService(private val service: Service, private val platformInterface: Pl
     private val status = MutableLiveData(Status.Stopped)
     @Volatile private var lastStatus = Status.Stopped
     private fun updateStatus(value: Status) { lastStatus = value; status.value = value }
+
+    /**
+     * R5 fail-closed protect gate reporting. VPN mode tracks
+     * the real TUN lifecycle; proxy mode (and a VPN-mode config
+     * with no TUN fd) has no routes capturing egress, reported
+     * as STOPPED + routes-withdrawn so the kernel dials direct
+     * without consulting protect. RUNNING is reported by
+     * VPNService.openTun right after establish() and reaffirmed
+     * here once Started with a live TUN fd.
+     */
+    private fun reportVpnLifecycle(state: Int, routesWithdrawn: Boolean) =
+        RustCore.reportVpnLifecycle(state, routesWithdrawn)
+
+    private fun reportStartedLifecycle() {
+        if (service is VPNService && fileDescriptor != null) {
+            reportVpnLifecycle(RustCore.VpnLifecycle.RUNNING, false)
+        } else {
+            reportVpnLifecycle(RustCore.VpnLifecycle.STOPPED, true)
+        }
+    }
     private val binder = ServiceBinder(status)
     private val notification = ServiceNotification(status, service)
     private lateinit var commandServer: CommandServer
@@ -287,7 +308,10 @@ class BoxService(private val service: Service, private val platformInterface: Pl
                 if (stopRequested || generation != serviceGeneration) return@withContext
                 notification.show(lastProfileName, R.string.status_started)
                 notification.start()
-                if (!stopRequested) updateStatus(Status.Started)
+                if (!stopRequested) {
+                    updateStatus(Status.Started)
+                    reportStartedLifecycle()
+                }
             }
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
@@ -308,6 +332,8 @@ class BoxService(private val service: Service, private val platformInterface: Pl
         val pfd = fileDescriptor
         fileDescriptor = null
         if (pfd != null) runCatching { pfd.close() }
+        // TUN fd closed: routes withdrawn, reload re-establishes.
+        reportVpnLifecycle(RustCore.VpnLifecycle.STARTING, true)
         if (::commandServer.isInitialized) closeService(commandServer)
     }
 
@@ -361,6 +387,7 @@ class BoxService(private val service: Service, private val platformInterface: Pl
             }
         }
         publishDashboardConfig(generation, profile.id, content)
+        reportStartedLifecycle()
         // Idempotent: the accounting subscription normally survives a reload
         // (reconnecting on its own if the stream drops); this covers a
         // recorder stopped by a core-initiated serviceStop during reload.
@@ -440,6 +467,9 @@ class BoxService(private val service: Service, private val platformInterface: Pl
         }
         stopRequested = true
         updateStatus(Status.Stopping)
+        // Refuse new kernel dials before the TUN fd closes;
+        // routes are confirmed withdrawn only in teardown.
+        reportVpnLifecycle(RustCore.VpnLifecycle.STOPPING, fileDescriptor == null)
         if (receiverRegistered) {
             service.unregisterReceiver(receiver)
             receiverRegistered = false
@@ -508,6 +538,12 @@ class BoxService(private val service: Service, private val platformInterface: Pl
                         Log.w(TAG, "Closing core left behind by forced teardown")
                         runCatching { serverAtStop.closeService() }
                         runCatching { serverAtStop.close() }
+                        // Only now is it safe to confirm routes
+                        // withdrawn, and only if no newer
+                        // generation has taken over the gate.
+                        if (generationAtStop == serviceGeneration) {
+                            reportVpnLifecycle(RustCore.VpnLifecycle.STOPPED, true)
+                        }
                     }
                 }
             }
@@ -529,6 +565,14 @@ class BoxService(private val service: Service, private val platformInterface: Pl
                     if (generationAtStop == serviceGeneration) {
                         broadcastPendingAlert()
                         updateStatus(Status.Stopped)
+                        // TUN fd closed above and core closed:
+                        // routes confirmed withdrawn, direct
+                        // egress allowed again. Forced teardown
+                        // keeps the gate closed until the orphan
+                        // closer above confirms.
+                        if (!forced) {
+                            reportVpnLifecycle(RustCore.VpnLifecycle.STOPPED, true)
+                        }
                         service.stopSelf()
                     } else {
                         broadcastPendingAlert()
@@ -571,6 +615,15 @@ class BoxService(private val service: Service, private val platformInterface: Pl
         stopRequested = false
         activeService = this
         updateStatus(Status.Starting)
+        // First start: no TUN routes yet (providers download
+        // before establish), so STARTING + withdrawn dials
+        // direct; openTun flips to RUNNING. Proxy mode has no
+        // capturing routes at all.
+        if (service is VPNService) {
+            reportVpnLifecycle(RustCore.VpnLifecycle.STARTING, fileDescriptor == null)
+        } else {
+            reportVpnLifecycle(RustCore.VpnLifecycle.STOPPED, true)
+        }
         notification.show(lastProfileName, R.string.status_starting)
 
         if (!receiverRegistered) {
@@ -625,6 +678,9 @@ class BoxService(private val service: Service, private val platformInterface: Pl
             fileDescriptor = null
             runCatching { pfd.close() }
         }
+        if (activeService === this) {
+            reportVpnLifecycle(RustCore.VpnLifecycle.STOPPED, true)
+        }
         // Final flush; the pending batch is bounded by the flush interval.
         runCatching { trafficRecorder.stop() }
         if (activeService === this) activeService = null
@@ -638,6 +694,10 @@ class BoxService(private val service: Service, private val platformInterface: Pl
     }
 
     internal fun onRevoke() {
+        // Routes are being torn down by the system but not yet
+        // confirmed withdrawn: fail closed until teardown
+        // closes the fd and reports STOPPED + withdrawn.
+        reportVpnLifecycle(RustCore.VpnLifecycle.REVOKED, false)
         stopService()
     }
 

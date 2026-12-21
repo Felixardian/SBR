@@ -109,6 +109,19 @@ object SingBoxNative {
 
     external fun nativeSetWorkingDirectory(handle: Long, directory: String)
 
+    /**
+     * R5 fail-closed protect gate: report VPN lifecycle to the
+     * kernel. state: 1 starting, 2 running, 3 stopping,
+     * 4 stopped, 5 revoked. routesWithdrawn confirms VPN
+     * routes no longer capture egress. Takes no kernel service
+     * lock, so it is safe inside openTun and while a blocking
+     * start/stop runs on another thread; handle may be 0.
+     * RUNNING requires protectSocket success per socket
+     * (false blocks the dial), STOPPING refuses new dials,
+     * STOPPED/REVOKED allow direct only when routesWithdrawn.
+     */
+    external fun nativeSetVpnLifecycle(handle: Long, state: Int, routesWithdrawn: Boolean)
+
     // SBR ui_* config transforms (kernel ffi sbffi_ui_*).
     external fun nativeUiDefaultConfig(): String
     external fun nativeUiParseNodes(content: String): String

@@ -93,6 +93,31 @@ internal object RustCore {
     fun requireServer(): CommandServer =
         activeServer ?: throw IllegalStateException("service is not started")
 
+    /** VPN lifecycle codes for the kernel R5 protect gate. */
+    object VpnLifecycle {
+        const val STARTING = 1
+        const val RUNNING = 2
+        const val STOPPING = 3
+        const val STOPPED = 4
+        const val REVOKED = 5
+    }
+
+    /**
+     * Report a VPN lifecycle transition to the kernel protect
+     * gate. Never throws into lifecycle paths: a kernel build
+     * without the symbol logs loudly (gate unavailable, legacy
+     * protect behaviour) instead of crashing the service.
+     */
+    fun reportVpnLifecycle(state: Int, routesWithdrawn: Boolean) {
+        val handle = activeServer?.handle ?: 0L
+        runCatching {
+            SingBoxNative.nativeSetVpnLifecycle(handle, state, routesWithdrawn)
+        }.onFailure {
+            Log.e(TAG, "nativeSetVpnLifecycle($state, $routesWithdrawn) failed; protect gate unavailable", it)
+            dispatchLog(2, "rust-core: VPN lifecycle report failed (state=$state): ${it.message}")
+        }
+    }
+
     /** Configured log level (0 panic .. 6 trace) from the running config, default info. */
     fun configuredLogLevel(config: String?): Int {
         // Kernel default with no log.level is trace (common/log.rs);
@@ -128,7 +153,14 @@ internal class PlatformCallbacksAdapter(
     private val protectCalls = java.util.concurrent.atomic.AtomicInteger(0)
 
     override fun protectSocket(fd: Int): Boolean {
-        if (!platform.usePlatformAutoDetectInterfaceControl()) return true
+        // Fail closed: no platform protect control means the
+        // socket is NOT protected. Returning true here (the old
+        // behaviour) let dials leak into the TUN while the
+        // kernel believed they were protected. Proxy/no-TUN
+        // mode never reaches here: the lifecycle gate allows
+        // direct egress only after routes-withdrawn is
+        // reported, without consulting protect.
+        if (!platform.usePlatformAutoDetectInterfaceControl()) return false
         // Synchronous Binder call (VpnService.protect) on a kernel
         // worker thread, before connect. Time it: a slow/blocking
         // protect stalls every dial on that worker, and success
@@ -150,7 +182,7 @@ internal class PlatformCallbacksAdapter(
             }
         }
         if (!ok && protectFailures.incrementAndGet() <= 5) {
-            RustCore.dispatchLog(2, "rust-core: protectSocket failed fd=$fd (dial may loop into TUN)")
+            RustCore.dispatchLog(2, "rust-core: protectSocket failed fd=$fd (dial blocked, fail-closed)")
         }
         return ok
     }
