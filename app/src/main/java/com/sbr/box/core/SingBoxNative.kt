@@ -13,8 +13,16 @@ package com.sbr.box.core
  * work onto another thread instead.
  */
 interface PlatformCallbacks {
-    /** VpnService.protect(fd); true when the socket is protected. */
-    fun protectSocket(fd: Int): Boolean
+    /**
+     * Protect an egress socket before connect/send; true when
+     * protected. [destination] is the dial destination IP when
+     * the kernel knows it: protect() alone binds the socket to
+     * the default network, so LAN destinations must first be
+     * explicitly bound to the network holding their connected
+     * route or they die whenever the default network is
+     * cellular.
+     */
+    fun protectSocket(fd: Int, destination: String?): Boolean
 
     /**
      * Create the TUN interface from the kernel's TunOptions JSON and

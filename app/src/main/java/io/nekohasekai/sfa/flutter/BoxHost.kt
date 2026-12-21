@@ -334,6 +334,27 @@ internal class BoxHost(
                         return@launch
                     }
                 }
+                // Android 17 local-network permission: without
+                // the runtime grant, this app's re-originated
+                // direct sockets to LAN addresses are blocked
+                // by the system (public destinations fine).
+                // Denial degrades LAN direct only; keep starting
+                // and say so, like the notification permission.
+                if (Build.VERSION.SDK_INT >= 37 &&
+                    ContextCompat.checkSelfPermission(
+                        this@BoxHost,
+                        Manifest.permission.ACCESS_LOCAL_NETWORK,
+                    ) != PackageManager.PERMISSION_GRANTED
+                ) {
+                    requestPermission("permission.local_network", null)
+                    if (ContextCompat.checkSelfPermission(
+                            this@BoxHost,
+                            Manifest.permission.ACCESS_LOCAL_NETWORK,
+                        ) != PackageManager.PERMISSION_GRANTED
+                    ) {
+                        reportError("本地网络权限未允许：服务照常启动，但直连局域网设备会失败，可在系统设置中允许")
+                    }
+                }
                 withContext(Dispatchers.IO) { Settings.rebuildServiceMode() }
                 if (Settings.serviceMode == ServiceMode.VPN) {
                     val permission = VpnService.prepare(this@BoxHost)

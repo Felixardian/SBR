@@ -178,6 +178,13 @@ class MainActivity : ComponentActivity() {
         locationDeferred?.complete(result.values.any { it })
         locationDeferred = null
     }
+    private var localNetworkDeferred: CompletableDeferred<Boolean>? = null
+    private val localNetworkLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        localNetworkDeferred?.complete(granted)
+        localNetworkDeferred = null
+    }
     private var vpnDeferred: CompletableDeferred<Boolean>? = null
     private val vpnLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult(),
@@ -213,6 +220,22 @@ class MainActivity : ComponentActivity() {
                         Manifest.permission.ACCESS_COARSE_LOCATION,
                     ),
                 )
+                deferred.await()
+            }
+        }
+        // Android 17 (API 37): targetSdk 37 apps need the
+        // runtime ACCESS_LOCAL_NETWORK grant or the system
+        // blocks this app's own sockets to LAN addresses --
+        // TUN-captured LAN traffic is re-originated by this
+        // UID, so direct-to-LAN died while public worked.
+        // Declared in the manifest but never requested before.
+        "permission.local_network" -> when {
+            Build.VERSION.SDK_INT < 37 -> true
+            hasPermission(Manifest.permission.ACCESS_LOCAL_NETWORK) -> true
+            else -> {
+                val deferred = CompletableDeferred<Boolean>()
+                localNetworkDeferred = deferred
+                localNetworkLauncher.launch(Manifest.permission.ACCESS_LOCAL_NETWORK)
                 deferred.await()
             }
         }

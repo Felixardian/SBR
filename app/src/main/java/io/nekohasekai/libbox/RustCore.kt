@@ -1,8 +1,12 @@
 package io.nekohasekai.libbox
 
+import android.net.Network
+import android.os.ParcelFileDescriptor
 import android.util.Log
 import com.sbr.box.core.PlatformCallbacks
 import com.sbr.box.core.SingBoxNative
+import io.nekohasekai.sfa.Application
+import java.net.InetAddress
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.CopyOnWriteArrayList
@@ -152,7 +156,7 @@ internal class PlatformCallbacksAdapter(
     private val protectFailures = java.util.concurrent.atomic.AtomicInteger(0)
     private val protectCalls = java.util.concurrent.atomic.AtomicInteger(0)
 
-    override fun protectSocket(fd: Int): Boolean {
+    override fun protectSocket(fd: Int, destination: String?): Boolean {
         // Fail closed: no platform protect control means the
         // socket is NOT protected. Returning true here (the old
         // behaviour) let dials leak into the TUN while the
@@ -167,6 +171,16 @@ internal class PlatformCallbacksAdapter(
         // was previously invisible in logs, so "is protect even
         // running for TCP?" could not be answered from a log.
         val started = System.nanoTime()
+        // LAN destination: explicitly bind the socket to the
+        // network holding its connected route BEFORE protect.
+        // protect() alone pins the socket to the default
+        // network (netd FwmarkServer: explicitlySelected=false
+        // -> getDefaultNetwork()), so a same-subnet host is
+        // unreachable whenever the default network is cellular
+        // while public destinations work -- the 2026-12-22
+        // iperf3-to-Mac failure in direct mode. An explicit
+        // bindSocket selection is not overridden by protect.
+        bindLanNetwork(fd, destination)
         val ok = runCatching {
             platform.autoDetectInterfaceControl(fd)
         }.getOrElse {
@@ -185,6 +199,52 @@ internal class PlatformCallbacksAdapter(
             RustCore.dispatchLog(2, "rust-core: protectSocket failed fd=$fd (dial blocked, fail-closed)")
         }
         return ok
+    }
+
+    /**
+     * Bind [fd] to the network whose connected (non-default)
+     * route contains the private/link-local [destination].
+     * Public destinations keep the default-network behaviour
+     * (node dials must stay free to use cellular). Best
+     * effort: any failure is logged and protect still runs,
+     * degrading to the previous behaviour instead of failing
+     * the dial here.
+     */
+    private fun bindLanNetwork(fd: Int, destination: String?) {
+        if (destination.isNullOrEmpty()) return
+        runCatching {
+            val address = InetAddress.getByName(destination)
+            if (!address.isSiteLocalAddress && !address.isLinkLocalAddress) return
+            val connectivity = Application.connectivity
+            var best: Network? = null
+            var bestPrefix = -1
+            for (network in connectivity.allNetworks) {
+                val properties = connectivity.getLinkProperties(network) ?: continue
+                for (route in properties.routes) {
+                    val prefix = route.destination
+                    if (prefix.prefixLength == 0) continue
+                    if (prefix.address.javaClass != address.javaClass) continue
+                    if (prefix.contains(address) && prefix.prefixLength > bestPrefix) {
+                        best = network
+                        bestPrefix = prefix.prefixLength
+                    }
+                }
+            }
+            val network = best ?: run {
+                Log.w("RustCore", "bindLanNetwork: no network route contains $destination")
+                return
+            }
+            // fromFd dups the fd; binding the dup binds the
+            // shared socket, and closing the dup afterwards
+            // leaves the kernel's fd untouched.
+            ParcelFileDescriptor.fromFd(fd).use { dup ->
+                network.bindSocket(dup.fileDescriptor)
+            }
+            Log.i("RustCore", "bindLanNetwork fd=$fd dst=$destination network=$network")
+        }.onFailure {
+            Log.w("RustCore", "bindLanNetwork fd=$fd dst=$destination failed", it)
+            RustCore.dispatchLog(3, "rust-core: LAN network bind failed dst=$destination: ${it.message}")
+        }
     }
 
     override fun openTun(tag: String, optionsJson: String): Int {
