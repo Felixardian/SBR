@@ -798,7 +798,7 @@ private fun TailscaleTextEditPage(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false),
     ) {
-        Box(Modifier.fillMaxSize().background(StashColors.background)) {
+        Box(Modifier.fillMaxSize().pageBackground()) {
             Column(
                 Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()
                     .padding(horizontal = 16.dp).padding(top = 12.dp, bottom = 16.dp),

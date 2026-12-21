@@ -294,7 +294,7 @@ class MainActivity : ComponentActivity() {
                     },
                     lightColors = lightColorScheme(
                         primary = ThemeState.accent, primaryVariant = ThemeState.accent,
-                        background = Color.White, surface = Color(0xFFF2F2F7),
+                        background = Color(0xFFF0F7FA), surface = Color(0xFFF0F7FA),
                         surfaceVariant = Color.White, surfaceContainer = Color.White,
                         surfaceContainerHigh = Color.White,
                         onSurface = Color.Black, onSurfaceVariantSummary = IosTokens.lightSecondary,
@@ -1061,7 +1061,7 @@ private fun App(host: BoxHost, externalIntents: MutableStateFlow<Intent?>) {
             )
         },
     ) {
-    Box(Modifier.fillMaxSize().background(StashColors.background)) {
+    Box(Modifier.fillMaxSize().pageBackground()) {
         // Tab content extends behind the bottom bar and is captured as
         // its glass backdrop (null = opaque bar: blur off, floating
         // style, or API < 33). Tab pages reserve ~116dp at the bottom
@@ -1220,7 +1220,7 @@ private fun App(host: BoxHost, externalIntents: MutableStateFlow<Intent?>) {
             label = "nav",
         ) { dest ->
             if (dest != null) {
-                Box(Modifier.fillMaxSize().background(StashColors.background)) {
+                Box(Modifier.fillMaxSize().pageBackground()) {
                     DestinationPage(
                         dest = dest, config = config, profiles = profiles, selectedId = selectedId,
                         status = status, providerInfo = providerInfo, profilesApi = profilesApi,
@@ -1630,7 +1630,7 @@ private fun JsonEditorPage(initial: String, onBack: () -> Unit, onSave: (String)
         status = text
         Snack.show(text)
     }
-    Box(Modifier.fillMaxSize().background(StashColors.background)) {
+    Box(Modifier.fillMaxSize().pageBackground()) {
         // imePadding: edge-to-edge + adjustResize does not shrink
         // the Compose window, so without it the keyboard covers
         // the cursor line at the bottom of the editor.
@@ -2465,7 +2465,7 @@ private fun ProfilePage(
             onChanged()
         }
     }
-    Box(Modifier.fillMaxSize().background(StashColors.background)) {
+    Box(Modifier.fillMaxSize().pageBackground()) {
         Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()
             .verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(top = 12.dp, bottom = 32.dp)) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
@@ -2673,7 +2673,7 @@ private fun RuleImportPage(config: ConfigInfo, onBack: () -> Unit, onSave: (JSON
 /** Visual editor as a full-screen page; rows push sub-pages on the stack. */
 @Composable
 private fun EditorPage(config: ConfigInfo, onBack: () -> Unit, onPush: (Dest) -> Unit) {
-    Box(Modifier.fillMaxSize().background(StashColors.background)) {
+    Box(Modifier.fillMaxSize().pageBackground()) {
         Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()
             .verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(top = 12.dp, bottom = 32.dp)) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {

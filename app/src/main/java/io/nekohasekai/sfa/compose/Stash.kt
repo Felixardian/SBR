@@ -75,6 +75,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -167,8 +169,8 @@ object IosTokens {
     val cardTitle = 20.sp
     val rowTitle = 16.sp
     val secondaryText = 13.sp
-    val lightBackground = Color(0xFFF2F2F7)
-    val lightCard = Color.White
+    val lightBackground = Color(0xFFF0F7FA)
+    val lightCard = Color(0xCCFFFFFF)
     val lightSecondary = Color(0x9E3C3C43)
     val lightSeparator = Color(0xFFC6C6C8)
     val darkBackground = Color.Black
@@ -211,6 +213,36 @@ object StashColors {
     val red = Color(0xFFFF3B30)
     val purple = Color(0xFF5856D6)
     val teal = Color(0xFF30B0C7)
+}
+
+/**
+ * Page background: soft pale blue-to-mint gradient with a blue-cyan
+ * glow at the top-right (reference screenshot), cards translucent
+ * white above it. Dark / Monet keep their solid scheme colors.
+ */
+@Composable
+fun Modifier.pageBackground(): Modifier {
+    if (StashColors.dark || ThemeState.monet) return background(StashColors.background)
+    return drawBehind {
+        drawRect(
+            Brush.linearGradient(
+                listOf(Color(0xFFF5FAFC), Color(0xFFEDF6F7), Color(0xFFE9F5F0)),
+                start = Offset(0f, 0f), end = Offset(size.width, size.height),
+            ),
+        )
+        drawRect(
+            Brush.radialGradient(
+                listOf(Color(0xFFAFDDF0).copy(alpha = 0.55f), Color.Transparent),
+                center = Offset(size.width * 0.88f, 0f), radius = size.width * 0.62f,
+            ),
+        )
+        drawRect(
+            Brush.radialGradient(
+                listOf(Color(0xFFBDEBDD).copy(alpha = 0.35f), Color.Transparent),
+                center = Offset(size.width * 0.05f, size.height * 0.55f), radius = size.width * 0.55f,
+            ),
+        )
+    }
 }
 
 /**
@@ -578,7 +610,7 @@ fun FullScreenPicker(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false),
     ) {
-        Box(Modifier.fillMaxSize().background(StashColors.background)) {
+        Box(Modifier.fillMaxSize().pageBackground()) {
             Column(
                 Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()
                     .padding(horizontal = 16.dp).padding(top = 12.dp, bottom = 16.dp),

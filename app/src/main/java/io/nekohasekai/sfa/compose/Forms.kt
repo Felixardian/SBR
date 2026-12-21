@@ -216,7 +216,7 @@ private fun GlassTopScaffold(
     val scrollBehavior = MiuixScrollBehavior()
     val density = LocalDensity.current
     var barHeight by remember { mutableStateOf(96.dp) }
-    Box(Modifier.fillMaxSize().background(StashColors.background)) {
+    Box(Modifier.fillMaxSize().pageBackground()) {
         Column(
             Modifier.fillMaxSize()
                 .then(if (backdrop != null) Modifier.layerBackdrop(backdrop) else Modifier)
@@ -509,7 +509,7 @@ private fun FullScreenMultiPicker(
     visible.forEach { grouped.getOrPut(it.group) { mutableListOf() }.add(it) }
     Dialog(onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        Box(Modifier.fillMaxSize().background(StashColors.background)) {
+        Box(Modifier.fillMaxSize().pageBackground()) {
             Column(
                 Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()
                     .padding(horizontal = 16.dp).padding(top = 12.dp, bottom = 16.dp),
@@ -2221,7 +2221,7 @@ private fun ConditionPage(
     }
     Dialog(onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        Box(Modifier.fillMaxSize().background(StashColors.background)) {
+        Box(Modifier.fillMaxSize().pageBackground()) {
             Column(
                 Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()
                     .padding(horizontal = 16.dp).padding(top = 12.dp, bottom = 16.dp)
