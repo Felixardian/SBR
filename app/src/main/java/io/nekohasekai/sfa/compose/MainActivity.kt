@@ -35,6 +35,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -43,9 +44,6 @@ import androidx.core.content.IntentCompat
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.IntOffset
-import androidx.compose.ui.window.Popup
-import androidx.compose.ui.window.PopupProperties
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -97,7 +95,6 @@ import top.yukonga.miuix.kmp.icon.extended.Backup
 import top.yukonga.miuix.kmp.icon.extended.Copy
 import top.yukonga.miuix.kmp.icon.extended.Download
 import top.yukonga.miuix.kmp.icon.extended.Edit
-import top.yukonga.miuix.kmp.icon.basic.ArrowUpDown
 import top.yukonga.miuix.kmp.icon.extended.File
 import top.yukonga.miuix.kmp.icon.extended.GridView
 import top.yukonga.miuix.kmp.icon.extended.Home
@@ -1783,64 +1780,11 @@ private fun HomePage(
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(top = 12.dp, bottom = 104.dp)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
             Capsule(profileName) { onProfiles() }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-            // Mode capsule + anchored menu: menu right edge aligns
-            // with the capsule (and the card edge below), width is
-            // tight, rows follow Miuix dropdown density (44dp).
-            Box {
-                var modeMenuOpen by remember { mutableStateOf(false) }
-                Row(
-                    Modifier.clip(RoundedCornerShape(999.dp))
-                        .background(StashColors.card)
-                        .clickable { modeMenuOpen = true }
-                        .padding(horizontal = 14.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(mode, color = StashColors.text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                    Spacer(Modifier.width(2.dp))
-                    Icon(MiuixIcons.Basic.ArrowUpDown, contentDescription = null,
-                        tint = StashColors.secondary,
-                        modifier = Modifier.width(11.dp).height(17.dp))
-                }
-                if (modeMenuOpen) {
-                    Popup(
-                        alignment = Alignment.BottomEnd,
-                        offset = IntOffset(0, 8),
-                        onDismissRequest = { modeMenuOpen = false },
-                        properties = PopupProperties(focusable = true),
-                    ) {
-                        Column(
-                            Modifier.width(168.dp)
-                                .squircleSurface(StashColors.card, 24.dp)
-                                .padding(vertical = 6.dp),
-                        ) {
-                            clashModes.forEachIndexed { index, item ->
-                                if (index > 0) Hairline()
-                                Row(
-                                    Modifier.fillMaxWidth().height(44.dp)
-                                        .clickable { modeMenuOpen = false; onMode(item) }
-                                        .padding(horizontal = 16.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    Text(item, color = StashColors.text, fontSize = 16.sp,
-                                        modifier = Modifier.weight(1f))
-                                    if (item == mode) {
-                                        Text("✓", color = StashColors.blue,
-                                            fontSize = 16.sp, fontWeight = FontWeight.Bold)
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-            Spacer(Modifier.width(10.dp))
             PowerSwitch(
                 checked = status == Status.Started || status == Status.Starting,
                 busy = status == Status.Starting || status == Status.Stopping,
                 modifier = Modifier.testTag("service-power"),
             ) { onToggleService() }
-            }
         }
         Spacer(Modifier.height(IosTokens.cardSpacing))
         StashCard {
@@ -1851,6 +1795,54 @@ private fun HomePage(
                         modifier = Modifier.testTag("service-status"))
                     Text(runtimeGroups.firstOrNull()?.let { "${it.tag} → ${it.selected}" } ?: "轻点右上角开关连接",
                         color = StashColors.secondary, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
+        }
+        Spacer(Modifier.height(IosTokens.cardSpacing))
+        // Outbound mode card: options are exactly the clash_mode
+        // values the config defines ("Rule" always first/default);
+        // modes the config does not contain are never offered.
+        StashCard {
+            Column(Modifier.fillMaxWidth().padding(IosTokens.cardPadding)) {
+                Text("出站", fontSize = 17.sp, fontWeight = FontWeight.SemiBold, color = StashColors.text)
+                Spacer(Modifier.height(12.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    clashModes.forEach { item ->
+                        val selected = item == mode
+                        val label = when (item) {
+                            "Rule" -> "规则"; "Global" -> "全局"; "Direct" -> "直连"; else -> item
+                        }
+                        val icon = when (item) {
+                            "Rule" -> MiuixIcons.ListView
+                            "Global" -> MiuixIcons.Location
+                            "Direct" -> MiuixIcons.Reply
+                            else -> MiuixIcons.Tune
+                        }
+                        Row(
+                            Modifier.weight(1f).height(44.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .then(
+                                    if (selected) Modifier.background(
+                                        Brush.horizontalGradient(
+                                            listOf(Color(0xFF2E7CF6), Color(0xFF19B8C9)),
+                                        ),
+                                    ) else Modifier.background(
+                                        if (StashColors.dark) Color(0xFF2C2C2E) else Color(0xFFF0F0F3),
+                                    )
+                                )
+                                .clickable { if (!selected) onMode(item) },
+                            horizontalArrangement = Arrangement.Center,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(icon, contentDescription = null,
+                                tint = if (selected) Color.White else StashColors.secondary,
+                                modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(5.dp))
+                            Text(label, fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
+                                color = if (selected) Color.White else StashColors.secondary,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
                 }
             }
         }
