@@ -16,7 +16,7 @@ class Compose21Test {
     @Test
     fun versionCode22() {
         // rust-core branch: independent versionCode line (1001+).
-        assertEquals(1013, BuildConfig.VERSION_CODE)
+        assertEquals(1014, BuildConfig.VERSION_CODE)
     }
 
     @Test

@@ -31,9 +31,6 @@ internal object RustCore {
     @Volatile
     var activeServer: CommandServer? = null
 
-    @Volatile
-    var scriptNotificationHandler: UIScriptNotificationHandler? = null
-
     /** Log lines retained for late Log subscribers (libbox replays). */
     private val logBuffer = ArrayDeque<LogEntry>()
     private val logLock = Any()

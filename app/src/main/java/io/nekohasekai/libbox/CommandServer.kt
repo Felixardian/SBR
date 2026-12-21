@@ -110,10 +110,7 @@ class CommandServer(
 
     private fun startOrReloadServiceLocked(content: String, overrides: OverrideOptions?) {
         check(!closed.get()) { "command server is closed" }
-        if (overrides?.mitmCertificate != null || overrides?.mitmSigner != null) {
-            unsupported("MitM CA 注入（证书生成/注入未接 JNI）")
-        }
-        val effective = applyOverrides(content, overrides)
+        val effective = applyOverrides(Libbox.stripRemovedProcessingSections(content), overrides)
         // The Rust kernel emits almost no lifecycle logs; synthesize
         // them so the log page proves how far start got.
         RustCore.dispatchLog(4, "rust-core: starting service")
@@ -132,9 +129,6 @@ class CommandServer(
                 val newHandle = SingBoxNative.nativeCreate(effective, callbacks)
                 handle = newHandle
                 try {
-                    overrides?.processingDirectory?.takeIf { it.isNotEmpty() }?.let { directory ->
-                        SingBoxNative.nativeSetProcessingDirectory(newHandle, directory)
-                    }
                     // Relative cache paths (./source/*.json) resolve
                     // under the working dir in the kernel; Android
                     // process cwd is "/" and not writable.

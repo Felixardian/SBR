@@ -261,8 +261,8 @@ internal class BoxHost(
      * requested before the service launches, instead of the old
      * start -> alert -> stop -> prompt -> restart cycle. The core's
      * needWIFIState() check after start remains the authority (it also
-     * covers rules injected by modules/processing that are not in the
-     * profile file); a read failure here must not block the start.
+     * covers the running config); a read failure here must not
+     * block the start.
      */
     private suspend fun configNeedsWifiState(): Boolean = try {
         val profile = ProfileManager.get(Settings.selectedProfile)

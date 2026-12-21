@@ -8,8 +8,8 @@ package io.nekohasekai.libbox
  * type/method names the client already calls; implementations live
  * in Libbox.kt / CommandServer.kt / CommandClient.kt and delegate
  * to com.sbr.box.core.SingBoxNative. Surfaces the Rust JNI layer
- * does not expose yet (ui_* config editing, MitM CA generation,
- * remote command, STUN/Tailscale status, shell/bridge/auto-redirect
+ * does not expose yet (remote command, STUN/Tailscale status,
+ * shell/bridge/auto-redirect
  * sessions, ...) throw [Unsupported] with an explicit message
  * instead of silently pretending to work.
  */
@@ -119,19 +119,6 @@ class OverrideOptions {
     var autoRedirect: Boolean = false
     var includePackage: StringIterator? = null
     var excludePackage: StringIterator? = null
-    var scriptTimezone: String = ""
-    var processingDirectory: String = ""
-    var processingProfileDirectory: String = ""
-    var mitmCertificate: String? = null
-    var mitmSigner: UICaptureSigner? = null
-}
-
-interface UICaptureSigner {
-    fun sign(digest: ByteArray): ByteArray
-}
-
-interface UIScriptNotificationHandler {
-    fun onScriptNotification(title: String?, subtitle: String?, body: String?, url: String?)
 }
 
 class RemoteConnectionOptions {

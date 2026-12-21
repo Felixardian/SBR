@@ -17,17 +17,21 @@ import java.util.zip.ZipOutputStream
  * (config JSON), formatConfig (JSON reformat only, no option
  * normalization), listUIConfigProviders (config JSON), HTTP task
  * (HttpURLConnection), zip archive (plain zip), formatBytes,
- * proxyDisplayType, standalone local command client, processing
- * status (when running).
+ * proxyDisplayType, standalone local command client.
  *
  * ui_* config transforms call the kernel JNI surface.
- * MitM CA generation,
- * remote command, shell/bridge/auto-redirect/neighbor sessions
- * throws [unsupported] with an explicit message. The UI entries
- * stay; they fail loudly instead of silently doing nothing.
+ * Remote command, shell/bridge/auto-redirect/neighbor sessions
+ * throw [unsupported] with an explicit message instead of
+ * silently doing nothing. MitM/modules/scripts/rewrite were
+ * removed with the kernel feature; legacy experimental sections
+ * are stripped at runtime (see [stripRemovedProcessingSections])
+ * and the saved profile file is never rewritten.
  */
 object Libbox {
     private const val TAG = "LibboxShim"
+
+    private val REMOVED_PROCESSING_SECTIONS =
+        listOf("modules", "mitm", "http_rewrite", "scripts")
 
     // Command types (CommandClientOptions.addCommand)
     const val CommandStatus: Long = 1
@@ -83,7 +87,7 @@ object Libbox {
 
     fun checkConfig(config: String) {
         try {
-            SingBoxNative.nativeCheckConfig(config)
+            SingBoxNative.nativeCheckConfig(stripRemovedProcessingSections(config))
         } catch (error: UnsatisfiedLinkError) {
             throw IllegalStateException("Rust 内核库 libsingbox_ffi.so 未加载：${error.message}", error)
         }
@@ -111,35 +115,25 @@ object Libbox {
     }
 
     /**
-     * Whether starting this config needs a MitM CA injected. The
-     * Rust JNI layer has no CA generation/injection surface yet, so
-     * a config that needs one fails start with an explicit message
-     * instead of running MitM without a CA.
+     * Runtime-only removal of the deleted MitM/modules/scripts/
+     * rewrite feature: legacy configs carrying
+     * experimental.modules/mitm/http_rewrite/scripts have those
+     * sections stripped before the kernel sees them, so an old
+     * profile still starts instead of failing on unknown sections
+     * (or worse, running them). The saved profile file is not
+     * modified. Configs without the sections pass through byte
+     * for byte; unparseable configs pass through so the kernel
+     * reports the real parse error.
      */
-    fun needsUIMITMCA(config: String): Boolean {
-        val root = runCatching { JSONObject(stripJsonComments(config)) }.getOrNull() ?: return false
-        val experimental = root.optJSONObject("experimental") ?: return false
-        val mitm = experimental.optJSONObject("mitm")
-        val mitmActive = mitm?.optBoolean("enabled") == true &&
-            (mitm.optJSONArray("hosts")?.length() ?: 0) > 0
-        val modules = experimental.optJSONArray("modules")
-        var moduleMitmActive = false
-        if (modules != null) {
-            for (index in 0 until modules.length()) {
-                val module = modules.optJSONObject(index) ?: continue
-                if (module.optBoolean("enabled", true) == false) continue
-                val moduleHosts = module.optJSONObject("mitm")?.optJSONArray("hosts")?.length() ?: 0
-                if (moduleHosts > 0) moduleMitmActive = true
-            }
-        }
-        if (mitmActive || moduleMitmActive) {
-            unsupported("MitM（CA 生成/注入未接 JNI，请先关闭 MitM/模块的 MitM 主机）")
-        }
-        return false
-    }
-
-    fun setUIScriptNotificationHandler(handler: UIScriptNotificationHandler?) {
-        RustCore.scriptNotificationHandler = handler
+    fun stripRemovedProcessingSections(config: String): String {
+        val root = runCatching { JSONObject(stripJsonComments(config)) }.getOrNull()
+            ?: return config
+        val experimental = root.optJSONObject("experimental") ?: return config
+        val removed = REMOVED_PROCESSING_SECTIONS.filter { experimental.has(it) }
+        if (removed.isEmpty()) return config
+        removed.forEach { experimental.remove(it) }
+        Log.w(TAG, "已剥掉旧配置的 experimental.${removed.joinToString("/")} 段（MitM/模块/脚本/改写已删除，原配置未改）")
+        return root.toString()
     }
 
     fun promoteOOMDraft() {
@@ -149,23 +143,6 @@ object Libbox {
     fun discardPowerReportDraft() {
         Log.d(TAG, "discardPowerReportDraft: Rust 测试包无功耗报告草稿，忽略")
     }
-
-    fun stopUICapture() {
-        Log.d(TAG, "stopUICapture: Rust 测试包无 capture 会话，忽略")
-    }
-
-    fun readUICaptureStatus(): String {
-        val server = RustCore.activeServer
-        if (server != null && server.running) {
-            return runCatching {
-                SingBoxNative.nativeProcessingStatus(server.requireRunningHandle())
-            }.getOrElse { """{"active":false,"mitmActive":false}""" }
-        }
-        return """{"active":false,"mitmActive":false}"""
-    }
-
-    fun generateUICaptureCA(publicKey: ByteArray, signer: UICaptureSigner): String =
-        unsupported("MitM CA 生成")
 
     fun formatBytes(bytes: Long): String {
         if (bytes < 1024) return "$bytes B"
@@ -343,9 +320,6 @@ object Libbox {
     fun preserveUIConfigNodes(previous: String, next: String): StringBox =
         StringBox(SingBoxNative.nativeUiPreserveConfigNodes(previous, next))
 
-    fun removeUIRetiredCaptureOptions(config: String): String =
-        SingBoxNative.nativeUiRemoveRetiredCaptureOptions(config)
-
     fun removeUIConfigNodes(config: String, tags: String, normalizeAuto: Boolean): StringBox =
         StringBox(SingBoxNative.nativeUiRemoveConfigNodes(config, tags, normalizeAuto))
 
@@ -354,12 +328,6 @@ object Libbox {
 
     fun setUILANProxyEnabled(config: String, enabled: Boolean, initialPort: Int): StringBox =
         StringBox(SingBoxNative.nativeUiSetLanProxyEnabled(config, enabled, initialPort))
-
-    fun describeProfileModule(content: String, moduleId: String): String =
-        SingBoxNative.nativeUiDescribeProfileModule(content, moduleId)
-
-    fun describeProfileModulePanels(content: String): String =
-        SingBoxNative.nativeUiDescribeProfileModulePanels(content)
 
     fun decodeProfileContent(data: ByteArray): ProfileContentResult {
         val root = JSONObject(SingBoxNative.nativeUiDecodeProfileContent(data))

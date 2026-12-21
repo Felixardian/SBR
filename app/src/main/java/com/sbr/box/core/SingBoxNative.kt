@@ -96,7 +96,6 @@ object SingBoxNative {
     external fun nativeCloseConnections(handle: Long)
     external fun nativeStatus(handle: Long): String
     external fun nativeClearLogs(handle: Long)
-    external fun nativeProcessingStatus(handle: Long): String
     external fun nativeUpdateHostEnvironment(handle: Long, json: String)
     external fun nativeRefreshPlatformState(handle: Long)
     external fun nativeUpdateDefaultInterface(
@@ -108,9 +107,7 @@ object SingBoxNative {
         constrained: Boolean,
     )
 
-    external fun nativeSetProcessingDirectory(handle: Long, directory: String)
     external fun nativeSetWorkingDirectory(handle: Long, directory: String)
-    external fun nativeNotifyScriptEvent(handle: Long, json: String)
 
     // SBR ui_* config transforms (kernel ffi sbffi_ui_*).
     external fun nativeUiDefaultConfig(): String
@@ -125,10 +122,7 @@ object SingBoxNative {
     external fun nativeUiRemoveProviderSubscription(config: String, tag: String): String
     external fun nativeUiListConfigProviders(config: String): String
     external fun nativeUiSetLanProxyEnabled(config: String, enabled: Boolean, initialPort: Int): String
-    external fun nativeUiRemoveRetiredCaptureOptions(config: String): String
     external fun nativeUiDecodeProfileContent(data: ByteArray): String
-    external fun nativeUiDescribeProfileModule(config: String, id: String): String
-    external fun nativeUiDescribeProfileModulePanels(config: String): String
     external fun nativeUiWarpTaskCreate(): Long
     external fun nativeUiWarpTaskRegister(task: Long, name: String, httpVersion: Int): String
     external fun nativeUiWarpTaskRegisterWireGuard(task: Long, name: String): String

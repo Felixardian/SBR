@@ -11,7 +11,6 @@ import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import top.yukonga.miuix.kmp.basic.BasicComponent
@@ -802,27 +801,6 @@ fun DelayChip(delay: Int) {
     }
 }
 
-@Composable
-fun SwitchTile(icon: ImageVector, iconColor: Color, title: String, checked: Boolean, onToggle: (Boolean) -> Unit, onOpen: () -> Unit, modifier: Modifier = Modifier) {
-    // Miuix Card (clickable) + Miuix Switch, Stash tile layout.
-    Card(
-        modifier = modifier.height(112.dp), cornerRadius = IosTokens.tileRadius,
-        insideMargin = PaddingValues(IosTokens.cardPadding),
-        colors = CardDefaults.defaultColors(color = StashColors.card, contentColor = StashColors.text),
-        onClick = onOpen,
-    ) {
-        Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.SpaceBetween) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(34.dp).clip(CircleShape).background(iconColor), contentAlignment = Alignment.Center) {
-                    Icon(icon, contentDescription = null, tint = Color.White, modifier = Modifier.size(20.dp))
-                }
-                IosSwitch(checked, onToggle)
-            }
-            Text(title, color = StashColors.text, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
-        }
-    }
-}
-
 /**
  * User-facing error text: always Chinese and actionable, never a raw
  * exception message / obfuscated stack fragment. [fallback] is the
@@ -890,11 +868,6 @@ fun friendlyError(error: Throwable, fallback: String): String {
             "$fallback：请填写配置名称"
         matches("""\bHTTP or HTTPS URL\b""") ->
             "$fallback：链接格式不正确，需要 http/https 链接"
-        // Only the exact module format tokens; bare "module" appears in
-        // unrelated core errors and must not be relabelled as a module
-        // format problem.
-        matches("""\b(sbr|b-box)-module\b""") ->
-            "$fallback：模块内容格式不正确（${message.take(100)}）"
         // Already-Chinese messages from our own code pass through.
         message.any { it in '\u4e00'..'\u9fff' } && message.length <= 60 -> message
         // Never hide the concrete cause behind a bare fallback.

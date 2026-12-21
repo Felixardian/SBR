@@ -113,7 +113,6 @@ import top.yukonga.miuix.kmp.icon.extended.Layers
 import top.yukonga.miuix.kmp.icon.extended.Link
 import top.yukonga.miuix.kmp.icon.extended.ListView
 import top.yukonga.miuix.kmp.icon.extended.Location
-import top.yukonga.miuix.kmp.icon.extended.Lock
 import top.yukonga.miuix.kmp.icon.extended.Notes
 import top.yukonga.miuix.kmp.icon.extended.Reply
 import top.yukonga.miuix.kmp.icon.extended.Scan
@@ -809,7 +808,6 @@ private sealed interface Dest {
     data class NodeImport(val initial: String = "") : Dest
     data class Qr(val target: String) : Dest
     data class Tool(val kind: String) : Dest
-    data class Processing(val kind: String) : Dest
     data class GenericList(val title: String, val items: List<String>) : Dest
 }
 
@@ -1065,32 +1063,6 @@ private fun App(host: BoxHost, externalIntents: MutableStateFlow<Intent?>) {
                         onToggleService = { if (status == Status.Started || status == Status.Starting) host.stopService() else host.startService() },
                         onOpenPage = { push(it) },
                         onGoProxies = { tab = 1 },
-                        onToggleSwitch = { title, value ->
-                            // Whole-config deep copy off the main thread.
-                            val base = config
-                            AppScope.scope.launch(Dispatchers.Default) {
-                                val root = base.root.deepCopy()
-                                val experimental = root.ensureObject("experimental")
-                                if (title == "模块" &&
-                                    experimental.optJSONArray("modules").toObjects().isEmpty()
-                                ) {
-                                    // No module to enable: say so instead of
-                                    // silently saving an unchanged config.
-                                    withContext(Dispatchers.Main) {
-                                        toast("暂无模块，点「模块」卡片添加后再开启")
-                                    }
-                                } else {
-                                    when (title) {
-                                        "模块" -> experimental.optJSONArray("modules").toObjects()
-                                            .forEach { it.put("enabled", value) }
-                                        "改写" -> experimental.ensureObject("http_rewrite").put("enabled", value)
-                                        "MitM" -> experimental.ensureObject("mitm").put("enabled", value)
-                                        else -> experimental.ensureObject("scripts").put("enabled", value)
-                                    }
-                                    withContext(Dispatchers.Main) { saveRoot(root) }
-                                }
-                            }
-                        },
                         onMode = { label ->
                             if (CommandTarget.isRemote) {
                                 toast("远程控制中，模式切换只作用于本机配置，已取消")
@@ -1598,8 +1570,6 @@ private fun DestinationPage(
             "remote" -> RemotePage(onBack = onBack)
             else -> AboutPage(onBack = onBack)
         }
-        is Dest.Processing -> ProcessingPage(dest.kind, config, onBack = onBack,
-            onSave = { onSaveRoot(it, false) }, onSaveQuiet = onSaveRootQuiet)
         is Dest.GenericList -> ListScaffold(dest.title, onBack) {
             Spacer(Modifier.height(12.dp))
             StashCard {
@@ -1772,7 +1742,7 @@ private fun HomePage(
     profileName: String, status: Status, config: ConfigInfo, runtimeGroups: List<Group>,
     onProfiles: () -> Unit, onToggleService: () -> Unit,
     onOpenPage: (Dest) -> Unit, onGoProxies: () -> Unit,
-    onToggleSwitch: (String, Boolean) -> Unit, onMode: (String) -> Unit,
+    onMode: (String) -> Unit,
 ) {
     // Derived from saved config only: tapping a mode does not relabel
     // the capsule until the save (and core dispatch) actually succeeds,
@@ -1816,14 +1786,6 @@ private fun HomePage(
             kotlinx.coroutines.delay(5_000)
         }
     }
-    val experimental = config.root.optJSONObject("experimental")
-    // 模块 + MitM only: rewrite/scripts live inside modules now (manual
-    // entries remain in the module page), so home keeps two cards.
-    val switches = mapOf(
-        "模块" to experimental?.optJSONArray("modules").toObjects().any { it.optBoolean("enabled") },
-        "MitM" to (experimental?.optJSONObject("mitm")?.optBoolean("enabled") == true),
-    )
-    val processingKind = mapOf("模块" to "modules", "MitM" to "mitm")
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(top = 12.dp, bottom = 104.dp)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
             Capsule(profileName) { onProfiles() }
@@ -1910,20 +1872,6 @@ private fun HomePage(
             }
         }
         Spacer(Modifier.height(IosTokens.cardSpacing))
-        listOf(
-            Triple("模块", MiuixIcons.Layers, StashColors.purple),
-            Triple("MitM", MiuixIcons.Lock, StashColors.blue),
-        ).chunked(2).forEach { row ->
-            Row(horizontalArrangement = Arrangement.spacedBy(IosTokens.cardSpacing)) {
-                row.forEach { (title, icon, color) ->
-                    SwitchTile(icon, color, title, switches[title] == true,
-                        onToggle = { onToggleSwitch(title, it) },
-                        onOpen = { onOpenPage(Dest.Processing(processingKind[title] ?: "modules")) },
-                        modifier = Modifier.weight(1f))
-                }
-            }
-            Spacer(Modifier.height(IosTokens.cardSpacing))
-        }
         StashCard {
             FormRow("代理", runtimeGroups.firstOrNull()?.selected ?: "${config.groups.size} 个策略组", chevron = true) {
                 onGoProxies()
@@ -2523,10 +2471,6 @@ private fun RuleImportPage(config: ConfigInfo, onBack: () -> Unit, onSave: (JSON
 /** Visual editor as a full-screen page; rows push sub-pages on the stack. */
 @Composable
 private fun EditorPage(config: ConfigInfo, onBack: () -> Unit, onPush: (Dest) -> Unit) {
-    val experimental = config.root.optJSONObject("experimental")
-    val moduleCount = experimental?.optJSONArray("modules")?.length() ?: 0
-    val mitmHosts = experimental?.optJSONObject("mitm")?.optJSONArray("hosts")?.length() ?: 0
-    val mitmEnabled = experimental?.optJSONObject("mitm")?.optBoolean("enabled") == true
     Box(Modifier.fillMaxSize().background(StashColors.background)) {
         Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()
             .verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(top = 12.dp, bottom = 32.dp)) {
@@ -2562,20 +2506,7 @@ private fun EditorPage(config: ConfigInfo, onBack: () -> Unit, onPush: (Dest) ->
             StashCard {
                 IconRow(MiuixIcons.Download, StashColors.blue, "入站", "${config.inbounds.size}") { onPush(Dest.Inbounds) }
             }
-            GroupNote("入站接收本机或局域网连接，如 TUN、混合端口、SOCKS、HTTP。改写与脚本由模块导入管理，不在此单独编辑。")
-            GroupTitle("模块")
-            StashCard {
-                IconRow(MiuixIcons.Layers, StashColors.purple, "模块", "$moduleCount") { onPush(Dest.Processing("modules")) }
-            }
-            GroupTitle("HTTP 引擎")
-            StashCard {
-                IconRow(MiuixIcons.Lock, Color(0xFF1C3D5A), "CA 证书 / MitM",
-                    if (mitmEnabled) "MitM 已启用 · 生成/安装 CA" else "生成/安装 CA") {
-                    onPush(Dest.Processing("mitm"))
-                }
-                Hairline(58)
-                IconRow(MiuixIcons.Lock, StashColors.orange, "MitM 主机", "$mitmHosts") { onPush(Dest.Processing("mitm")) }
-            }
+            GroupNote("入站接收本机或局域网连接，如 TUN、混合端口、SOCKS、HTTP。")
         }
     }
 }

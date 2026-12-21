@@ -24,7 +24,6 @@ import io.nekohasekai.libbox.Notification
 import io.nekohasekai.libbox.OverrideOptions
 import io.nekohasekai.libbox.PlatformInterface
 import io.nekohasekai.libbox.SystemProxyStatus
-import io.nekohasekai.libbox.UIScriptNotificationHandler
 import io.nekohasekai.sfa.Application
 import com.sbr.box.R
 import io.nekohasekai.sfa.compose.MainActivity
@@ -34,7 +33,6 @@ import io.nekohasekai.sfa.constant.Status
 import io.nekohasekai.sfa.database.ProfileContent
 import io.nekohasekai.sfa.database.ProfileManager
 import io.nekohasekai.sfa.database.Settings
-import io.nekohasekai.sfa.flutter.MitmCertificate
 import io.nekohasekai.sfa.ktx.hasPermission
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.DelicateCoroutinesApi
@@ -54,26 +52,19 @@ import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
-import java.util.TimeZone
 import java.util.concurrent.atomic.AtomicInteger
-import java.util.concurrent.atomic.AtomicLong
 
 class BoxService(private val service: Service, private val platformInterface: PlatformInterface) : CommandServerHandler {
     internal data class DashboardConfig(
         val server: CommandServer,
         val profileId: Long,
         val content: String,
-        val processingGeneration: Long,
     )
 
     companion object {
         @Volatile private var activeService: BoxService? = null
         internal val currentStatus: Status get() = activeService?.lastStatus ?: Status.Stopped
         internal val isApplyingProfile: Boolean get() = (activeService?.profileApplications?.get() ?: 0) != 0
-        private val _processingApplying = MutableStateFlow(false)
-        internal val processingApplying = _processingApplying.asStateFlow()
-        private val processingGenerations = AtomicLong()
-        private val scriptNotificationIds = AtomicInteger(1000)
         @Volatile internal var dashboardServer: CommandServer? = null
             private set
         private val _dashboardConfig = MutableStateFlow<DashboardConfig?>(null)
@@ -196,11 +187,6 @@ class BoxService(private val service: Service, private val platformInterface: Pl
     private fun startCommandServer() {
         Libbox.promoteOOMDraft()
         Libbox.discardPowerReportDraft()
-        Libbox.setUIScriptNotificationHandler(object : UIScriptNotificationHandler {
-            override fun onScriptNotification(title: String?, subtitle: String?, body: String?, url: String?) {
-                sendScriptNotification(title.orEmpty(), subtitle.orEmpty(), body.orEmpty(), url.orEmpty())
-            }
-        })
         val commandServer = CommandServer(this, platformInterface)
         commandServer.start()
         this.commandServer = commandServer
@@ -255,7 +241,7 @@ class BoxService(private val service: Service, private val platformInterface: Pl
             }
             startStage = "启动内核（订阅/规则集下载、DNS、TUN 建立）"
             val coreServer = try {
-                startOrReloadCore(content, generation, File(profile.typed.path).parent.orEmpty())
+                startOrReloadCore(content, generation)
             } catch (e: Exception) {
                 stopAndAlert(generation, Alert.CreateService, e.message, e)
                 return
@@ -333,12 +319,10 @@ class BoxService(private val service: Service, private val platformInterface: Pl
 
     suspend fun serviceReload0() {
         profileApplications.incrementAndGet()
-        _processingApplying.value = isApplyingProfile
         try {
             reloadProfile()
         } finally {
             profileApplications.decrementAndGet()
-            _processingApplying.value = isApplyingProfile
         }
     }
 
@@ -352,7 +336,7 @@ class BoxService(private val service: Service, private val platformInterface: Pl
         val (profile, content) = snapshot
         lastProfileName = profile.name
         try {
-            startOrReloadCore(content, generation, File(profile.typed.path).parent.orEmpty())
+            startOrReloadCore(content, generation)
         } catch (e: Exception) {
             stopAndAlert(generation, Alert.CreateService, e.message, e)
             // Return reload failures to the command client so configuration
@@ -386,12 +370,12 @@ class BoxService(private val service: Service, private val platformInterface: Pl
     private suspend fun publishDashboardConfig(generation: Long, profileId: Long, content: String) = withContext(Dispatchers.Main) {
         check(!stopRequested && generation == serviceGeneration) { "Service stopped while applying configuration" }
         dashboardServer = commandServer
-        _dashboardConfig.value = DashboardConfig(commandServer, profileId, content, processingGenerations.incrementAndGet())
+        _dashboardConfig.value = DashboardConfig(commandServer, profileId, content)
     }
 
     /** Returns the command server instance used, so a start that
      *  finishes after a forced stop can close exactly that core. */
-    private fun startOrReloadCore(content: String, generation: Long, profileDirectory: String): CommandServer = synchronized(MitmCertificate.accessLock) {
+    private fun startOrReloadCore(content: String, generation: Long): CommandServer {
         check(!stopRequested && generation == serviceGeneration) { "Service start cancelled" }
         val server = commandServer
         val overrides = OverrideOptions().apply {
@@ -404,17 +388,7 @@ class BoxService(private val service: Service, private val platformInterface: Pl
                     excludePackage = PlatformInterfaceWrapper.StringArray((appList - Application.application.packageName).iterator())
                 }
             }
-            scriptTimezone = TimeZone.getDefault().id
-            processingDirectory = File(service.noBackupFilesDir, "http-debug/captures").absolutePath
-            processingProfileDirectory = profileDirectory
-            if (Libbox.needsUIMITMCA(content)) {
-                val material = MitmCertificate(service).material()
-                mitmCertificate = material.first
-                mitmSigner = material.second
-            }
         }
-        // The libbox lifecycle prepares the rules/CA, starts the core, then
-        // activates profile processing before reporting startup success.
         server.startOrReloadService(content, overrides)
         server
     }
@@ -568,7 +542,6 @@ class BoxService(private val service: Service, private val platformInterface: Pl
         if (dashboardConfig.value?.server === server) _dashboardConfig.value = null
         if (dashboardServer === server) {
             dashboardServer = null
-            Libbox.setUIScriptNotificationHandler(null)
         }
         runCatching {
             server.closeService()
@@ -651,7 +624,6 @@ class BoxService(private val service: Service, private val platformInterface: Pl
         if (::commandServer.isInitialized && dashboardConfig.value?.server === commandServer) _dashboardConfig.value = null
         if (::commandServer.isInitialized && dashboardServer === commandServer) {
             dashboardServer = null
-            Libbox.setUIScriptNotificationHandler(null)
         }
         idleModeUpdates.cancel()
         idleModeScope.cancel()
@@ -706,47 +678,6 @@ class BoxService(private val service: Service, private val platformInterface: Pl
     internal fun cancelNotification(identifier: String, typeID: Int) {
         GlobalScope.launch(Dispatchers.Main) {
             Application.notification.cancel(identifier, typeID)
-        }
-    }
-
-    private fun sendScriptNotification(title: String, subtitle: String, body: String, link: String) {
-        val channel = "notification-script"
-        val resolvedTitle = title.ifBlank { subtitle.ifBlank { "SBR Script" } }
-        val builder = NotificationCompat.Builder(service, channel)
-            .setContentTitle(resolvedTitle)
-            .setContentText(body)
-            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
-            .setSmallIcon(R.drawable.ic_menu)
-            .setCategory(NotificationCompat.CATEGORY_EVENT)
-            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
-            .setAutoCancel(true)
-        if (subtitle.isNotBlank() && title.isNotBlank()) {
-            builder.setSubText(subtitle)
-        }
-        val parsed = runCatching { Uri.parse(link) }.getOrNull()
-        if (parsed != null && parsed.scheme in setOf("http", "https") && !parsed.host.isNullOrBlank()) {
-            builder.setContentIntent(
-                PendingIntent.getActivity(
-                    service,
-                    0,
-                    Intent(service, MainActivity::class.java).apply {
-                        setAction(Action.OPEN_URL).setData(parsed)
-                        setFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
-                    },
-                    ServiceNotification.flags,
-                ),
-            )
-        }
-        val id = 1000 + (scriptNotificationIds.incrementAndGet() and 0x3f)
-        GlobalScope.launch(Dispatchers.Main) {
-            runCatching {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    Application.notification.createNotificationChannel(
-                        NotificationChannel(channel, "Script notifications", NotificationManager.IMPORTANCE_DEFAULT),
-                    )
-                }
-                Application.notification.notify("script", id, builder.build())
-            }.onFailure { Log.w(TAG, "Unable to post script notification", it) }
         }
     }
 

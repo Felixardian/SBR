@@ -2,6 +2,8 @@ package io.nekohasekai.sfa.compose
 
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.sbr.box.BuildConfig
+import io.nekohasekai.libbox.Libbox
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -52,6 +54,34 @@ class Compose13Test {
             "启动失败",
         )
         assertFalse(text.contains("模块内容格式"))
+    }
+
+    @Test
+    fun friendlyErrorKeepsCause() {
+        val message = friendlyError(
+            IllegalStateException("outbound not found: direct"), "保存失败",
+        )
+        assertTrue(message.contains("保存失败"))
+        assertTrue(message.contains("outbound not found: direct"))
+    }
+
+    @Test
+    fun legacyProcessingSectionsStrippedAtRuntimeOnly() {
+        // MitM/modules/scripts/rewrite are deleted: a legacy profile
+        // keeps its saved content, but the kernel-facing copy drops
+        // the four experimental sections and keeps everything else.
+        val legacy = """{"experimental":{"modules":[{"enabled":true}],"mitm":{"enabled":true,"hosts":["a.example.com"]},"http_rewrite":{"enabled":true},"scripts":{"enabled":true},"clash_api":{"default_mode":"Rule"}},"outbounds":[{"type":"direct","tag":"direct"}]}"""
+        val stripped = JSONObject(Libbox.stripRemovedProcessingSections(legacy))
+        val experimental = stripped.getJSONObject("experimental")
+        assertFalse(experimental.has("modules"))
+        assertFalse(experimental.has("mitm"))
+        assertFalse(experimental.has("http_rewrite"))
+        assertFalse(experimental.has("scripts"))
+        assertEquals("Rule", experimental.getJSONObject("clash_api").getString("default_mode"))
+        assertEquals(1, stripped.getJSONArray("outbounds").length())
+        // No removed sections: byte-for-byte passthrough.
+        val clean = """{"experimental":{"clash_api":{}}}"""
+        assertEquals(clean, Libbox.stripRemovedProcessingSections(clean))
     }
 
     @Test

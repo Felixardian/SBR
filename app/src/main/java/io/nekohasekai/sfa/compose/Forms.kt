@@ -394,23 +394,12 @@ internal fun outboundSelectorOptions(config: ConfigInfo, includeBlock: Boolean =
 
 internal fun ruleSetSelectorOptions(config: ConfigInfo): List<RefOption> {
     // Read route.rule_set straight from the root (the parsed list can be
-    // stale while a reload is in flight) and include rule-sets that
-    // enabled modules contribute, which rules may also reference.
+    // stale while a reload is in flight).
     val own = config.root.optJSONObject("route")?.optJSONArray("rule_set").toObjects()
         .ifEmpty { config.ruleSets }
-    val fromModules = config.root.optJSONObject("experimental")?.optJSONArray("modules")
-        .toObjects().filter { it.optBoolean("enabled") }.flatMap { module ->
-            val content = runCatching { JSONObject(module.optString("content")) }.getOrNull()
-            content?.optJSONObject("route")?.optJSONArray("rule_set").toObjects()
-                .map { it to module.optString("name") }
-        }
     return own.map {
         RefOption(it.optString("tag"), "规则集",
             listOf(it.optString("type"), it.optString("url").ifEmpty { it.optString("path") })
-                .filter { part -> part.isNotEmpty() }.joinToString(" · "))
-    } + fromModules.map { (set, moduleName) ->
-        RefOption(set.optString("tag"), "模块规则集",
-            listOf(set.optString("type"), moduleName)
                 .filter { part -> part.isNotEmpty() }.joinToString(" · "))
     }
 }
