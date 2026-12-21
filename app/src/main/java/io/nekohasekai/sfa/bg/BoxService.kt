@@ -618,6 +618,13 @@ class BoxService(private val service: Service, private val platformInterface: Pl
     internal fun onBind(): IBinder = binder
 
     internal fun onDestroy() {
+        // If the system destroys the service without the teardown
+        // job running (revoke/kill), the VPN fd must still close or
+        // the interface and status-bar icon outlive the service.
+        fileDescriptor?.let { pfd ->
+            fileDescriptor = null
+            runCatching { pfd.close() }
+        }
         // Final flush; the pending batch is bounded by the flush interval.
         runCatching { trafficRecorder.stop() }
         if (activeService === this) activeService = null

@@ -210,29 +210,28 @@ class VPNService :
         val pfd =
             builder.establish() ?: error("android: the application is not prepared or is revoked")
         service.fileDescriptor = pfd
-        // Rust kernel takes ownership of the fd it is given and closes
-        // it on stop; BoxService closes the original pfd. Hand over a
-        // dup so the two closes cannot race on the same fd number.
-        val dup = try {
-            android.os.ParcelFileDescriptor.dup(pfd.fileDescriptor)
-        } catch (error: Exception) {
-            service.fileDescriptor = null
-            runCatching { pfd.close() }
-            throw error
-        }
+        // Hand the pfd's own fd number to the kernel WITHOUT
+        // dup+detach: packet_channel_from_fd dups it again inside
+        // the kernel and owns only that dup, assuming the host
+        // keeps (and closes) its original handle. The old
+        // dup+detach here leaked the detached fd forever -- nobody
+        // ever closed it -- so the VPN interface (and the
+        // status-bar VPN icon) stayed alive after every stop even
+        // though stopSelf ran and both other fds closed.
         // The kernel's TUN fd reader is a blocking-read thread that
         // exits on the first read error. Android hands out the VPN
         // fd in non-blocking mode (the Go libbox stack set it up
         // for its netpoller itself), so a bare fd makes the reader
         // die on EAGAIN before any packet arrives and the whole
         // TUN data plane silently blackholes while the service
-        // reports Started. Clear O_NONBLOCK on the dup we hand over.
+        // reports Started. Clear O_NONBLOCK before handing over
+        // (file status flags are shared with the kernel's dup).
         if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
-            val flags = Os.fcntlInt(dup.fileDescriptor, OsConstants.F_GETFL, 0)
+            val flags = Os.fcntlInt(pfd.fileDescriptor, OsConstants.F_GETFL, 0)
             Log.i(TAG, "openTun fd flags=$flags nonblock=${flags and OsConstants.O_NONBLOCK != 0}")
             if (flags and OsConstants.O_NONBLOCK != 0) {
                 Os.fcntlInt(
-                    dup.fileDescriptor,
+                    pfd.fileDescriptor,
                     OsConstants.F_SETFL,
                     flags and OsConstants.O_NONBLOCK.inv(),
                 )
@@ -240,7 +239,7 @@ class VPNService :
         } else {
             Log.w(TAG, "openTun: API <30 cannot clear O_NONBLOCK (Os.fcntlInt), TUN may blackhole")
         }
-        return dup.detachFd()
+        return pfd.fd
     }
 
     override fun sendNotification(notification: Notification) = service.sendNotification(notification)
