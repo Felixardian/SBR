@@ -390,7 +390,7 @@ class BoxService(private val service: Service, private val platformInterface: Pl
             }
         }
         server.startOrReloadService(content, overrides)
-        server
+        return server
     }
 
     override fun getSystemProxyStatus(): SystemProxyStatus? {
