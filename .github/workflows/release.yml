@@ -102,7 +102,7 @@ jobs:
           apk=$(find app/build/outputs/apk -name "*arm64-v8a*.apk" | head -1); test -n "$apk"
           echo "APK: $apk"
           case "$version" in *rusttest*) ;; *) echo "::error::version $version is not a rusttest version; refusing to publish"; exit 1;; esac
-          gh release create "v$version" "$apk" --repo "$GITHUB_REPOSITORY" --title "SBR Rust 测试 $version" --draft --notes "Rust 内核隔离测试包（applicationId com.sbr.box.rusttest，与正式版共存，可覆盖 rusttest.1-.12）。内核 netlab-core @b44d6c3。本版：Vision splice 过滤器分片重组+合并 record 识别（修测速 head 解密失败）、DNS detour 熔断（单探针+15s 冷却+TLS/UDP 失败记录）、脱敏诊断日志（协议/flow/阶段/错误类/批次汇总，不含节点名域名地址）、启动阶段详细日志。boring uTLS 默认关，REALITY 仍手写。已知不可用：MitM CA 生成/注入、远程控制、STUN/Tailscale 状态、shell/bridge/auto-redirect、ebpf。" || gh release upload "v$version" "$apk" --repo "$GITHUB_REPOSITORY" --clobber
+          gh release create "v$version" "$apk" --repo "$GITHUB_REPOSITORY" --title "SBR Rust 测试 $version" --draft --notes "Rust 内核隔离测试包（applicationId com.sbr.box.rusttest，与正式版共存，可覆盖 rusttest.1-.12）。内核 netlab-core @bdb9083。本版：Vision splice 过滤器分片重组+合并 record 识别（修测速 head 解密失败）、DNS detour 熔断（单探针+15s 冷却+TLS/UDP 失败记录）、脱敏诊断日志（协议/flow/阶段/错误类/批次汇总，不含节点名域名地址）、启动阶段详细日志。boring uTLS 默认关，REALITY 仍手写。已知不可用：MitM CA 生成/注入、远程控制、STUN/Tailscale 状态、shell/bridge/auto-redirect、ebpf。" || gh release upload "v$version" "$apk" --repo "$GITHUB_REPOSITORY" --clobber
       - name: Remove signing key
         if: always()
         run: rm -f app/release.keystore
