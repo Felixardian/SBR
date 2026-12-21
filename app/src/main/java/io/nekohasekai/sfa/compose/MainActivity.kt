@@ -22,6 +22,8 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -1819,7 +1821,10 @@ private fun HomePage(
         Spacer(Modifier.height(IosTokens.cardSpacing))
         StashCard {
             Column(
-                Modifier.fillMaxWidth().clickable { if (status == Status.Started) exitRefresh++ }
+                Modifier.fillMaxWidth()
+                    .pointerInput(status) {
+                        detectTapGestures { if (status == Status.Started) exitRefresh++ }
+                    }
                     .padding(IosTokens.cardPadding),
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
