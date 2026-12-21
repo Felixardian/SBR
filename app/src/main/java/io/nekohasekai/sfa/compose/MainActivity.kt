@@ -1778,10 +1778,9 @@ private fun HomePage(
     var uptimeSeconds by remember { mutableStateOf<Long?>(null) }
     val selectedNode = runtimeGroups.firstOrNull()?.selected
     LaunchedEffect(status, selectedNode, exitRefresh) {
-        if (status != Status.Started) {
-            exitInfo = null; exitFailed = false; exitLoading = false
-            return@LaunchedEffect
-        }
+        // Always show the real exit: proxy exit while running, direct
+        // exit while stopped (reference screenshot shows the direct
+        // exit IP under 未运行). Re-queries on every status change.
         exitLoading = true; exitFailed = false
         // Real query through the current outbound path (system stack,
         // so it follows TUN routing unless this app is excluded).
@@ -1846,7 +1845,7 @@ private fun HomePage(
             Column(
                 Modifier.fillMaxWidth()
                     .pointerInput(status) {
-                        detectTapGestures { if (status == Status.Started) exitRefresh++ }
+                        detectTapGestures { exitRefresh++ }
                     }
                     .padding(IosTokens.cardPadding),
             ) {
@@ -1901,7 +1900,6 @@ private fun HomePage(
                     Column(Modifier.weight(1f)) {
                         Text(
                             when {
-                                status != Status.Started -> "—"
                                 exitLoading && exitInfo == null -> "查询中…"
                                 exitFailed && exitInfo == null -> "查询失败，点卡片重试"
                                 else -> exitInfo?.ip ?: "—"
