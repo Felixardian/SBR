@@ -349,7 +349,11 @@ class CommandServer(
         running = false
         startedAtSeconds = 0L
         if (currentHandle != 0L && !closed.get()) {
-            SingBoxNative.nativeStop(currentHandle)
+            // E7: stop reports bounded-wait teardown timeouts
+            // as an error; the service is stopped either way,
+            // so log it and let teardown continue to destroy.
+            runCatching { SingBoxNative.nativeStop(currentHandle) }
+                .onFailure { Log.w(TAG, "nativeStop reported incomplete teardown", it) }
         }
         RustCore.dispatchServiceStopped()
     }

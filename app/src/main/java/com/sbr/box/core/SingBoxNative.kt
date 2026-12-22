@@ -2,11 +2,8 @@ package com.sbr.box.core
 
 import android.util.Base64
 import android.util.Log
-import org.json.JSONArray
 import org.json.JSONObject
-import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.atomic.AtomicLong
 
 /**
  * Host callbacks invoked by the Rust kernel. The reverse
@@ -113,12 +110,6 @@ object SingBoxNative {
 
     private const val TAG = "SingBoxNative"
 
-    private val nextId = AtomicLong(0)
-    private val pending = ConcurrentHashMap<Long, CompletableFuture<Any?>>()
-
-    @Volatile
-    private var session: Long = 0
-
     @Volatile
     private var registeredCallbacks: PlatformCallbacks? = null
 
@@ -127,38 +118,23 @@ object SingBoxNative {
 
     private val handleCallbacks = ConcurrentHashMap<Long, PlatformCallbacks>()
 
-    private val receiver = object : HubReceiver {
-        override fun onMessage(message: String): Boolean {
-            runCatching { handleMessage(message) }
-                .onFailure { Log.w(TAG, "hub message handling failed", it) }
-            return true
-        }
-    }
-
-    private fun handleMessage(message: String) {
-        val root = JSONObject(message)
-        val method = root.optString("method")
-        if (method.startsWith("events.")) {
-            routeEvent(method.removePrefix("events."), root.optJSONObject("params") ?: JSONObject())
-            return
-        }
-        if (!root.has("id") || root.isNull("id")) {
-            // Session-level refusal (parse error, duplicate id,
-            // oversized): no request to complete.
-            Log.w(TAG, "hub session error: $message")
-            return
-        }
-        val id = root.optLong("id")
-        val future = pending.remove(id) ?: return
-        val error = root.optJSONObject("error")
-        if (error != null) {
-            future.completeExceptionally(
-                IllegalStateException(error.optString("message", "sing-box hub error"))
-            )
-        } else {
-            future.complete(if (root.has("result")) root.get("result") else null)
-        }
-    }
+    /**
+     * Hub session state machine (pending waiters, session
+     * invalidation/reopen, request timeout, close semantics:
+     * E8) lives in [HubClient]; this object only wires the
+     * JNI transport and event routing into it.
+     */
+    private val hub = HubClient(
+        openSession = { onMessage ->
+            nativeHubOpen(object : HubReceiver {
+                override fun onMessage(message: String): Boolean = onMessage(message)
+            })
+        },
+        sendMessage = { session, message -> nativeHubSend(session, message) },
+        closeSession = { session -> nativeHubClose(session) },
+        onEvent = { topic, params -> routeEvent(topic, params) },
+        onSessionError = { message -> Log.w(TAG, "hub session error: $message") },
+    )
 
     private fun routeEvent(topic: String, params: JSONObject) {
         val target = eventTarget ?: return
@@ -170,58 +146,8 @@ object SingBoxNative {
         }
     }
 
-    @Synchronized
-    private fun ensureSession(): Long {
-        if (session != 0L) return session
-        val opened = nativeHubOpen(receiver)
-        check(opened != 0L) { "failed to open hub session" }
-        session = opened
-        // Subscribe before any service exists so no log/mode/
-        // select push is missed; the response is consumed by
-        // the pending map like any other request.
-        request(
-            "events.watch",
-            JSONObject().put("topics", JSONArray(listOf("log", "clash_mode", "select")))
-        )
-        return opened
-    }
-
-    private fun request(method: String, params: JSONObject): Any? {
-        val opened = ensureSession()
-        val id = nextId.incrementAndGet()
-        val future = CompletableFuture<Any?>()
-        pending[id] = future
-        val message = JSONObject()
-            .put("jsonrpc", "2.0")
-            .put("id", id)
-            .put("method", method)
-            .put("params", params)
-            .toString()
-        if (!nativeHubSend(opened, message)) {
-            pending.remove(id)
-            throw IllegalStateException("hub session is gone (method $method)")
-        }
-        return try {
-            future.get()
-        } catch (e: java.util.concurrent.ExecutionException) {
-            throw (e.cause as? IllegalStateException) ?: IllegalStateException(e.cause)
-        } catch (e: InterruptedException) {
-            Thread.currentThread().interrupt()
-            // Best-effort cancel: the kernel drops the response.
-            runCatching {
-                nativeHubSend(
-                    opened,
-                    JSONObject()
-                        .put("jsonrpc", "2.0")
-                        .put("method", "\$/cancel")
-                        .put("params", JSONObject().put("id", id))
-                        .toString()
-                )
-            }
-            pending.remove(id)
-            throw IllegalStateException("interrupted waiting for hub method $method", e)
-        }
-    }
+    private fun request(method: String, params: JSONObject): Any? =
+        hub.request(method, params)
 
     private fun callVoid(method: String, params: JSONObject) {
         request(method, params)
@@ -477,13 +403,10 @@ object SingBoxNative {
             serviceParams(handle).put("tag", tag).put("fd_handle", fdHandle)
         )
 
-    /** Close the hub session (process teardown / tests). */
-    @Synchronized
-    fun closeHub() {
-        if (session != 0L) {
-            nativeHubClose(session)
-            session = 0
-        }
-        pending.clear()
-    }
+    /**
+     * Close the hub session (process teardown / tests).
+     * Pending waiters are completed exceptionally instead of
+     * hanging (E8); a later request reopens a fresh session.
+     */
+    fun closeHub() = hub.close()
 }
