@@ -1,0 +1,49 @@
+name: Prism UI module CI
+
+on:
+  push:
+    branches: [ui/prism-ui-migration]
+    paths:
+      - "ui/flutter_module/**"
+      - ".github/workflows/prism-ui.yml"
+  pull_request:
+    branches: [ui/prism-ui-migration]
+    paths:
+      - "ui/flutter_module/**"
+      - ".github/workflows/prism-ui.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: prism-ui-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  flutter-module:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: "3.50.1"
+          channel: stable
+          cache: true
+          cache-dependency-path: ui/flutter_module/pubspec.yaml
+
+      - name: Resolve Flutter dependencies
+        working-directory: ui/flutter_module
+        run: flutter pub get
+
+      - name: Analyze Flutter module
+        working-directory: ui/flutter_module
+        run: flutter analyze --fatal-infos
+
+      - name: Test Prism UI preview
+        working-directory: ui/flutter_module
+        run: flutter test --reporter expanded
