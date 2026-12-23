@@ -51,8 +51,8 @@ class _SbrHomePreviewState extends State<SbrHomePreview> {
   StreamSubscription<SbrBridgeEvent>? _events;
   SbrHomeSnapshot? _snapshot;
   Object? _error;
-  bool _loading = true;\n  int _selectedTab = 0;
-  bool _showProfiles = false;
+  bool _loading = true;
+  int _selectedTab = 0;
   final Set<String> _expandedGroups = <String>{};
   String _trafficPeriod = 'today';
   SbrTrafficSnapshot? _traffic;
@@ -431,7 +431,7 @@ class _SbrHomePreviewState extends State<SbrHomePreview> {
                                     _traffic!.totalUp + _traffic!.totalDown),
                                 style: const TextStyle(
                                     fontSize: 30,
-                                    fontWeight: FontWeight.w750,
+                                    fontWeight: FontWeight.w700,
                                     letterSpacing: -0.8),
                               ),
                               const SizedBox(height: 5),
