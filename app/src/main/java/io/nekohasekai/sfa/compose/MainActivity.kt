@@ -414,7 +414,13 @@ class MainActivity : FlutterFragmentActivity() {
         host = BoxHost(applicationContext) { method, arg -> handleRequestUi(method, arg) }
         // Every start failure (permission, empty config, service alert)
         // must be visible; without this the power button looked dead.
-        host.reportError = { message -> Snack.show(friendlyError(IllegalStateException(message), "启动失败")) }
+        host.reportError = { message ->
+            android.widget.Toast.makeText(
+                this,
+                friendlyError(IllegalStateException(message), "启动失败"),
+                android.widget.Toast.LENGTH_LONG,
+            ).show()
+        }
         host.updateForeground(true)
         ThemeState.load(applicationContext)
         obtainPrismPreviewEngine(host)
