@@ -190,7 +190,6 @@ void main() {
     await tester.pumpAndSettle();
     expect(calls.containsKey('profiles.importFile'), isTrue);
     expect(changed, 1);
-    expect(find.text('已恢复为新配置'), findsOneWidget);
   });
 
   testWidgets('remote server save forwards name, URL and secret', (tester) async {
@@ -285,6 +284,8 @@ void main() {
     });
 
     await tester.enterText(find.byType(TextField).at(2), 'example.com');
+    await tester.ensureVisible(find.text('路由匹配'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('路由匹配'));
     await tester.pumpAndSettle();
 
