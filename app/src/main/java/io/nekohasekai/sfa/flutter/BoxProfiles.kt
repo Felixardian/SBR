@@ -59,6 +59,19 @@ internal class BoxProfiles(
         return ProfileManager.list().map { it.toWire() }
     }
 
+    /**
+     * Side-effect-free projection for read-only UI clients.
+     *
+     * Unlike list(), this deliberately does not call ensureDefault(): opening
+     * a dashboard must never create/rename a profile or repair selection.
+     * initialize() only loads the existing preference cache from Room.
+     */
+    suspend fun snapshot(): ProfileSnapshot {
+        Settings.dataStore.initialize()
+        val selectedId = Settings.selectedProfile
+        return buildProfileSnapshot(ProfileManager.list(), selectedId)
+    }
+
     suspend fun read(id: Long): String = mutex.withLock { File(get(id).typed.path).readText() }
 
     suspend fun config(id: Long): Map<String, Any?> = mutex.withLock { configLocked(id) }
