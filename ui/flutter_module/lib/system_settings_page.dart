@@ -1,6 +1,6 @@
 import 'dart:async';
 
-import 'package:flutter/material.dart' as material;
+import 'package:material_ui/material_ui.dart' as material;
 import 'package:flutter/widgets.dart';
 import 'package:sbr_flutter_ui/bridge/sbr_bridge.dart';
 
@@ -82,13 +82,13 @@ class _SystemSettingsPageState extends State<SystemSettingsPage> {
               material.Card(child: Column(children: [
                 _switch('动态通知', 'dynamicNotification',
                     '控制前台服务通知的动态信息。', settings),
-                const Divider(height: 1),
+                const material.Divider(height: 1),
                 _switch('系统代理', 'systemProxyEnabled',
                     '系统代理开关，修改后重启服务生效。', settings),
-                const Divider(height: 1),
+                const material.Divider(height: 1),
                 _switch('允许绕过 VPN', 'allowBypass',
                     '允许应用通过 Android VPN bypass 机制绕过隧道。', settings),
-                const Divider(height: 1),
+                const material.Divider(height: 1),
                 _switch('自动重定向（Root）', 'autoRedirect',
                     '启用 Root 环境下的自动流量重定向。', settings),
               ])),
