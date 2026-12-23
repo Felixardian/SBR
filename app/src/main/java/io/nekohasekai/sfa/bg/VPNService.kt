@@ -57,6 +57,13 @@ class VPNService :
     var systemProxyEnabled = false
 
     override fun openTun(options: TunOptions): Int {
+        // A start/reload racing a stop must not establish a fresh
+        // VPN interface behind teardown: nobody would close that
+        // fd and the VPN icon would outlive the stop. Failing the
+        // callback fails that start, which is already being torn
+        // down. (Reload's serviceStop callback does not set
+        // stopRequested, so normal reload re-entry is unaffected.)
+        if (service.isStopRequested) error("android: service is stopping")
         if (prepare(this) != null) error("android: missing vpn permission")
 
         val builder =
@@ -208,17 +215,14 @@ class VPNService :
         // it open leaks one fd per reload and can make establish()
         // return null ("not prepared or revoked") while the old
         // interface is still the active VPN.
-        service.fileDescriptor?.let { previous ->
-            service.fileDescriptor = null
-            runCatching { previous.close() }
-                .onFailure { Log.w(TAG, "Unable to close previous VPN fd", it) }
+        if (service.closeVpnFd()) {
             // Previous routes withdrawn; until the new
             // interface establishes, egress is not captured.
             RustCore.reportVpnLifecycle(RustCore.VpnLifecycle.STARTING, true)
         }
         val pfd =
             builder.establish() ?: error("android: the application is not prepared or is revoked")
-        service.fileDescriptor = pfd
+        service.adoptVpnFd(pfd)
         // Routes now capture egress: every kernel socket must
         // protect() successfully before connect/send, or the
         // dial is blocked (R5 fail-closed). Reported here,

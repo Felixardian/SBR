@@ -102,7 +102,7 @@ jobs:
           apk=$(find app/build/outputs/apk -name "*arm64-v8a*.apk" | head -1); test -n "$apk"
           echo "APK: $apk"
           case "$version" in *rusttest*) ;; *) echo "::error::version $version is not a rusttest version; refusing to publish"; exit 1;; esac
-          gh release create "v$version" "$apk" --repo "$GITHUB_REPOSITORY" --title "SBR Rust 测试 $version" --draft --notes "Rust 内核隔离测试包（applicationId com.sbr.box.rusttest，可覆盖 rusttest.1-.23，同签名）。内核 netlab-core @ec387e0。本版修复双出口查询失败：fetch 读到响应完整即返回（不再等 EOF 超时）、出口 IP 按实际路由规则查询（国内域名走国内规则出口、国外域名走国外规则出口，不再固定 selector）、多服务 fallback。验项：双出口 IP（Wi-Fi/蜂窝）、停止不显示、启动/停止、订阅更新、测速、日志。draft 需登录 GitHub 下载。" || gh release upload "v$version" "$apk" --repo "$GITHUB_REPOSITORY" --clobber
+          gh release create "v$version" "$apk" --repo "$GITHUB_REPOSITORY" --title "SBR Rust 测试 $version" --draft --notes "Rust 内核隔离测试包（applicationId com.sbr.box.rusttest，可覆盖 rusttest.1-.24，同签名）。内核 netlab-core @bbdbdd1。本版修复停止后偶尔仍占用 VPN（图标残留）：内核 stop 先关 TUN 再等测速/出口查询等在途操作 drain（此前最长等 30 秒才关 TUN，宿主已 stopSelf 图标仍在）；宿主 TUN fd 加 generation 标记与多路径扫尾，启动/重载与停止竞态建立的 fd 不再泄漏，停止中 openTun 直接拒绝。验项：测速中途停止图标立即消失、启动中停止、重载中停止、正常启停、双出口 IP。draft 需登录 GitHub 下载。" || gh release upload "v$version" "$apk" --repo "$GITHUB_REPOSITORY" --clobber
       - name: Remove signing key
         if: always()
         run: rm -f app/release.keystore

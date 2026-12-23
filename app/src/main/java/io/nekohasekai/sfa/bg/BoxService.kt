@@ -144,7 +144,55 @@ class BoxService(private val service: Service, private val platformInterface: Pl
         }
     }
 
-    var fileDescriptor: ParcelFileDescriptor? = null
+    // Written by the native openTun callback thread, read/closed
+    // from main and teardown IO threads: volatile + lock-guarded
+    // take so exactly one closer wins and no close is lost to a
+    // stale read. fileDescriptorGeneration records which start
+    // generation established the fd, so a stopped generation's
+    // late teardown sweep can never close a newer start's fd.
+    @Volatile var fileDescriptor: ParcelFileDescriptor? = null
+        private set
+    @Volatile private var fileDescriptorGeneration = -1L
+    private val vpnFdLock = Any()
+
+    /** Adopt a freshly established VPN fd (openTun callback). */
+    internal fun adoptVpnFd(pfd: ParcelFileDescriptor) {
+        val previous = synchronized(vpnFdLock) {
+            val old = fileDescriptor
+            fileDescriptor = pfd
+            fileDescriptorGeneration = serviceGeneration
+            old
+        }
+        // Two openTun calls racing (reload during start) must not
+        // leak the loser's interface.
+        if (previous != null && previous !== pfd) {
+            runCatching { previous.close() }
+                .onFailure { Log.w(TAG, "Unable to close superseded VPN fd", it) }
+        }
+    }
+
+    /**
+     * Atomically take and close the VPN fd. With [generation],
+     * only closes the fd that generation established; returns
+     * whether an fd was closed. Every stop path sweeps through
+     * here: an fd established after teardown's first close
+     * (start/reload racing the stop) otherwise stays open in
+     * this process forever and the VPN icon outlives the stop.
+     */
+    internal fun closeVpnFd(generation: Long? = null): Boolean {
+        val pfd = synchronized(vpnFdLock) {
+            val current = fileDescriptor ?: return false
+            if (generation != null && fileDescriptorGeneration != generation) return false
+            fileDescriptor = null
+            fileDescriptorGeneration = -1L
+            current
+        }
+        runCatching { pfd.close() }
+            .onFailure { Log.w(TAG, "Unable to close VPN fd", it) }
+        return true
+    }
+
+    internal val isStopRequested: Boolean get() = stopRequested
 
     private val status = MutableLiveData(Status.Stopped)
     @Volatile private var lastStatus = Status.Stopped
@@ -276,6 +324,11 @@ class BoxService(private val service: Service, private val platformInterface: Pl
                 Log.w(TAG, "Start finished after stop was requested; closing orphaned core")
                 runCatching { coreServer.closeService() }
                     .onFailure { Log.w(TAG, "Unable to close orphaned core", it) }
+                // This start may have established the TUN fd
+                // after teardown's fd close already ran; without
+                // this sweep the host handle stays open and the
+                // VPN icon outlives the stop.
+                closeVpnFd(generation)
                 return
             }
 
@@ -329,9 +382,7 @@ class BoxService(private val service: Service, private val platformInterface: Pl
         notification.close()
         lastStatus = Status.Starting
         status.postValue(Status.Starting)
-        val pfd = fileDescriptor
-        fileDescriptor = null
-        if (pfd != null) runCatching { pfd.close() }
+        closeVpnFd()
         // TUN fd closed: routes withdrawn, reload re-establishes.
         reportVpnLifecycle(RustCore.VpnLifecycle.STARTING, true)
         if (::commandServer.isInitialized) closeService(commandServer)
@@ -385,6 +436,12 @@ class BoxService(private val service: Service, private val platformInterface: Pl
                 stopAndAlert(generation, Alert.CreateService, error.message, error)
                 throw error
             }
+        }
+        if (stopRequested || generation != serviceGeneration) {
+            // Reload finished behind a stop: its openTun may have
+            // established a fresh TUN fd after teardown's sweeps.
+            closeVpnFd(generation)
+            error("Service stopped while reloading")
         }
         publishDashboardConfig(generation, profile.id, content)
         reportStartedLifecycle()
@@ -492,12 +549,7 @@ class BoxService(private val service: Service, private val platformInterface: Pl
             // owned: a forced teardown can publish Stopped and a new
             // start can establish a fresh VPN fd on this same service
             // object before a late teardown step runs.
-            val pfd = fileDescriptor
-            if (pfd != null && generationAtStop == serviceGeneration) {
-                fileDescriptor = null
-                runCatching { pfd.close() }
-                    .onFailure { Log.w(TAG, "Unable to close VPN fd", it) }
-            }
+            closeVpnFd(generationAtStop)
             // Bounded + best-effort: a wedged monitor must not keep
             // the service in Stopping (which then blocks every
             // profile switch with "Wait for the service...").
@@ -538,6 +590,12 @@ class BoxService(private val service: Service, private val platformInterface: Pl
                         Log.w(TAG, "Closing core left behind by forced teardown")
                         runCatching { serverAtStop.closeService() }
                         runCatching { serverAtStop.close() }
+                        // The stuck start/reload may have established
+                        // the TUN fd after every teardown sweep ran;
+                        // this is the last closer that can drop the
+                        // host handle (generation-guarded, so a newer
+                        // start's fd is never touched).
+                        closeVpnFd(generationAtStop)
                         // Only now is it safe to confirm routes
                         // withdrawn, and only if no newer
                         // generation has taken over the gate.
@@ -563,6 +621,12 @@ class BoxService(private val service: Service, private val platformInterface: Pl
                     // fast restart); only settle/stopSelf for the
                     // generation this teardown belonged to.
                     if (generationAtStop == serviceGeneration) {
+                        // Final fd sweep before stopSelf: a start or
+                        // reload racing this teardown can establish
+                        // the TUN fd after the first close above;
+                        // stopSelf alone does not destroy the
+                        // interface while this process holds the fd.
+                        closeVpnFd(generationAtStop)
                         broadcastPendingAlert()
                         updateStatus(Status.Stopped)
                         // TUN fd closed above and core closed:
@@ -674,10 +738,7 @@ class BoxService(private val service: Service, private val platformInterface: Pl
         // If the system destroys the service without the teardown
         // job running (revoke/kill), the VPN fd must still close or
         // the interface and status-bar icon outlive the service.
-        fileDescriptor?.let { pfd ->
-            fileDescriptor = null
-            runCatching { pfd.close() }
-        }
+        closeVpnFd()
         if (activeService === this) {
             reportVpnLifecycle(RustCore.VpnLifecycle.STOPPED, true)
         }
