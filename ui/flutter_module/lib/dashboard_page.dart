@@ -42,56 +42,58 @@ extension _SbrDashboardPage on _SbrHomePageState {
           ),
           const SizedBox(height: 22),
           Container(
+            padding: const EdgeInsets.all(18),
             decoration: BoxDecoration(
-              gradient: LinearGradient(
-                begin: Alignment.topLeft, end: Alignment.bottomRight,
-                colors: running
-                  ? [const Color(0xFF1769D2), const Color(0xFF1645A6)]
-                  : [const Color(0xFF343D50), const Color(0xFF202938)],
-              ),
-              borderRadius: BorderRadius.circular(24),
-              boxShadow: [
-                BoxShadow(color: (running ? const Color(0xFF1769D2) : const Color(0xFF202938)).withValues(alpha: .22),
-                  blurRadius: 22, offset: const Offset(0, 10)),
-              ],
+              color: colors.surfaceContainerLow,
+              borderRadius: BorderRadius.circular(22),
+              border: Border.all(color: colors.outlineVariant.withValues(alpha: .45), width: .7),
             ),
-            padding: const EdgeInsets.all(20),
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Row(children: [
-                Container(width: 9, height: 9, decoration: BoxDecoration(
-                  color: running ? const Color(0xFF55E6A5) : const Color(0xFFFFC66D),
-                  shape: BoxShape.circle,
-                  boxShadow: [BoxShadow(color: (running ? const Color(0xFF55E6A5) : const Color(0xFFFFC66D)).withValues(alpha: .5), blurRadius: 8)],
-                )),
-                const SizedBox(width: 8),
-                Text(snapshot == null ? (_loading ? '正在连接服务' : '状态不可用') : _statusLabel(snapshot.runtimeStatus),
-                  style: const TextStyle(color: Color(0xFFEAF2FF), fontSize: 13, fontWeight: FontWeight.w700)),
-                const Spacer(),
                 Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                  decoration: BoxDecoration(color: material.Colors.white.withValues(alpha: .13), borderRadius: BorderRadius.circular(30)),
-                  child: Text(running ? 'PROTECTED' : 'DISCONNECTED',
-                    style: const TextStyle(color: material.Colors.white, fontSize: 9, fontWeight: FontWeight.w800, letterSpacing: 1)),
+                  width: 42, height: 42,
+                  decoration: BoxDecoration(
+                    color: running ? const Color(0xFFE4F7EC) : colors.surfaceContainerHighest,
+                    shape: BoxShape.circle,
+                  ),
+                  child: Icon(
+                    running ? cupertino.CupertinoIcons.shield_lefthalf_filled : cupertino.CupertinoIcons.shield,
+                    color: running ? const Color(0xFF248A50) : colors.onSurfaceVariant,
+                    size: 21,
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text(snapshot == null ? (_loading ? '正在连接服务' : '状态不可用') : _statusLabel(snapshot.runtimeStatus),
+                    style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700)),
+                  const SizedBox(height: 3),
+                  Text(selectedProfile?.name ?? '尚未选择配置',
+                    maxLines: 1, overflow: TextOverflow.ellipsis,
+                    style: TextStyle(color: colors.onSurfaceVariant, fontSize: 12)),
+                ])),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+                  decoration: BoxDecoration(
+                    color: running ? const Color(0xFFE4F7EC) : colors.surfaceContainerHighest,
+                    borderRadius: BorderRadius.circular(20),
+                  ),
+                  child: Text(running ? '已保护' : '未连接',
+                    style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700,
+                      color: running ? const Color(0xFF248A50) : colors.onSurfaceVariant)),
                 ),
               ]),
-              const SizedBox(height: 22),
-              Text(selectedProfile?.name ?? '尚未选择配置',
-                maxLines: 1, overflow: TextOverflow.ellipsis,
-                style: const TextStyle(color: material.Colors.white, fontSize: 22, fontWeight: FontWeight.w800, letterSpacing: -.4)),
-              const SizedBox(height: 5),
-              Text(running ? '代理服务正在保护此设备的网络连接' : '启动服务以开始代理网络流量',
-                style: const TextStyle(color: Color(0xFFD5E4FF), fontSize: 12)),
-              const SizedBox(height: 22),
-              SizedBox(width: double.infinity, height: 48,
-                child: material.FilledButton.icon(
-                  style: material.FilledButton.styleFrom(
-                    backgroundColor: material.Colors.white, foregroundColor: const Color(0xFF174FAE),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-                  ),
+              const SizedBox(height: 16),
+              SizedBox(width: double.infinity,
+                child: cupertino.CupertinoButton.filled(
+                  borderRadius: BorderRadius.circular(13),
+                  padding: const EdgeInsets.symmetric(vertical: 13),
                   onPressed: _serviceActionBusy || snapshot == null || busy ? null : _toggleService,
-                  icon: Icon(running ? material.Icons.stop_rounded : material.Icons.play_arrow_rounded),
-                  label: Text(_serviceActionBusy ? '正在处理…' : busy ? '状态切换中…' : running ? '停止代理服务' : '启动代理服务',
-                    style: const TextStyle(fontWeight: FontWeight.w800)),
+                  child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+                    Icon(running ? cupertino.CupertinoIcons.stop_fill : cupertino.CupertinoIcons.play_fill, size: 15),
+                    const SizedBox(width: 8),
+                    Text(_serviceActionBusy ? '正在处理…' : busy ? '状态切换中…' : running ? '停止代理服务' : '启动代理服务',
+                      style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
+                  ]),
                 ),
               ),
             ]),
@@ -108,19 +110,6 @@ extension _SbrDashboardPage on _SbrHomePageState {
               },
               onValueChanged: (period) {
                 if (period == null || _trafficPeriod == period) return;
-                setState(() => _trafficPeriod = period);
-                unawaited(_loadTraffic(period));
-              },
-            ),
-              segments: const [
-                material.ButtonSegment(value: 'today', label: Text('日')),
-                material.ButtonSegment(value: 'week', label: Text('周')),
-                material.ButtonSegment(value: 'month', label: Text('月')),
-              ],
-              selected: {_trafficPeriod},
-              onSelectionChanged: (value) {
-                final period = value.first;
-                if (_trafficPeriod == period) return;
                 setState(() => _trafficPeriod = period);
                 unawaited(_loadTraffic(period));
               },
