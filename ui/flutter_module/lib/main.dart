@@ -147,6 +147,8 @@ class _SbrHomePreviewState extends State<SbrHomePreview> {
   bool _profileDocumentLoading = false;
   bool _profileDocumentSaving = false;
   Object? _profileDocumentError;
+  WireMap? _routeRuleMetadata;
+  WireMap? _dnsRuleMetadata;
   List<SbrLogSummary> _visibleLogs = const [];
 
   @override
@@ -519,11 +521,13 @@ class _SbrHomePreviewState extends State<SbrHomePreview> {
       _dnsRulesEditorMode = false; _inboundsEditorMode = false; _routeRulesEditorMode = true;
       _profileDocument = null; _profileEditorController = null; _profileDocumentLoading = true;
       _profileDocumentSaving = false; _profileDocumentError = null;
+      _routeRuleMetadata = null;
     });
     try {
       final document = await _bridge.getProfileDocument(profile.id);
+      final metadata = await _bridge.getRuleMetadata(id: profile.id, kind: 'route');
       if (!mounted || _editingProfile?.id != profile.id || !_routeRulesEditorMode) return;
-      setState(() { _profileDocument = document; _profileDocumentLoading = false; });
+      setState(() { _profileDocument = document; _routeRuleMetadata = metadata; _profileDocumentLoading = false; });
     } catch (error) {
       if (!mounted || _editingProfile?.id != profile.id || !_routeRulesEditorMode) return;
       setState(() { _profileDocumentError = error; _profileDocumentLoading = false; });
@@ -545,8 +549,9 @@ class _SbrHomePreviewState extends State<SbrHomePreview> {
       if (!mounted) return;
       if (_snapshot != null) setState(() => _snapshot = _snapshot!.copyWith(profiles: profiles));
       final refreshed = await _bridge.getProfileDocument(profile.id);
+      final metadata = await _bridge.getRuleMetadata(id: profile.id, kind: 'route');
       if (!mounted || _editingProfile?.id != profile.id || !_routeRulesEditorMode) return;
-      setState(() { _profileDocument = refreshed; _profileDocumentSaving = false; });
+      setState(() { _profileDocument = refreshed; _routeRuleMetadata = metadata; _profileDocumentSaving = false; });
     } catch (error) {
       if (!mounted) return;
       setState(() { _profileDocumentError = error; _profileDocumentSaving = false; });
@@ -632,12 +637,15 @@ class _SbrHomePreviewState extends State<SbrHomePreview> {
       _profileDocumentLoading = true;
       _profileDocumentSaving = false;
       _profileDocumentError = null;
+      _dnsRuleMetadata = null;
     });
     try {
       final document = await _bridge.getProfileDocument(profile.id);
+      final metadata = await _bridge.getRuleMetadata(id: profile.id, kind: 'dns');
       if (!mounted || _editingProfile?.id != profile.id || !_dnsRulesEditorMode) return;
       setState(() {
         _profileDocument = document;
+        _dnsRuleMetadata = metadata;
         _profileDocumentLoading = false;
       });
     } catch (error) {
@@ -673,9 +681,11 @@ class _SbrHomePreviewState extends State<SbrHomePreview> {
       if (!mounted) return;
       if (_snapshot != null) setState(() => _snapshot = _snapshot!.copyWith(profiles: profiles));
       final refreshed = await _bridge.getProfileDocument(profile.id);
+      final metadata = await _bridge.getRuleMetadata(id: profile.id, kind: 'dns');
       if (!mounted || _editingProfile?.id != profile.id || !_dnsRulesEditorMode) return;
       setState(() {
         _profileDocument = refreshed;
+        _dnsRuleMetadata = metadata;
         _profileDocumentSaving = false;
       });
     } catch (error) {
@@ -684,6 +694,35 @@ class _SbrHomePreviewState extends State<SbrHomePreview> {
         _profileDocumentError = error;
         _profileDocumentSaving = false;
       });
+    }
+  }
+
+  Future<void> _saveDnsDocumentContent(String content) async {
+    final profile=_editingProfile;
+    final document=_profileDocument;
+    if(profile==null||document==null||_profileDocumentSaving)return;
+    try {
+      final decoded=jsonDecode(content);
+      if(decoded is! Map<String,dynamic>)throw const FormatException('配置根节点必须是 JSON 对象');
+    } catch(error) {
+      if(mounted)setState(()=>_profileDocumentError=error);
+      return;
+    }
+    setState((){_profileDocumentSaving=true;_profileDocumentError=null;});
+    try {
+      final profiles=await _bridge.saveProfileContent(
+        id:profile.id,content:content,revision:document.revision,
+      );
+      if(!mounted)return;
+      if(_snapshot!=null)setState(()=>_snapshot=_snapshot!.copyWith(profiles:profiles));
+      final refreshed=await _bridge.getProfileDocument(profile.id);
+      if(!mounted)return;
+      setState((){
+        if(_editingProfile?.id==profile.id&&_dnsEditorMode)_profileDocument=refreshed;
+        _profileDocumentSaving=false;
+      });
+    } catch(error) {
+      if(mounted)setState((){_profileDocumentError=error;_profileDocumentSaving=false;});
     }
   }
 
@@ -750,6 +789,62 @@ class _SbrHomePreviewState extends State<SbrHomePreview> {
     if (profile == null || document == null) return;
     await _finishDnsMutation(() => _bridge.deleteDnsServer(
       id: profile.id, revision: document.revision, index: index));
+  }
+
+  Future<void> _toggleRuleEnabled(
+    String kind,int? rawIndex,int? disabledIndex,bool enabled,
+    String ruleJson,String remark,
+  ) async {
+    final profile=_editingProfile,document=_profileDocument;
+    if(profile==null||document==null||_profileDocumentSaving)return;
+    setState(()=>_profileDocumentSaving=true);
+    try {
+      final result=await _bridge.setRuleEnabled(
+        id:profile.id,revision:document.revision,kind:kind,enabled:enabled,
+        rawIndex:rawIndex,disabledIndex:disabledIndex,ruleJson:ruleJson,remark:remark,
+      );
+      final profiles=SbrProfilesSnapshot.fromWire(result['profiles']);
+      final refreshed=await _bridge.getProfileDocument(profile.id);
+      final metadata=await _bridge.getRuleMetadata(id:profile.id,kind:kind);
+      if(!mounted)return;
+      setState((){
+        if(_snapshot!=null)_snapshot=_snapshot!.copyWith(profiles:profiles);
+        _profileDocument=refreshed;
+        if(kind=='route')_routeRuleMetadata=metadata;else _dnsRuleMetadata=metadata;
+        _profileDocumentSaving=false;
+      });
+    } catch(error) {
+      if(mounted)setState(()=>_profileDocumentSaving=false);
+      if(mounted)setState(()=>_profileDocumentError=error);
+    }
+  }
+
+  Future<void> _saveRuleRemark(String kind,String ruleJson,String remark) async {
+    final profile=_editingProfile;
+    if(profile==null)return;
+    try {
+      await _bridge.saveRuleRemark(kind:kind,ruleJson:ruleJson,remark:remark);
+      final metadata=await _bridge.getRuleMetadata(id:profile.id,kind:kind);
+      if(!mounted)return;
+      setState(() {
+        if(kind=='route') _routeRuleMetadata=metadata; else _dnsRuleMetadata=metadata;
+      });
+    } catch(error) {
+      if(mounted)setState(()=>_profileDocumentError=error);
+    }
+  }
+
+  Future<void> _deleteDisabledRule(String kind,int disabledIndex,String ruleJson) async {
+    final profile=_editingProfile;
+    if(profile==null)return;
+    try {
+      await _bridge.deleteDisabledRule(kind:kind,disabledIndex:disabledIndex,ruleJson:ruleJson);
+      final metadata=await _bridge.getRuleMetadata(id:profile.id,kind:kind);
+      if(!mounted)return;
+      setState(()=>kind=='route'?_routeRuleMetadata=metadata:_dnsRuleMetadata=metadata);
+    } catch(error) {
+      if(mounted)setState(()=>_profileDocumentError=error);
+    }
   }
 
   Future<void> _openProfileEditor(SbrProfileSummary profile) async {
@@ -857,7 +952,7 @@ class _SbrHomePreviewState extends State<SbrHomePreview> {
     final document = _profileDocument;
     if (_profileDocumentLoading) return _emptyPanel('正在读取路由规则…', colors);
     if (document == null) return _emptyPanel('无法读取配置文件', colors);
-    return RouteRulesEditor(key: ValueKey('route-rules-' + (_editingProfile?.id.toString() ?? '') + '-' + document.revision), content: document.formatted, saving: _profileDocumentSaving, onSave: _saveRouteRulesContent);
+    return RouteRulesEditor(key: ValueKey('route-rules-' + (_editingProfile?.id.toString() ?? '') + '-' + document.revision), content: document.formatted, saving: _profileDocumentSaving, metadata: _routeRuleMetadata ?? const {}, onSave: _saveRouteRulesContent, onToggleEnabled: (rawIndex, disabledIndex, enabled, ruleJson, remark) => _toggleRuleEnabled('route', rawIndex, disabledIndex, enabled, ruleJson, remark), onSaveRemark: (ruleJson, remark) => _saveRuleRemark('route', ruleJson, remark), onDeleteDisabled: (disabledIndex, ruleJson) => _deleteDisabledRule('route', disabledIndex, ruleJson));
   }
 
   Widget _buildInboundsEditor(dynamic colors) {
@@ -880,7 +975,11 @@ class _SbrHomePreviewState extends State<SbrHomePreview> {
       key: ValueKey('dns-rules-' + (_editingProfile?.id.toString() ?? '') + '-' + document.revision),
       content: document.formatted,
       saving: _profileDocumentSaving,
+      metadata: _dnsRuleMetadata ?? const {},
       onSave: _saveDnsRulesContent,
+      onToggleEnabled: (rawIndex, disabledIndex, enabled, ruleJson, remark) => _toggleRuleEnabled('dns', rawIndex, disabledIndex, enabled, ruleJson, remark),
+      onSaveRemark: (ruleJson, remark) => _saveRuleRemark('dns', ruleJson, remark),
+      onDeleteDisabled: (disabledIndex, ruleJson) => _deleteDisabledRule('dns', disabledIndex, ruleJson),
     );
   }
 
@@ -895,6 +994,7 @@ class _SbrHomePreviewState extends State<SbrHomePreview> {
       onSaveOptions: _saveDnsOptions,
       onSaveServer: _saveDnsServer,
       onDeleteServer: _deleteDnsServer,
+      onSaveContent: _saveDnsDocumentContent,
     );
   }
 

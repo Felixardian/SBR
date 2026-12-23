@@ -6,6 +6,7 @@ import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import io.nekohasekai.libbox.Libbox
+import io.nekohasekai.sfa.compose.RuleMetaStore
 import io.nekohasekai.sfa.backend.dashboard.groups.GroupsViewModel
 import io.nekohasekai.sfa.backend.connections.ConnectionsViewModel
 import io.nekohasekai.sfa.backend.log.LogViewModel
@@ -22,6 +23,7 @@ import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.Dispatchers
+import org.json.JSONObject
 import java.io.Closeable
 import java.util.concurrent.atomic.AtomicLong
 
@@ -321,6 +323,79 @@ internal class FlutterReadOnlyBridge(
                     }
                 }
             }
+            "rules.metadata" -> scope.launch {
+                runCatching {
+                    val id = requireNotNull(call.argument<Number>("id")) { "Profile ID is required" }.toLong()
+                    val kind = requireNotNull(call.argument<String>("kind")) { "Rule kind is required" }
+                    withContext(Dispatchers.IO) { ruleMetadataWire(id, kind) }
+                }.onSuccess { payload ->
+                    withContext(Dispatchers.Main.immediate) { result.success(payload) }
+                }.onFailure { error ->
+                    withContext(Dispatchers.Main.immediate) {
+                        result.error("rule_metadata_failed", error.message ?: "Unable to read rule metadata", null)
+                    }
+                }
+            }
+            "rules.setEnabled" -> scope.launch {
+                runCatching {
+                    val id = requireNotNull(call.argument<Number>("id")) { "Profile ID is required" }.toLong()
+                    val revision = requireNotNull(call.argument<String>("revision")) { "Profile revision is required" }
+                    val kind = requireNotNull(call.argument<String>("kind")) { "Rule kind is required" }
+                    val enabled = requireNotNull(call.argument<Boolean>("enabled")) { "Enabled state is required" }
+                    val remark = call.argument<String>("remark").orEmpty()
+                    val rawIndex = call.argument<Number>("rawIndex")?.toInt()
+                    val disabledIndex = call.argument<Number>("disabledIndex")?.toInt()
+                    val expectedRule = call.argument<String>("ruleJson")?.let { org.json.JSONObject(it) }
+                    require((rawIndex != null) xor (disabledIndex != null)) { "Exactly one rule index is required" }
+                    withContext(Dispatchers.IO) {
+                        setRuleEnabled(id, revision, kind, enabled, rawIndex, disabledIndex, expectedRule, remark)
+                    }
+                }.onSuccess { payload ->
+                    withContext(Dispatchers.Main.immediate) { result.success(payload) }
+                }.onFailure { error ->
+                    withContext(Dispatchers.Main.immediate) {
+                        result.error("rule_toggle_failed", error.message ?: "Unable to change rule state", null)
+                    }
+                }
+            }
+            "rules.saveRemark" -> scope.launch {
+                runCatching {
+                    val kind = requireNotNull(call.argument<String>("kind")) { "Rule kind is required" }
+                    require(kind == "route" || kind == "dns") { "Unsupported rule kind" }
+                    val rule = JSONObject(requireNotNull(call.argument<String>("ruleJson")) { "Rule JSON is required" })
+                    val remark = call.argument<String>("remark").orEmpty()
+                    withContext(Dispatchers.IO) { RuleMetaStore.saveRemark(context, kind, rule, remark) }
+                    true
+                }.onSuccess { value ->
+                    withContext(Dispatchers.Main.immediate) { result.success(value) }
+                }.onFailure { error ->
+                    withContext(Dispatchers.Main.immediate) {
+                        result.error("rule_remark_failed", error.message ?: "Unable to save rule remark", null)
+                    }
+                }
+            }
+            "rules.deleteDisabled" -> scope.launch {
+                runCatching {
+                    val kind = requireNotNull(call.argument<String>("kind")) { "Rule kind is required" }
+                    val disabledIndex = requireNotNull(call.argument<Number>("disabledIndex")) { "Disabled rule index is required" }.toInt()
+                    val expectedRule = JSONObject(requireNotNull(call.argument<String>("ruleJson")) { "Rule JSON is required" })
+                    withContext(Dispatchers.IO) {
+                        require(kind == "route" || kind == "dns") { "Unsupported rule kind" }
+                        val current = RuleMetaStore.disabled(context, kind).toMutableList()
+                        val entry = current.getOrNull(disabledIndex) ?: error("Disabled rule no longer exists")
+                        require(entry.rule.toString() == expectedRule.toString()) { "Disabled rule changed; refresh and retry" }
+                        current.removeAt(disabledIndex)
+                        check(RuleMetaStore.saveDisabled(context, kind, current)) { "Unable to persist disabled rule metadata" }
+                        ruleMetadataWireForKind(kind)
+                    }
+                }.onSuccess { payload ->
+                    withContext(Dispatchers.Main.immediate) { result.success(payload) }
+                }.onFailure { error ->
+                    withContext(Dispatchers.Main.immediate) {
+                        result.error("rule_delete_disabled_failed", error.message ?: "Unable to delete disabled rule", null)
+                    }
+                }
+            }
             "profiles.detail" -> scope.launch {
                 runCatching {
                     val id = requireNotNull(call.argument<Number>("id")) { "Profile ID is required" }.toLong()
@@ -509,6 +584,102 @@ internal class FlutterReadOnlyBridge(
         }
     }
 
+    private fun ruleArray(root: org.json.JSONObject, kind: String): org.json.JSONArray {
+        require(kind == "route" || kind == "dns") { "Unsupported rule kind" }
+        val sectionKey = if (kind == "route") "route" else "dns"
+        val section = root.optJSONObject(sectionKey) ?: org.json.JSONObject().also { root.put(sectionKey, it) }
+        return section.optJSONArray("rules") ?: org.json.JSONArray().also { section.put("rules", it) }
+    }
+
+    private suspend fun ruleMetadataWire(id: Long, kind: String): Map<String, Any?> {
+        require(kind == "route" || kind == "dns") { "Unsupported rule kind" }
+        val root = org.json.JSONObject(profiles.read(id))
+        val rules = ruleArray(root, kind)
+        val active = (0 until rules.length()).mapNotNull { index ->
+            val rule = rules.optJSONObject(index) ?: return@mapNotNull null
+            mapOf("rawIndex" to index, "remark" to RuleMetaStore.remark(context, kind, rule))
+        }
+        return mapOf(
+            "schemaVersion" to SCHEMA_VERSION,
+            "kind" to kind,
+            "active" to active,
+            "disabled" to ruleMetadataWireForKind(kind)["disabled"],
+        )
+    }
+
+    private fun ruleMetadataWireForKind(kind: String): Map<String, Any?> {
+        require(kind == "route" || kind == "dns") { "Unsupported rule kind" }
+        val disabled = RuleMetaStore.disabled(context, kind).mapIndexedNotNull { index, entry ->
+            if (entry.raw !is org.json.JSONObject) return@mapIndexedNotNull null
+            mapOf(
+                "disabledIndex" to index,
+                "rawIndex" to entry.index,
+                "remark" to entry.remark,
+                "ruleJson" to entry.rule.toString(),
+            )
+        }
+        return mapOf("kind" to kind, "disabled" to disabled)
+    }
+
+    private suspend fun setRuleEnabled(
+        id: Long,
+        revision: String,
+        kind: String,
+        enabled: Boolean,
+        rawIndex: Int?,
+        disabledIndex: Int?,
+        expectedRule: org.json.JSONObject?,
+        remark: String,
+    ): Map<String, Any?> {
+        require(kind == "route" || kind == "dns") { "Unsupported rule kind" }
+        val oldDisabled = RuleMetaStore.disabled(context, kind)
+        val nextDisabled = oldDisabled.toMutableList()
+        val root = org.json.JSONObject(profiles.read(id))
+        val rules = ruleArray(root, kind)
+        val changedRule: org.json.JSONObject
+        if (enabled) {
+            val index = requireNotNull(disabledIndex)
+            val entry = nextDisabled.getOrNull(index) ?: error("Disabled rule no longer exists")
+            if (expectedRule != null) {
+                require(entry.rule.toString() == expectedRule.toString()) { "Disabled rule changed; refresh and retry" }
+            }
+            changedRule = entry.rule
+            nextDisabled.removeAt(index)
+            val insertAt = entry.index.coerceIn(0, rules.length())
+            val rebuilt = org.json.JSONArray()
+            for (i in 0 until rules.length()) {
+                if (i == insertAt) rebuilt.put(changedRule)
+                rebuilt.put(rules.opt(i))
+            }
+            if (insertAt >= rules.length()) rebuilt.put(changedRule)
+            val section = root.optJSONObject(if (kind == "route") "route" else "dns")!!
+            section.put("rules", rebuilt)
+        } else {
+            val index = requireNotNull(rawIndex)
+            require(index in 0 until rules.length()) { "Rule no longer exists; refresh and retry" }
+            changedRule = rules.optJSONObject(index) ?: error("Rule entry is not an object")
+            if (expectedRule != null) {
+                require(changedRule.toString() == expectedRule.toString()) { "Rule changed; refresh and retry" }
+            }
+            rules.remove(index)
+            nextDisabled.add(RuleMetaStore.DisabledRule(changedRule, remark, index))
+        }
+        check(RuleMetaStore.saveDisabled(context, kind, nextDisabled)) { "Unable to persist disabled rule metadata" }
+        val content = root.toString()
+        try {
+            profiles.writeContent(id, content, revision)
+        } catch (error: Throwable) {
+            RuleMetaStore.saveDisabled(context, kind, oldDisabled)
+            throw error
+        }
+        if (enabled) RuleMetaStore.saveRemark(context, kind, changedRule, remark)
+        return mapOf(
+            "schemaVersion" to SCHEMA_VERSION,
+            "profiles" to profiles.snapshot().toWire(),
+            "metadata" to ruleMetadataWire(id, kind),
+        )
+    }
+
     private fun profileMutation(result: MethodChannel.Result, action: suspend () -> Unit) {
         scope.launch {
             runCatching {
@@ -558,8 +729,8 @@ internal class FlutterReadOnlyBridge(
         const val METHOD_CHANNEL = "sbr/host.v1"
         const val EVENT_CHANNEL = "sbr/events.v1"
         const val TRAFFIC_DATABASE_NAME = "traffic.db"
-        val READ_CAPABILITIES = listOf("home.snapshot", "profiles.snapshot", "profiles.detail", "providers.snapshot", "traffic.snapshot", "connections.snapshot", "logs.snapshot")
-        val WRITE_CAPABILITIES = listOf("groups.select", "profiles.select", "profiles.rename", "profiles.delete", "profiles.update", "profiles.create", "profiles.importUrl", "profiles.copy", "profiles.saveContent", "profiles.saveGeneral", "profiles.importFile", "profiles.importSharedText", "profiles.importNodeLinks", "providers.save", "providers.import", "providers.delete", "providers.update", "rulesets.update", "dns.saveOptions", "dns.saveServer", "dns.deleteServer")
+        val READ_CAPABILITIES = listOf("home.snapshot", "profiles.snapshot", "profiles.detail", "providers.snapshot", "traffic.snapshot", "connections.snapshot", "logs.snapshot", "rules.metadata")
+        val WRITE_CAPABILITIES = listOf("groups.select", "profiles.select", "profiles.rename", "profiles.delete", "profiles.update", "profiles.create", "profiles.importUrl", "profiles.copy", "profiles.saveContent", "profiles.saveGeneral", "profiles.importFile", "profiles.importSharedText", "profiles.importNodeLinks", "providers.save", "providers.import", "providers.delete", "providers.update", "rulesets.update", "dns.saveOptions", "dns.saveServer", "dns.deleteServer", "rules.setEnabled", "rules.saveRemark", "rules.deleteDisabled")
 
         internal fun connectionsToWire(connections: Map<String, Connection>, isLoading: Boolean): Map<String, Any?> =
             mapOf(

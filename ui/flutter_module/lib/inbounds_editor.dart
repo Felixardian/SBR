@@ -6,249 +6,626 @@ import 'package:flutter/material.dart' as material;
 import 'package:flutter/widgets.dart';
 import 'package:prism_ui/prism_ui.dart';
 
-class InboundsEditor extends StatefulWidget {
-  const InboundsEditor({
-    super.key,
-    required this.content,
-    required this.saving,
-    required this.onSave,
-  });
+const _inboundTypes = <String>[
+  'direct','mixed','socks','http','shadowsocks','vmess','trojan','naive',
+  'hysteria','shadowtls','vless','tuic','hysteria2','anytls','tun',
+  'redirect','tproxy','cloudflared',
+];
+const _userTypes = <String>{
+  'mixed','socks','http','shadowsocks','vmess','trojan','naive',
+  'hysteria','shadowtls','vless','tuic','hysteria2','anytls',
+};
+const _tlsTypes = <String>{
+  'http','vmess','trojan','naive','hysteria','vless','tuic','hysteria2','anytls',
+};
+const _transportTypes = <String>{'vmess','vless','trojan'};
 
+class _InboundField {
+  const _InboundField(this.path,this.label,{this.kind='text',this.options=const []});
+  final String path;
+  final String label;
+  final String kind;
+  final List<String> options;
+}
+
+const _listenFields = <_InboundField>[
+  _InboundField('listen','监听地址'),
+  _InboundField('listen_port','监听端口',kind:'number'),
+  _InboundField('tcp_fast_open','TCP Fast Open',kind:'bool'),
+  _InboundField('tcp_multi_path','TCP Multi Path',kind:'bool'),
+  _InboundField('udp_fragment','UDP 分片',kind:'bool'),
+  _InboundField('udp_timeout','UDP 超时'),
+];
+const _tlsFields = <_InboundField>[
+  _InboundField('tls.server_name','SNI'),
+  _InboundField('tls.certificate_path','证书路径'),
+  _InboundField('tls.key_path','私钥路径'),
+  _InboundField('tls.alpn','ALPN',kind:'list'),
+  _InboundField('tls.min_version','最低 TLS 版本',kind:'enum',options:['1.0','1.1','1.2','1.3']),
+  _InboundField('tls.max_version','最高 TLS 版本',kind:'enum',options:['1.0','1.1','1.2','1.3']),
+  _InboundField('tls.cipher_suites','Cipher Suites',kind:'list'),
+  _InboundField('tls.client_authentication','客户端认证',kind:'enum',options:['no','request','require-any','verify-if-given','require-and-verify']),
+  _InboundField('tls.reality.enabled','Reality',kind:'bool'),
+  _InboundField('tls.reality.private_key','Reality 私钥'),
+  _InboundField('tls.reality.short_id','Reality ShortId',kind:'list'),
+  _InboundField('tls.reality.handshake.server','Reality 握手服务器'),
+  _InboundField('tls.reality.handshake.server_port','Reality 握手端口',kind:'number'),
+];
+const _transportFields = <_InboundField>[
+  _InboundField('transport.path','传输路径'),
+  _InboundField('transport.service_name','gRPC 服务名'),
+];
+const _typeFields = <String,List<_InboundField>>{
+  'direct':[
+    _InboundField('network','网络协议',kind:'list'),
+    _InboundField('override_address','覆盖目标地址'),
+    _InboundField('override_port','覆盖目标端口',kind:'number'),
+  ],
+  'mixed':[_InboundField('set_system_proxy','设置系统代理',kind:'bool')],
+  'http':[_InboundField('set_system_proxy','设置系统代理',kind:'bool')],
+  'shadowsocks':[
+    _InboundField('method','加密方式',kind:'enum',options:[
+      '2022-blake3-aes-128-gcm','2022-blake3-aes-256-gcm',
+      '2022-blake3-chacha20-poly1305','aes-128-gcm','aes-192-gcm',
+      'aes-256-gcm','chacha20-ietf-poly1305','xchacha20-ietf-poly1305','none']),
+    _InboundField('password','密码'),
+    _InboundField('network','网络协议',kind:'list'),
+    _InboundField('multiplex.enabled','多路复用',kind:'bool'),
+    _InboundField('multiplex.padding','多路复用填充',kind:'bool'),
+  ],
+  'trojan':[
+    _InboundField('fallback.server','Fallback 服务器'),
+    _InboundField('fallback.server_port','Fallback 端口',kind:'number'),
+  ],
+  'naive':[_InboundField('network','网络协议',kind:'list')],
+  'hysteria':[
+    _InboundField('up_mbps','上行 Mbps',kind:'number'),
+    _InboundField('down_mbps','下行 Mbps',kind:'number'),
+    _InboundField('obfs','混淆密码'),
+    _InboundField('disable_mtu_discovery','禁用 MTU 探测',kind:'bool'),
+  ],
+  'shadowtls':[
+    _InboundField('version','版本',kind:'number'),
+    _InboundField('password','密码'),
+    _InboundField('strict_mode','严格模式',kind:'bool'),
+    _InboundField('handshake.server','握手服务器'),
+    _InboundField('handshake.server_port','握手端口',kind:'number'),
+    _InboundField('handshake_detour','握手前置代理'),
+  ],
+  'tuic':[
+    _InboundField('congestion_control','拥塞控制',kind:'enum',options:['cubic','new_reno','bbr']),
+    _InboundField('auth_timeout','认证超时'),
+    _InboundField('zero_rtt_handshake','0-RTT',kind:'bool'),
+    _InboundField('heartbeat','心跳间隔'),
+  ],
+  'hysteria2':[
+    _InboundField('up_mbps','上行 Mbps',kind:'number'),
+    _InboundField('down_mbps','下行 Mbps',kind:'number'),
+    _InboundField('obfs.type','混淆类型',kind:'enum',options:['salamander','gecko']),
+    _InboundField('obfs.password','混淆密码'),
+    _InboundField('ignore_client_bandwidth','忽略客户端带宽',kind:'bool'),
+    _InboundField('masquerade','伪装站点'),
+  ],
+  'anytls':[_InboundField('padding_scheme','填充方案',kind:'list')],
+  'tun':[
+    _InboundField('interface_name','接口名称'),
+    _InboundField('address','TUN 地址',kind:'list'),
+    _InboundField('mtu','MTU',kind:'number'),
+    _InboundField('auto_route','自动路由',kind:'bool'),
+    _InboundField('strict_route','严格路由',kind:'bool'),
+    _InboundField('stack','协议栈',kind:'enum',options:['system','gvisor','mixed']),
+    _InboundField('endpoint_independent_nat','端点无关 NAT',kind:'bool'),
+    _InboundField('route_address','路由地址',kind:'list'),
+    _InboundField('route_exclude_address','排除路由地址',kind:'list'),
+    _InboundField('include_package','包含应用包名',kind:'list'),
+    _InboundField('exclude_package','排除应用包名',kind:'list'),
+  ],
+  'tproxy':[_InboundField('network','网络协议',kind:'list')],
+  'cloudflared':[
+    _InboundField('token','Tunnel Token'),
+    _InboundField('protocol','边缘协议',kind:'enum',options:['quic','http2']),
+    _InboundField('ha_connections','高可用连接数',kind:'number'),
+    _InboundField('post_quantum','后量子密钥交换',kind:'bool'),
+    _InboundField('edge_ip_version','边缘 IP 版本',kind:'number'),
+    _InboundField('datagram_version','数据报版本',kind:'enum',options:['v2','v3']),
+    _InboundField('region','边缘区域'),
+    _InboundField('grace_period','优雅关闭窗口'),
+  ],
+};
+Object? _pathValue(Object? value,String path) {
+  var current=value;
+  for(final part in path.split('.')) {
+    if(current is! Map) return null;
+    current=current[part];
+  }
+  return current;
+}
+void _putPath(Map<String,dynamic> target,String path,Object? value) {
+  final parts=path.split('.');
+  var current=target;
+  for(final part in parts.take(parts.length-1)) {
+    final child=current[part];
+    if(child is Map) {
+      current[part]=Map<String,dynamic>.from(child);
+    } else {
+      current[part]=<String,dynamic>{};
+    }
+    current=current[part] as Map<String,dynamic>;
+  }
+  current[parts.last]=value;
+}
+void _removePath(Map<String,dynamic> target,String path) {
+  final parts=path.split('.');
+  var current=target;
+  for(final part in parts.take(parts.length-1)) {
+    final child=current[part];
+    if(child is! Map) return;
+    current=Map<String,dynamic>.from(child);
+    target[part]=current;
+  }
+  current.remove(parts.last);
+}
+int? _defaultInboundPort(String type)=>switch(type) {
+  'direct'=>5353,'mixed'=>2080,'socks'=>1080,'http'=>8080,
+  'shadowsocks'=>8388,'redirect'||'tproxy'=>12345,
+  'tun'||'cloudflared'=>null,_=>443,
+};
+String _defaultInboundListen(String type)=>const {
+  'direct','mixed','socks','http','redirect','tproxy',
+}.contains(type)?'127.0.0.1':'::';
+String _inboundText(Object? value) {
+  if(value==null) return '';
+  if(value is List) return value.join(', ');
+  if(value is Map) return jsonEncode(value);
+  return value.toString();
+}
+String _userNameKey(String type)=>const {'mixed','socks','http','naive'}.contains(type)?'username':'name';
+String _userSecretKey(String type)=>switch(type) {
+  'vmess' || 'vless' || 'tuic' => 'uuid',
+  'hysteria' => 'auth_str',
+  _ => 'password',
+};
+String formatInboundUsersText(Map<String,dynamic> inbound,String type) {
+  final users=inbound['users'];
+  if(users is! List) return '';
+  return users.map((item) {
+    if(item is! Map) return item.toString();
+    final name=item[_userNameKey(type)]?.toString()??'';
+    final secret=item[_userSecretKey(type)]?.toString()??'';
+    final extra=switch(type) {
+      'vmess'=>item['alterId']?.toString()??'',
+      'vless'=>item['flow']?.toString()??'',
+      'tuic'=>item['password']?.toString()??'',
+      _=>'',
+    };
+    if(secret.isEmpty&&extra.isEmpty) return name;
+    if(extra.isEmpty) return '$name:$secret';
+    return '$name:$secret:$extra';
+  }).join('\n');
+}
+List<Map<String,dynamic>> parseInboundUsersText(String text,String type) {
+  final result=<Map<String,dynamic>>[];
+  for(final raw in text.split(RegExp(r'[\n;]'))) {
+    final line=raw.trim();
+    if(line.isEmpty) continue;
+    final split=line.indexOf(':');
+    final name=(split<0?line:line.substring(0,split)).trim();
+    if(name.isEmpty) continue;
+    final rest=split<0?'':line.substring(split+1);
+    final user=<String,dynamic>{_userNameKey(type):name};
+    if(type=='vmess'||type=='vless') {
+      final p=rest.indexOf(':');
+      final secret=(p<0?rest:rest.substring(0,p)).trim();
+      final extra=p<0?'':rest.substring(p+1).trim();
+      if(secret.isNotEmpty) user[_userSecretKey(type)]=secret;
+      if(extra.isNotEmpty) user[type=='vmess'?'alterId':'flow']=type=='vmess'?(int.tryParse(extra)??extra):extra;
+    } else if(type=='tuic') {
+      final p=rest.indexOf(':');
+      final uuid=(p<0?rest:rest.substring(0,p)).trim();
+      final password=p<0?'':rest.substring(p+1);
+      if(uuid.isNotEmpty) user['uuid']=uuid;
+      if(password.isNotEmpty) user['password']=password;
+    } else if(rest.isNotEmpty) {
+      user[_userSecretKey(type)]=rest;
+    }
+    result.add(user);
+  }
+  return result;
+}
+
+class InboundsEditor extends StatefulWidget {
+  const InboundsEditor({super.key,required this.content,required this.saving,required this.onSave});
   final String content;
   final bool saving;
   final Future<void> Function(String content) onSave;
-
-  @override
-  State<InboundsEditor> createState() => _InboundsEditorState();
+  @override State<InboundsEditor> createState()=>_InboundsEditorState();
 }
-
 class _InboundsEditorState extends State<InboundsEditor> {
-  late Map<String, dynamic> root;
+  late Map<String,dynamic> root;
   late List<dynamic> inbounds;
-
-  @override
-  void initState() {
-    super.initState();
-    _decode();
+  @override void initState(){super.initState();_decode();}
+  @override void didUpdateWidget(covariant InboundsEditor oldWidget){
+    super.didUpdateWidget(oldWidget);if(oldWidget.content!=widget.content)_decode();
   }
-
-  @override
-  void didUpdateWidget(covariant InboundsEditor oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.content != widget.content) _decode();
+  void _decode(){
+    final decoded=jsonDecode(widget.content);
+    if(decoded is! Map<String,dynamic>) throw const FormatException('配置根节点必须是 JSON 对象');
+    root=decoded;
+    final raw=root['inbounds'];
+    inbounds=raw is List?List<dynamic>.from(raw):<dynamic>[];
   }
-
-  void _decode() {
-    final decoded = jsonDecode(widget.content);
-    if (decoded is! Map<String, dynamic>) {
-      throw const FormatException('配置根节点必须是 JSON 对象');
+  String _summary(Map<String,dynamic> item)=>[
+    item['type']?.toString()??'未知类型',item['tag']?.toString()??'未命名',
+    if(item['listen']!=null)item['listen'].toString(),
+    if(item['listen_port']!=null)item['listen_port'].toString(),
+  ].join(' · ');
+  Future<Map<String,dynamic>?> _edit(Map<String,dynamic>? original) async {
+    final existing=original==null?null:Map<String,dynamic>.from(jsonDecode(jsonEncode(original)) as Map);
+    var type=existing?['type']?.toString()??'mixed';
+    final initialTag=existing?['tag']?.toString()??'$type-in';
+    final controllers=<String,material.TextEditingController>{};
+    final bools=<String,bool>{};
+    final allFields=<String,_InboundField>{
+      for(final field in [..._listenFields,..._typeFields.values.expand((v)=>v),..._tlsFields,..._transportFields]) field.path:field,
+    };
+    final fieldsFor=(String t)=>[
+      if(!const {'tun','cloudflared'}.contains(t)) ..._listenFields,
+      ...(_typeFields[t]??const <_InboundField>[]),
+    ];
+    final activeFields=fieldsFor(type);
+    final visibleTlsFields=_tlsFields.where((f)=>type=='vless'||!f.path.startsWith('tls.reality.')).toList();
+    for(final field in [...activeFields,...visibleTlsFields,..._transportFields]) {
+      final value=_pathValue(existing??{},field.path);
+      if(field.kind=='bool') bools[field.path]=value==true;
+      else controllers[field.path]=material.TextEditingController(text:_inboundText(value));
     }
-    root = decoded;
-    final raw = root['inbounds'];
-    inbounds = raw is List ? List<dynamic>.from(raw) : <dynamic>[];
-  }
-
-  String _summary(Map<String, dynamic> inbound) {
-    final type = inbound['type']?.toString() ?? '未知类型';
-    final tag = inbound['tag']?.toString() ?? '未命名';
-    final listen = inbound['listen']?.toString() ?? '';
-    final port = inbound['listen_port']?.toString() ?? '';
-    return [type, tag, if (listen.isNotEmpty) listen, if (port.isNotEmpty) port]
-        .join(' · ');
-  }
-
-  Future<Map<String, dynamic>?> _editJson(
-    Map<String, dynamic> initial, {
-    required bool creating,
-  }) async {
-    final controller = TextEditingController(
-      text: const JsonEncoder.withIndent('  ').convert(initial),
-    );
+    controllers['tag']=material.TextEditingController(text:initialTag);
+    controllers['detour']=material.TextEditingController(text:_inboundText(existing?['detour']));
+    if(existing!=null&&type!='tun'&&type!='cloudflared') {
+      controllers.putIfAbsent('listen',()=>material.TextEditingController(text:_inboundText(existing['listen'])));
+      controllers.putIfAbsent('listen_port',()=>material.TextEditingController(text:_inboundText(existing['listen_port'])));
+    }
+    if(existing==null&&!const {'tun','cloudflared'}.contains(type)) {
+      controllers['listen']!.text=_defaultInboundListen(type);
+      controllers['listen_port']!.text=_defaultInboundPort(type)?.toString()??'';
+    }
+    final usersController=material.TextEditingController(text:existing==null?'':formatInboundUsersText(existing,type));
+    final existingTls=existing?['tls'];
+    var tlsEnabled=existingTls is Map
+      ? (existingTls['enabled'] is bool ? existingTls['enabled']==true : true)
+      : const {'trojan','naive','hysteria','shadowtls','tuic','hysteria2','anytls'}.contains(type);
+    var transportType=_pathValue(existing??{},'transport.type')?.toString()??'';
     String? error;
-    final result = await material.showDialog<Map<String, dynamic>>(
-      context: context,
-      barrierDismissible: false,
-      builder: (dialogContext) => StatefulBuilder(
-        builder: (context, refresh) => material.AlertDialog(
-          title: Text(creating ? '新增入站 · JSON' : '编辑入站 · JSON'),
-          content: SizedBox(
-            width: 720,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                SizedBox(
-                  height: 420,
-                  child: material.TextField(
-                    controller: controller,
-                    expands: true,
-                    minLines: null,
-                    maxLines: null,
-                    keyboardType: TextInputType.multiline,
-                    autocorrect: false,
-                    enableSuggestions: false,
-                    style: const TextStyle(fontFamily: 'monospace', fontSize: 12),
-                    decoration: const material.InputDecoration(
-                      border: material.OutlineInputBorder(),
-                      hintText: '入站 JSON 对象',
-                      alignLabelWithHint: true,
-                    ),
+    final result=await material.showDialog<Map<String,dynamic>>(
+      context:context,barrierDismissible:false,
+      builder:(dialogContext)=>material.StatefulBuilder(builder:(context,refresh){
+        Widget textField(_InboundField field) {
+          final controller=controllers.putIfAbsent(field.path,()=>material.TextEditingController(
+            text:_inboundText(_pathValue(existing??{},field.path))));
+          if(field.kind=='bool') return material.SwitchListTile(
+            contentPadding:EdgeInsets.zero,title:material.Text(field.label),
+            value:bools[field.path]??false,
+            onChanged:(v)=>refresh(()=>bools[field.path]=v));
+          if(field.kind=='enum') {
+            final current=controller.text;
+            final options=<String>{...field.options,if(current.isNotEmpty)current}.toList();
+            return material.Padding(padding:const EdgeInsets.only(bottom:8),child:material.DropdownButtonFormField<String>(
+              initialValue:current.isEmpty?null:current,isExpanded:true,
+              decoration:material.InputDecoration(labelText:field.label,isDense:true),
+              items:[const material.DropdownMenuItem(value:'',child:material.Text('未设置')),
+                for(final option in options)material.DropdownMenuItem(value:option,child:material.Text(option))],
+              onChanged:(value){controller.text=value??'';},
+            ));
+          }
+          return material.Padding(padding:const EdgeInsets.only(bottom:8),child:material.TextField(
+            controller:controller,
+            keyboardType:field.kind=='number'?TextInputType.number:TextInputType.text,
+            decoration:material.InputDecoration(
+              labelText:field.label,
+              hintText:field.kind=='list'?'逗号或换行分隔':null,
+              helperText:field.kind=='list'?'保存为 JSON 字符串数组':null,
+              isDense:true),
+          ));
+        }
+        Widget section(String title,List<_InboundField> fields) => material.Column(
+          crossAxisAlignment:CrossAxisAlignment.start,children:[
+            Align(alignment:Alignment.centerLeft,child:material.Padding(
+              padding:const EdgeInsets.only(top:12,bottom:8),
+              child:material.Text(title,style:const material.TextStyle(fontWeight:material.FontWeight.w600)))),
+            for(final field in fields) textField(field),
+          ]);
+        final currentFields=fieldsFor(type);
+        final visibleTlsFieldsForUi=_tlsFields.where((f)=>type=='vless'||!f.path.startsWith('tls.reality.')).toList();
+        final supported=_inboundTypes.contains(type);
+        final typeChoices=<String>{..._inboundTypes,type}.toList();
+        return material.AlertDialog(
+          title:material.Text(existing==null?'新增入站':'编辑入站'),
+          content:SizedBox(width:720,child:material.SingleChildScrollView(child:material.Column(
+            mainAxisSize:material.MainAxisSize.min,crossAxisAlignment:material.CrossAxisAlignment.start,children:[
+              material.DropdownButtonFormField<String>(
+                initialValue:type,isExpanded:true,
+                decoration:const material.InputDecoration(labelText:'协议类型'),
+                items:[for(final value in typeChoices)
+                  material.DropdownMenuItem(value:value,child:material.Text(value))],
+                onChanged:(value){if(value==null)return;refresh((){
+                  final previousType=type;
+                  type=value;
+                  for(final field in [...fieldsFor(type),..._tlsFields,..._transportFields]) {
+                    if(field.kind=='bool') bools.putIfAbsent(field.path,()=>false);
+                    else controllers.putIfAbsent(field.path,()=>material.TextEditingController());
+                  }
+                  if(existing==null) {
+                    if(controllers['tag']!.text=='$previousType-in')controllers['tag']!.text='$type-in';
+                    if(!const {'tun','cloudflared'}.contains(type)) {
+                      final oldPort=_defaultInboundPort(previousType)?.toString();
+                      final nextPort=_defaultInboundPort(type)?.toString();
+                      if(nextPort!=null&&(controllers['listen_port']!.text.isEmpty||controllers['listen_port']!.text==oldPort))controllers['listen_port']!.text=nextPort;
+                      final oldListen=_defaultInboundListen(previousType);
+                      if(controllers['listen']!.text.isEmpty||controllers['listen']!.text==oldListen)controllers['listen']!.text=_defaultInboundListen(type);
+                    }
+                  }
+                  final tls=existing?['tls'];
+                  tlsEnabled=tls is Map ? (tls['enabled'] is bool ? tls['enabled']==true : true) : const {'trojan','naive','hysteria','shadowtls','tuic','hysteria2','anytls'}.contains(type);
+                  transportType='';
+                });},
+              ),
+              textField(const _InboundField('tag','名称')),
+              if(!supported) material.Text('未知协议：只允许修改名称与前置代理，其余字段原样保留。',
+                style:material.TextStyle(color:material.Theme.of(context).colorScheme.onSurfaceVariant)),
+              if(supported)...[
+                if(!const {'tun','cloudflared'}.contains(type)) section('监听',_listenFields),
+                if((_typeFields[type]??const []).isNotEmpty) section('协议选项',_typeFields[type]!),
+              textField(const _InboundField('detour','前置代理')),
+              textField(const _InboundField('detour','前置代理')),
+                if(_userTypes.contains(type))...[
+                  const SizedBox(height:8),
+                  material.TextField(controller:usersController,minLines:2,maxLines:5,
+                    decoration:const material.InputDecoration(
+                      labelText:'认证用户',hintText:'每行一个用户：名称:密码',
+                      helperText:'VMess/VLESS/TUIC 可使用第三段 AlterId、Flow 或密码。')),
+                ],
+                if(_tlsTypes.contains(type))...[
+                  material.SwitchListTile(contentPadding:EdgeInsets.zero,
+                    title:const material.Text('启用 TLS'),value:tlsEnabled,
+                    onChanged:(v)=>refresh(()=>tlsEnabled=v)),
+                  if(tlsEnabled)section('TLS',visibleTlsFieldsForUi),
+                ],
+                if(_transportTypes.contains(type))...[
+                  const SizedBox(height:8),
+                  material.DropdownButtonFormField<String>(
+                    initialValue:transportType,
+                    decoration:const material.InputDecoration(labelText:'传输类型'),
+                    items:[
+                      const material.DropdownMenuItem(value:'',child:material.Text('不使用')),
+                      if(transportType.isNotEmpty&&!const {'ws','grpc','http','httpupgrade','quic','xhttp'}.contains(transportType))
+                        material.DropdownMenuItem(value:transportType,child:material.Text('$transportType（未知，保留）')),
+                      material.DropdownMenuItem(value:'ws',child:material.Text('WebSocket')),
+                      material.DropdownMenuItem(value:'grpc',child:material.Text('gRPC')),
+                      material.DropdownMenuItem(value:'http',child:material.Text('HTTP')),
+                      material.DropdownMenuItem(value:'httpupgrade',child:material.Text('HTTP Upgrade')),
+                      material.DropdownMenuItem(value:'quic',child:material.Text('QUIC')),
+                      material.DropdownMenuItem(value:'xhttp',child:material.Text('XHTTP')),
+                    ],
+                    onChanged:(v)=>refresh(()=>transportType=v??''),
                   ),
-                ),
-                if (error != null)
-                  Align(
-                    alignment: Alignment.centerLeft,
-                    child: Padding(
-                      padding: const EdgeInsets.only(top: 8),
-                      child: Text(error!, style: TextStyle(
-                        color: material.Theme.of(context).colorScheme.error,
-                      )),
-                    ),
-                  ),
+                  if(transportType.isNotEmpty)section('传输选项',_transportFields),
+                ],
               ],
-            ),
-          ),
-          actions: [
-            material.TextButton(
-              onPressed: () => Navigator.pop(dialogContext),
-              child: const Text('取消'),
-            ),
-            material.FilledButton(
-              onPressed: () {
-                try {
-                  final value = jsonDecode(controller.text);
-                  if (value is! Map<String, dynamic>) {
-                    throw const FormatException('入站必须是 JSON 对象');
-                  }
-                  if ((value['type']?.toString() ?? '').trim().isEmpty) {
-                    throw const FormatException('必须填写 type');
-                  }
-                  if ((value['tag']?.toString() ?? '').trim().isEmpty) {
-                    throw const FormatException('必须填写 tag');
-                  }
-                  Navigator.pop(dialogContext, value);
-                } catch (e) {
-                  refresh(() => error = e.toString());
+              if(error!=null)material.Padding(padding:const EdgeInsets.only(top:8),
+                child:material.Text(error!,style:material.TextStyle(color:material.Theme.of(context).colorScheme.error))),
+            ],
+          ))),
+          actions:[
+            material.TextButton(onPressed:()=>Navigator.pop(dialogContext),child:const material.Text('取消')),
+            material.FilledButton(onPressed:(){
+              final tag=controllers['tag']!.text.trim();
+              if(tag.isEmpty){refresh(()=>error='请填写入站名称');return;}
+              final duplicate=inbounds.whereType<Map>().any((item)=>item['tag']==tag&&item['tag']!=existing?['tag']);
+              if(duplicate){refresh(()=>error='已存在同名入站「$tag」');return;}
+              final port=controllers['listen_port']?.text.trim()??'';
+              if(supported&& !const {'tun','cloudflared'}.contains(type)) {
+                final parsed=int.tryParse(port);
+                if(parsed==null||parsed<1||parsed>65535){refresh(()=>error='监听端口必须在 1–65535 之间');return;}
+              }
+              final next=existing==null?<String,dynamic>{}:Map<String,dynamic>.from(jsonDecode(jsonEncode(existing)) as Map);
+              if(existing!=null&&existing['type']!=type) {
+                final keep=<String>{'tag','type','detour',...fieldsFor(type).map((f)=>f.path.split('.').first)};
+                if(_userTypes.contains(type))keep.add('users');
+                if(_tlsTypes.contains(type))keep.add('tls');
+                if(_transportTypes.contains(type))keep.add('transport');
+                final knownRoots=<String>{'listen','listen_port','detour','users','tls','transport',
+                  ...allFields.keys.map((p)=>p.split('.').first)};
+                for(final key in knownRoots.difference(keep))next.remove(key);
+              }
+              next['type']=type;
+              next['tag']=tag;
+              if(!supported) {
+                final detour=controllers['detour']!.text.trim();
+                if(detour.isEmpty)next.remove('detour');else next['detour']=detour;
+                Navigator.pop(dialogContext,next);return;
+              }
+              final visibleTlsFieldsForType=_tlsFields.where((f)=>type=='vless'||!f.path.startsWith('tls.reality.'));
+              final fields=[...currentFields,...visibleTlsFieldsForType,..._transportFields];
+              for(final field in fields) {
+                if(field.kind=='bool') {
+                  if(field.path.startsWith('tls.')&&!tlsEnabled)continue;
+                  final value=bools[field.path]??false;
+                  if(value||_pathValue(existing??{},field.path)==false)_putPath(next,field.path,value);
+                  else _removePath(next,field.path);
+                  continue;
                 }
-              },
-              child: const Text('应用'),
-            ),
+                if(field.path.startsWith('tls.')&&!tlsEnabled)continue;
+                if(field.path.startsWith('transport.')&&transportType.isEmpty)continue;
+                final raw=controllers[field.path]?.text.trim()??'';
+                if(raw.isEmpty){_removePath(next,field.path);continue;}
+                Object? value=raw;
+                if(field.kind=='number') {
+                  value=int.tryParse(raw);
+                  if(value==null){refresh(()=>error='「${field.label}」必须是整数');return;}
+                } else if(field.kind=='list') {
+                  value=raw.split(RegExp(r'[,\n]')).map((v)=>v.trim()).where((v)=>v.isNotEmpty).toList();
+                }
+                _putPath(next,field.path,value);
+              }
+              if(!const {'tun','cloudflared'}.contains(type)) {
+                final listen=controllers['listen']?.text.trim()??'';
+                if(listen.isEmpty)next.remove('listen');else next['listen']=listen;
+              }
+              final detour=controllers['detour']!.text.trim();
+              if(detour.isEmpty)next.remove('detour');else next['detour']=detour;
+              if(_userTypes.contains(type)) {
+                final text=usersController.text;
+                if(text.trim()!=formatInboundUsersText(existing??{},type).trim()) {
+                  final users=parseInboundUsersText(text,type);
+                  if(users.isEmpty)next.remove('users');else next['users']=users;
+                }
+              }
+              if(_tlsTypes.contains(type)) {
+                if(tlsEnabled) {
+                  final tls=next['tls'] is Map?Map<String,dynamic>.from(next['tls'] as Map):<String,dynamic>{};
+                  tls['enabled']=true;next['tls']=tls;
+                } else if(next['tls'] is Map) {
+                  (next['tls'] as Map)['enabled']=false;
+                }
+              }
+              if(_transportTypes.contains(type)) {
+                if(transportType.isEmpty)next.remove('transport');
+                else _putPath(next,'transport.type',transportType);
+              }
+              if(existing==null) {
+                if(!const {'tun','cloudflared'}.contains(type)) {
+                  next.putIfAbsent('listen',()=>const {'direct','mixed','socks','http','redirect','tproxy'}.contains(type)?'127.0.0.1':'::');
+                  final defaultPort=switch(type){
+                    'direct'=>5353,'mixed'=>2080,'socks'=>1080,'http'=>8080,'shadowsocks'=>8388,
+                    'redirect'||'tproxy'=>12345,'tun'||'cloudflared'=>null,_=>443,
+                  };
+                  if(defaultPort!=null)next.putIfAbsent('listen_port',()=>defaultPort);
+                }
+                if(type=='tun') {
+                  next.putIfAbsent('address',()=>['172.19.0.1/30']);
+                  next.putIfAbsent('mtu',()=>9000);
+                  next.putIfAbsent('auto_route',()=>true);
+                  next.putIfAbsent('strict_route',()=>true);
+                  next.putIfAbsent('stack',()=>'mixed');
+                }
+              }
+              Navigator.pop(dialogContext,next);
+            },child:const material.Text('保存')),
           ],
-        ),
-      ),
+        );
+      }),
     );
-    controller.dispose();
+    for(final controller in controllers.values)controller.dispose();
+    usersController.dispose();
     return result;
   }
-
-  Future<void> _edit(int index) async {
-    if (widget.saving || inbounds[index] is! Map) return;
-    final edited = await _editJson(
-      Map<String, dynamic>.from(inbounds[index] as Map),
-      creating: false,
-    );
-    if (edited == null || !mounted) return;
-    final next = List<dynamic>.from(inbounds)..[index] = edited;
-    await _save(next);
+  bool _rewriteInboundReferences(Map<String,dynamic> updated,String oldTag,String newTag) {
+    if(oldTag.isEmpty||oldTag==newTag)return true;
+    final updatedInbounds=updated['inbounds'];
+    final remaining=(updatedInbounds is List?updatedInbounds.whereType<Map>():const <Map>[]).where((item)=>item['tag']==oldTag).length;
+    if(remaining>0)return false;
+    void rewrite(Map<String,dynamic> rule) {
+      final ref=rule['inbound'];
+      if(ref==oldTag) {
+        rule['inbound']=newTag;
+      } else if(ref is List&&ref.contains(oldTag)) {
+        rule['inbound']=ref.map((item)=>item==oldTag?newTag:item).toList();
+      }
+      final children=rule['rules'];
+      if(children is List) {
+        rule['rules']=children.map((child) {
+          if(child is Map) {
+            final copy=Map<String,dynamic>.from(child);
+            rewrite(copy);
+            return copy;
+          }
+          return child;
+        }).toList();
+      }
+    }
+    for(final path in ['route','dns']) {
+      final section=updated[path];
+      final rules=section is Map?section['rules']:null;
+      if(rules is List) {
+        (section as Map)['rules']=rules.map((item) {
+          if(item is Map) {
+            final copy=Map<String,dynamic>.from(item);
+            rewrite(copy);
+            return copy;
+          }
+          return item;
+        }).toList();
+      }
+    }
+    return true;
   }
-
+  Future<void> _save(List<dynamic> next,{String? oldTag,String? newTag}) async {
+    final updated=Map<String,dynamic>.from(root)..['inbounds']=next;
+    if(oldTag!=null&&newTag!=null&&oldTag!=newTag) {
+      if(!_rewriteInboundReferences(updated,oldTag,newTag)&&mounted) {
+        material.ScaffoldMessenger.of(context).showSnackBar(
+          const material.SnackBar(content:material.Text('存在同名入站，未自动修改规则引用。')));
+      }
+    }
+    await widget.onSave(const JsonEncoder.withIndent('  ').convert(updated));
+  }
   Future<void> _add() async {
-    if (widget.saving) return;
-    final added = await _editJson({
-      'type': 'mixed',
-      'tag': 'mixed-in',
-      'listen': '127.0.0.1',
-      'listen_port': 2080,
-    }, creating: true);
-    if (added == null || !mounted) return;
-    final next = List<dynamic>.from(inbounds)..add(added);
-    await _save(next);
+    if(widget.saving)return;
+    final value=await _edit(null);
+    if(value==null||!mounted)return;
+    await _save([...inbounds,value]);
   }
-
+  Future<void> _editAt(int index) async {
+    if(widget.saving||inbounds[index] is! Map)return;
+    final value=await _edit(Map<String,dynamic>.from(inbounds[index] as Map));
+    if(value==null||!mounted)return;
+    final oldTag=(inbounds[index] as Map)['tag']?.toString()??'';
+    final next=List<dynamic>.from(inbounds)..[index]=value;
+    await _save(next,oldTag:oldTag,newTag:value['tag']?.toString()??'');
+  }
   Future<void> _delete(int index) async {
-    if (widget.saving) return;
-    final accepted = await material.showDialog<bool>(
-      context: context,
-      builder: (dialogContext) => material.AlertDialog(
-        title: const Text('删除入站'),
-        content: const Text('此操作会从配置中移除该入站，保存后不可在此页面撤销。'),
-        actions: [
-          material.TextButton(
-            onPressed: () => Navigator.pop(dialogContext, false),
-            child: const Text('取消'),
-          ),
-          material.TextButton(
-            onPressed: () => Navigator.pop(dialogContext, true),
-            child: const Text('删除'),
-          ),
-        ],
-      ),
-    );
-    if (accepted != true || !mounted) return;
-    final next = List<dynamic>.from(inbounds)..removeAt(index);
+    if(widget.saving)return;
+    final accepted=await material.showDialog<bool>(context:context,builder:(context)=>material.AlertDialog(
+      title:const material.Text('删除入站'),
+      content:const material.Text('此操作会从配置中移除该入站，保存后不可在此页面撤销。'),
+      actions:[
+        material.TextButton(onPressed:()=>Navigator.pop(context,false),child:const material.Text('取消')),
+        material.FilledButton(onPressed:()=>Navigator.pop(context,true),child:const material.Text('删除')),
+      ]));
+    if(accepted!=true||!mounted)return;
+    final previousContent=const JsonEncoder.withIndent('  ').convert(root);
+    final messenger=material.ScaffoldMessenger.of(context);
+    final next=List<dynamic>.from(inbounds)..removeAt(index);
     await _save(next);
+    messenger.showSnackBar(material.SnackBar(content:const material.Text('已删除入站'),
+      action:material.SnackBarAction(label:'撤销',onPressed:()=>widget.onSave(previousContent))));
   }
-
-  Future<void> _save(List<dynamic> next) async {
-    final nextRoot = Map<String, dynamic>.from(root);
-    nextRoot['inbounds'] = next;
-    await widget.onSave(const JsonEncoder.withIndent('  ').convert(nextRoot));
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final entries = [
-      for (var i = 0; i < inbounds.length; i++)
-        if (inbounds[i] is Map)
-          MapEntry(i, Map<String, dynamic>.from(inbounds[i] as Map)),
-    ];
-    final colors = material.Theme.of(context).colorScheme;
-    return ListView(
-      padding: const EdgeInsets.fromLTRB(18, 4, 18, 28),
-      children: [
-        Row(children: [
-          Expanded(child: Text(
-            '${entries.length} 个入站 · 原始数组 ${inbounds.length} 项',
-            style: const TextStyle(fontSize: 12),
-          )),
-          material.FilledButton.tonalIcon(
-            onPressed: widget.saving ? null : _add,
-            icon: const Icon(material.Icons.add, size: 18),
-            label: const Text('添加'),
-          ),
-        ]),
-        const SizedBox(height: 10),
-        if (inbounds.isEmpty) const Text('暂无入站'),
-        for (final entry in entries)
-          Padding(
-            padding: const EdgeInsets.only(bottom: 8),
-            child: Surface(
-              color: colors.surfaceContainer,
-              child: material.ListTile(
-                title: Text(_summary(entry.value)),
-                subtitle: Text('第 ${entry.key + 1} 项 · 完整 JSON 字段保留'),
-                trailing: Wrap(children: [
-                  material.IconButton(
-                    tooltip: '编辑 JSON',
-                    onPressed: widget.saving ? null : () => _edit(entry.key),
-                    icon: const Icon(material.Icons.edit_outlined),
-                  ),
-                  material.IconButton(
-                    tooltip: '删除',
-                    onPressed: widget.saving ? null : () => _delete(entry.key),
-                    icon: const Icon(material.Icons.delete_outline),
-                  ),
-                ]),
-                onTap: widget.saving ? null : () => _edit(entry.key),
-              ),
-            ),
-          ),
-        const SizedBox(height: 12),
-        Text(
-          '此阶段提供入站列表、新增、编辑和删除。编辑器保留原始 JSON 中未识别的协议字段与嵌套结构；'
-          '原生 Compose 的类型化表单、字段提示和高级用户/TLS/传输编辑仍保留作为完整功能入口。',
-          style: TextStyle(color: colors.onSurfaceVariant, fontSize: 12),
-        ),
-      ],
-    );
+  @override Widget build(BuildContext context) {
+    final entries=[for(var i=0;i<inbounds.length;i++)if(inbounds[i] is Map)MapEntry(i,Map<String,dynamic>.from(inbounds[i] as Map))];
+    final colors=material.Theme.of(context).colorScheme;
+    return ListView(padding:const EdgeInsets.fromLTRB(18,4,18,28),children:[
+      Row(children:[
+        Expanded(child:Text('${entries.length} 个入站 · 原始数组 ${inbounds.length} 项',style:const TextStyle(fontSize:12))),
+        material.FilledButton.tonalIcon(onPressed:widget.saving?null:_add,
+          icon:const Icon(material.Icons.add,size:18),label:const Text('添加')),
+      ]),
+      const SizedBox(height:10),
+      if(inbounds.isEmpty)const Text('暂无入站'),
+      for(final entry in entries)Padding(padding:const EdgeInsets.only(bottom:8),
+        child:Surface(color:colors.surfaceContainer,child:material.ListTile(
+          title:Text(_summary(entry.value)),
+          subtitle:Text('第 ${entry.key+1} 项 · 类型化字段编辑，未知字段保留'),
+          trailing:Wrap(children:[
+            material.IconButton(tooltip:'编辑',onPressed:widget.saving?null:()=>_editAt(entry.key),
+              icon:const Icon(material.Icons.edit_outlined)),
+            material.IconButton(tooltip:'删除',onPressed:widget.saving?null:()=>_delete(entry.key),
+              icon:const Icon(material.Icons.delete_outline)),
+          ]),
+          onTap:widget.saving?null:()=>_editAt(entry.key),
+        ))),
+      const SizedBox(height:12),
+      Text('覆盖 sing-box 入站协议、监听、认证用户、TLS/Reality、传输与 TUN 字段；未识别字段和嵌套对象在编辑时保留。',
+        style:TextStyle(color:colors.onSurfaceVariant,fontSize:12)),
+    ]);
   }
 }

@@ -8,12 +8,13 @@ import 'package:sbr_flutter_ui/bridge/sbr_bridge.dart';
 
 class DnsConfigEditor extends StatefulWidget {
   const DnsConfigEditor({super.key, required this.content, required this.saving,
-    required this.onSaveOptions, required this.onSaveServer, required this.onDeleteServer});
+    required this.onSaveOptions, required this.onSaveServer, required this.onDeleteServer, required this.onSaveContent});
   final String content;
   final bool saving;
   final Future<void> Function(WireMap fields) onSaveOptions;
   final Future<void> Function(int? index, String type, WireMap fields) onSaveServer;
   final Future<void> Function(int index) onDeleteServer;
+  final Future<void> Function(String content) onSaveContent;
   @override
   State<DnsConfigEditor> createState() => _DnsConfigEditorState();
 }
@@ -179,7 +180,16 @@ class _DnsConfigEditorState extends State<DnsConfigEditor> {
                       material.TextButton(onPressed: () => Navigator.pop(context, false), child: const material.Text('取消')),
                       material.FilledButton(onPressed: () => Navigator.pop(context, true), child: const material.Text('删除')),
                     ]));
-                if (ok == true) await widget.onDeleteServer(i);
+                if (ok == true) {
+                  final previousContent=const JsonEncoder.withIndent('  ').convert(root);
+                  final messenger=material.ScaffoldMessenger.of(context);
+                  await widget.onDeleteServer(i);
+                  messenger.showSnackBar(material.SnackBar(
+                    content:const material.Text('已删除 DNS 服务器'),
+                    action:material.SnackBarAction(label:'撤销',
+                      onPressed:()=>widget.onSaveContent(previousContent)),
+                  ));
+                }
               })),
         ],
       ])),
@@ -208,7 +218,7 @@ class _DnsConfigEditorState extends State<DnsConfigEditor> {
         () => widget.onSaveOptions(Map<String, Object?>.from(changes)),
         child: widget.saving ? const material.CircularProgressIndicator(strokeWidth: 2) : const material.Text('保存 DNS 选项')),
       const SizedBox(height: 10),
-      material.Text('DNS 规则仍由原生页面编辑；服务器删除撤销能力保留在原生回退页。',
+      material.Text('DNS 规则由 Flutter 条件树编辑；服务器删除支持撤销。',
         style: material.TextStyle(color: colors.onSurfaceVariant, fontSize: 12)),
     ]);
   }

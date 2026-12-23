@@ -615,6 +615,52 @@ class SbrBridgeClient {
     required int index,
   }) => _profileAction('dns.deleteServer', {'id': id, 'revision': revision, 'index': index});
 
+  Future<WireMap> getRuleMetadata({required int id, required String kind}) async {
+    final result=await _methods.invokeMapMethod<String,Object?>(
+      'rules.metadata',{'id':id,'kind':kind},
+    );
+    return _wireMap(result,'rule metadata');
+  }
+
+  Future<WireMap> setRuleEnabled({
+    required int id,
+    required String revision,
+    required String kind,
+    required bool enabled,
+    required String ruleJson,
+    required String remark,
+    int? rawIndex,
+    int? disabledIndex,
+  }) async {
+    final result=await _methods.invokeMapMethod<String,Object?>(
+      'rules.setEnabled',{
+        'id':id,'revision':revision,'kind':kind,'enabled':enabled,
+        'ruleJson':ruleJson,'remark':remark,'rawIndex':rawIndex,
+        'disabledIndex':disabledIndex,
+      },
+    );
+    return _wireMap(result,'rule state mutation');
+  }
+
+  Future<void> saveRuleRemark({
+    required String kind,required String ruleJson,required String remark,
+  }) async {
+    await _methods.invokeMethod<bool>('rules.saveRemark',{
+      'kind':kind,'ruleJson':ruleJson,'remark':remark,
+    });
+  }
+
+  Future<WireMap> deleteDisabledRule({
+    required String kind,required int disabledIndex,required String ruleJson,
+  }) async {
+    final result=await _methods.invokeMapMethod<String,Object?>(
+      'rules.deleteDisabled',{
+        'kind':kind,'disabledIndex':disabledIndex,'ruleJson':ruleJson,
+      },
+    );
+    return _wireMap(result,'disabled rule deletion');
+  }
+
   Future<SbrProfilesSnapshot> saveProfileContent({
     required int id,
     required String content,

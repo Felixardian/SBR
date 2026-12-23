@@ -11,6 +11,13 @@ This module is the Flutter UI migration target for SBR. The migration branch rep
 
 QR scanning and its camera lifecycle are Flutter-owned through `mobile_scanner`. The versioned Host Bridge retains profile/subscription import and uses the existing Libbox node parser and node-merge operation for QR node links; imported nodes are previewed before a revision-checked write.
 
+## Network configuration domain
+
+- **DNS:** server type selection and field editing, resolver/strategy/cache options, DNS rules with action/target controls, nested condition trees, enabled/disabled state, device-only remarks, and delete undo.
+- **Inbounds:** protocol-aware forms for the registered inbound types, including listen/detour, user credentials, TLS/Reality, transport, and TUN routing/package options. Type changes remove only fields owned by the previous known protocol; unknown fields are retained. Renaming an inbound updates route/DNS references when the old tag is unambiguous.
+- **Route rules:** action/target controls, recursive condition trees, ordering, enabled/disabled state, device-only remarks, and delete undo.
+- Rule enabled state and remarks stay in the existing Android `RuleMetaStore` sidecar; they are not written into sing-box JSON. Config writes remain revision-checked by `BoxProfiles`.
+
 ## Architecture
 
 Flutter UI -> versioned MethodChannel / EventChannel -> Kotlin Android Host -> existing profile managers / dashboard / Rule Set JNI worker -> Rust Core.
@@ -26,7 +33,7 @@ flutter analyze --fatal-infos
 flutter test
 ```
 
-The GitHub Actions migration workflow additionally builds the isolated Android add-to-app host, compiles the SBR host, and runs Kotlin unit tests.
+The GitHub Actions migration workflow runs Flutter dependency resolution, analysis and tests, then builds the isolated Android add-to-app host, compiles the SBR host, and runs Kotlin unit tests.
 
 ## Migration boundary
 

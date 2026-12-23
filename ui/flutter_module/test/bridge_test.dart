@@ -423,4 +423,53 @@ void main() {
     }
   });
 
+  test('rule metadata and local rule actions use explicit bridge methods', () async {
+    const channel=MethodChannel(sbrMethodChannelName);
+    final calls=<MethodCall>[];
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(channel,(call) async {
+      calls.add(call);
+      switch(call.method) {
+        case 'rules.metadata':
+          return {'schemaVersion':1,'kind':'route','active':[{'rawIndex':0,'remark':'main'}],
+            'disabled':[{'disabledIndex':0,'rawIndex':2,'remark':'off','ruleJson':'{"action":"reject"}'}]};
+        case 'rules.setEnabled':
+          return {'schemaVersion':1,'profiles':{
+            'selectedProfileId':4,'selectionState':'valid',
+            'profiles':[{'id':4,'name':'Default','remote':false,'default':true,'autoUpdate':false,'interval':360}],
+          },'metadata':{'kind':'route','active':[],'disabled':[]}};
+        case 'rules.saveRemark':
+          return true;
+        case 'rules.deleteDisabled':
+          return {'kind':'route','disabled':[]};
+        default:
+          throw MissingPluginException(call.method);
+      }
+    });
+    try {
+      final bridge=SbrBridgeClient(methods:channel);
+      final metadata=await bridge.getRuleMetadata(id:4,kind:'route');
+      expect((metadata['active'] as List).single['remark'],'main');
+      await bridge.setRuleEnabled(
+        id:4,revision:'rev-1',kind:'route',enabled:false,
+        rawIndex:0,ruleJson:'{"action":"route","outbound":"direct"}',remark:'disabled',
+      );
+      await bridge.saveRuleRemark(kind:'route',ruleJson:'{"action":"route"}',remark:'local note');
+      await bridge.deleteDisabledRule(
+        kind:'route',disabledIndex:0,ruleJson:'{"action":"reject"}',
+      );
+      expect(calls.map((call)=>call.method),[
+        'rules.metadata','rules.setEnabled','rules.saveRemark','rules.deleteDisabled',
+      ]);
+      expect(calls[1].arguments['revision'],'rev-1');
+      expect(calls[1].arguments['rawIndex'],0);
+      expect(calls[1].arguments['enabled'],false);
+      expect(calls[2].arguments['remark'],'local note');
+      expect(calls[3].arguments['disabledIndex'],0);
+    } finally {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel,null);
+    }
+  });
+
 }
