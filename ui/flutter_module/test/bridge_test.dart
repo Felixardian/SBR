@@ -1,7 +1,28 @@
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sbr_flutter_ui/bridge/sbr_bridge.dart';
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  test('selectOutbound sends the groups.select command to the host', () async {
+    const channel = MethodChannel(sbrMethodChannelName);
+    final calls = <MethodCall>[];
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(channel, (call) async {
+      calls.add(call);
+      return true;
+    });
+    try {
+      await SbrBridgeClient(methods: channel).selectOutbound('proxy', 'node-b');
+      expect(calls, hasLength(1));
+      expect(calls.single.method, 'groups.select');
+      expect(calls.single.arguments, {'group': 'proxy', 'outbound': 'node-b'});
+    } finally {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, null);
+    }
+  });
   group('SbrHomeSnapshot', () {
     test('parses the native v1 wire shape without losing profile/group data', () {
       final snapshot = SbrHomeSnapshot.fromWire({
