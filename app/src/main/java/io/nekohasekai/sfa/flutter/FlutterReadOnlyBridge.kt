@@ -135,6 +135,26 @@ internal class FlutterReadOnlyBridge(
                     }
                 }
             }
+            "dns.saveOptions" -> profileMutation(result) {
+                val id = requireNotNull(call.argument<Number>("id")) { "Profile ID is required" }.toLong()
+                val revision = requireNotNull(call.argument<String>("revision")) { "Profile revision is required" }
+                val fields = requireNotNull(call.argument<Map<String, Any?>>("fields")) { "DNS fields are required" }
+                profiles.saveDnsOptions(id, revision, fields)
+            }
+            "dns.saveServer" -> profileMutation(result) {
+                val id = requireNotNull(call.argument<Number>("id")) { "Profile ID is required" }.toLong()
+                val revision = requireNotNull(call.argument<String>("revision")) { "Profile revision is required" }
+                val index = call.argument<Number>("index")?.toInt()
+                val type = requireNotNull(call.argument<String>("type")) { "DNS server type is required" }
+                val fields = requireNotNull(call.argument<Map<String, Any?>>("fields")) { "DNS server fields are required" }
+                profiles.saveDnsServer(id, revision, index, type, fields)
+            }
+            "dns.deleteServer" -> profileMutation(result) {
+                val id = requireNotNull(call.argument<Number>("id")) { "Profile ID is required" }.toLong()
+                val revision = requireNotNull(call.argument<String>("revision")) { "Profile revision is required" }
+                val index = requireNotNull(call.argument<Number>("index")) { "DNS server index is required" }.toInt()
+                profiles.deleteDnsServer(id, revision, index)
+            }
             "profiles.saveGeneral" -> profileMutation(result) {
                 val id = requireNotNull(call.argument<Number>("id")) { "Profile ID is required" }.toLong()
                 val revision = requireNotNull(call.argument<String>("revision")) { "Profile revision is required" }
@@ -339,7 +359,7 @@ internal class FlutterReadOnlyBridge(
         const val EVENT_CHANNEL = "sbr/events.v1"
         const val TRAFFIC_DATABASE_NAME = "traffic.db"
         val READ_CAPABILITIES = listOf("home.snapshot", "profiles.snapshot", "profiles.detail", "traffic.snapshot", "connections.snapshot", "logs.snapshot")
-        val WRITE_CAPABILITIES = listOf("profiles.select", "profiles.rename", "profiles.delete", "profiles.update", "profiles.create", "profiles.importUrl", "profiles.copy", "profiles.saveContent", "profiles.saveGeneral")
+        val WRITE_CAPABILITIES = listOf("profiles.select", "profiles.rename", "profiles.delete", "profiles.update", "profiles.create", "profiles.importUrl", "profiles.copy", "profiles.saveContent", "profiles.saveGeneral", "dns.saveOptions", "dns.saveServer", "dns.deleteServer")
 
         internal fun connectionsToWire(connections: Map<String, Connection>, isLoading: Boolean): Map<String, Any?> =
             mapOf(
