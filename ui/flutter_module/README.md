@@ -1,13 +1,14 @@
 # Flutter UI preview
 
-This directory is an isolated proof of concept for the `prism_ui` design system.
+This module is the first incremental `prism_ui` page in SBR. It is mounted as an optional, read-only Compose destination; the existing Compose application remains the production host and fallback.
 
 ## Scope
 
 - Pinned `prism_ui` 0.1.3.
-- Demonstrates the intended quiet iOS-style visual language: restrained blue accent, soft surfaces, grouped rows and light/dark-aware theme primitives.
-- Includes a widget test for the preview's local switch state.
-- Explicitly uses demo-only values. It does not call `BoxHost`, `BoxProfiles`, `BoxNodeSubscriptions`, `SingBoxNative`, the Rust Hub, or Android platform services.
+- Uses a restrained blue accent, soft surfaces and grouped rows.
+- Reads the real runtime status, selected profile and proxy-group snapshot through the versioned native bridge.
+- Has no write capabilities: service controls, profile selection, proxy-group selection and all configuration editing remain in Compose.
+- Shows an unavailable/retry state when the native host channel is absent; it never substitutes demo runtime state.
 
 ## Run
 
@@ -18,10 +19,19 @@ flutter analyze --fatal-infos
 flutter test
 ```
 
-## Integration status
+## Android host integration
 
-The Flutter module is now included as a Gradle source subproject (`:flutter`) and the Android app has a build dependency on it. This is build-time integration only: `MainActivity` still launches Compose, no `FlutterEngine` or `FlutterView` is attached to the production activity, and no MethodChannel/EventChannel is connected to `BoxHost` or the Rust Hub.
+The Tools page exposes **Prism UI preview**. Opening it lazily creates an Activity-owned `FlutterEngine` and attaches a `FlutterView` to the Compose destination. The existing `MainActivity` continues to own `BoxHost`, permission/activity-result launchers, external intents and the Android service lifecycle.
 
-All current Compose routes, VPN/TUN services, Android service lifecycle and FFI behavior remain untouched. Do not treat the demo switch or placeholder traffic values as real runtime state.
+The native bridge is deliberately read-only and versioned:
 
-The isolated Kotlin host and a temporary add-to-app build of the real SBR host have passed CI. The permanent Gradle wiring is now under CI verification. The next UI step is a versioned, read-only BoxHost bridge with parity checks against the existing Compose home screen before migrating any write-capable page.
+- MethodChannel `sbr/host.v1`: `capabilities.get`, `home.snapshot` and `profiles.snapshot`.
+- EventChannel `sbr/events.v1`: runtime status and proxy-group snapshots.
+- Profile reads use the side-effect-free `BoxProfiles.snapshot()`; opening this page does not create a default profile or repair the selected profile.
+- The Flutter route shares the existing `GroupsViewModel` and `BoxHost` rather than creating another service binding.
+
+The engine and bridge collectors are released when the preview route leaves composition or the Activity is destroyed. Activity resume/pause/stop and window-focus changes are forwarded to the engine lifecycle channel. This is an incremental read-only integration, not a replacement of the Compose host.
+
+## Frozen boundaries
+
+No Flutter code calls the Rust Core, FFI Hub or service-control APIs directly. No write channel is registered. VPN/TUN behavior, Android service startup/shutdown, permission handling, profile editing and every existing Compose route remain owned by the native application. Do not migrate write-capable pages until their read/write parity and failure semantics have dedicated tests.
