@@ -173,7 +173,6 @@ class _NodeManagementPageState extends State<NodeManagementPage> {
         ],
       ),
     );
-    controller.dispose();
     if (result == null || !mounted) return;
 
     final doc = document;

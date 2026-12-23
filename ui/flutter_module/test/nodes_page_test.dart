@@ -22,6 +22,16 @@ void main() {
   String? savedContent;
 
   setUp(() {
+    profileContent = '''
+{
+  "outbounds": [
+    {"type":"vless","tag":"node-a","server":"node.example","server_port":443,"uuid":"keep-me"},
+    {"type":"selector","tag":"proxy","outbounds":["node-a"]},
+    {"type":"direct","tag":"direct"}
+  ],
+  "route":{"final":"proxy","rules":[]}
+}
+''';
     savedContent = null;
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(channel, (call) async {
