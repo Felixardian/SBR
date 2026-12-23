@@ -339,14 +339,16 @@ class _SbrHomePageState extends State<SbrHomePage> {
             ),
             if (_editingProfile == null)
             Container(
-              padding: const EdgeInsets.fromLTRB(8, 8, 8, 6),
+              margin: const EdgeInsets.fromLTRB(14, 5, 14, 8),
+              padding: const EdgeInsets.fromLTRB(8, 8, 8, 7),
               decoration: BoxDecoration(
-                color: colors.surface,
-                border: Border(
-                  top: BorderSide(
-                    color: colors.outlineVariant.withValues(alpha: 0.45),
-                  ),
-                ),
+                color: colors.surface.withValues(alpha: .82),
+                borderRadius: BorderRadius.circular(26),
+                border: Border.all(color: colors.outlineVariant.withValues(alpha: .48)),
+                boxShadow: [
+                  BoxShadow(color: const Color(0xFF397FE8).withValues(alpha: .10),
+                    blurRadius: 24, offset: const Offset(0, 8)),
+                ],
               ),
               child: Row(
                 children: [
