@@ -44,7 +44,9 @@ internal fun FlutterPreviewPage(
         }
         onDispose {
             channel.setMethodCallHandler(null)
-            activity.releasePrismPreviewEngine(engine)
+            // The engine belongs to MainActivity, not this transient Compose
+            // destination. Detach the view above, but keep Dart state and host
+            // channels alive while the legacy shell is still the root.
         }
     }
     // Compose owns the Activity back dispatcher; forward it into Flutter so
