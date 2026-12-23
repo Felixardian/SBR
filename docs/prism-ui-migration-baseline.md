@@ -169,3 +169,58 @@ For each feature, record old route, old read source, old write/action source, Fl
 ## 8. Current decision
 
 No production Kotlin, Rust, AIDL, manifest or Gradle files are changed by this baseline commit. This commit only records the functional contract and audit map. Flutter/prism_ui dependencies and new UI code should not be added until bridge feasibility, package licensing and the four-page proof of concept have been reviewed.
+
+
+## 9. Test inventory verified from repository
+
+The current tree contains 18 Kotlin test files (17 Android instrumentation files and one JVM unit-test file), with 68 `@Test` cases observed.
+
+Coverage currently includes:
+
+- Compose navigation/widget behavior: swipe-to-delete, dropdown picker, rule-condition editing and picker flows.
+- Config semantics: DNS/route nested-condition round trips, invert/parallel conditions, rule import parsing, revision metadata, JSON formatting.
+- Inbound and transport semantics: protocol registry, defaults, protocol-specific users/TLS, unknown-field preservation, type-switch cleanup, validation and inbound-reference rename.
+- Provider/node/config transformations: host extraction/application, provider dialer overrides, detour/default semantics and group selection behavior.
+- Runtime/UI regressions: startup, service power feedback, QR scanner launch, profile DB thread safety and coroutine cancellation.
+- Hub transport: pending waiter completion on close, send-failure reopen/retry, timeout/cancel, reopen after close and invalidation of other waiters.
+
+Important existing tests to carry forward or replace with equivalent Flutter + Android integration coverage:
+
+- `MainActivityLaunchTest`: app reaches RESUMED and survives async initialization.
+- `ServicePowerTest`: power action is never silent; permission/error feedback is observable.
+- `QrScannerLaunchTest`: scanner route opens safely even without usable camera/ML Kit.
+- `ProfileDbThreadTest`: profile create/list/get/update/select/delete are safe when entered from the main thread.
+- `SaveCancellationTest`: cancellation is not misreported as a save failure; real failures remain visible.
+- `HubClientTest`: Hub session and request lifecycle behavior.
+
+These tests are not proof that every feature has end-to-end coverage. In particular, the inventory does not show a complete automated UI read/write matrix for all profile, provider, rule-set, DNS, inbound and backup flows.
+
+## 10. AIDL UI bridge contract inspected
+
+The actual UI AIDL files are under `app/src/main/aidl/io/nekohasekai/sfa/flutter/ipc/`:
+
+- `IBoxUiService.openSession(IBoxUiCallback)` opens a UI session.
+- `IBoxUiSession.submit(channel, ParcelFileDescriptor, requestId)`, `reply`, `replyUi`, and `close` are one-way calls.
+- `IBoxUiCallback.onMessage`, `onReply`, `onUiRequest`, and `onClosed(reason, recoverable)` deliver events, replies, platform requests and session closure.
+
+This is a concrete candidate transport boundary for Flutter, but not yet a complete Dart API. Before using it, specify and test:
+- message framing and JSON/schema versioning over the file descriptors;
+- ownership/closing rules for every ParcelFileDescriptor;
+- request ID uniqueness, pending-request cleanup and timeout/cancel behavior;
+- reconnect/recoverable-close semantics and event replay;
+- callback threading and marshaling to the Dart main isolate;
+- Android Activity attachment for permission, picker, clipboard, camera and intent requests.
+
+Do not add a second independent Hub session from Dart unless a measured design requirement justifies it.
+
+## 11. prism_ui package gate
+
+The package metadata currently identifies `prism_ui` 0.1.3, with Dart SDK minimum 3.10, a Flutter-only widget implementation (no native code), an unverified pub.dev uploader, and GPL-3.0 licensing. The repository's own LICENSE is also GPL-3.0-or-later, but includes an additional restriction on derivative works using the upstream application's name or implying association without consent.
+
+Before adding the dependency:
+- review the package's exact tagged source and NOTICE/third-party attribution;
+- confirm the project's intended distribution/licensing posture and preserve all upstream notices;
+- pin an exact version for the proof of concept rather than accepting an unconstrained future update;
+- evaluate API churn and maintenance risk because the package is early-stage and publisher verification is absent.
+
+This is a dependency-adoption gate, not a finding that GPL-3.0 is inherently incompatible with this repository's GPL-3.0 license.
