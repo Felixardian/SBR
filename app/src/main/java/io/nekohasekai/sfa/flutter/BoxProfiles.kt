@@ -211,7 +211,7 @@ internal class BoxProfiles(
             require(path in allowed) { "Unsupported DNS server field: $path" }
             require(value == null || value is String || value is Boolean) { "Invalid DNS server field: $path" }
             if (path == "server_port" && value is String && value.isNotBlank()) {
-                require(value.toLongOrNull() in 1L..65535L) { "DNS server port must be between 1 and 65535" }
+                require(value.toLongOrNull()?.let { it in 1L..65535L } == true) { "DNS server port must be between 1 and 65535" }
             }
         }
         val tag = (fields["tag"] as? String).orEmpty().trim()
