@@ -69,15 +69,15 @@ extension _SbrDashboardPage on _SbrHomePageState {
                 const Spacer(),
                 Container(
                   padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                  decoration: BoxDecoration(color: Colors.white.withValues(alpha: .13), borderRadius: BorderRadius.circular(30)),
+                  decoration: BoxDecoration(color: material.Colors.white.withValues(alpha: .13), borderRadius: BorderRadius.circular(30)),
                   child: Text(running ? 'PROTECTED' : 'DISCONNECTED',
-                    style: const TextStyle(color: Colors.white, fontSize: 9, fontWeight: FontWeight.w800, letterSpacing: 1)),
+                    style: const TextStyle(color: material.Colors.white, fontSize: 9, fontWeight: FontWeight.w800, letterSpacing: 1)),
                 ),
               ]),
               const SizedBox(height: 22),
               Text(selectedProfile?.name ?? '尚未选择配置',
                 maxLines: 1, overflow: TextOverflow.ellipsis,
-                style: const TextStyle(color: Colors.white, fontSize: 22, fontWeight: FontWeight.w800, letterSpacing: -.4)),
+                style: const TextStyle(color: material.Colors.white, fontSize: 22, fontWeight: FontWeight.w800, letterSpacing: -.4)),
               const SizedBox(height: 5),
               Text(running ? '代理服务正在保护此设备的网络连接' : '启动服务以开始代理网络流量',
                 style: const TextStyle(color: Color(0xFFD5E4FF), fontSize: 12)),
@@ -85,7 +85,7 @@ extension _SbrDashboardPage on _SbrHomePageState {
               SizedBox(width: double.infinity, height: 48,
                 child: material.FilledButton.icon(
                   style: material.FilledButton.styleFrom(
-                    backgroundColor: Colors.white, foregroundColor: const Color(0xFF174FAE),
+                    backgroundColor: material.Colors.white, foregroundColor: const Color(0xFF174FAE),
                     shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
                   ),
                   onPressed: _serviceActionBusy || snapshot == null || busy ? null : _toggleService,
