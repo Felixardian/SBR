@@ -49,8 +49,8 @@ void main() {
 
     expect(find.text('首页'), findsWidgets);
     expect(find.text('未运行'), findsOneWidget);
-    expect(find.text('启动'), findsOneWidget);
-    await tester.tap(find.text('启动'));
+    expect(find.text('启动代理服务'), findsOneWidget);
+    await tester.tap(find.text('启动代理服务'));
     await tester.pumpAndSettle();
     expect(calls.any((call) => call.method == 'service.start'), isTrue);
     expect(find.text('配置'), findsOneWidget);
