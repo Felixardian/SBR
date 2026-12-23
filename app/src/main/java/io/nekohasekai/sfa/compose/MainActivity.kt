@@ -49,6 +49,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.lifecycle.ViewModelProvider
+import io.nekohasekai.sfa.backend.connections.ConnectionsViewModel
+import io.nekohasekai.sfa.backend.log.LogViewModel
 import io.nekohasekai.libbox.Libbox
 import io.nekohasekai.sfa.backend.dashboard.groups.GroupsViewModel
 import io.nekohasekai.sfa.backend.model.Group
@@ -155,6 +158,8 @@ class MainActivity : ComponentActivity() {
             context = applicationContext,
             host = host,
             groupsViewModel = groupsViewModel,
+            connectionsViewModel = ViewModelProvider(this)[ConnectionsViewModel::class.java],
+            logViewModel = ViewModelProvider(this)[LogViewModel::class.java],
             profiles = BoxProfiles(applySelected = { host.applyProfile() }),
             scope = lifecycleScope,
         )

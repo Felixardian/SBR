@@ -702,6 +702,10 @@ internal fun LogsPage(status: Status, onBack: () -> Unit) {
     val vm: LogViewModel = viewModel()
     val state by vm.uiState.collectAsState()
     LaunchedEffect(status) { vm.updateServiceStatus(status) }
+    DisposableEffect(vm) {
+        vm.setVisible(true)
+        onDispose { vm.setVisible(false) }
+    }
     var query by remember { mutableStateOf("") }
     var paused by remember { mutableStateOf(false) }
     var snapshot by remember { mutableStateOf(state.logs) }

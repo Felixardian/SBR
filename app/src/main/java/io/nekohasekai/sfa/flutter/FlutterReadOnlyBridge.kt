@@ -6,6 +6,9 @@ import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import io.nekohasekai.sfa.backend.dashboard.groups.GroupsViewModel
+import io.nekohasekai.sfa.backend.connections.ConnectionsViewModel
+import io.nekohasekai.sfa.backend.log.LogViewModel
+import io.nekohasekai.sfa.backend.model.Connection
 import io.nekohasekai.sfa.backend.model.Group
 import io.nekohasekai.sfa.bg.TrafficGroup
 import io.nekohasekai.sfa.bg.TrafficPeriod
@@ -32,6 +35,8 @@ internal class FlutterReadOnlyBridge(
     private val context: Context,
     private val host: BoxHost,
     private val groupsViewModel: GroupsViewModel,
+    private val connectionsViewModel: ConnectionsViewModel,
+    private val logViewModel: LogViewModel,
     private val profiles: BoxProfiles,
     private val scope: CoroutineScope,
 ) : Closeable {
@@ -41,6 +46,8 @@ internal class FlutterReadOnlyBridge(
     @Volatile private var eventSink: EventChannel.EventSink? = null
     private var statusJob: Job? = null
     private var groupsJob: Job? = null
+    private var connectionsJob: Job? = null
+    private var logsJob: Job? = null
 
     init {
         methods.setMethodCallHandler(::handleMethodCall)
@@ -51,6 +58,8 @@ internal class FlutterReadOnlyBridge(
                 groupsJob?.cancel()
                 statusJob = scope.launch {
                     host.serviceStatus.collect { status ->
+                        connectionsViewModel.updateServiceStatus(status)
+                        logViewModel.updateServiceStatus(status)
                         emitEvent("runtime.status", mapOf("status" to status.name))
                     }
                 }
@@ -117,6 +126,48 @@ internal class FlutterReadOnlyBridge(
                     }
                 }
             }
+            "connections.start" -> {
+                connectionsViewModel.updateServiceStatus(host.serviceStatus.value)
+                connectionsViewModel.setVisible(true)
+                connectionsJob?.cancel()
+                connectionsJob = scope.launch {
+                    connectionsViewModel.uiState.collect { state ->
+                        emitEvent("connections.snapshot", connectionsToWire(state.allConnections, state.isLoading))
+                    }
+                }
+                result.success(true)
+            }
+            "connections.stop" -> {
+                connectionsJob?.cancel()
+                connectionsJob = null
+                connectionsViewModel.setVisible(false)
+                result.success(true)
+            }
+            "connections.snapshot" -> result.success(connectionsToWire(
+                connectionsViewModel.uiState.value.allConnections,
+                connectionsViewModel.uiState.value.isLoading,
+            ))
+            "logs.start" -> {
+                logViewModel.updateServiceStatus(host.serviceStatus.value)
+                logViewModel.setVisible(true)
+                logsJob?.cancel()
+                logsJob = scope.launch {
+                    logViewModel.uiState.collect { state ->
+                        emitEvent("logs.snapshot", logsToWire(state.logs, state.defaultLogLevel?.label))
+                    }
+                }
+                result.success(true)
+            }
+            "logs.stop" -> {
+                logsJob?.cancel()
+                logsJob = null
+                logViewModel.setVisible(false)
+                result.success(true)
+            }
+            "logs.snapshot" -> result.success(logsToWire(
+                logViewModel.uiState.value.logs,
+                logViewModel.uiState.value.defaultLogLevel?.label,
+            ))
             "traffic.snapshot" -> scope.launch {
                 val period = runCatching { trafficPeriodFromWire(call.argument("period")) }
                 period.onFailure { error ->
@@ -170,6 +221,12 @@ internal class FlutterReadOnlyBridge(
         groupsJob?.cancel()
         statusJob = null
         groupsJob = null
+        connectionsJob?.cancel()
+        logsJob?.cancel()
+        connectionsJob = null
+        logsJob = null
+        connectionsViewModel.setVisible(false)
+        logViewModel.setVisible(false)
         methods.setMethodCallHandler(null)
         events.setStreamHandler(null)
     }
@@ -179,8 +236,42 @@ internal class FlutterReadOnlyBridge(
         const val METHOD_CHANNEL = "sbr/host.v1"
         const val EVENT_CHANNEL = "sbr/events.v1"
         const val TRAFFIC_DATABASE_NAME = "traffic.db"
-        val READ_CAPABILITIES = listOf("home.snapshot", "profiles.snapshot", "traffic.snapshot")
+        val READ_CAPABILITIES = listOf("home.snapshot", "profiles.snapshot", "traffic.snapshot", "connections.snapshot", "logs.snapshot")
         val WRITE_CAPABILITIES = emptyList<String>()
+
+        internal fun connectionsToWire(connections: Map<String, Connection>, isLoading: Boolean): Map<String, Any?> =
+            mapOf(
+                "isLoading" to isLoading,
+                "connections" to connections.values.filter { it.closedAt == null }
+                    .sortedByDescending { it.createdAt }.take(200).map { connection ->
+                        mapOf(
+                            "id" to connection.id,
+                            "displayDestination" to connection.displayDestination,
+                            "destination" to connection.destination,
+                            "network" to connection.network,
+                            "outbound" to connection.outbound,
+                            "rule" to connection.rule,
+                            "chain" to connection.chain,
+                            "createdAt" to connection.createdAt,
+                            "uploadTotal" to connection.uploadTotal,
+                            "downloadTotal" to connection.downloadTotal,
+                            "packageName" to connection.processInfo?.packageNames?.firstOrNull().orEmpty(),
+                        )
+                    },
+            )
+
+        internal fun logsToWire(logs: List<io.nekohasekai.sfa.backend.log.ProcessedLogEntry>, defaultLevel: String?): Map<String, Any?> =
+            mapOf(
+                "defaultLevel" to defaultLevel,
+                "logs" to logs.takeLast(500).map { log ->
+                    mapOf(
+                        "id" to log.id,
+                        "level" to log.entry.level.label,
+                        "message" to log.entry.message,
+                        "receivedAt" to log.receivedAt,
+                    )
+                },
+            )
 
         internal fun trafficPeriodFromWire(value: String?): TrafficPeriod = when (value) {
             "today" -> TrafficPeriod.TODAY

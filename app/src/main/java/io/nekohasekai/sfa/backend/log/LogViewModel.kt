@@ -29,6 +29,9 @@ class LogViewModel :
             handler = this,
         )
     private val serviceStatusFlow = MutableStateFlow(Status.Stopped)
+    private val visibleFlow = MutableStateFlow(false)
+
+    fun setVisible(visible: Boolean) { visibleFlow.value = visible }
 
     init {
         viewModelScope.launch {
@@ -37,10 +40,11 @@ class LogViewModel :
                 RemoteControlManager.remoteServer,
                 RemoteControlManager.isConnected,
                 serviceStatusFlow,
+                visibleFlow,
                 BoxService.dashboardConfig,
-            ) { foreground, remoteServer, remoteConnected, status, config ->
+            ) { foreground, remoteServer, remoteConnected, status, visible, config ->
                 SessionTarget(
-                    connect = foreground &&
+                    connect = visible && foreground &&
                         if (remoteServer != null) remoteConnected else status == Status.Started && config != null,
                     remoteServerId = remoteServer?.id,
                     // libbox reports the default level when subscribing. Reloading
