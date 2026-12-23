@@ -203,7 +203,11 @@ The actual UI AIDL files are under `app/src/main/aidl/io/nekohasekai/sfa/flutter
 - `IBoxUiSession.submit(channel, ParcelFileDescriptor, requestId)`, `reply`, `replyUi`, and `close` are one-way calls.
 - `IBoxUiCallback.onMessage`, `onReply`, `onUiRequest`, and `onClosed(reason, recoverable)` deliver events, replies, platform requests and session closure.
 
-This is a concrete candidate transport boundary for Flutter, but not yet a complete Dart API. Before using it, specify and test:
+Important correction from repository-wide code search: these three AIDL interfaces are currently only declared as AIDL files. Searches for `IBoxUiService` and `IBoxUiSession` found no Kotlin/Java implementation or call sites; the only hits are the AIDL declarations themselves. The repository also has no `FlutterActivity`, `io.flutter.embedding` reference, Flutter Gradle plugin, or `pubspec.yaml`. Therefore this AIDL is a dormant interface sketch, not a functioning bridge that can be assumed reusable.
+
+The existing `MainActivity` constructs `BoxHost` directly and passes it an Activity-owned `handleRequestUi` callback for permissions and activity results. Any embedded Flutter UI must preserve that ActivityResult ownership and the BoxHost/service lifecycle. A practical first PoC should keep `MainActivity` and `BoxHost` as the Android host, embed a FlutterEngine/view, and expose a narrow, versioned MethodChannel/EventChannel facade to Dart; do not claim that this channel or the dormant AIDL is already implemented.
+
+Before using either transport, specify and test:
 - message framing and JSON/schema versioning over the file descriptors;
 - ownership/closing rules for every ParcelFileDescriptor;
 - request ID uniqueness, pending-request cleanup and timeout/cancel behavior;
