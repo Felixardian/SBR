@@ -31,7 +31,13 @@ The Flutter bridge must observe this existing flow. It must not infer status fro
 - `updatedAt`, `autoUpdate`, `interval`
 - `subscriptions`
 
-Important read/write boundary finding: `BoxProfiles.list()` calls `ensureDefault()` before returning rows. `ensureDefault()` may create a default profile or update its display name. Therefore `list()` is not a side-effect-free read API and must not be called by a supposedly read-only bridge snapshot. Add a separate side-effect-free snapshot method based on `ProfileManager.list()` if the Flutter Home screen needs the list; preserve the current `list()` behavior for existing callers until its consumers are audited.
+Important read/write boundary findings:
+
+- `BoxProfiles.list()` calls `ensureDefault()` before returning rows. `ensureDefault()` may create a default profile or update its display name. Therefore `list()` is not a side-effect-free read API and must not be called by a supposedly read-only bridge snapshot.
+- The existing Compose `App.reload()` is also not a read-only projection: it calls `profilesApi.ensureDefault()` and, if the selected profile no longer exists, chooses the first profile and persists the new selection with `Settings.saveProfileSelection()`. Do not reuse `reload()` as the Flutter snapshot implementation.
+- Add a separate side-effect-free snapshot method based on `ProfileManager.list()` and the current `Settings.selectedProfile`. If the selected ID is missing, report that mismatch in the snapshot; do not silently create, rename, select or repair a profile from the read-only bridge.
+
+Preserve the existing `list()` and Compose reload behavior for their current callers until those callers are separately audited.
 
 ### Outbound groups
 
