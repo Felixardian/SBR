@@ -289,3 +289,10 @@ A read-only scan of the current root `build.gradle.kts`, `app/build.gradle.kts`,
 References:
 - Flutter 3.50.1 plugin implementation: `packages/flutter_tools/gradle/src/main/kotlin/FlutterPlugin.kt` in `flutter/flutter`.
 - Official add-to-app repository setup: https://docs.flutter.dev/add-to-app/android/project-setup
+
+
+## 15. Read-only bridge contract and side-effect boundary
+
+The v1 proposal is recorded in `docs/flutter-bridge-contract.md`. It keeps `MainActivity`, `BoxHost`, the existing service process, `GroupsViewModel` and Kotlin ActivityResult handling as the owners of native state and lifecycle. The initial bridge is read-only and uses versioned MethodChannel/EventChannel envelopes.
+
+The boundary audit found that both `BoxProfiles.list()` and the Compose `App.reload()` path can mutate state while appearing to load data: they may create/rename the default profile or repair/persist a missing selected profile. A Flutter snapshot must not call either path. It needs a separate side-effect-free profile projection and must report a missing selected ID without silently repairing it. No bridge implementation or page migration has been committed yet.
