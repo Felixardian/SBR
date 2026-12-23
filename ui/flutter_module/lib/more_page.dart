@@ -361,5 +361,4 @@ extension _SbrMorePage on _SbrHomePageState {
             fontWeight: FontWeight.w600,
           ),
         );
-  }
 }
