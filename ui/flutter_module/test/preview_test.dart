@@ -8,7 +8,8 @@ void main() {
   ) async {
     await tester.pumpWidget(const SbrPreviewApp());
 
-    expect(find.text('Singbox R'), findsOneWidget);
+    // PrismApp.title is window metadata, not a rendered Text widget.
+    expect(find.text('网络代理控制面板'), findsOneWidget);
     expect(find.text('未运行'), findsOneWidget);
 
     await tester.tap(find.byType(Switch));
@@ -22,9 +23,6 @@ void main() {
   ) async {
     await tester.pumpWidget(const SbrPreviewApp());
 
-    expect(
-      find.textContaining('尚未连接 SBR 的 BoxHost 或 Rust Hub'),
-      findsOneWidget,
-    );
+    expect(find.textContaining('界面预览：数据为本地演示状态'), findsOneWidget);
   });
 }
