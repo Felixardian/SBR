@@ -230,7 +230,7 @@ class _SbrHomePreviewState extends State<SbrHomePreview> {
                           for (final group in snapshot.groups.groups)
                             ListRow(
                               title: Text(group.tag),
-                              subtitle: Text(group.displayType),
+                              subtitle: Text(_groupSummary(group)),
                               trailing: Text(
                                 group.selected.isEmpty ? '—' : group.selected,
                                 style: TextStyle(color: colors.onSurfaceVariant),
@@ -265,6 +265,20 @@ class _SbrHomePreviewState extends State<SbrHomePreview> {
           ),
       ),
     );
+  }
+
+  String _groupSummary(SbrProxyGroup group) {
+    final selected = group.items
+        .where((item) => item.tag == group.selected)
+        .firstOrNull;
+    final parts = <String>[
+      group.displayType,
+      '${group.items.length} 个节点',
+    ];
+    if (selected != null && selected.urlTestDelay > 0) {
+      parts.add('${selected.urlTestDelay} ms');
+    }
+    return parts.join(' · ');
   }
 
   Widget _sectionLabel(String label, dynamic colors) => Text(
