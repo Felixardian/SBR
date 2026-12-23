@@ -171,6 +171,13 @@ class _SbrHomePreviewState extends State<SbrHomePreview> {
           final logs = SbrLogsSnapshot.fromWire(event.payload);
           setState(() { _logs = logs; if (!_logsPaused) _visibleLogs = logs.logs; });
           break;
+        case 'connections.snapshot':
+          setState(() => _connections = SbrConnectionsSnapshot.fromWire(event.payload));
+          break;
+        case 'logs.snapshot':
+          final logs = SbrLogsSnapshot.fromWire(event.payload);
+          setState(() { _logs = logs; if (!_logsPaused) _visibleLogs = logs.logs; });
+          break;
       }
     } catch (error) {
       setState(() => _error = error);
@@ -231,7 +238,7 @@ class _SbrHomePreviewState extends State<SbrHomePreview> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          destinations[_selectedTab].$1,
+                          _selectedTab == 3 && _moreRoute != null ? (_moreRoute == 'connections' ? '连接管理' : '运行日志') : destinations[_selectedTab].$1,
                           style: const TextStyle(
                             fontSize: 30,
                             fontWeight: FontWeight.w700,
@@ -265,7 +272,7 @@ class _SbrHomePreviewState extends State<SbrHomePreview> {
               child: AnimatedSwitcher(
                 duration: const Duration(milliseconds: 220),
                 child: KeyedSubtree(
-                  key: ValueKey(_selectedTab),
+                  key: ValueKey('$_selectedTab:$_moreRoute'),
                   child: _selectedTab == 0
                       ? _buildHome(colors, snapshot, selectedProfile)
                       : _selectedTab == 1
@@ -292,7 +299,7 @@ class _SbrHomePreviewState extends State<SbrHomePreview> {
                     Expanded(
                       child: GestureDetector(
                         behavior: HitTestBehavior.opaque,
-                        onTap: () => setState(() => _selectedTab = i),
+                        onTap: () { if (i != 3 && _moreRoute != null) { unawaited(_stopMoreRoute(_moreRoute!)); _moreRoute = null; } setState(() => _selectedTab = i); },
                         child: Padding(
                           padding: const EdgeInsets.symmetric(vertical: 5),
                           child: Column(
@@ -653,7 +660,80 @@ class _SbrHomePreviewState extends State<SbrHomePreview> {
     );
   }
 
+  Future<void> _openMoreRoute(String route) async {
+    setState(() => _moreRoute = route);
+    try {
+      if (route == 'connections') {
+        await _bridge.startConnections();
+        final value = await _bridge.getConnectionsSnapshot();
+        if (mounted && _moreRoute == route) setState(() => _connections = value);
+      } else {
+        await _bridge.startLogs();
+        final value = await _bridge.getLogsSnapshot();
+        if (mounted && _moreRoute == route) {
+          setState(() { _logs = value; _visibleLogs = value.logs; _logsPaused = false; });
+        }
+      }
+    } catch (error) {
+      if (mounted) setState(() => _error = error);
+    }
+  }
+
+  Future<void> _stopMoreRoute(String route) async {
+    if (route == 'connections') {
+      await _bridge.stopConnections();
+    } else {
+      await _bridge.stopLogs();
+    }
+  }
+
   Widget _buildMore(dynamic colors) {
+    if (_moreRoute == 'connections') {
+      final items = _connections?.connections ?? const <SbrConnectionSummary>[];
+      final filtered = items.where((item) =>
+        item.displayDestination.toLowerCase().contains(_connectionQuery.toLowerCase()) ||
+        item.outbound.toLowerCase().contains(_connectionQuery.toLowerCase())).toList();
+      return ListView(
+        padding: const EdgeInsets.all(20),
+        children: [
+          GestureDetector(onTap: () { unawaited(_stopMoreRoute('connections')); setState(() => _moreRoute = null); }, child: const Text('‹ 更多功能')),
+          TextField(onChanged: (value) => setState(() => _connectionQuery = value), decoration: const InputDecoration(hintText: '搜索主机 / 出站')),
+          Text('活动连接（' + filtered.length.toString() + '）'),
+          if (_connections == null) const Text('正在读取连接…'),
+          if (_connections != null && filtered.isEmpty) const Text('暂无活动连接'),
+          for (final item in filtered)
+            ListRow(
+              title: Text(item.displayDestination.isEmpty ? item.destination : item.displayDestination),
+              subtitle: Text(item.network + ' · ' + (item.chain.isEmpty ? item.outbound : item.chain.join(' → ')) + ' · ' + item.rule),
+              trailing: Text(_formatBytes(item.uploadTotal + item.downloadTotal)),
+            ),
+        ],
+      );
+    }
+    if (_moreRoute == 'logs') {
+      final filtered = _visibleLogs.where((item) => item.message.toLowerCase().contains(_logQuery.toLowerCase())).toList().reversed.toList();
+      return ListView(
+        padding: const EdgeInsets.all(20),
+        children: [
+          GestureDetector(onTap: () { unawaited(_stopMoreRoute('logs')); setState(() => _moreRoute = null); }, child: const Text('‹ 更多功能')),
+          Row(children: [
+            Expanded(child: TextField(onChanged: (value) => setState(() => _logQuery = value), decoration: const InputDecoration(hintText: '搜索日志'))),
+            GestureDetector(
+              onTap: () => setState(() { _logsPaused = !_logsPaused; if (!_logsPaused) _visibleLogs = _logs?.logs ?? const []; }),
+              child: Padding(padding: const EdgeInsets.all(12), child: Text(_logsPaused ? '继续' : '暂停')),
+            ),
+          ]),
+          Text('日志（' + filtered.length.toString() + '）'),
+          if (_logs == null) const Text('正在读取日志…'),
+          if (_logs != null && filtered.isEmpty) const Text('暂无日志'),
+          for (final item in filtered)
+            ListRow(
+              title: Text(item.level + ' · ' + DateTime.fromMillisecondsSinceEpoch(item.receivedAt).toLocal().toIso8601String().substring(11, 19)),
+              subtitle: Text(item.message),
+            ),
+        ],
+      );
+    }
     return ListView(
       key: const PageStorageKey('more'),
       padding: const EdgeInsets.fromLTRB(20, 8, 20, 28),
@@ -662,31 +742,17 @@ class _SbrHomePreviewState extends State<SbrHomePreview> {
         const SizedBox(height: 10),
         Surface(
           color: colors.surfaceContainer,
-          child: Column(
-            children: [
-              const ListRow(
-                title: Text('连接管理'),
-                subtitle: Text('保留原生 Compose 完整功能'),
-                trailing: Text('原生'),
-              ),
-              const ListRow(
-                title: Text('运行日志'),
-                subtitle: Text('保留原生 Compose 完整功能'),
-                trailing: Text('原生'),
-              ),
-              const ListRow(
-                title: Text('规则、DNS 与入站'),
-                subtitle: Text('配置可视化读写暂不迁移'),
-                trailing: Text('原生'),
-              ),
-            ],
-          ),
+          child: Column(children: [
+            GestureDetector(behavior: HitTestBehavior.opaque, onTap: () => unawaited(_openMoreRoute('connections')),
+              child: const ListRow(title: Text('连接管理'), subtitle: Text('实时活动连接、流量与出站信息'), trailing: Text('查看'))),
+            GestureDetector(behavior: HitTestBehavior.opaque, onTap: () => unawaited(_openMoreRoute('logs')),
+              child: const ListRow(title: Text('运行日志'), subtitle: Text('实时日志、搜索与暂停查看'), trailing: Text('查看'))),
+            const ListRow(title: Text('规则、DNS 与入站'), subtitle: Text('配置可视化读写暂不迁移'), trailing: Text('原生')),
+          ]),
         ),
         const SizedBox(height: 18),
-        Text(
-          'Prism UI 正在逐页替换展示层。涉及服务控制、配置写入和系统权限的操作继续由原生宿主负责。',
-          style: TextStyle(color: colors.onSurfaceVariant, fontSize: 12),
-        ),
+        Text('服务控制、配置写入和系统权限仍由原生宿主负责。',
+          style: TextStyle(color: colors.onSurfaceVariant, fontSize: 12)),
       ],
     );
   }
