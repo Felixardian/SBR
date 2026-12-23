@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter/material.dart' as material;
 import 'package:flutter/widgets.dart';
 import 'package:prism_ui/prism_ui.dart';
+import 'package:sbr_flutter_ui/route_condition_tree.dart';
 
 class RouteRulesEditor extends StatefulWidget {
   const RouteRulesEditor({super.key, required this.content, required this.saving, required this.onSave});
@@ -38,27 +39,9 @@ class _RouteRulesEditorState extends State<RouteRulesEditor> {
     final target = rule['outbound'] ?? rule['outbounds'] ?? rule['server'];
     return [if (action != null && action.isNotEmpty) action, if (target != null) target.toString(), if (conditions.isEmpty) '无条件' else conditions.take(3).join(' · ')].join('  ·  ');
   }
-  Future<Map<String, dynamic>?> _editRule(Map<String, dynamic> initial) async {
-    final controller = material.TextEditingController(text: const JsonEncoder.withIndent('  ').convert(initial));
-    try {
-      return await material.showDialog<Map<String, dynamic>>(context: context, builder: (dialogContext) => material.AlertDialog(
-        title: const Text('编辑路由规则 JSON'),
-        content: SizedBox(width: 720, child: material.TextField(controller: controller, autofocus: true, minLines: 12, maxLines: 22, keyboardType: TextInputType.multiline, style: const TextStyle(fontFamily: 'monospace', fontSize: 12), decoration: const material.InputDecoration(border: material.OutlineInputBorder(), helperText: '保留 sing-box route rule 的原始字段；未知字段不会被过滤。'))),
-        actions: [
-          material.TextButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('取消')),
-          material.FilledButton(onPressed: () {
-            try {
-              final value = jsonDecode(controller.text);
-              if (value is! Map<String, dynamic>) throw const FormatException('规则必须是 JSON 对象');
-              Navigator.pop(dialogContext, value);
-            } on FormatException catch (error) {
-              material.ScaffoldMessenger.maybeOf(dialogContext)?.showSnackBar(material.SnackBar(content: Text(error.message)));
-            }
-          }, child: const Text('应用')),
-        ],
-      ));
-    } finally { controller.dispose(); }
-  }
+  Future<Map<String, dynamic>?> _editRule(Map<String, dynamic> initial) =>
+      RouteConditionTreeDialog.show(context, initial);
+
   Future<void> _mutate(int? index) async {
     if (widget.saving) return;
     final initial = index == null ? <String, dynamic>{'action':'route','outbound':'direct','domain_suffix':<String>[]} : Map<String, dynamic>.from(_rules[index] as Map);
@@ -119,7 +102,7 @@ class _RouteRulesEditorState extends State<RouteRulesEditor> {
             title: Text('保留的非对象项 #${index + 1}'), subtitle: Text(jsonEncode(_rules[index]), maxLines: 2, overflow: TextOverflow.ellipsis),
           ))),
       const SizedBox(height: 12),
-      Text('支持新增、完整 JSON 编辑、删除和规则顺序调整。保存只替换 route.rules，保留 route 及配置根节点的其他字段；数组中的非对象项和规则未知字段均保留。禁用、撤销及可视化条件树编辑仍可在原生页面完成。', style: TextStyle(color: colors.onSurfaceVariant, fontSize: 12)),
+      Text('支持新增、可视化条件树编辑、完整 JSON 字段保留、删除和规则顺序调整。逻辑条件支持 AND / OR、嵌套组合与反转；未知规则字段和数组非对象项保留。禁用与撤销仍由原生页面负责。', style: TextStyle(color: colors.onSurfaceVariant, fontSize: 12)),
     ]);
   }
 }
