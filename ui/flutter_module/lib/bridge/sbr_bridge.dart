@@ -457,6 +457,50 @@ class SbrBridgeClient {
     return SbrProfilesSnapshot.fromWire(map['profiles']);
   }
 
+  Future<SbrProfilesSnapshot> _profileAction(
+    String method, [
+    WireMap arguments = const {},
+  ]) async {
+    final result = await _methods.invokeMapMethod<String, Object?>(
+      method,
+      arguments,
+    );
+    final map = _wireMap(result, 'profile operation response');
+    _checkSchema(map);
+    return SbrProfilesSnapshot.fromWire(map);
+  }
+
+  Future<SbrProfilesSnapshot> selectProfile(int id) =>
+      _profileAction('profiles.select', {'id': id});
+
+  Future<SbrProfilesSnapshot> renameProfile(int id, String name) =>
+      _profileAction('profiles.rename', {'id': id, 'name': name});
+
+  Future<SbrProfilesSnapshot> deleteProfile(int id) =>
+      _profileAction('profiles.delete', {'id': id});
+
+  Future<SbrProfilesSnapshot> updateProfile(int id) =>
+      _profileAction('profiles.update', {'id': id});
+
+  Future<SbrProfilesSnapshot> createProfile(String name) =>
+      _profileAction('profiles.create', {'name': name});
+
+  Future<SbrProfilesSnapshot> importProfileUrl({
+    required String name,
+    required String url,
+    int interval = 360,
+    bool autoUpdate = false,
+  }) =>
+      _profileAction('profiles.importUrl', {
+        'name': name,
+        'url': url,
+        'interval': interval,
+        'autoUpdate': autoUpdate,
+      });
+
+  Future<SbrProfilesSnapshot> copyProfile(int id, String name) =>
+      _profileAction('profiles.copy', {'id': id, 'name': name});
+
   Future<void> startConnections() async {
     await _methods.invokeMethod<bool>('connections.start');
   }
