@@ -9,7 +9,6 @@ import io.nekohasekai.sfa.backend.model.Group
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.collect
-import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.Dispatchers
@@ -46,12 +45,12 @@ internal class FlutterReadOnlyBridge(
                 statusJob?.cancel()
                 groupsJob?.cancel()
                 statusJob = scope.launch {
-                    host.serviceStatus.distinctUntilChanged().collect { status ->
+                    host.serviceStatus.collect { status ->
                         emitEvent("runtime.status", mapOf("status" to status.name))
                     }
                 }
                 groupsJob = scope.launch {
-                    groupsViewModel.uiState.distinctUntilChanged().collect { state ->
+                    groupsViewModel.uiState.collect { state ->
                         emitEvent("groups.snapshot", groupsToWire(state.groups, state.isLoading))
                     }
                 }
