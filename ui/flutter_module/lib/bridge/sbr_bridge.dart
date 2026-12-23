@@ -476,7 +476,6 @@ class SbrBridgeClient {
   Future<SbrProfilesSnapshot> getProfilesSnapshot() async {
     final result = await _methods.invokeMapMethod<String, Object?>(
       'profiles.snapshot',
-      'profiles.detail',
     );
     final map = _wireMap(result, 'profiles response');
     _checkSchema(map);
@@ -581,6 +580,15 @@ class SbrBridgeClient {
   Future<SbrProfilesSnapshot> copyProfile(int id, String name) =>
       _profileAction('profiles.copy', {'id': id, 'name': name});
 
+  Future<void> selectOutbound(String group, String outbound) async {
+    if (group.trim().isEmpty || outbound.trim().isEmpty) {
+      throw ArgumentError('Proxy group and outbound must not be empty');
+    }
+    await _methods.invokeMethod<bool>(
+      'groups.select',
+      {'group': group, 'outbound': outbound},
+    );
+  }
   Future<void> startConnections() async {
     await _methods.invokeMethod<bool>('connections.start');
   }
