@@ -5,6 +5,8 @@ on:
     branches: [ui/prism-ui-migration]
     paths:
       - "ui/flutter_module/**"
+      - "ui/android_add_to_app_smoke/**"
+      - "gradle/wrapper/gradle-wrapper.properties"
       - ".github/workflows/prism-ui.yml"
   pull_request:
     branches: [ui/prism-ui-migration]
@@ -46,3 +48,30 @@ jobs:
       - name: Test Prism UI preview
         working-directory: ui/flutter_module
         run: flutter test --reporter expanded
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - uses: android-actions/setup-android@v3
+        with:
+          log-accepted-android-sdk-licenses: false
+          packages: >-
+            platform-tools
+            platforms;android-37.2
+            build-tools;37.0.0
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-read-only: false
+
+      - name: Configure Flutter SDK for isolated add-to-app host
+        run: |
+          printf 'flutter.sdk=%s\\n' "$FLUTTER_ROOT" > ui/android_add_to_app_smoke/local.properties
+
+      - name: Build isolated Kotlin host with embedded Flutter module
+        run: |
+          ./gradlew -p ui/android_add_to_app_smoke :app:assembleDebug \\
+            --no-daemon --console=plain --max-workers=2 \\
+            '-Dorg.gradle.jvmargs=-Xmx4g -Dfile.encoding=UTF-8'
