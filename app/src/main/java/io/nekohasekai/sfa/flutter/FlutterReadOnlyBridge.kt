@@ -6,7 +6,6 @@ import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import io.nekohasekai.sfa.backend.dashboard.groups.GroupsViewModel
 import io.nekohasekai.sfa.backend.model.Group
-import io.nekohasekai.sfa.bg.BoxService
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.collect
@@ -73,8 +72,8 @@ internal class FlutterReadOnlyBridge(
             "capabilities.get" -> result.success(
                 mapOf(
                     "schemaVersion" to SCHEMA_VERSION,
-                    "readCapabilities" to listOf("home.snapshot", "profiles.snapshot"),
-                    "writeCapabilities" to emptyList<String>(),
+                    "readCapabilities" to READ_CAPABILITIES,
+                    "writeCapabilities" to WRITE_CAPABILITIES,
                 ),
             )
             "home.snapshot" -> scope.launch {
@@ -142,6 +141,8 @@ internal class FlutterReadOnlyBridge(
         const val SCHEMA_VERSION = 1
         const val METHOD_CHANNEL = "sbr/host.v1"
         const val EVENT_CHANNEL = "sbr/events.v1"
+        val READ_CAPABILITIES = listOf("home.snapshot", "profiles.snapshot")
+        val WRITE_CAPABILITIES = emptyList<String>()
 
         internal fun groupsToWire(groups: List<Group>, isLoading: Boolean): Map<String, Any> =
             mapOf(
