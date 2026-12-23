@@ -56,15 +56,16 @@ class FlutterReadOnlyBridgeTest {
     }
 
     @Test
-    fun readOnlyBridgeDoesNotAdvertiseWriteCapabilities() {
-        // The bridge v1 contract is intentionally read-only. Keep this
-        // assertion next to the native wire projection tests so future
-        // write methods require an explicit contract/test change.
+    fun bridgeAdvertisesOnlyNarrowProfileWrites() {
+        // Profile writes delegate to existing BoxProfiles operations only.
         assertEquals(
             listOf("home.snapshot", "profiles.snapshot", "traffic.snapshot", "connections.snapshot", "logs.snapshot"),
             FlutterReadOnlyBridge.READ_CAPABILITIES,
         )
-        assertTrue(FlutterReadOnlyBridge.WRITE_CAPABILITIES.isEmpty())
+        assertEquals(
+            listOf("profiles.select", "profiles.rename", "profiles.delete", "profiles.update", "profiles.create", "profiles.importUrl", "profiles.copy"),
+            FlutterReadOnlyBridge.WRITE_CAPABILITIES,
+        )
         assertFalse(FlutterReadOnlyBridge.WRITE_CAPABILITIES.contains("profiles.save"))
         assertFalse(FlutterReadOnlyBridge.WRITE_CAPABILITIES.contains("groups.select"))
         assertFalse(FlutterReadOnlyBridge.WRITE_CAPABILITIES.contains("service.start"))
