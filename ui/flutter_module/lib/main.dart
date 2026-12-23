@@ -656,13 +656,13 @@ class _SbrHomePreviewState extends State<SbrHomePreview> {
           children: [
             material.OutlinedButton.icon(
               onPressed: _profileActionBusy ? null : _createProfile,
-              icon: const Icon(Icons.add, size: 18),
+              icon: const Icon(material.Icons.add, size: 18),
               label: const Text('新建本地'),
             ),
             const SizedBox(width: 8),
             material.OutlinedButton.icon(
               onPressed: _profileActionBusy ? null : _importProfileUrl,
-              icon: const Icon(Icons.link, size: 18),
+              icon: const Icon(material.Icons.link, size: 18),
               label: const Text('导入 URL'),
             ),
             const Spacer(),
@@ -681,7 +681,7 @@ class _SbrHomePreviewState extends State<SbrHomePreview> {
             child: Column(
               children: [
                 for (var index = 0; index < profiles.length; index++) ...[
-                  if (index > 0) const Divider(height: 1),
+                  if (index > 0) const material.Divider(height: 1),
                   Builder(builder: (context) {
                     final profile = profiles[index];
                     final isSelected = profile.id == selectedId;
