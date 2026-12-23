@@ -275,7 +275,9 @@ class _ProviderManagementPageState extends State<ProviderManagementPage> {
         const Spacer(), IconButton(onPressed: loading ? null : load, icon: const Icon(Icons.refresh)),
         FilledButton.icon(onPressed: loading || document == null ? null : () => edit(), icon: const Icon(Icons.add), label: const Text('添加'))]),
       if (loading) const LinearProgressIndicator(),
-      if (items.isNotEmpty) TextField(
+      if (items.isNotEmpty) Material(
+        color: Theme.of(context).colorScheme.surface,
+        child: TextField(
         onChanged: (value) => setState(() => query = value),
         decoration: InputDecoration(
           prefixIcon: const Icon(Icons.search),
@@ -285,7 +287,7 @@ class _ProviderManagementPageState extends State<ProviderManagementPage> {
             onPressed: () => setState(() => query = ''),
           ),
         ),
-      ),
+      )),
       if (error != null) Text('操作失败：$error', style: TextStyle(color: Theme.of(context).colorScheme.error)),
       if (!loading && items.isEmpty) const Padding(padding: EdgeInsets.all(20), child: Text('当前配置没有 Provider。')),
       if (!loading && items.isNotEmpty && visibleItems.isEmpty)
