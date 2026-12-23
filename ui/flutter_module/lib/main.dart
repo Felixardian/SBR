@@ -20,6 +20,7 @@ import 'package:sbr_flutter_ui/rulesets_page.dart';
 import 'package:sbr_flutter_ui/nodes_page.dart';
 import 'package:sbr_flutter_ui/groups_page.dart';
 import 'package:sbr_flutter_ui/system_settings_page.dart';
+import 'package:sbr_flutter_ui/legacy_tools_page.dart';
 
 class _QrScannerPage extends material.StatefulWidget {
   const _QrScannerPage();
@@ -136,6 +137,9 @@ class _SbrHomePreviewState extends State<SbrHomePreview> {
   bool _trafficLoading = true;
   String? _moreRoute;
   SbrConnectionsSnapshot? _connections;
+  WireMap? _remoteSnapshot;
+  WireMap? _stunSnapshot;
+  WireMap? _tailscaleRuntime;
   SbrLogsSnapshot? _logs;
   String _connectionQuery = '';
   String _connectionNetwork = 'all';
@@ -285,6 +289,15 @@ class _SbrHomePreviewState extends State<SbrHomePreview> {
           final logs = SbrLogsSnapshot.fromWire(event.payload);
           setState(() { _logs = logs; if (!_logsPaused) _visibleLogs = logs.logs; });
           break;
+        case 'remote.snapshot':
+          setState(() => _remoteSnapshot = event.payload);
+          break;
+        case 'stun.snapshot':
+          setState(() => _stunSnapshot = event.payload);
+          break;
+        case 'tailscale.snapshot':
+          setState(() => _tailscaleRuntime = event.payload);
+          break;
       }
     } catch (error) {
       setState(() => _error = error);
@@ -343,7 +356,18 @@ class _SbrHomePreviewState extends State<SbrHomePreview> {
   }
 
   Future<void> _importProfileFile() async {
-    await _runProfileAction(() => _bridge.importProfileFile());
+    if (_profileActionBusy) return;
+    setState(() => _profileActionBusy = true);
+    try {
+      final result = await _bridge.importProfileFile();
+      if (!mounted || result['imported'] != true || _snapshot == null) return;
+      final profiles = SbrProfilesSnapshot.fromWire(result['profiles']);
+      setState(() => _snapshot = _snapshot!.copyWith(profiles: profiles));
+    } catch (error) {
+      if (mounted) setState(() => _error = error);
+    } finally {
+      if (mounted) setState(() => _profileActionBusy = false);
+    }
   }
 
   Future<void> _scanAndImportProfile() async {
@@ -1988,6 +2012,31 @@ class _SbrHomePreviewState extends State<SbrHomePreview> {
       key: const ValueKey('system-settings'), bridge: _bridge,
       onBack: () => setState(() => _moreRoute = null),
     );
+    if (const {'backup', 'remote', 'diagnostics', 'tailscale', 'warp', 'about'}.contains(_moreRoute)) {
+      final profileId = _snapshot?.profiles.selectedProfileId ?? -1;
+      if (const {'backup', 'tailscale', 'warp'}.contains(_moreRoute) && profileId <= 0) {
+        return ListView(padding: const EdgeInsets.all(20), children: [
+          GestureDetector(onTap: () => setState(() => _moreRoute = null), child: const Text('‹ 更多功能')),
+          _emptyPanel('请先创建并选择一个配置。', colors),
+        ]);
+      }
+      final profileName = _snapshot?.profiles.profiles
+          .where((profile) => profile.id == profileId)
+          .map((profile) => profile.name)
+          .firstOrNull ?? '配置';
+      return LegacyToolPage(
+        key: ValueKey('tool-$_moreRoute-$profileId'),
+        route: _moreRoute!,
+        bridge: _bridge,
+        profileId: profileId,
+        profileName: profileName,
+        remoteSnapshot: _remoteSnapshot,
+        stunSnapshot: _stunSnapshot,
+        tailscaleRuntime: _tailscaleRuntime,
+        onBack: () => setState(() => _moreRoute = null),
+        onChanged: () => unawaited(_refreshProfiles()),
+      );
+    }
     if (_moreRoute == 'providers' || _moreRoute == 'rulesets' || _moreRoute == 'nodes' || _moreRoute == 'groups') {
       final profileId = _snapshot?.profiles.selectedProfileId ?? -1;
       if (profileId <= 0) {
@@ -2170,6 +2219,18 @@ class _SbrHomePreviewState extends State<SbrHomePreview> {
               child: const ListRow(title: Text('入站管理'), subtitle: Text('入站列表、新增、编辑与删除'), trailing: Text('编辑'))),
             GestureDetector(behavior: HitTestBehavior.opaque, onTap: _openRouteRulesEditor,
               child: const ListRow(title: Text('路由规则'), subtitle: Text('规则列表、JSON 编辑、排序与删除'), trailing: Text('编辑'))),
+            GestureDetector(behavior: HitTestBehavior.opaque, onTap: () => unawaited(_openMoreRoute('backup')),
+              child: const ListRow(title: Text('备份与恢复'), subtitle: Text('导出当前配置 JSON，或从文件恢复为新配置'), trailing: Text('文件'))),
+            GestureDetector(behavior: HitTestBehavior.opaque, onTap: () => unawaited(_openMoreRoute('remote')),
+              child: const ListRow(title: Text('远程控制'), subtitle: Text('远程服务器管理、连接与断开'), trailing: Text('管理'))),
+            GestureDetector(behavior: HitTestBehavior.opaque, onTap: () => unawaited(_openMoreRoute('diagnostics')),
+              child: const ListRow(title: Text('诊断'), subtitle: Text('STUN / NAT、路由匹配、端点探测与 DNS'), trailing: Text('测试'))),
+            GestureDetector(behavior: HitTestBehavior.opaque, onTap: () => unawaited(_openMoreRoute('tailscale')),
+              child: const ListRow(title: Text('Tailscale'), subtitle: Text('Endpoint 配置、运行状态与设备列表'), trailing: Text('设置'))),
+            GestureDetector(behavior: HitTestBehavior.opaque, onTap: () => unawaited(_openMoreRoute('warp')),
+              child: const ListRow(title: Text('WARP'), subtitle: Text('注册 WireGuard、HTTP/2 或 HTTP/3 节点'), trailing: Text('注册'))),
+            GestureDetector(behavior: HitTestBehavior.opaque, onTap: () => unawaited(_openMoreRoute('about')),
+              child: const ListRow(title: Text('关于'), subtitle: Text('应用版本、内核版本与项目仓库'), trailing: Text('信息'))),
           ]),
         ),
         const SizedBox(height: 18),

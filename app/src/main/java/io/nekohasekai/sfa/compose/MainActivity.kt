@@ -52,6 +52,8 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.ViewModelProvider
 import io.nekohasekai.sfa.backend.connections.ConnectionsViewModel
 import io.nekohasekai.sfa.backend.log.LogViewModel
+import io.nekohasekai.sfa.backend.tools.STUNTestViewModel
+import io.nekohasekai.sfa.backend.tools.TailscaleStatusViewModel
 import io.nekohasekai.libbox.Libbox
 import io.nekohasekai.sfa.backend.dashboard.groups.GroupsViewModel
 import io.nekohasekai.sfa.backend.model.Group
@@ -147,6 +149,12 @@ class MainActivity : ComponentActivity() {
     private var prismPreviewEngine: FlutterEngine? = null
     private var prismPreviewBridge: FlutterReadOnlyBridge? = null
     private var profileFileDeferred: CompletableDeferred<Pair<String, String>?>? = null
+    private var profileExportDeferred: CompletableDeferred<Uri?>? = null
+    private val profileExportLauncher = registerForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+        val deferred = profileExportDeferred
+        profileExportDeferred = null
+        deferred?.complete(uri)
+    }
     private val profileFileLauncher = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         val deferred = profileFileDeferred
         profileFileDeferred = null
@@ -170,6 +178,14 @@ class MainActivity : ComponentActivity() {
                     .onFailure { deferred?.completeExceptionally(it) }
             }
         }
+    }
+
+    internal suspend fun pickProfileExportFile(fileName: String): Uri? {
+        check(profileExportDeferred == null) { "A profile export picker is already open" }
+        val deferred = CompletableDeferred<Uri?>()
+        profileExportDeferred = deferred
+        profileExportLauncher.launch(fileName)
+        return deferred.await()
     }
 
     internal suspend fun pickProfileFile(): Pair<String, String>? {
@@ -207,6 +223,9 @@ class MainActivity : ComponentActivity() {
             subscriptions = subscriptionsApi,
             ruleSets = ruleSetsApi,
             importProfileFile = ::pickProfileFile,
+            exportProfileFile = ::pickProfileExportFile,
+            stunTestViewModel = ViewModelProvider(this)[STUNTestViewModel::class.java],
+            tailscaleStatusViewModel = ViewModelProvider(this)[TailscaleStatusViewModel::class.java],
             scope = lifecycleScope,
         )
         prismPreviewEngine = engine

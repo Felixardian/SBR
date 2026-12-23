@@ -503,7 +503,7 @@ class SbrBridgeEvent {
     final map = _wireMap(value, 'event');
     _checkSchema(map);
     final name = _string(map['event'], 'event');
-    if (!const {'runtime.status', 'groups.snapshot', 'profile.selection', 'connections.snapshot', 'logs.snapshot'}
+    if (!const {'runtime.status', 'groups.snapshot', 'profile.selection', 'connections.snapshot', 'logs.snapshot', 'remote.snapshot', 'stun.snapshot', 'tailscale.snapshot'}
         .contains(name)) {
       throw FormatException('Unknown bridge event: $name');
     }
@@ -746,8 +746,172 @@ class SbrBridgeClient {
   Future<SbrProfilesSnapshot> updateProfile(int id) =>
       _profileAction('profiles.update', {'id': id});
 
-  Future<SbrProfilesSnapshot> importProfileFile() =>
-      _profileAction('profiles.importFile');
+  Future<WireMap> importProfileFile() async {
+    final map = _wireMap(await _methods.invokeMethod<Object?>('profiles.importFile'), 'profile file import');
+    _checkSchema(map);
+    return map;
+  }
+
+  Future<WireMap> exportProfileFile({required int profileId, required String fileName}) async {
+    final map = _wireMap(await _methods.invokeMethod<Object?>('profiles.exportFile', {
+      'profileId': profileId, 'fileName': fileName,
+    }), 'profile export');
+    _checkSchema(map);
+    return map;
+  }
+
+  Future<WireMap> getRemoteSnapshot() async {
+    final map = _wireMap(await _methods.invokeMethod<Object?>('remote.snapshot'), 'remote snapshot');
+    _checkSchema(map);
+    return map;
+  }
+
+  Future<void> startRemote() async => _methods.invokeMethod<void>('remote.start');
+  Future<void> stopRemote() async => _methods.invokeMethod<void>('remote.stop');
+
+  Future<WireMap> saveRemoteServer(WireMap values) async {
+    final map = _wireMap(await _methods.invokeMethod<Object?>('remote.save', values), 'remote server save');
+    _checkSchema(map);
+    return map;
+  }
+
+  Future<WireMap> deleteRemoteServer(int id) async {
+    final map = _wireMap(await _methods.invokeMethod<Object?>('remote.delete', {'id': id}), 'remote server deletion');
+    _checkSchema(map);
+    return map;
+  }
+
+  Future<WireMap> restoreRemoteServer(String undoToken) async {
+    final token = undoToken.trim();
+    if (token.isEmpty) throw ArgumentError.value(undoToken, 'undoToken');
+    final map = _wireMap(await _methods.invokeMethod<Object?>('remote.restore', {
+      'undoToken': token,
+    }), 'remote server restore');
+    _checkSchema(map);
+    return map;
+  }
+
+  Future<WireMap> connectRemoteServer(int id) async {
+    final map = _wireMap(await _methods.invokeMethod<Object?>('remote.connect', {'id': id}), 'remote connection');
+    _checkSchema(map);
+    return map;
+  }
+
+  Future<WireMap> disconnectRemoteServer() async {
+    final map = _wireMap(await _methods.invokeMethod<Object?>('remote.disconnect'), 'remote disconnection');
+    _checkSchema(map);
+    return map;
+  }
+
+  Future<WireMap> getStunSnapshot() async {
+    final map = _wireMap(await _methods.invokeMethod<Object?>('stun.snapshot'), 'STUN snapshot');
+    _checkSchema(map);
+    return map;
+  }
+
+  Future<WireMap> updateStun({String? server, String? outbound}) async {
+    final map = _wireMap(await _methods.invokeMethod<Object?>('stun.update', {
+      if (server != null) 'server': server,
+      if (outbound != null) 'outbound': outbound,
+    }), 'STUN update');
+    _checkSchema(map);
+    return map;
+  }
+
+  Future<WireMap> startStunTest() async {
+    final map = _wireMap(await _methods.invokeMethod<Object?>('stun.start'), 'STUN start');
+    _checkSchema(map);
+    return map;
+  }
+
+  Future<WireMap> cancelStunTest() async {
+    final map = _wireMap(await _methods.invokeMethod<Object?>('stun.cancel'), 'STUN cancellation');
+    _checkSchema(map);
+    return map;
+  }
+
+  Future<String> executeDiagnostic(String operation, {String? target, String? domain}) async {
+    final value = await _methods.invokeMethod<Object?>('diagnostics.execute', {
+      'operation': operation,
+      if (target != null) 'target': target,
+      if (domain != null) 'domain': domain,
+    });
+    if (value is! String) throw const FormatException('Invalid diagnostic response');
+    return value;
+  }
+
+  Future<WireMap> getTailscaleConfig(int profileId) async {
+    final map = _wireMap(await _methods.invokeMethod<Object?>('tailscale.snapshot', {
+      'profileId': profileId,
+    }), 'Tailscale configuration');
+    _checkSchema(map);
+    return map;
+  }
+
+  Future<WireMap> updateTailscaleConfig({
+    required int profileId,
+    required String revision,
+    bool? enabled,
+    String? field,
+    Object? value,
+  }) async {
+    if ((enabled == null) == (field == null)) {
+      throw ArgumentError('Specify either enabled or one Tailscale field');
+    }
+    final map = _wireMap(await _methods.invokeMethod<Object?>('tailscale.update', {
+      'profileId': profileId,
+      'revision': revision,
+      if (enabled != null) 'enabled': enabled,
+      if (field != null) 'field': field,
+      if (field != null) 'value': value,
+    }), 'Tailscale update');
+    _checkSchema(map);
+    return map;
+  }
+
+  Future<WireMap> startTailscaleStatus() async {
+    final map = _wireMap(await _methods.invokeMethod<Object?>('tailscale.start'), 'Tailscale runtime');
+    _checkSchema(map);
+    return map;
+  }
+
+  Future<void> stopTailscaleStatus() async => _methods.invokeMethod<void>('tailscale.stop');
+
+  Future<void> openTailscaleAuthUrl(String url) async {
+    final uri = Uri.tryParse(url);
+    if (uri == null || (uri.scheme != 'https' && uri.scheme != 'http') || uri.host.isEmpty) {
+      throw ArgumentError.value(url, 'url', 'Expected an HTTP(S) authorization URL');
+    }
+    await _methods.invokeMethod<bool>('tailscale.openAuthUrl', {'url': uri.toString()});
+  }
+
+  Future<WireMap> getWarpSnapshot() async {
+    final map = _wireMap(await _methods.invokeMethod<Object?>('warp.snapshot'), 'WARP snapshot');
+    _checkSchema(map);
+    return map;
+  }
+
+  Future<WireMap> registerWarp({
+    required int profileId,
+    required String revision,
+    required String name,
+    required String transport,
+  }) async {
+    if (!const {'wireguard', 'http2', 'http3'}.contains(transport)) {
+      throw ArgumentError.value(transport, 'transport');
+    }
+    final map = _wireMap(await _methods.invokeMethod<Object?>('warp.register', {
+      'profileId': profileId, 'revision': revision, 'name': name, 'transport': transport,
+    }), 'WARP registration');
+    _checkSchema(map);
+    return map;
+  }
+
+  Future<WireMap> getAboutSnapshot() async {
+    final map = _wireMap(await _methods.invokeMethod<Object?>('about.snapshot'), 'about snapshot');
+    _checkSchema(map);
+    return map;
+  }
 
   Future<Map<String, Object?>> importSharedText(String text) async {
     final result = await _methods.invokeMapMethod<String, Object?>(

@@ -1,16 +1,32 @@
 package io.nekohasekai.sfa.flutter
 
 import android.content.Context
+import android.content.Intent
+import android.net.Uri
 import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import io.nekohasekai.libbox.Libbox
 import io.nekohasekai.sfa.compose.RuleMetaStore
+import io.nekohasekai.sfa.compose.tailscaleEndpointIndex
+import io.nekohasekai.sfa.compose.tailscaleEndpointCount
+import io.nekohasekai.sfa.compose.setTailscaleEnabled
+import io.nekohasekai.sfa.compose.updateTailscaleField
 import io.nekohasekai.sfa.compose.ThemeState
 import io.nekohasekai.sfa.backend.dashboard.groups.GroupsViewModel
 import io.nekohasekai.sfa.backend.connections.ConnectionsViewModel
 import io.nekohasekai.sfa.backend.log.LogViewModel
+import io.nekohasekai.sfa.backend.tools.STUNTestViewModel
+import io.nekohasekai.sfa.backend.tools.TailscaleStatusViewModel
+import io.nekohasekai.sfa.backend.tools.STUNTestState
+import io.nekohasekai.sfa.backend.tools.TailscaleStatusState
+import io.nekohasekai.sfa.bg.BoxService
+import io.nekohasekai.sfa.constant.Status
+import io.nekohasekai.sfa.database.RemoteServer
+import io.nekohasekai.sfa.database.RemoteServerManager
+import io.nekohasekai.sfa.database.Settings
+import io.nekohasekai.sfa.utils.RemoteControlManager
 import io.nekohasekai.sfa.backend.model.Connection
 import io.nekohasekai.sfa.backend.model.Group
 import io.nekohasekai.sfa.bg.TrafficGroup
@@ -21,12 +37,14 @@ import io.nekohasekai.sfa.utils.HTTPClient
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.Dispatchers
 import org.json.JSONObject
 import java.io.Closeable
 import java.util.concurrent.atomic.AtomicLong
+import java.util.UUID
 
 /**
  * Narrow UI bridge. Profile edits are revision-checked and delegated to the
@@ -48,6 +66,9 @@ internal class FlutterReadOnlyBridge(
     private val subscriptions: BoxNodeSubscriptions,
     private val ruleSets: BoxRuleSets<RuleSetUpdateProfile>,
     private val importProfileFile: suspend () -> Pair<String, String>?,
+    private val exportProfileFile: suspend (String) -> Uri?,
+    private val stunTestViewModel: STUNTestViewModel,
+    private val tailscaleStatusViewModel: TailscaleStatusViewModel,
     private val scope: CoroutineScope,
 ) : Closeable {
     private val methods = MethodChannel(messenger, METHOD_CHANNEL)
@@ -58,6 +79,12 @@ internal class FlutterReadOnlyBridge(
     private var groupsJob: Job? = null
     private var connectionsJob: Job? = null
     private var logsJob: Job? = null
+    private var remoteJob: Job? = null
+    @Volatile private var deletedRemoteUndo: Pair<String, RemoteServer>? = null
+    private var stunJob: Job? = null
+    private var tailscaleJob: Job? = null
+    private val warpProfiles = BoxWarpProfiles(applySelected = { recover -> host.applyProfile(recover = recover) })
+    private val warp = BoxWarp(prepare = warpProfiles::prepare, commit = warpProfiles::commit)
     private var connectionsVisible = false
     private var logsVisible = false
 
@@ -260,6 +287,29 @@ internal class FlutterReadOnlyBridge(
                     }
                 }
             }
+            "profiles.exportFile" -> scope.launch {
+                runCatching {
+                    val id = requireNotNull(call.argument<Number>("profileId")) { "Profile ID is required" }.toLong()
+                    val fileName = call.argument<String>("fileName")?.trim()?.takeIf { it.isNotEmpty() } ?: "profile.json"
+                    val content = withContext(Dispatchers.IO) {
+                        val raw = profiles.read(id)
+                        require(raw.toByteArray().size <= 64 * 1024 * 1024) { "Configuration is too large to export" }
+                        JSONObject(raw).toString(2)
+                    }
+                    val uri = exportProfileFile(fileName)
+                    if (uri == null) mapOf("schemaVersion" to SCHEMA_VERSION, "exported" to false)
+                    else {
+                        withContext(Dispatchers.IO) {
+                            context.contentResolver.openOutputStream(uri, "wt")?.use { it.write(content.toByteArray(Charsets.UTF_8)) }
+                                ?: error("Unable to open the selected export destination")
+                        }
+                        mapOf("schemaVersion" to SCHEMA_VERSION, "exported" to true)
+                    }
+                }.onSuccess { payload -> withContext(Dispatchers.Main.immediate) { result.success(payload) } }
+                    .onFailure { error -> withContext(Dispatchers.Main.immediate) {
+                        result.error("profile_export_failed", error.message ?: "Unable to export profile", null)
+                    } }
+            }
             "profiles.importFile" -> scope.launch {
                 runCatching {
                     val picked = importProfileFile()
@@ -272,6 +322,7 @@ internal class FlutterReadOnlyBridge(
                         }
                         mapOf(
                             "schemaVersion" to SCHEMA_VERSION,
+                            "imported" to (picked != null),
                             "profiles" to profiles.snapshot().toWire(),
                         )
                     }
@@ -618,6 +669,220 @@ internal class FlutterReadOnlyBridge(
                     }
                 }
             }
+            "remote.snapshot" -> scope.launch {
+                runCatching { withContext(Dispatchers.IO) { remoteSnapshot() } }
+                    .onSuccess { payload -> withContext(Dispatchers.Main.immediate) { result.success(payload) } }
+                    .onFailure { error -> withContext(Dispatchers.Main.immediate) {
+                        result.error("remote_snapshot_failed", error.message ?: "Unable to read remote servers", null)
+                    } }
+            }
+            "remote.start" -> {
+                remoteJob?.cancel()
+                remoteJob = scope.launch {
+                    combine(RemoteControlManager.remoteServer, RemoteControlManager.isConnected) { _, _ -> Unit }
+                        .collect { runCatching { remoteSnapshot() }.onSuccess { emitEvent("remote.snapshot", it) } }
+                }
+                result.success(true)
+            }
+            "remote.stop" -> { remoteJob?.cancel(); remoteJob = null; result.success(true) }
+            "remote.save" -> scope.launch {
+                runCatching {
+                    withContext(Dispatchers.IO) {
+                        Settings.dataStore.initialize()
+                        val id = call.argument<Number>("id")?.toLong() ?: 0L
+                        val name = call.argument<String>("name")?.trim().orEmpty()
+                        val url = call.argument<String>("url")?.trim().orEmpty()
+                        require(name.length <= 128 && !name.any { it.isISOControl() }) { "Invalid server name" }
+                        require(url.isNotEmpty()) { "Server address is required" }
+                        val normalized = RemoteServer.validateURL(url) ?: error("Server address must be a valid HTTP(S) host and port")
+                        val server = if (id > 0) RemoteServerManager.get(id) ?: error("Remote server no longer exists") else RemoteServer()
+                        server.name = name
+                        server.url = normalized
+                        val secret = call.argument<String>("secret")
+                        if (secret != null && secret.isNotEmpty()) server.secret = secret
+                        if (call.argument<Boolean>("clearSecret") == true) server.secret = ""
+                        require(server.secret.length <= 4096) { "Server secret is too long" }
+                        if (id > 0) check(RemoteServerManager.update(server) == 1) { "Remote server no longer exists" }
+                        else RemoteServerManager.create(server)
+                        remoteSnapshot()
+                    }
+                }.onSuccess { payload -> withContext(Dispatchers.Main.immediate) { result.success(payload) } }
+                    .onFailure { error -> withContext(Dispatchers.Main.immediate) {
+                        result.error("remote_save_failed", error.message ?: "Unable to save remote server", null)
+                    } }
+            }
+            "remote.delete" -> scope.launch {
+                runCatching {
+                    withContext(Dispatchers.IO) {
+                        val id = requireNotNull(call.argument<Number>("id")) { "Remote server ID is required" }.toLong()
+                        require(RemoteControlManager.remoteServer.value?.id != id) { "Disconnect the active remote server before deleting it" }
+                        val server = RemoteServerManager.get(id) ?: error("Remote server no longer exists")
+                        check(RemoteServerManager.delete(server) == 1) { "Remote server could not be deleted" }
+                        val token = UUID.randomUUID().toString()
+                        deletedRemoteUndo = token to server
+                        remoteSnapshot() + mapOf("undoToken" to token)
+                    }
+                }.onSuccess { payload -> withContext(Dispatchers.Main.immediate) { result.success(payload) } }
+                    .onFailure { error -> withContext(Dispatchers.Main.immediate) {
+                        result.error("remote_delete_failed", error.message ?: "Unable to delete remote server", null)
+                    } }
+            }
+            "remote.connect" -> scope.launch {
+                runCatching {
+                    val id = requireNotNull(call.argument<Number>("id")) { "Remote server ID is required" }.toLong()
+                    val server = withContext(Dispatchers.IO) { RemoteServerManager.get(id) } ?: error("Remote server no longer exists")
+                    RemoteControlManager.enterRemoteControl(server)
+                    remoteSnapshot()
+                }.onSuccess { payload -> withContext(Dispatchers.Main.immediate) { result.success(payload) } }
+                    .onFailure { error -> withContext(Dispatchers.Main.immediate) {
+                        result.error("remote_connect_failed", error.message ?: "Unable to connect to remote server", null)
+                    } }
+            }
+            "remote.restore" -> scope.launch {
+                runCatching {
+                    val token = requireNotNull(call.argument<String>("undoToken")) { "Undo token is required" }
+                    withContext(Dispatchers.IO) {
+                        val pending = deletedRemoteUndo
+                        require(pending != null && pending.first == token) { "The delete action can no longer be undone" }
+                        RemoteServerManager.create(RemoteServer().apply {
+                            name = pending.second.name
+                            url = pending.second.url
+                            secret = pending.second.secret
+                        })
+                        deletedRemoteUndo = null
+                        remoteSnapshot()
+                    }
+                }.onSuccess { payload -> withContext(Dispatchers.Main.immediate) { result.success(payload) } }
+                    .onFailure { error -> withContext(Dispatchers.Main.immediate) {
+                        result.error("remote_restore_failed", error.message ?: "Unable to restore remote server", null)
+                    } }
+            }
+            "remote.disconnect" -> {
+                RemoteControlManager.exitRemoteControl()
+                scope.launch {
+                    runCatching { remoteSnapshot() }
+                        .onSuccess { payload -> withContext(Dispatchers.Main.immediate) { result.success(payload) } }
+                        .onFailure { error -> withContext(Dispatchers.Main.immediate) {
+                            result.error("remote_disconnect_failed", error.message ?: "Unable to disconnect", null)
+                        } }
+                }
+            }
+            "stun.snapshot" -> result.success(stunToWire(stunTestViewModel.uiState.value))
+            "stun.update" -> {
+                call.argument<String>("server")?.let(stunTestViewModel::updateServer)
+                call.argument<String>("outbound")?.let(stunTestViewModel::selectOutbound)
+                result.success(stunToWire(stunTestViewModel.uiState.value))
+            }
+            "stun.start" -> {
+                stunJob?.cancel()
+                stunJob = scope.launch { stunTestViewModel.uiState.collect { emitEvent("stun.snapshot", stunToWire(it)) } }
+                stunTestViewModel.startTest(host.serviceStatus.value == Status.Started)
+                result.success(stunToWire(stunTestViewModel.uiState.value))
+            }
+            "stun.cancel" -> {
+                stunTestViewModel.cancelTest()
+                stunJob?.cancel(); stunJob = null
+                result.success(stunToWire(stunTestViewModel.uiState.value))
+            }
+            "diagnostics.execute" -> scope.launch {
+                runCatching {
+                    withContext(Dispatchers.IO) {
+                        val operation = requireNotNull(call.argument<String>("operation")) { "Diagnostic operation is required" }
+                        when (operation) {
+                            "routeMatch" -> {
+                                val target = call.argument<String>("target")?.trim().orEmpty()
+                                require(target.isNotEmpty()) { "Enter a domain or IP address" }
+                                val server = BoxService.dashboardServer ?: error("Start the service first")
+                                server.testUIRouteMatch(JSONObject().put("target", target).toString())
+                            }
+                            "endpointProbe" -> {
+                                val target = call.argument<String>("target")?.trim().orEmpty()
+                                require(target.isNotEmpty()) { "Enter a domain or IP address" }
+                                val server = BoxService.dashboardServer ?: error("Start the service first")
+                                server.probeUIEndpoint(JSONObject().put("target", target).toString())
+                            }
+                            "dnsQuery" -> {
+                                val domain = call.argument<String>("domain")?.trim().orEmpty()
+                                require(domain.isNotEmpty()) { "Enter a domain name" }
+                                val server = BoxService.dashboardServer ?: error("Start the service first")
+                                server.queryUIDNS(JSONObject().put("domain", domain).toString())
+                            }
+                            "dnsClear" -> {
+                                val server = BoxService.dashboardServer ?: error("Start the service first")
+                                server.clearUIDNSCache()
+                                "DNS cache cleared"
+                            }
+                            else -> error("Unsupported diagnostic operation")
+                        }
+                    }
+                }.onSuccess { output -> withContext(Dispatchers.Main.immediate) { result.success(output) } }
+                    .onFailure { error -> withContext(Dispatchers.Main.immediate) {
+                        result.error("diagnostics_failed", error.message ?: "Diagnostic failed", null)
+                    } }
+            }
+            "tailscale.snapshot" -> scope.launch {
+                runCatching {
+                    val id = requireNotNull(call.argument<Number>("profileId")) { "Profile ID is required" }.toLong()
+                    withContext(Dispatchers.IO) { tailscaleConfigSnapshot(id) }
+                }.onSuccess { payload -> withContext(Dispatchers.Main.immediate) { result.success(payload) } }
+                    .onFailure { error -> withContext(Dispatchers.Main.immediate) {
+                        result.error("tailscale_snapshot_failed", error.message ?: "Unable to read Tailscale configuration", null)
+                    } }
+            }
+            "tailscale.update" -> scope.launch {
+                runCatching {
+                    val id = requireNotNull(call.argument<Number>("profileId")) { "Profile ID is required" }.toLong()
+                    val revision = requireNotNull(call.argument<String>("revision")) { "Profile revision is required" }
+                    val enabled = call.argument<Boolean>("enabled")
+                    val key = call.argument<String>("field")
+                    val value = call.argument<Any?>("value")
+                    withContext(Dispatchers.IO) { updateTailscaleConfig(id, revision, enabled, key, value) }
+                }.onSuccess { payload -> withContext(Dispatchers.Main.immediate) { result.success(payload) } }
+                    .onFailure { error -> withContext(Dispatchers.Main.immediate) {
+                        result.error("tailscale_update_failed", error.message ?: "Unable to update Tailscale configuration", null)
+                    } }
+            }
+            "tailscale.start" -> {
+                tailscaleJob?.cancel()
+                if (host.serviceStatus.value == Status.Started) tailscaleStatusViewModel.subscribe()
+                tailscaleJob = scope.launch { tailscaleStatusViewModel.uiState.collect { emitEvent("tailscale.snapshot", tailscaleToWire(it)) } }
+                result.success(tailscaleToWire(tailscaleStatusViewModel.uiState.value))
+            }
+            "tailscale.stop" -> {
+                tailscaleJob?.cancel(); tailscaleJob = null
+                tailscaleStatusViewModel.cancel()
+                result.success(true)
+            }
+            "tailscale.openAuthUrl" -> {
+                runCatching {
+                    val url = requireNotNull(call.argument<String>("url")) { "Authorization URL is required" }
+                    val uri = Uri.parse(url)
+                    require(uri.scheme == "https" || uri.scheme == "http") { "Authorization URL must use HTTP or HTTPS" }
+                    context.startActivity(Intent(Intent.ACTION_VIEW, uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                    true
+                }.onSuccess { result.success(it) }
+                    .onFailure { error -> result.error("tailscale_open_auth_failed", error.message ?: "Unable to open authorization URL", null) }
+            }
+            "warp.snapshot" -> result.success(mapOf("schemaVersion" to SCHEMA_VERSION) + warp.snapshot())
+            "warp.register" -> scope.launch {
+                runCatching {
+                    val id = requireNotNull(call.argument<Number>("profileId")) { "Profile ID is required" }.toLong()
+                    val revision = requireNotNull(call.argument<String>("revision")) { "Profile revision is required" }
+                    val name = requireNotNull(call.argument<String>("name")) { "WARP node name is required" }
+                    val transport = requireNotNull(call.argument<String>("transport")) { "WARP transport is required" }
+                    withContext(Dispatchers.IO) { warp.register(UUID.randomUUID().toString(), id, revision, name, transport) }
+                }.onSuccess { payload -> withContext(Dispatchers.Main.immediate) {
+                    result.success(mapOf("schemaVersion" to SCHEMA_VERSION, "registration" to payload))
+                } }.onFailure { error -> withContext(Dispatchers.Main.immediate) {
+                    val code = (error as? BoxWarpException)?.code ?: "warp_register_failed"
+                    result.error(code, error.message ?: "WARP registration failed", (error as? BoxWarpException)?.details)
+                } }
+            }
+            "about.snapshot" -> result.success(mapOf(
+                "schemaVersion" to SCHEMA_VERSION, "appVersion" to com.sbr.box.BuildConfig.VERSION_NAME,
+                "coreVersion" to Libbox.version(), "ui" to "Flutter + Prism UI",
+                "repository" to "https://github.com/Felixardian/SBR",
+            ))
             else -> result.notImplemented()
         }
     }
@@ -718,6 +983,110 @@ internal class FlutterReadOnlyBridge(
         )
     }
 
+
+    private suspend fun remoteSnapshot(): Map<String, Any?> {
+        Settings.dataStore.initialize()
+        val active = RemoteControlManager.remoteServer.value
+        return mapOf(
+            "schemaVersion" to SCHEMA_VERSION,
+            "servers" to RemoteServerManager.list().map { server ->
+                mapOf("id" to server.id, "name" to server.name, "displayName" to server.displayName,
+                    "url" to server.url, "hasSecret" to server.secret.isNotEmpty(), "isActive" to (active?.id == server.id))
+            },
+            "activeId" to (active?.id ?: 0L),
+            "connected" to RemoteControlManager.isConnected.value,
+            "startedAt" to (RemoteControlManager.startedAt.value ?: 0L),
+        )
+    }
+
+    private fun stunToWire(state: STUNTestState): Map<String, Any?> = mapOf(
+        "schemaVersion" to SCHEMA_VERSION, "phase" to state.phase, "externalAddr" to state.externalAddr,
+        "latencyMs" to state.latencyMs, "natMapping" to state.natMapping, "natFiltering" to state.natFiltering,
+        "natTypeSupported" to state.natTypeSupported, "isRunning" to state.isRunning, "server" to state.server,
+        "selectedOutbound" to state.selectedOutbound,
+        "natMappingText" to runCatching { Libbox.formatNATMapping(state.natMapping) }.getOrDefault("-"),
+        "natFilteringText" to runCatching { Libbox.formatNATFiltering(state.natFiltering) }.getOrDefault("-"),
+    )
+
+    private fun tailscalePeerToWire(peer: io.nekohasekai.sfa.backend.tools.TailscalePeerData): Map<String, Any?> = mapOf(
+        "id" to peer.id, "hostName" to peer.hostName, "dnsName" to peer.dnsName, "os" to peer.os,
+        "tailscaleIPs" to peer.tailscaleIPs, "online" to peer.online, "exitNode" to peer.exitNode,
+    )
+
+    private fun tailscaleToWire(state: TailscaleStatusState): Map<String, Any?> = mapOf(
+        "schemaVersion" to SCHEMA_VERSION, "isSubscribed" to state.isSubscribed, "hasUpdate" to state.hasUpdate,
+        "supportsReauthenticate" to state.supportsReauthenticate,
+        "endpoints" to state.endpoints.map { endpoint ->
+            mapOf("endpointTag" to endpoint.endpointTag, "backendState" to endpoint.backendState,
+                "stateText" to endpoint.stateText, "authURL" to endpoint.authURL, "networkName" to endpoint.networkName,
+                "magicDNSSuffix" to endpoint.magicDNSSuffix,
+                "selfPeer" to endpoint.selfPeer?.let(::tailscalePeerToWire),
+                "exitNode" to endpoint.exitNode?.let(::tailscalePeerToWire),
+                "peers" to endpoint.userGroups.flatMap { it.peers }.map(::tailscalePeerToWire),
+                "keyAuth" to endpoint.keyAuth, "canShareFiles" to endpoint.canShareFiles)
+        },
+    )
+
+    private suspend fun tailscaleConfigSnapshot(id: Long): Map<String, Any?> {
+        val document = profiles.config(id)
+        val content = document["content"] as? String ?: error("Profile content is unavailable")
+        val root = JSONObject(content)
+        val endpoints = root.optJSONArray("endpoints") ?: org.json.JSONArray()
+        val index = (0 until endpoints.length()).firstOrNull { endpoints.optJSONObject(it)?.optString("type") == "tailscale" }
+        val prefs = context.getSharedPreferences("sbr_tailscale", Context.MODE_PRIVATE)
+        val stashText = prefs.getString("endpoint_stash", null)
+        val raw = index?.let { endpoints.optJSONObject(it)?.let { item -> JSONObject(item.toString()) } }
+            ?: stashText?.let { runCatching { JSONObject(it) }.getOrNull() }
+        val safe = raw?.let { JSONObject(it.toString()).apply { remove("auth_key") } }
+        val tailscaleCount = (0 until endpoints.length()).count { endpoints.optJSONObject(it)?.optString("type") == "tailscale" }
+        return mapOf(
+            "schemaVersion" to SCHEMA_VERSION, "profileId" to id,
+            "revision" to (document["revision"] as? String ?: ""), "enabled" to (index != null),
+            "endpointJson" to safe?.toString(), "hasAuthKey" to (raw?.optString("auth_key").orEmpty().isNotEmpty()),
+            "extraEndpointCount" to (tailscaleCount - if (index != null) 1 else 0).coerceAtLeast(0),
+        )
+    }
+
+    private suspend fun updateTailscaleConfig(
+        id: Long, expectedRevision: String, enabled: Boolean?, field: String?, value: Any?,
+    ): Map<String, Any?> {
+        require((enabled != null) xor (field != null)) { "Specify either enabled or one Tailscale field" }
+        val document = profiles.config(id)
+        val previous = document["content"] as? String ?: error("Profile content is unavailable")
+        val revision = document["revision"] as? String ?: error("Profile revision is unavailable")
+        require(revision == expectedRevision) { "Configuration changed; reload it before saving" }
+        val root = JSONObject(previous)
+        val prefs = context.getSharedPreferences("sbr_tailscale", Context.MODE_PRIVATE)
+        if (enabled != null) {
+            val stash = prefs.getString("endpoint_stash", null)?.let { runCatching { JSONObject(it) }.getOrNull() }
+            val nextStash = setTailscaleEnabled(root, enabled, stash)
+            profiles.writeContent(id, root.toString(), expectedRevision)
+            if (enabled) prefs.edit().remove("endpoint_stash").apply()
+            else if (nextStash != null) prefs.edit().putString("endpoint_stash", nextStash.toString()).apply()
+        } else {
+            val allowed = setOf("detour", "hostname", "ephemeral", "accept_routes",
+                "exit_node_allow_lan_access", "advertise_exit_node", "control_url", "auth_key")
+            require(field in allowed) { "Unsupported Tailscale field" }
+            if (field in setOf("ephemeral", "accept_routes", "exit_node_allow_lan_access", "advertise_exit_node")) {
+                require(value is Boolean) { "Tailscale switch values must be boolean" }
+            } else {
+                val text = value as? String ?: error("Tailscale value must be text")
+                require(text.length <= 4096 && !text.any { it.isISOControl() }) {
+                    "Tailscale value is too long or contains control characters"
+                }
+                if (field == "control_url") {
+                    require(text.isBlank() || text.startsWith("https://") || text.startsWith("http://")) {
+                        "Control server must use HTTP or HTTPS"
+                    }
+                }
+            }
+            require(tailscaleEndpointIndex(root) >= 0) { "Enable Tailscale before editing its settings" }
+            updateTailscaleField(root, field!!, value)
+            profiles.writeContent(id, root.toString(), expectedRevision)
+        }
+        return tailscaleConfigSnapshot(id)
+    }
+
     private fun profileMutation(result: MethodChannel.Result, action: suspend () -> Unit) {
         scope.launch {
             runCatching {
@@ -755,6 +1124,13 @@ internal class FlutterReadOnlyBridge(
         logsJob?.cancel()
         connectionsJob = null
         logsJob = null
+        remoteJob?.cancel(); remoteJob = null
+        deletedRemoteUndo = null
+        stunJob?.cancel(); stunJob = null
+        tailscaleJob?.cancel(); tailscaleJob = null
+        stunTestViewModel.cancelTest()
+        tailscaleStatusViewModel.cancel()
+        warp.close()
         ruleSets.close()
         if (connectionsVisible) { connectionsVisible = false; connectionsViewModel.setVisible(false) }
         if (logsVisible) { logsVisible = false; logViewModel.setVisible(false) }
@@ -767,8 +1143,8 @@ internal class FlutterReadOnlyBridge(
         const val METHOD_CHANNEL = "sbr/host.v1"
         const val EVENT_CHANNEL = "sbr/events.v1"
         const val TRAFFIC_DATABASE_NAME = "traffic.db"
-        val READ_CAPABILITIES = listOf("theme.snapshot", "settings.snapshot", "home.snapshot", "profiles.snapshot", "profiles.detail", "providers.snapshot", "traffic.snapshot", "connections.snapshot", "logs.snapshot", "rules.metadata")
-        val WRITE_CAPABILITIES = listOf("theme.update", "settings.update", "service.start", "service.stop", "logs.clear", "groups.select", "profiles.select", "profiles.rename", "profiles.delete", "profiles.update", "profiles.create", "profiles.importUrl", "profiles.copy", "profiles.saveContent", "profiles.saveGeneral", "profiles.importFile", "profiles.importSharedText", "profiles.importNodeLinks", "providers.save", "providers.import", "providers.delete", "providers.update", "rulesets.update", "dns.saveOptions", "dns.saveServer", "dns.deleteServer", "rules.setEnabled", "rules.saveRemark", "rules.deleteDisabled")
+        val READ_CAPABILITIES = listOf("theme.snapshot", "settings.snapshot", "home.snapshot", "profiles.snapshot", "profiles.detail", "providers.snapshot", "traffic.snapshot", "connections.snapshot", "logs.snapshot", "rules.metadata", "remote.snapshot", "stun.snapshot", "tailscale.snapshot", "warp.snapshot", "about.snapshot")
+        val WRITE_CAPABILITIES = listOf("theme.update", "settings.update", "service.start", "service.stop", "logs.clear", "groups.select", "profiles.select", "profiles.rename", "profiles.delete", "profiles.update", "profiles.create", "profiles.importUrl", "profiles.copy", "profiles.saveContent", "profiles.saveGeneral", "profiles.importFile", "profiles.exportFile", "profiles.importSharedText", "profiles.importNodeLinks", "providers.save", "providers.import", "providers.delete", "providers.update", "rulesets.update", "dns.saveOptions", "dns.saveServer", "dns.deleteServer", "rules.setEnabled", "rules.saveRemark", "rules.deleteDisabled", "remote.start", "remote.stop", "remote.save", "remote.delete", "remote.restore", "remote.connect", "remote.disconnect", "stun.start", "stun.update", "stun.cancel", "diagnostics.execute", "tailscale.update", "tailscale.start", "tailscale.stop", "tailscale.openAuthUrl", "warp.register")
 
         internal suspend fun settingsToWire(): Map<String, Any> {
             io.nekohasekai.sfa.database.Settings.dataStore.initialize()

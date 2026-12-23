@@ -446,6 +446,7 @@ void main() {
       }
       return {
         'schemaVersion': 1,
+        'imported': false,
         'profiles': {
           'selectedProfileId': 4,
           'selectionState': 'valid',
@@ -465,7 +466,8 @@ void main() {
       await bridge.deleteProvider(profileId: 4, revision: 'rev', tag: 'remote-a');
       final updated = await bridge.updateProvider(profileId: 4, tag: 'remote-a');
       await bridge.updateRuleSet(profileId: 4, revision: 'rev', tag: 'geoip');
-      await bridge.importProfileFile();
+      final fileImport = await bridge.importProfileFile();
+      expect(fileImport['imported'], isFalse);
       expect(updated.providers, isEmpty);
       expect(calls.map((call) => call.method), [
         'providers.import', 'providers.delete', 'providers.update',
@@ -546,6 +548,150 @@ void main() {
     } finally {
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
           .setMockMethodCallHandler(channel,null);
+    }
+  });
+
+
+  test('remaining utility actions use the versioned native host methods', () async {
+    const channel = MethodChannel(sbrMethodChannelName);
+    final calls = <MethodCall>[];
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(channel, (call) async {
+      calls.add(call);
+      switch (call.method) {
+        case 'profiles.exportFile':
+          return {'schemaVersion': 1, 'exported': true};
+        case 'remote.snapshot':
+        case 'remote.save':
+        case 'remote.delete':
+        case 'remote.restore':
+        case 'remote.connect':
+        case 'remote.disconnect':
+          return {
+            'schemaVersion': 1, 'servers': [], 'activeId': 0,
+            'connected': false, 'startedAt': 0,
+          };
+        case 'remote.start':
+        case 'remote.stop':
+        case 'tailscale.stop':
+        case 'tailscale.openAuthUrl':
+          return true;
+        case 'stun.snapshot':
+        case 'stun.update':
+        case 'stun.start':
+        case 'stun.cancel':
+          return {
+            'schemaVersion': 1, 'phase': -1, 'externalAddr': '',
+            'latencyMs': 0, 'natMapping': 0, 'natFiltering': 0,
+            'natTypeSupported': false, 'isRunning': false,
+            'server': 'stun.example:3478', 'selectedOutbound': '',
+            'natMappingText': '-', 'natFilteringText': '-',
+          };
+        case 'diagnostics.execute':
+          return 'diagnostic output';
+        case 'tailscale.snapshot':
+        case 'tailscale.update':
+          return {
+            'schemaVersion': 1, 'profileId': 4, 'revision': 'rev-2',
+            'enabled': false, 'endpointJson': null, 'hasAuthKey': false,
+            'extraEndpointCount': 0,
+          };
+        case 'tailscale.start':
+          return {'schemaVersion': 1, 'isSubscribed': true, 'hasUpdate': false,
+            'supportsReauthenticate': false, 'endpoints': []};
+        case 'warp.snapshot':
+          return {'schemaVersion': 1, 'pending': null};
+        case 'warp.register':
+          return {'schemaVersion': 1, 'registration': {'tag': 'warp-a'}};
+        case 'about.snapshot':
+          return {'schemaVersion': 1, 'appVersion': '1.0', 'coreVersion': 'sing-box',
+            'ui': 'Flutter + Prism UI', 'repository': 'https://github.com/Felixardian/SBR'};
+        default:
+          throw MissingPluginException(call.method);
+      }
+    });
+    try {
+      final bridge = SbrBridgeClient(methods: channel);
+      final exported = await bridge.exportProfileFile(profileId: 4, fileName: 'profile.json');
+      expect(exported['exported'], isTrue);
+
+      final remote = await bridge.getRemoteSnapshot();
+      expect(remote['connected'], isFalse);
+      await bridge.startRemote();
+      await bridge.saveRemoteServer({'name': 'Home', 'url': '127.0.0.1:9090', 'secret': 'secret'});
+      await bridge.connectRemoteServer(7);
+      await bridge.disconnectRemoteServer();
+      final deleted = await bridge.deleteRemoteServer(7);
+      expect(deleted['connected'], isFalse);
+      await bridge.restoreRemoteServer('undo-token');
+      await bridge.stopRemote();
+
+      final stun = await bridge.getStunSnapshot();
+      expect(stun['server'], 'stun.example:3478');
+      await bridge.updateStun(server: 'stun.example:3478', outbound: 'proxy');
+      await bridge.startStunTest();
+      await bridge.cancelStunTest();
+      expect(await bridge.executeDiagnostic('routeMatch', target: 'example.com'), 'diagnostic output');
+
+      final tailscale = await bridge.getTailscaleConfig(4);
+      expect(tailscale['profileId'], 4);
+      final updated = await bridge.updateTailscaleConfig(
+        profileId: 4, revision: 'rev-1', enabled: true,
+      );
+      expect(updated['revision'], 'rev-2');
+      expect((await bridge.startTailscaleStatus())['isSubscribed'], isTrue);
+      await bridge.stopTailscaleStatus();
+      await bridge.openTailscaleAuthUrl('https://login.tailscale.com/a/123');
+
+      expect((await bridge.getWarpSnapshot())['pending'], isNull);
+      final registration = await bridge.registerWarp(
+        profileId: 4, revision: 'rev-1', name: 'warp-a', transport: 'http2',
+      );
+      expect((registration['registration'] as Map)['tag'], 'warp-a');
+      expect((await bridge.getAboutSnapshot())['ui'], 'Flutter + Prism UI');
+
+      expect(calls.map((call) => call.method), [
+        'profiles.exportFile',
+        'remote.snapshot', 'remote.start', 'remote.save', 'remote.connect',
+        'remote.disconnect', 'remote.delete', 'remote.restore', 'remote.stop',
+        'stun.snapshot', 'stun.update', 'stun.start', 'stun.cancel', 'diagnostics.execute',
+        'tailscale.snapshot', 'tailscale.update', 'tailscale.start', 'tailscale.stop', 'tailscale.openAuthUrl',
+        'warp.snapshot', 'warp.register', 'about.snapshot',
+      ]);
+      expect(calls.first.arguments, {'profileId': 4, 'fileName': 'profile.json'});
+      expect(calls[3].arguments, {'name': 'Home', 'url': '127.0.0.1:9090', 'secret': 'secret'});
+      expect(calls[14].arguments, {'profileId': 4});
+      expect(calls[15].arguments, {
+        'profileId': 4, 'revision': 'rev-1', 'enabled': true,
+      });
+      expect(calls[18].arguments['url'], 'https://login.tailscale.com/a/123');
+      expect(calls[20].arguments['transport'], 'http2');
+    } finally {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, null);
+    }
+  });
+
+  test('utility bridge rejects unsupported WARP transports and malformed event names', () {
+    const channel = MethodChannel(sbrMethodChannelName);
+    final bridge = SbrBridgeClient(methods: channel);
+    expect(
+      () => bridge.registerWarp(profileId: 4, revision: 'rev', name: 'warp', transport: 'udp'),
+      throwsArgumentError,
+    );
+    expect(
+      () => SbrBridgeEvent.fromWire({
+        'schemaVersion': 1, 'sequence': 1, 'event': 'unknown.utility',
+        'payload': <String, Object?>{},
+      }),
+      throwsFormatException,
+    );
+    for (final name in ['remote.snapshot', 'stun.snapshot', 'tailscale.snapshot']) {
+      final event = SbrBridgeEvent.fromWire({
+        'schemaVersion': 1, 'sequence': 2, 'event': name,
+        'payload': <String, Object?>{'schemaVersion': 1},
+      });
+      expect(event.name, name);
     }
   });
 
