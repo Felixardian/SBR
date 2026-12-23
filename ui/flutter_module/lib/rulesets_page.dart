@@ -44,7 +44,19 @@ class _RuleSetsManagementPageState extends State<RuleSetsManagementPage> {
 
   Future<void> saveItems(List<Map<String, dynamic>> next) async {
     final doc = document;
-    if (doc == null || saving) return;
+    if (doc == null || saving || loading) return;
+    final tags = <String>{};
+    for (final item in next) {
+      final tag = item['tag'];
+      if (tag is! String || tag.trim().isEmpty) {
+        setState(() => error = const FormatException('Rule Set tag 不能为空'));
+        return;
+      }
+      if (!tags.add(tag)) {
+        setState(() => error = StateError('Rule Set tag 重复：$tag'));
+        return;
+      }
+    }
     setState(() { saving = true; error = null; });
     try {
       final root = jsonDecode(doc.content) as Map<String, dynamic>;
@@ -81,9 +93,29 @@ class _RuleSetsManagementPageState extends State<RuleSetsManagementPage> {
     await saveItems(next);
   }
 
+  Future<void> deleteItem(int index) async {
+    if (saving || loading || index < 0 || index >= items.length) return;
+    final item = items[index];
+    final tag = item['tag']?.toString() ?? '';
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('删除 Rule Set'),
+        content: Text('确定删除「$tag」？此操作会立即写入当前配置。'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('取消')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('删除')),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    final next = List<Map<String, dynamic>>.from(items)..removeAt(index);
+    await saveItems(next);
+  }
+
   Future<void> updateItem(Map<String,dynamic> item) async {
     final rev=document?.revision, tag=item['tag'] as String? ?? '';
-    if(rev==null || tag.isEmpty) return;
+    if(rev==null || tag.isEmpty || saving || loading || updating.contains(tag)) return;
     setState(()=>updating.add(tag));
     try { await widget.bridge.updateRuleSet(profileId:widget.profileId,revision:rev,tag:tag); await load(); }
     catch(e) { if(mounted) setState(()=>error=e); }
@@ -102,18 +134,21 @@ class _RuleSetsManagementPageState extends State<RuleSetsManagementPage> {
       title:Text(items[i]['tag']?.toString()??''),
       subtitle:Text([items[i]['type'],items[i]['format'],items[i]['url']??items[i]['path'],items[i]['update_interval']].whereType<String>().where((v)=>v.isNotEmpty).join(' · ')),
       isThreeLine:true,
-      trailing:PopupMenuButton<String>(onSelected:(action){
-        if(action=='edit') unawaited(edit(index:i));
-        if(action=='update') unawaited(updateItem(items[i]));
-        if(action=='up'&&i>0){final next=List<Map<String,dynamic>>.from(items);final v=next.removeAt(i);next.insert(i-1,v);unawaited(saveItems(next));}
-        if(action=='down'&&i<items.length-1){final next=List<Map<String,dynamic>>.from(items);final v=next.removeAt(i);next.insert(i+1,v);unawaited(saveItems(next));}
-        if(action=='delete'){final next=List<Map<String,dynamic>>.from(items)..removeAt(i);unawaited(saveItems(next));}
-      },itemBuilder:(ctx)=>[
-        const PopupMenuItem(value:'edit',child:Text('编辑 JSON')),
-        if(items[i]['type']=='remote') const PopupMenuItem(value:'update',child:Text('立即更新')),
-        const PopupMenuItem(value:'up',child:Text('上移')),const PopupMenuItem(value:'down',child:Text('下移')),
-        const PopupMenuItem(value:'delete',child:Text('删除')),
-      ]),
+      trailing:updating.contains(items[i]['tag'])
+        ? const SizedBox(width:20,height:20,child:CircularProgressIndicator(strokeWidth:2))
+        : PopupMenuButton<String>(enabled:!saving&&!loading,onSelected:(action){
+          if(action=='edit') unawaited(edit(index:i));
+          if(action=='update') unawaited(updateItem(items[i]));
+          if(action=='up'&&i>0){final next=List<Map<String,dynamic>>.from(items);final v=next.removeAt(i);next.insert(i-1,v);unawaited(saveItems(next));}
+          if(action=='down'&&i<items.length-1){final next=List<Map<String,dynamic>>.from(items);final v=next.removeAt(i);next.insert(i+1,v);unawaited(saveItems(next));}
+          if(action=='delete') unawaited(deleteItem(i));
+        },itemBuilder:(ctx)=>[
+          const PopupMenuItem(value:'edit',child:Text('编辑 JSON')),
+          if(items[i]['type']=='remote') const PopupMenuItem(value:'update',child:Text('立即更新')),
+          if(i>0) const PopupMenuItem(value:'up',child:Text('上移')),
+          if(i<items.length-1) const PopupMenuItem(value:'down',child:Text('下移')),
+          const PopupMenuItem(value:'delete',child:Text('删除')),
+        ]),
     )),
     if(document!=null) Text('配置写入使用 revision ${document!.revision.substring(0,document!.revision.length>12?12:document!.revision.length)}；远程更新走原生 Rule Set worker，并校验当前运行会话。'),
   ]);

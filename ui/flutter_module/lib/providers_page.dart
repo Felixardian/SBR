@@ -20,6 +20,7 @@ class _ProviderManagementPageState extends State<ProviderManagementPage> {
   Object? error;
   bool loading = true;
   final Set<String> busy = {};
+  String query = '';
   @override
   void initState() { super.initState(); unawaited(load()); }
 
@@ -262,14 +263,34 @@ class _ProviderManagementPageState extends State<ProviderManagementPage> {
     final currentSnapshot = snapshot;
     final items = currentSnapshot?.providers ?? const <SbrProviderSummary>[];
     final providerGroups = currentSnapshot?.groups ?? const <WireMap>[];
+    final normalizedQuery = query.trim().toLowerCase();
+    final visibleItems = items.where((provider) => normalizedQuery.isEmpty ||
+      provider.name.toLowerCase().contains(normalizedQuery) ||
+      provider.tag.toLowerCase().contains(normalizedQuery) ||
+      provider.type.toLowerCase().contains(normalizedQuery) ||
+      provider.url.toLowerCase().contains(normalizedQuery) ||
+      provider.groups.any((group) => group.toLowerCase().contains(normalizedQuery))).toList();
     return ListView(padding: const EdgeInsets.all(18), children: [
       Row(children: [TextButton.icon(onPressed: widget.onBack, icon: const Icon(Icons.arrow_back), label: const Text('更多')),
         const Spacer(), IconButton(onPressed: loading ? null : load, icon: const Icon(Icons.refresh)),
         FilledButton.icon(onPressed: loading || document == null ? null : () => edit(), icon: const Icon(Icons.add), label: const Text('添加'))]),
       if (loading) const LinearProgressIndicator(),
+      if (items.isNotEmpty) TextField(
+        onChanged: (value) => setState(() => query = value),
+        decoration: InputDecoration(
+          prefixIcon: const Icon(Icons.search),
+          hintText: '搜索名称、Tag、类型、URL 或策略组',
+          suffixIcon: query.isEmpty ? null : IconButton(
+            tooltip: '清除搜索', icon: const Icon(Icons.clear),
+            onPressed: () => setState(() => query = ''),
+          ),
+        ),
+      ),
       if (error != null) Text('操作失败：$error', style: TextStyle(color: Theme.of(context).colorScheme.error)),
       if (!loading && items.isEmpty) const Padding(padding: EdgeInsets.all(20), child: Text('当前配置没有 Provider。')),
-      for (final p in items) Card(child: Padding(padding: const EdgeInsets.all(14), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      if (!loading && items.isNotEmpty && visibleItems.isEmpty)
+        const Padding(padding: EdgeInsets.all(20), child: Text('没有匹配的 Provider。')),
+      for (final p in visibleItems) Card(child: Padding(padding: const EdgeInsets.all(14), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Row(children: [Expanded(child: Text(p.name, style: Theme.of(context).textTheme.titleMedium)), Text(p.type)]),
         Text(p.tag, style: Theme.of(context).textTheme.bodySmall),
         if (p.url.isNotEmpty) Text(p.url, maxLines: 2, overflow: TextOverflow.ellipsis),
