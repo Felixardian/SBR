@@ -253,6 +253,118 @@ int _trafficInteger(Object? value, String field) {
   throw FormatException('Expected non-negative integer for traffic.$field');
 }
 
+class SbrConnectionSummary {
+  const SbrConnectionSummary({
+    required this.id,
+    required this.displayDestination,
+    required this.destination,
+    required this.network,
+    required this.outbound,
+    required this.rule,
+    required this.chain,
+    required this.createdAt,
+    required this.uploadTotal,
+    required this.downloadTotal,
+    required this.packageName,
+  });
+
+  final String id;
+  final String displayDestination;
+  final String destination;
+  final String network;
+  final String outbound;
+  final String rule;
+  final List<String> chain;
+  final int createdAt;
+  final int uploadTotal;
+  final int downloadTotal;
+  final String packageName;
+
+  factory SbrConnectionSummary.fromWire(Object? value) {
+    final map = _wireMap(value, 'connection');
+    final rawChain = map['chain'];
+    if (rawChain is! List || rawChain.any((item) => item is! String)) {
+      throw const FormatException('Invalid connection chain');
+    }
+    return SbrConnectionSummary(
+      id: _string(map['id'], 'connection.id'),
+      displayDestination: _string(map['displayDestination'], 'connection.displayDestination'),
+      destination: _string(map['destination'], 'connection.destination'),
+      network: _string(map['network'], 'connection.network'),
+      outbound: _string(map['outbound'], 'connection.outbound'),
+      rule: _string(map['rule'], 'connection.rule'),
+      chain: List.unmodifiable(rawChain.cast<String>()),
+      createdAt: _integer(map['createdAt'], 'connection.createdAt'),
+      uploadTotal: _integer(map['uploadTotal'], 'connection.uploadTotal'),
+      downloadTotal: _integer(map['downloadTotal'], 'connection.downloadTotal'),
+      packageName: _string(map['packageName'], 'connection.packageName'),
+    );
+  }
+}
+
+class SbrConnectionsSnapshot {
+  const SbrConnectionsSnapshot({required this.isLoading, required this.connections});
+
+  final bool isLoading;
+  final List<SbrConnectionSummary> connections;
+
+  factory SbrConnectionsSnapshot.fromWire(Object? value) {
+    final map = _wireMap(value, 'connections snapshot');
+    final raw = map['connections'];
+    if (map['isLoading'] is! bool || raw is! List) {
+      throw const FormatException('Invalid connections snapshot');
+    }
+    return SbrConnectionsSnapshot(
+      isLoading: map['isLoading'] as bool,
+      connections: List.unmodifiable(raw.map(SbrConnectionSummary.fromWire)),
+    );
+  }
+}
+
+class SbrLogSummary {
+  const SbrLogSummary({
+    required this.id,
+    required this.level,
+    required this.message,
+    required this.receivedAt,
+  });
+
+  final int id;
+  final String level;
+  final String message;
+  final int receivedAt;
+
+  factory SbrLogSummary.fromWire(Object? value) {
+    final map = _wireMap(value, 'log');
+    return SbrLogSummary(
+      id: _integer(map['id'], 'log.id'),
+      level: _string(map['level'], 'log.level'),
+      message: _string(map['message'], 'log.message'),
+      receivedAt: _integer(map['receivedAt'], 'log.receivedAt'),
+    );
+  }
+}
+
+class SbrLogsSnapshot {
+  const SbrLogsSnapshot({required this.defaultLevel, required this.logs});
+
+  final String? defaultLevel;
+  final List<SbrLogSummary> logs;
+
+  factory SbrLogsSnapshot.fromWire(Object? value) {
+    final map = _wireMap(value, 'logs snapshot');
+    final raw = map['logs'];
+    final level = map['defaultLevel'];
+    if (raw is! List || (level != null && level is! String)) {
+      throw const FormatException('Invalid logs snapshot');
+    }
+    return SbrLogsSnapshot(
+      defaultLevel: level as String?,
+      logs: List.unmodifiable(raw.map(SbrLogSummary.fromWire)),
+    );
+  }
+}
+
 class SbrBridgeEvent {
   const SbrBridgeEvent({
     required this.sequence,
@@ -268,7 +380,7 @@ class SbrBridgeEvent {
     final map = _wireMap(value, 'event');
     _checkSchema(map);
     final name = _string(map['event'], 'event');
-    if (!const {'runtime.status', 'groups.snapshot', 'profile.selection'}
+    if (!const {'runtime.status', 'groups.snapshot', 'profile.selection', 'connections.snapshot', 'logs.snapshot'}
         .contains(name)) {
       throw FormatException('Unknown bridge event: $name');
     }
@@ -343,6 +455,34 @@ class SbrBridgeClient {
     final map = _wireMap(result, 'profiles response');
     _checkSchema(map);
     return SbrProfilesSnapshot.fromWire(map['profiles']);
+  }
+
+  Future<void> startConnections() async {
+    await _methods.invokeMethod<bool>('connections.start');
+  }
+
+  Future<void> stopConnections() async {
+    await _methods.invokeMethod<bool>('connections.stop');
+  }
+
+  Future<SbrConnectionsSnapshot> getConnectionsSnapshot() async {
+    return SbrConnectionsSnapshot.fromWire(
+      await _methods.invokeMapMethod<String, Object?>('connections.snapshot'),
+    );
+  }
+
+  Future<void> startLogs() async {
+    await _methods.invokeMethod<bool>('logs.start');
+  }
+
+  Future<void> stopLogs() async {
+    await _methods.invokeMethod<bool>('logs.stop');
+  }
+
+  Future<SbrLogsSnapshot> getLogsSnapshot() async {
+    return SbrLogsSnapshot.fromWire(
+      await _methods.invokeMapMethod<String, Object?>('logs.snapshot'),
+    );
   }
 
   Future<SbrTrafficSnapshot> getTrafficSnapshot(String period) async {
