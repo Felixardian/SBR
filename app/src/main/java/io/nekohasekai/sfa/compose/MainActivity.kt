@@ -749,6 +749,7 @@ private suspend fun importSharedText(
 private suspend fun handleExternalImport(
     context: android.content.Context, intent: Intent,
     onSharedContent: (text: String, nameHint: String?) -> Unit,
+    onError: (Throwable) -> Unit,
 ) {
     val data = intent.data
     when {
@@ -759,6 +760,7 @@ private suspend fun handleExternalImport(
             val name = data.getQueryParameter("name")?.trim()?.ifEmpty { null }
                 ?: data.fragment?.trim()?.ifEmpty { null }
             if (url.isNotEmpty()) onSharedContent(url, name)
+            else onError(IllegalArgumentException("深链缺少 url 参数，未导入"))
         }
         intent.action == Intent.ACTION_SEND || intent.action == Intent.ACTION_SEND_MULTIPLE -> {
             val uris = when (intent.action) {
@@ -772,7 +774,9 @@ private suspend fun handleExternalImport(
                 } ?: emptyList()
             }
             val text = intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()
-            if (uris.isEmpty() && text.isNullOrBlank()) return
+            if (uris.isEmpty() && text.isNullOrBlank()) {
+                onError(IllegalArgumentException("分享内容为空，未导入")); return
+            }
             uris.forEach { uri ->
                 runCatchingNotCancelled {
                     val name = displayNameForUri(context, uri)
@@ -784,7 +788,7 @@ private suspend fun handleExternalImport(
                         } ?: error("无法读取分享文件")
                     }
                     onSharedContent(content, name)
-                }
+                }.onFailure(onError)
             }
             if (!text.isNullOrBlank()) {
                 onSharedContent(text, null)
@@ -801,7 +805,7 @@ private suspend fun handleExternalImport(
                     } ?: error("无法读取文件")
                 }
                 onSharedContent(content, name)
-            }
+            }.onFailure(onError)
         }
     }
 }
@@ -1178,10 +1182,10 @@ private fun App(host: BoxHost, externalIntents: MutableStateFlow<Intent?>) {
         externalIntents.collect { intent ->
             if (intent == null) return@collect
             externalIntents.value = null
-            handleExternalImport(context, intent) { text, nameHint ->
+            handleExternalImport(context, intent, onSharedContent = { text, nameHint ->
                 (context as? MainActivity)?.queueFlutterImport(text, nameHint)
                 if (stack.lastOrNull() != Dest.PrismPreview) push(Dest.PrismPreview)
-            }
+            }, onError = { toast(friendlyError(it, "导入失败")) })
         }
     }
     LaunchedEffect(status) { if (status == Status.Started) reload() }
