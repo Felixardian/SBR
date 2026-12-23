@@ -154,9 +154,7 @@ class _SbrHomePreviewState extends State<SbrHomePreview> {
     return Surface(
       color: colors.surface,
       child: SafeArea(
-        child: RefreshIndicator(
-          onRefresh: _connect,
-          child: ListView(
+        child: ListView(
             padding: const EdgeInsets.fromLTRB(20, 18, 20, 32),
             children: [
               const Text(
@@ -185,13 +183,13 @@ class _SbrHomePreviewState extends State<SbrHomePreview> {
                           height: 18,
                           child: CircularProgressIndicator(strokeWidth: 2),
                         )
-                      : Icon(
-                          snapshot?.runtimeStatus == 'Started'
-                              ? Icons.check_circle
-                              : Icons.circle_outlined,
-                          color: snapshot?.runtimeStatus == 'Started'
-                              ? colors.primary
-                              : colors.onSurfaceVariant,
+                      : Text(
+                          snapshot?.runtimeStatus == 'Started' ? '●' : '○',
+                          style: TextStyle(
+                            color: snapshot?.runtimeStatus == 'Started'
+                                ? colors.primary
+                                : colors.onSurfaceVariant,
+                          ),
                         ),
                 ),
               ),
@@ -249,9 +247,12 @@ class _SbrHomePreviewState extends State<SbrHomePreview> {
                 ),
                 Align(
                   alignment: Alignment.centerLeft,
-                  child: TextButton(
-                    onPressed: _connect,
-                    child: const Text('重新连接'),
+                  child: GestureDetector(
+                    onTap: _connect,
+                    child: const Padding(
+                      padding: EdgeInsets.symmetric(vertical: 10),
+                      child: Text('重新连接'),
+                    ),
                   ),
                 ),
               ],
@@ -262,7 +263,6 @@ class _SbrHomePreviewState extends State<SbrHomePreview> {
               ),
             ],
           ),
-        ),
       ),
     );
   }
