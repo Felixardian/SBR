@@ -1,5 +1,3 @@
-import 'dart:async';
-
 import 'package:flutter/services.dart';
 
 const int sbrBridgeSchemaVersion = 1;
