@@ -302,4 +302,89 @@ void main() {
       expect(gate.lastSequence, 11);
     });
   });
+
+  group('SbrProvidersSnapshot', () {
+    test('parses provider identity, runtime nodes, options and groups', () {
+      final snapshot = SbrProvidersSnapshot.fromWire({
+        'schemaVersion': 1,
+        'providers': {
+          'providers': [{
+            'tag': 'remote-a', 'type': 'remote', 'name': 'Remote A',
+            'url': 'https://example.com/sub', 'sourceId': 'source-1',
+            'autoUpdate': true, 'interval': 360, 'canUpdate': true,
+            'running': true, 'nodeCount': 2, 'updatedAt': 1234,
+            'groups': ['proxy'], 'nodes': [{'tag': 'node-a', 'type': 'vless'}],
+            'options': {'prefix': 'remote-a', 'path': 'providers/a.json'},
+          }],
+          'groups': [{'tag': 'proxy', 'type': 'selector', 'providers': ['remote-a']}],
+        },
+        'subscriptions': [{'id': 'source-1', 'name': 'Remote A'}],
+      });
+      expect(snapshot.providers.single.tag, 'remote-a');
+      expect(snapshot.providers.single.nodeCount, 2);
+      expect(snapshot.providers.single.nodes.single['tag'], 'node-a');
+      expect(snapshot.providers.single.options['path'], 'providers/a.json');
+      expect(snapshot.groups.single['tag'], 'proxy');
+      expect(snapshot.subscriptions.single['id'], 'source-1');
+    });
+
+    test('rejects malformed provider payloads', () {
+      expect(
+        () => SbrProvidersSnapshot.fromWire({'schemaVersion': 1, 'providers': []}),
+        throwsFormatException,
+      );
+    });
+  });
+
+  test('provider, rule-set and file-import methods use narrow host operations', () async {
+    const channel = MethodChannel(sbrMethodChannelName);
+    final calls = <MethodCall>[];
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(channel, (call) async {
+      calls.add(call);
+      if (call.method == 'providers.update') {
+        return {
+          'schemaVersion': 1,
+          'providers': {'providers': [], 'groups': []},
+        };
+      }
+      return {
+        'schemaVersion': 1,
+        'profiles': {
+          'selectedProfileId': 4,
+          'selectionState': 'valid',
+          'profiles': [{
+            'id': 4, 'name': 'Default', 'remote': false,
+            'default': true, 'autoUpdate': false, 'interval': 360,
+          }],
+        },
+      };
+    });
+    try {
+      final bridge = SbrBridgeClient(methods: channel);
+      await bridge.importProvider({
+        'profileId': 4, 'revision': 'rev', 'name': 'Remote',
+        'url': 'https://example.com/sub', 'nodesOnly': true,
+      });
+      await bridge.deleteProvider(profileId: 4, revision: 'rev', tag: 'remote-a');
+      final updated = await bridge.updateProvider(profileId: 4, tag: 'remote-a');
+      await bridge.updateRuleSet(profileId: 4, revision: 'rev', tag: 'geoip');
+      await bridge.importProfileFile();
+      expect(updated.providers, isEmpty);
+      expect(calls.map((call) => call.method), [
+        'providers.import', 'providers.delete', 'providers.update',
+        'rulesets.update', 'profiles.importFile',
+      ]);
+      expect(calls[0].arguments['revision'], 'rev');
+      expect(calls[1].arguments, {
+        'profileId': 4, 'revision': 'rev', 'tag': 'remote-a',
+      });
+      expect(calls[2].arguments, {'profileId': 4, 'tag': 'remote-a'});
+      expect(calls[3].arguments['tag'], 'geoip');
+    } finally {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, null);
+    }
+  });
+
 }

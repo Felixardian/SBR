@@ -842,10 +842,10 @@ internal class BoxNodeSubscriptions(
         val profile = profile(profileId)
         val sources = profile.typed.subscriptions
         val content = File(profile.typed.path).readText()
-        val expectedRevision = args["revision"] as? String
-            ?: error("Profile revision is required")
-        require(expectedRevision == ProfileContent.revision(content)) {
-            "Configuration changed; reload it before saving"
+        (args["revision"] as? String)?.let { expectedRevision ->
+            require(expectedRevision == ProfileContent.revision(content)) {
+                "Configuration changed; reload it before saving"
+            }
         }
         // The form sends the provider tag alongside the record id when
         // both are known; the tag identifies the config entry even when
@@ -946,8 +946,8 @@ internal class BoxNodeSubscriptions(
     suspend fun deleteProvider(
         profileId: Long,
         tag: String,
-        expectedRevision: String? = null,
         beforeCommit: () -> Unit = {},
+        expectedRevision: String? = null,
     ) = ProfileContent.mutex.withLock {
         beforeCommit()
         val profile = profile(profileId)
@@ -965,8 +965,8 @@ internal class BoxNodeSubscriptions(
     suspend fun delete(
         profileId: Long,
         id: String,
-        expectedRevision: String? = null,
         beforeCommit: () -> Unit = {},
+        expectedRevision: String? = null,
     ) = ProfileContent.mutex.withLock {
         beforeCommit()
         val profile = profile(profileId)

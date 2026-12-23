@@ -146,6 +146,40 @@ class MainActivity : ComponentActivity() {
     internal lateinit var host: BoxHost
     private var prismPreviewEngine: FlutterEngine? = null
     private var prismPreviewBridge: FlutterReadOnlyBridge? = null
+    private var profileFileDeferred: CompletableDeferred<Pair<String, String>?>? = null
+    private val profileFileLauncher = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        val deferred = profileFileDeferred
+        profileFileDeferred = null
+        if (uri == null) {
+            deferred?.complete(null)
+        } else {
+            lifecycleScope.launch {
+                runCatching {
+                    val name = contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
+                        ?.use { cursor -> if (cursor.moveToFirst()) cursor.getString(0) else null }
+                        ?.takeIf { it.isNotBlank() } ?: "导入配置"
+                    val content = withContext(Dispatchers.IO) {
+                        contentResolver.openInputStream(uri)?.use { stream ->
+                            val bytes = stream.readBytes()
+                            require(bytes.size <= 16 * 1024 * 1024) { "配置文件过大（最大 16 MiB）" }
+                            bytes.decodeToString()
+                        } ?: error("无法读取配置文件")
+                    }
+                    name to content
+                }.onSuccess { deferred?.complete(it) }
+                    .onFailure { deferred?.completeExceptionally(it) }
+            }
+        }
+    }
+
+    internal suspend fun pickProfileFile(): Pair<String, String>? {
+        check(profileFileDeferred == null) { "A profile file picker is already open" }
+        val deferred = CompletableDeferred<Pair<String, String>?>()
+        profileFileDeferred = deferred
+        profileFileLauncher.launch(arrayOf("application/json", "text/plain", "application/octet-stream"))
+        return deferred.await()
+    }
+
 
     /** Create the preview engine lazily; it exists only while its Compose route is present. */
     internal fun obtainPrismPreviewEngine(host: BoxHost, groupsViewModel: GroupsViewModel): FlutterEngine {
@@ -172,6 +206,7 @@ class MainActivity : ComponentActivity() {
             profiles = profilesApi,
             subscriptions = subscriptionsApi,
             ruleSets = ruleSetsApi,
+            importProfileFile = ::pickProfileFile,
             scope = lifecycleScope,
         )
         prismPreviewEngine = engine

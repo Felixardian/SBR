@@ -158,6 +158,55 @@ class SbrProfilesSnapshot {
   }
 }
 
+class SbrProviderSummary {
+  const SbrProviderSummary(this.fields);
+  final WireMap fields;
+  String get tag => _string(fields['tag'], 'provider.tag');
+  String get type => _string(fields['type'], 'provider.type');
+  String get name => _string(fields['name'], 'provider.name');
+  String get url => _string(fields['url'], 'provider.url');
+  String get sourceId => fields['sourceId'] is String ? fields['sourceId'] as String : '';
+  bool get autoUpdate => fields['autoUpdate'] == true;
+  int get interval => fields['interval'] is int ? fields['interval'] as int : 360;
+  bool get canUpdate => fields['canUpdate'] == true;
+  bool get running => fields['running'] == true;
+  int get nodeCount => fields['nodeCount'] is int ? fields['nodeCount'] as int : -1;
+  List<String> get groups => (fields['groups'] as List? ?? const []).whereType<String>().toList(growable: false);
+  List<WireMap> get nodes => (fields['nodes'] as List? ?? const [])
+      .whereType<Map>().map((item) => _wireMap(item, 'provider.node')).toList(growable: false);
+  WireMap get options => fields['options'] is Map
+      ? Map<String, Object?>.unmodifiable(_wireMap(fields['options'], 'provider.options'))
+      : const {};
+  int get updatedAt => fields['updatedAt'] is int ? fields['updatedAt'] as int : 0;
+}
+
+class SbrProvidersSnapshot {
+  const SbrProvidersSnapshot({required this.providers, required this.groups, required this.subscriptions});
+  final List<SbrProviderSummary> providers;
+  final List<WireMap> groups;
+  final List<WireMap> subscriptions;
+
+  factory SbrProvidersSnapshot.fromWire(Object? value) {
+    final map = _wireMap(value, 'providers response');
+    _checkSchema(map);
+    final providerData = _wireMap(map['providers'], 'providers');
+    final rawProviders = providerData['providers'];
+    final rawGroups = providerData['groups'];
+    final rawSubscriptions = map['subscriptions'] ?? const [];
+    if (rawProviders is! List || rawGroups is! List || rawSubscriptions is! List) {
+      throw const FormatException('Invalid providers snapshot');
+    }
+    return SbrProvidersSnapshot(
+      providers: List.unmodifiable(rawProviders.map((item) =>
+          SbrProviderSummary(Map<String, Object?>.unmodifiable(_wireMap(item, 'provider'))))),
+      groups: List.unmodifiable(rawGroups.map((item) =>
+          Map<String, Object?>.unmodifiable(_wireMap(item, 'provider group')))),
+      subscriptions: List.unmodifiable(rawSubscriptions.map((item) =>
+          Map<String, Object?>.unmodifiable(_wireMap(item, 'subscription')))),
+    );
+  }
+}
+
 class SbrProfileDocument {
   const SbrProfileDocument({
     required this.content,
@@ -264,7 +313,7 @@ class SbrTrafficSnapshot {
     return SbrTrafficSnapshot(
       period: period,
       available: available,
-      stats: available ? Map.unmodifiable(_wireMap(rawStats, 'traffic.stats')) : null,
+      stats: available ? Map<String, Object?>.unmodifiable(_wireMap(rawStats, 'traffic.stats')) : null,
     );
   }
 }
@@ -412,7 +461,7 @@ class SbrBridgeEvent {
     return SbrBridgeEvent(
       sequence: _integer(map['sequence'], 'sequence'),
       name: name,
-      payload: Map.unmodifiable(_wireMap(map['payload'], 'event.payload')),
+      payload: Map<String, Object?>.unmodifiable(_wireMap(map['payload'], 'event.payload')),
     );
   }
 }
@@ -481,6 +530,47 @@ class SbrBridgeClient {
     _checkSchema(map);
     return SbrProfilesSnapshot.fromWire(map['profiles']);
   }
+
+  Future<SbrProvidersSnapshot> getProvidersSnapshot(int profileId) async {
+    final result = await _methods.invokeMapMethod<String, Object?>(
+      'providers.snapshot', {'profileId': profileId},
+    );
+    return SbrProvidersSnapshot.fromWire(result);
+  }
+
+  Future<SbrProfilesSnapshot> saveProvider(WireMap fields) =>
+      _profileAction('providers.save', fields);
+
+  Future<SbrProfilesSnapshot> importProvider(WireMap fields) =>
+      _profileAction('providers.import', fields);
+
+  Future<SbrProfilesSnapshot> deleteProvider({
+    required int profileId, required String revision, String? sourceId, String? tag,
+  }) {
+    if ((sourceId == null || sourceId.isEmpty) && (tag == null || tag.isEmpty)) {
+      throw ArgumentError('Provider source ID or tag is required');
+    }
+    return _profileAction('providers.delete', {
+      'profileId': profileId, 'revision': revision,
+      if (sourceId != null && sourceId.isNotEmpty) 'sourceId': sourceId,
+      if (tag != null && tag.isNotEmpty) 'tag': tag,
+    });
+  }
+
+  Future<SbrProvidersSnapshot> updateProvider({
+    required int profileId, required String tag,
+  }) async {
+    final result = await _methods.invokeMapMethod<String, Object?>(
+      'providers.update', {'profileId': profileId, 'tag': tag},
+    );
+    return SbrProvidersSnapshot.fromWire(result);
+  }
+
+  Future<SbrProfilesSnapshot> updateRuleSet({
+    required int profileId, required String revision, required String tag,
+  }) => _profileAction('rulesets.update', {
+    'profileId': profileId, 'revision': revision, 'tag': tag,
+  });
 
   Future<SbrProfileDocument> getProfileDocument(int id) async {
     final result = await _methods.invokeMapMethod<String, Object?>(
@@ -560,6 +650,9 @@ class SbrBridgeClient {
 
   Future<SbrProfilesSnapshot> updateProfile(int id) =>
       _profileAction('profiles.update', {'id': id});
+
+  Future<SbrProfilesSnapshot> importProfileFile() =>
+      _profileAction('profiles.importFile');
 
   Future<SbrProfilesSnapshot> createProfile(String name) =>
       _profileAction('profiles.create', {'name': name});

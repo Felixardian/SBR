@@ -12,6 +12,8 @@ import 'package:sbr_flutter_ui/dns_editor.dart';
 import 'package:sbr_flutter_ui/dns_rules_editor.dart';
 import 'package:sbr_flutter_ui/inbounds_editor.dart';
 import 'package:sbr_flutter_ui/route_rules_editor.dart';
+import 'package:sbr_flutter_ui/providers_page.dart';
+import 'package:sbr_flutter_ui/rulesets_page.dart';
 
 void main() => runApp(const SbrPreviewApp());
 
@@ -247,6 +249,10 @@ class _SbrHomePreviewState extends State<SbrHomePreview> {
     final name = await _askProfileText('新建本地配置', '新配置');
     if (name == null || name.isEmpty) return;
     await _runProfileAction(() => _bridge.createProfile(name));
+  }
+
+  Future<void> _importProfileFile() async {
+    await _runProfileAction(() => _bridge.importProfileFile());
   }
 
   Future<void> _importProfileUrl() async {
@@ -905,7 +911,7 @@ class _SbrHomePreviewState extends State<SbrHomePreview> {
                         Text(
                           (_routeRulesEditorMode ? '路由规则' : (_dnsRulesEditorMode ? 'DNS 规则' : (_dnsEditorMode ? 'DNS' : (_generalEditorMode ? '通用设置' : _editingProfile?.name)))) ??
                               (_selectedTab == 3 && _moreRoute != null
-                                  ? (_moreRoute == 'connections' ? '连接管理' : '运行日志')
+                                  ? (_moreRoute == 'connections' ? '连接管理' : (_moreRoute == 'logs' ? '运行日志' : (_moreRoute == 'providers' ? '节点订阅' : '规则集')))
                                   : destinations[_selectedTab].$1),
                           style: const TextStyle(
                             fontSize: 30,
@@ -1232,7 +1238,7 @@ class _SbrHomePreviewState extends State<SbrHomePreview> {
       children: [
         _sectionLabel('配置管理', colors),
         const SizedBox(height: 6),
-        Text('配置切换、创建、改名、删除、远程更新和 JSON 编辑已接入原生配置管理逻辑。文件/二维码导入与可视化表单编辑仍保留原生入口。',
+        Text('配置切换、创建、文件/URL 导入、改名、删除、远程更新、通用可视化设置和 JSON 编辑已接入宿主。二维码扫描仍保留原生入口。',
             style: TextStyle(color: colors.onSurfaceVariant, fontSize: 13)),
         const SizedBox(height: 14),
         Row(
@@ -1247,6 +1253,12 @@ class _SbrHomePreviewState extends State<SbrHomePreview> {
               onPressed: _profileActionBusy ? null : _importProfileUrl,
               icon: const Icon(material.Icons.link, size: 18),
               label: const Text('从 URL 下载'),
+            ),
+            const SizedBox(width: 8),
+            material.OutlinedButton.icon(
+              onPressed: _profileActionBusy ? null : _importProfileFile,
+              icon: const Icon(material.Icons.file_open, size: 18),
+              label: const Text('从文件导入'),
             ),
             const Spacer(),
             if (_profileActionBusy)
@@ -1458,7 +1470,7 @@ class _SbrHomePreviewState extends State<SbrHomePreview> {
         await _bridge.startConnections();
         final value = await _bridge.getConnectionsSnapshot();
         if (mounted && _moreRoute == route) setState(() => _connections = value);
-      } else {
+      } else if (route == 'logs') {
         await _bridge.startLogs();
         final value = await _bridge.getLogsSnapshot();
         if (mounted && _moreRoute == route) {
@@ -1473,12 +1485,35 @@ class _SbrHomePreviewState extends State<SbrHomePreview> {
   Future<void> _stopMoreRoute(String route) async {
     if (route == 'connections') {
       await _bridge.stopConnections();
-    } else {
+    } else if (route == 'logs') {
       await _bridge.stopLogs();
     }
   }
 
   Widget _buildMore(dynamic colors) {
+    if (_moreRoute == 'providers' || _moreRoute == 'rulesets') {
+      final profileId = _snapshot?.profiles.selectedProfileId ?? -1;
+      if (profileId <= 0) {
+        return ListView(padding: const EdgeInsets.all(20), children: [
+          GestureDetector(onTap: () => setState(() => _moreRoute = null), child: const Text('‹ 更多功能')),
+          _emptyPanel('请先创建并选择一个配置。', colors),
+        ]);
+      }
+      if (_moreRoute == 'providers') {
+        return ProviderManagementPage(
+          key: ValueKey('providers-$profileId'),
+          bridge: _bridge,
+          profileId: profileId,
+          onBack: () => setState(() => _moreRoute = null),
+        );
+      }
+      return RuleSetsManagementPage(
+        key: ValueKey('rulesets-$profileId'),
+        bridge: _bridge,
+        profileId: profileId,
+        onBack: () => setState(() => _moreRoute = null),
+      );
+    }
     if (_moreRoute == 'connections') {
       final items = _connections?.connections ?? const <SbrConnectionSummary>[];
       final filtered = items.where((item) =>
@@ -1539,6 +1574,10 @@ class _SbrHomePreviewState extends State<SbrHomePreview> {
             GestureDetector(behavior: HitTestBehavior.opaque, onTap: () => unawaited(_openMoreRoute('logs')),
               child: const ListRow(title: Text('运行日志'), subtitle: Text('实时日志、搜索与暂停查看'), trailing: Text('查看'))),
 
+            GestureDetector(behavior: HitTestBehavior.opaque, onTap: () => unawaited(_openMoreRoute('providers')),
+              child: const ListRow(title: Text('节点订阅 / Providers'), subtitle: Text('订阅导入、编辑、分组、更新与节点状态'), trailing: Text('管理'))),
+            GestureDetector(behavior: HitTestBehavior.opaque, onTap: () => unawaited(_openMoreRoute('rulesets')),
+              child: const ListRow(title: Text('Rule Sets'), subtitle: Text('规则集列表、JSON 编辑、排序与原生更新任务'), trailing: Text('管理'))),
             GestureDetector(behavior: HitTestBehavior.opaque, onTap: _openDnsEditor,
               child: const ListRow(title: Text('DNS 设置'), subtitle: Text('服务器增删改与 DNS 选项'), trailing: Text('编辑'))),
             GestureDetector(behavior: HitTestBehavior.opaque, onTap: _openDnsRulesEditor,

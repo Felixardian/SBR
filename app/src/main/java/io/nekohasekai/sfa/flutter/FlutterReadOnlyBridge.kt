@@ -43,6 +43,7 @@ internal class FlutterReadOnlyBridge(
     private val profiles: BoxProfiles,
     private val subscriptions: BoxNodeSubscriptions,
     private val ruleSets: BoxRuleSets<RuleSetUpdateProfile>,
+    private val importProfileFile: suspend () -> Pair<String, String>?,
     private val scope: CoroutineScope,
 ) : Closeable {
     private val methods = MethodChannel(messenger, METHOD_CHANNEL)
@@ -166,13 +167,25 @@ internal class FlutterReadOnlyBridge(
                 require(args["profileId"] == id && args["revision"] == revision) { "Invalid provider request" }
                 subscriptions.save(args)
             }
+            "providers.import" -> profileMutation(result) {
+                val id = requireNotNull(call.argument<Number>("profileId")) { "Profile ID is required" }.toLong()
+                val revision = requireNotNull(call.argument<String>("revision")) { "Profile revision is required" }
+                val args = call.arguments as? Map<String, Any?> ?: error("Provider import fields are required")
+                require((args["profileId"] as? Number)?.toLong() == id) { "Invalid provider target" }
+                subscriptions.importSubscription(args + ("profileRevision" to revision))
+                Unit
+            }
             "providers.delete" -> profileMutation(result) {
                 val id = requireNotNull(call.argument<Number>("profileId")) { "Profile ID is required" }.toLong()
                 val revision = requireNotNull(call.argument<String>("revision")) { "Profile revision is required" }
                 val sourceId = call.argument<String>("sourceId")?.takeIf(String::isNotBlank)
                 val tag = call.argument<String>("tag")?.takeIf(String::isNotBlank)
-                if (sourceId != null) subscriptions.delete(id, sourceId, revision)
-                else subscriptions.deleteProvider(id, requireNotNull(tag) { "Provider tag is required" }, revision)
+                if (sourceId != null) subscriptions.delete(id, sourceId, expectedRevision = revision)
+                else subscriptions.deleteProvider(
+                    id,
+                    requireNotNull(tag) { "Provider tag is required" },
+                    expectedRevision = revision,
+                )
             }
             "providers.update" -> scope.launch {
                 runCatching {
@@ -207,6 +220,29 @@ internal class FlutterReadOnlyBridge(
                 }.onFailure { error ->
                     withContext(Dispatchers.Main.immediate) {
                         result.error("ruleset_update_failed", error.message ?: "Unable to update rule set", null)
+                    }
+                }
+            }
+            "profiles.importFile" -> scope.launch {
+                runCatching {
+                    val picked = importProfileFile()
+                    withContext(Dispatchers.IO) {
+                        if (picked != null) {
+                            val (name, content) = picked
+                            require(name.isNotBlank()) { "Profile name is required" }
+                            org.json.JSONObject(content.trim())
+                            profiles.save(mapOf("name" to name, "content" to content))
+                        }
+                        mapOf(
+                            "schemaVersion" to SCHEMA_VERSION,
+                            "profiles" to profiles.snapshot().toWire(),
+                        )
+                    }
+                }.onSuccess { payload ->
+                    withContext(Dispatchers.Main.immediate) { result.success(payload) }
+                }.onFailure { error ->
+                    withContext(Dispatchers.Main.immediate) {
+                        result.error("profile_import_failed", error.message ?: "Unable to import profile file", null)
                     }
                 }
             }
@@ -448,7 +484,7 @@ internal class FlutterReadOnlyBridge(
         const val EVENT_CHANNEL = "sbr/events.v1"
         const val TRAFFIC_DATABASE_NAME = "traffic.db"
         val READ_CAPABILITIES = listOf("home.snapshot", "profiles.snapshot", "profiles.detail", "providers.snapshot", "traffic.snapshot", "connections.snapshot", "logs.snapshot")
-        val WRITE_CAPABILITIES = listOf("groups.select", "profiles.select", "profiles.rename", "profiles.delete", "profiles.update", "profiles.create", "profiles.importUrl", "profiles.copy", "profiles.saveContent", "profiles.saveGeneral", "providers.save", "providers.delete", "providers.update", "rulesets.update", "dns.saveOptions", "dns.saveServer", "dns.deleteServer")
+        val WRITE_CAPABILITIES = listOf("groups.select", "profiles.select", "profiles.rename", "profiles.delete", "profiles.update", "profiles.create", "profiles.importUrl", "profiles.copy", "profiles.saveContent", "profiles.saveGeneral", "profiles.importFile", "providers.save", "providers.import", "providers.delete", "providers.update", "rulesets.update", "dns.saveOptions", "dns.saveServer", "dns.deleteServer")
 
         internal fun connectionsToWire(connections: Map<String, Connection>, isLoading: Boolean): Map<String, Any?> =
             mapOf(
