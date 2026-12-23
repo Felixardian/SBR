@@ -1533,7 +1533,7 @@ private fun DestinationPage(
         Dest.Traffic -> TrafficPage(onBack = onBack)
         Dest.Connections -> ConnectionsPage(status, onBack = onBack)
         Dest.Logs -> LogsPage(status, onBack = onBack)
-        Dest.PrismPreview -> FlutterPreviewPage(host, groupsViewModel, onBack)
+        Dest.PrismPreview -> FlutterPreviewPage(host, onBack)
         Dest.JsonEditor -> {
             val current = profiles.firstOrNull { it.id == selectedId }
             // Read off the main thread; a failed read is shown as such,
