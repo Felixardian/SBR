@@ -1,0 +1,283 @@
+import 'dart:async';
+
+import 'package:flutter/services.dart';
+
+const int sbrBridgeSchemaVersion = 1;
+const String sbrMethodChannelName = 'sbr/host.v1';
+const String sbrEventChannelName = 'sbr/events.v1';
+
+typedef WireMap = Map<String, Object?>;
+
+WireMap _wireMap(Object? value, String field) {
+  if (value is! Map) {
+    throw FormatException('Expected map for $field');
+  }
+  return value.map((key, value) => MapEntry(key.toString(), value));
+}
+
+int _integer(Object? value, String field) {
+  if (value is int) return value;
+  throw FormatException('Expected integer for $field');
+}
+
+String _string(Object? value, String field) {
+  if (value is String) return value;
+  throw FormatException('Expected string for $field');
+}
+
+class SbrProfileSummary {
+  const SbrProfileSummary(this.fields);
+
+  final WireMap fields;
+
+  factory SbrProfileSummary.fromWire(Object? value) {
+    final fields = _wireMap(value, 'profile');
+    _integer(fields['id'], 'profile.id');
+    _string(fields['name'], 'profile.name');
+    return SbrProfileSummary(Map.unmodifiable(fields));
+  }
+
+  int get id => _integer(fields['id'], 'profile.id');
+  String get name => _string(fields['name'], 'profile.name');
+}
+
+class SbrGroupItem {
+  const SbrGroupItem({
+    required this.tag,
+    required this.type,
+    required this.displayType,
+    required this.urlTestTime,
+    required this.urlTestDelay,
+  });
+
+  final String tag;
+  final String type;
+  final String displayType;
+  final int urlTestTime;
+  final int urlTestDelay;
+
+  factory SbrGroupItem.fromWire(Object? value) {
+    final map = _wireMap(value, 'group item');
+    return SbrGroupItem(
+      tag: _string(map['tag'], 'item.tag'),
+      type: _string(map['type'], 'item.type'),
+      displayType: _string(map['displayType'], 'item.displayType'),
+      urlTestTime: _integer(map['urlTestTime'], 'item.urlTestTime'),
+      urlTestDelay: _integer(map['urlTestDelay'], 'item.urlTestDelay'),
+    );
+  }
+}
+
+class SbrProxyGroup {
+  const SbrProxyGroup({
+    required this.tag,
+    required this.type,
+    required this.displayType,
+    required this.selectable,
+    required this.selected,
+    required this.isExpand,
+    required this.items,
+  });
+
+  final String tag;
+  final String type;
+  final String displayType;
+  final bool selectable;
+  final String selected;
+  final bool isExpand;
+  final List<SbrGroupItem> items;
+
+  factory SbrProxyGroup.fromWire(Object? value) {
+    final map = _wireMap(value, 'group');
+    final rawItems = map['items'];
+    if (rawItems is! List) {
+      throw const FormatException('Expected list for group.items');
+    }
+    if (map['selectable'] is! bool || map['isExpand'] is! bool) {
+      throw const FormatException('Invalid group boolean fields');
+    }
+    return SbrProxyGroup(
+      tag: _string(map['tag'], 'group.tag'),
+      type: _string(map['type'], 'group.type'),
+      displayType: _string(map['displayType'], 'group.displayType'),
+      selectable: map['selectable'] as bool,
+      selected: _string(map['selected'], 'group.selected'),
+      isExpand: map['isExpand'] as bool,
+      items: List.unmodifiable(rawItems.map(SbrGroupItem.fromWire)),
+    );
+  }
+}
+
+class SbrGroupsSnapshot {
+  const SbrGroupsSnapshot({required this.isLoading, required this.groups});
+
+  final bool isLoading;
+  final List<SbrProxyGroup> groups;
+
+  factory SbrGroupsSnapshot.fromWire(Object? value) {
+    final map = _wireMap(value, 'groups snapshot');
+    final rawGroups = map['groups'];
+    if (map['isLoading'] is! bool || rawGroups is! List) {
+      throw const FormatException('Invalid groups snapshot');
+    }
+    return SbrGroupsSnapshot(
+      isLoading: map['isLoading'] as bool,
+      groups: List.unmodifiable(rawGroups.map(SbrProxyGroup.fromWire)),
+    );
+  }
+}
+
+class SbrProfilesSnapshot {
+  const SbrProfilesSnapshot({
+    required this.selectedProfileId,
+    required this.selectionState,
+    required this.profiles,
+  });
+
+  final int selectedProfileId;
+  final String selectionState;
+  final List<SbrProfileSummary> profiles;
+
+  factory SbrProfilesSnapshot.fromWire(Object? value) {
+    final map = _wireMap(value, 'profiles snapshot');
+    final rawProfiles = map['profiles'];
+    if (rawProfiles is! List) {
+      throw const FormatException('Expected list for profiles');
+    }
+    final selectionState = _string(map['selectionState'], 'selectionState');
+    if (!const {'none', 'valid', 'missing'}.contains(selectionState)) {
+      throw FormatException('Unknown selectionState: $selectionState');
+    }
+    return SbrProfilesSnapshot(
+      selectedProfileId: _integer(map['selectedProfileId'], 'selectedProfileId'),
+      selectionState: selectionState,
+      profiles: List.unmodifiable(rawProfiles.map(SbrProfileSummary.fromWire)),
+    );
+  }
+}
+
+class SbrHomeSnapshot {
+  const SbrHomeSnapshot({
+    required this.sequence,
+    required this.runtimeStatus,
+    required this.groups,
+    required this.profiles,
+  });
+
+  final int sequence;
+  final String runtimeStatus;
+  final SbrGroupsSnapshot groups;
+  final SbrProfilesSnapshot profiles;
+
+  factory SbrHomeSnapshot.fromWire(Object? value) {
+    final map = _wireMap(value, 'home snapshot');
+    _checkSchema(map);
+    final status = _string(map['runtimeStatus'], 'runtimeStatus');
+    if (!const {'Stopped', 'Starting', 'Started', 'Stopping'}.contains(status)) {
+      throw FormatException('Unknown runtime status: $status');
+    }
+    return SbrHomeSnapshot(
+      sequence: _integer(map['sequence'], 'sequence'),
+      runtimeStatus: status,
+      groups: SbrGroupsSnapshot.fromWire(map['groups']),
+      profiles: SbrProfilesSnapshot.fromWire(map['profiles']),
+    );
+  }
+}
+
+class SbrBridgeEvent {
+  const SbrBridgeEvent({
+    required this.sequence,
+    required this.name,
+    required this.payload,
+  });
+
+  final int sequence;
+  final String name;
+  final WireMap payload;
+
+  factory SbrBridgeEvent.fromWire(Object? value) {
+    final map = _wireMap(value, 'event');
+    _checkSchema(map);
+    final name = _string(map['event'], 'event');
+    if (!const {'runtime.status', 'groups.snapshot', 'profile.selection'}
+        .contains(name)) {
+      throw FormatException('Unknown bridge event: $name');
+    }
+    return SbrBridgeEvent(
+      sequence: _integer(map['sequence'], 'sequence'),
+      name: name,
+      payload: Map.unmodifiable(_wireMap(map['payload'], 'event.payload')),
+    );
+  }
+}
+
+void _checkSchema(WireMap map) {
+  if (_integer(map['schemaVersion'], 'schemaVersion') !=
+      sbrBridgeSchemaVersion) {
+    throw FormatException(
+      'Unsupported bridge schema version: ${map['schemaVersion']}',
+    );
+  }
+}
+
+/// Tracks the last applied sequence so stale events cannot overwrite a newer
+/// snapshot after an engine or route is recreated.
+class SbrSequenceGate {
+  int _lastSequence = -1;
+
+  int get lastSequence => _lastSequence;
+
+  void reset(int snapshotSequence) {
+    if (snapshotSequence < 0) {
+      throw ArgumentError.value(snapshotSequence, 'snapshotSequence');
+    }
+    _lastSequence = snapshotSequence;
+  }
+
+  bool accept(SbrBridgeEvent event) {
+    if (event.sequence <= _lastSequence) return false;
+    _lastSequence = event.sequence;
+    return true;
+  }
+}
+
+class SbrBridgeClient {
+  SbrBridgeClient({
+    MethodChannel? methods,
+    EventChannel? events,
+  })  : _methods = methods ?? const MethodChannel(sbrMethodChannelName),
+        _events = events ?? const EventChannel(sbrEventChannelName);
+
+  final MethodChannel _methods;
+  final EventChannel _events;
+
+  Future<WireMap> getCapabilities() async {
+    final result = await _methods.invokeMapMethod<String, Object?>(
+      'capabilities.get',
+    );
+    final map = _wireMap(result, 'capabilities');
+    _checkSchema(map);
+    return Map.unmodifiable(map);
+  }
+
+  Future<SbrHomeSnapshot> getHomeSnapshot() async {
+    final result = await _methods.invokeMapMethod<String, Object?>(
+      'home.snapshot',
+    );
+    return SbrHomeSnapshot.fromWire(result);
+  }
+
+  Future<SbrProfilesSnapshot> getProfilesSnapshot() async {
+    final result = await _methods.invokeMapMethod<String, Object?>(
+      'profiles.snapshot',
+    );
+    final map = _wireMap(result, 'profiles response');
+    _checkSchema(map);
+    return SbrProfilesSnapshot.fromWire(map['profiles']);
+  }
+
+  Stream<SbrBridgeEvent> events() => _events
+      .receiveBroadcastStream()
+      .map(SbrBridgeEvent.fromWire);
+}
