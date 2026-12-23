@@ -59,7 +59,7 @@ class _RouteConditionTreeDialogState extends State<RouteConditionTreeDialog>{
     title:const Text('可视化编辑路由条件'),
     content:SizedBox(width:720,child:m.Form(key:_form,child:SingleChildScrollView(
       child:_RouteConditionNode(node:_condition,depth:0,
-        onChanged:(v)=>setState(()=>_condition=Map<String,dynamic>.from(_copy(v) as Map))))),
+        onChanged:(v)=>setState(()=>_condition=Map<String,dynamic>.from(_copy(v) as Map))))),),
     actions:[m.TextButton(onPressed:()=>Navigator.pop(context),child:const Text('取消')),
       m.FilledButton(onPressed:_save,child:const Text('应用条件'))],
   );
