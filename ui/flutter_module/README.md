@@ -13,13 +13,15 @@ This directory is an isolated proof of concept for the `prism_ui` design system.
 
 ```sh
 cd ui/flutter_module
-flutter pub get
+flutter pub get --enforce-lockfile
 flutter analyze --fatal-infos
 flutter test
 ```
 
 ## Integration status
 
-This is not yet attached to the Android app. Compose remains the only production UI and all current Android routes remain unchanged. Do not treat the demo switch or placeholder traffic values as real runtime state.
+The Flutter module is now included as a Gradle source subproject (`:flutter`) and the Android app has a build dependency on it. This is build-time integration only: `MainActivity` still launches Compose, no `FlutterEngine` or `FlutterView` is attached to the production activity, and no MethodChannel/EventChannel is connected to `BoxHost` or the Rust Hub.
 
-The next integration gate is a pinned Flutter add-to-app toolchain and CI build against the Android host. Only after that should a narrow, read-only BoxHost bridge be introduced and compared with the existing Compose home screen.
+All current Compose routes, VPN/TUN services, Android service lifecycle and FFI behavior remain untouched. Do not treat the demo switch or placeholder traffic values as real runtime state.
+
+The isolated Kotlin host and a temporary add-to-app build of the real SBR host have passed CI. The permanent Gradle wiring is now under CI verification. The next UI step is a versioned, read-only BoxHost bridge with parity checks against the existing Compose home screen before migrating any write-capable page.
