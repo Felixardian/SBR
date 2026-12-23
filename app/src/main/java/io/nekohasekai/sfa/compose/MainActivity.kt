@@ -148,6 +148,19 @@ class MainActivity : ComponentActivity() {
     internal lateinit var host: BoxHost
     private var prismPreviewEngine: FlutterEngine? = null
     private var prismPreviewBridge: FlutterReadOnlyBridge? = null
+    private val pendingFlutterImports = mutableListOf<Map<String, String?>>()
+
+    internal fun queueFlutterImport(text: String, nameHint: String?) {
+        val payload = mapOf("text" to text, "nameHint" to nameHint)
+        val bridge = prismPreviewBridge
+        if (bridge != null) bridge.enqueueExternalImport(payload)
+        else synchronized(pendingFlutterImports) { pendingFlutterImports.add(payload) }
+    }
+
+    internal fun takePendingFlutterImports(): List<Map<String, String?>> =
+        synchronized(pendingFlutterImports) {
+            pendingFlutterImports.toList().also { pendingFlutterImports.clear() }
+        }
     private var profileFileDeferred: CompletableDeferred<Pair<String, String>?>? = null
     private var profileExportDeferred: CompletableDeferred<Uri?>? = null
     private val profileExportLauncher = registerForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
@@ -214,6 +227,7 @@ class MainActivity : ComponentActivity() {
         )
         val bridge = FlutterReadOnlyBridge(
             messenger = engine.dartExecutor.binaryMessenger,
+            pendingExternalImports = ::takePendingFlutterImports,
             context = applicationContext,
             host = host,
             groupsViewModel = ViewModelProvider(this)[GroupsViewModel::class.java],
@@ -733,8 +747,8 @@ private suspend fun importSharedText(
 }
 
 private suspend fun handleExternalImport(
-    context: android.content.Context, intent: Intent, profilesApi: BoxProfiles,
-    toast: (String) -> Unit, onImported: () -> Unit, onNodeLinks: (String) -> Unit,
+    context: android.content.Context, intent: Intent,
+    onSharedContent: (text: String, nameHint: String?) -> Unit,
 ) {
     val data = intent.data
     when {
@@ -744,8 +758,7 @@ private suspend fun handleExternalImport(
             val url = data.getQueryParameter("url")?.trim().orEmpty()
             val name = data.getQueryParameter("name")?.trim()?.ifEmpty { null }
                 ?: data.fragment?.trim()?.ifEmpty { null }
-            if (url.isEmpty()) toast("深链缺少 url 参数，未导入")
-            else importSharedText(url, name, profilesApi, toast, onImported, onNodeLinks)
+            if (url.isNotEmpty()) onSharedContent(url, name)
         }
         intent.action == Intent.ACTION_SEND || intent.action == Intent.ACTION_SEND_MULTIPLE -> {
             val uris = when (intent.action) {
@@ -759,9 +772,7 @@ private suspend fun handleExternalImport(
                 } ?: emptyList()
             }
             val text = intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()
-            if (uris.isEmpty() && text.isNullOrBlank()) {
-                toast("分享内容为空，未导入"); return
-            }
+            if (uris.isEmpty() && text.isNullOrBlank()) return
             uris.forEach { uri ->
                 runCatchingNotCancelled {
                     val name = displayNameForUri(context, uri)
@@ -772,11 +783,11 @@ private suspend fun handleExternalImport(
                             bytes.decodeToString()
                         } ?: error("无法读取分享文件")
                     }
-                    importSharedText(content, name, profilesApi, toast, onImported, onNodeLinks)
-                }.onFailure { toast(friendlyError(it, "分享文件导入失败")) }
+                    onSharedContent(content, name)
+                }
             }
             if (!text.isNullOrBlank()) {
-                importSharedText(text, null, profilesApi, toast, onImported, onNodeLinks)
+                onSharedContent(text, null)
             }
         }
         data != null && data.scheme in setOf("file", "content") -> {
@@ -789,8 +800,8 @@ private suspend fun handleExternalImport(
                         bytes.decodeToString()
                     } ?: error("无法读取文件")
                 }
-                importSharedText(content, name, profilesApi, toast, onImported, onNodeLinks)
-            }.onFailure { toast(friendlyError(it, "文件导入失败")) }
+                onSharedContent(content, name)
+            }
         }
     }
 }
@@ -1161,18 +1172,16 @@ private fun App(host: BoxHost, externalIntents: MutableStateFlow<Intent?>) {
             .onFailure { toast(friendlyError(it, "初始化失败")) }
         reload()
     }
-    // External imports (share / file open / deep link / QR-style links):
-    // really create a profile or open node import, never drop the payload.
+    // Android reads granted content/file URIs natively. Flutter receives only
+    // bounded UTF-8 content, never an opaque content:// URI.
     LaunchedEffect(Unit) {
         externalIntents.collect { intent ->
             if (intent == null) return@collect
             externalIntents.value = null
-            handleExternalImport(
-                context = context, intent = intent, profilesApi = profilesApi,
-                toast = ::toast,
-                onImported = { AppScope.scope.launch { reload() } },
-                onNodeLinks = { text -> push(Dest.NodeImport(text)) },
-            )
+            handleExternalImport(context, intent) { text, nameHint ->
+                (context as? MainActivity)?.queueFlutterImport(text, nameHint)
+                if (stack.lastOrNull() != Dest.PrismPreview) push(Dest.PrismPreview)
+            }
         }
     }
     LaunchedEffect(status) { if (status == Status.Started) reload() }
