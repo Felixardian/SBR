@@ -504,6 +504,28 @@ class SbrBridgeClient {
         'fields': fields,
       });
 
+  Future<SbrProfilesSnapshot> saveDnsOptions({
+    required int id,
+    required String revision,
+    required WireMap fields,
+  }) => _profileAction('dns.saveOptions', {'id': id, 'revision': revision, 'fields': fields});
+
+  Future<SbrProfilesSnapshot> saveDnsServer({
+    required int id,
+    required String revision,
+    required int? index,
+    required String type,
+    required WireMap fields,
+  }) => _profileAction('dns.saveServer', {
+    'id': id, 'revision': revision, 'index': index, 'type': type, 'fields': fields,
+  });
+
+  Future<SbrProfilesSnapshot> deleteDnsServer({
+    required int id,
+    required String revision,
+    required int index,
+  }) => _profileAction('dns.deleteServer', {'id': id, 'revision': revision, 'index': index});
+
   Future<SbrProfilesSnapshot> saveProfileContent({
     required int id,
     required String content,
