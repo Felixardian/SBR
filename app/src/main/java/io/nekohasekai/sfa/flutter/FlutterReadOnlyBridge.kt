@@ -84,6 +84,7 @@ internal class FlutterReadOnlyBridge(
         scope = scope,
     )
     private val remoteBridge = FlutterRemoteMethodBridge(FlutterRemoteControl(), scope, ::emitEvent)
+    private val dashboardBridge = FlutterDashboardBridge(context, host, groupsViewModel, profiles, scope)
     private val tailscaleBridge = FlutterTailscaleBridge(context, host, profiles, tailscaleStatusViewModel, scope)
 
     init {
@@ -122,29 +123,7 @@ internal class FlutterReadOnlyBridge(
                     "writeCapabilities" to WRITE_CAPABILITIES,
                 ),
             )
-            "home.snapshot" -> scope.launch {
-                // Capture the sequence before reading state. Events emitted
-                // during the snapshot have a larger sequence and remain valid
-                // for the client instead of being accidentally discarded.
-                val snapshotSequence = sequence.get()
-                runCatching {
-                    val profileSnapshot = profiles.snapshot()
-                    val groupState = groupsViewModel.uiState.value
-                    mapOf(
-                        "schemaVersion" to SCHEMA_VERSION,
-                        "sequence" to snapshotSequence,
-                        "runtimeStatus" to host.serviceStatus.value.name,
-                        "groups" to groupsToWire(groupState.groups, groupState.isLoading),
-                        "profiles" to profileSnapshot.toWire(),
-                    )
-                }.onSuccess { payload ->
-                    withContext(Dispatchers.Main.immediate) { result.success(payload) }
-                }.onFailure { error ->
-                    withContext(Dispatchers.Main.immediate) {
-                        result.error("snapshot_failed", error.message ?: "Unable to read Home snapshot", null)
-                    }
-                }
-            }
+            "home.snapshot" -> if (!dashboardBridge.handleHomeSnapshot(sequence.get(), result)) result.notImplemented()
             "theme.snapshot" -> result.success(themeToWire())
             "settings.snapshot" -> scope.launch {
                 runCatching { withContext(Dispatchers.IO) { settingsToWire() } }
@@ -216,39 +195,7 @@ internal class FlutterReadOnlyBridge(
                 runtimeSubscriptions.clearLogs()
                 result.success(true)
             }
-            "traffic.snapshot" -> scope.launch {
-                val period = runCatching { trafficPeriodFromWire(call.argument("period")) }
-                period.onFailure { error ->
-                    withContext(Dispatchers.Main.immediate) {
-                        result.error("invalid_period", error.message ?: "Invalid traffic period", null)
-                    }
-                }.onSuccess { selectedPeriod ->
-                    runCatching {
-                        withContext(Dispatchers.IO) {
-                            val database = context.getDatabasePath(TRAFFIC_DATABASE_NAME)
-                            if (!database.isFile) null
-                            else TrafficStore(context).use { store ->
-                                store.stats(selectedPeriod, TrafficGroup.HOST, System.currentTimeMillis())
-                            }
-                        }
-                    }.onSuccess { stats ->
-                        withContext(Dispatchers.Main.immediate) {
-                            result.success(
-                                mapOf(
-                                    "schemaVersion" to SCHEMA_VERSION,
-                                    "period" to selectedPeriod.name.lowercase(),
-                                    "available" to (stats != null),
-                                    "stats" to stats,
-                                ),
-                            )
-                        }
-                    }.onFailure { error ->
-                        withContext(Dispatchers.Main.immediate) {
-                            result.error("traffic_snapshot_failed", error.message ?: "Unable to read traffic snapshot", null)
-                        }
-                    }
-                }
-            }
+            "traffic.snapshot" -> if (!dashboardBridge.handleTrafficSnapshot(call, result)) result.notImplemented()
             "stun.snapshot" -> result.success(diagnosticsBridge.snapshot())
             "stun.update" -> result.success(
                 diagnosticsBridge.update(
@@ -353,6 +300,7 @@ internal class FlutterReadOnlyBridge(
     override fun close() {
         eventSink = null
         runtimeSubscriptions.close()
+        dashboardBridge.close()
         remoteBridge.close()
         diagnosticsBridge.close()
         tailscaleBridge.close()
