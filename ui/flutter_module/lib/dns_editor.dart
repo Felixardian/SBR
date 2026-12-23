@@ -1,5 +1,7 @@
 import 'dart:convert';
 
+// Prism UI 0.1.3 still targets the in-SDK Material widget types.
+// ignore: deprecated_member_use
 import 'package:flutter/material.dart' as material;
 import 'package:flutter/widgets.dart';
 import 'package:sbr_flutter_ui/bridge/sbr_bridge.dart';
