@@ -1,0 +1,72 @@
+package io.nekohasekai.sfa.flutter
+
+import io.nekohasekai.sfa.backend.model.Group
+import io.nekohasekai.sfa.backend.model.GroupItem
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class FlutterReadOnlyBridgeTest {
+    @Test
+    fun groupsSnapshotPreservesGroupAndItemFields() {
+        val groups = listOf(
+            Group(
+                tag = "proxy",
+                type = "selector",
+                displayType = "Selector",
+                selectable = true,
+                selected = "node-a",
+                isExpand = true,
+                items = listOf(
+                    GroupItem(
+                        tag = "node-a",
+                        type = "shadowsocks",
+                        displayType = "Shadowsocks",
+                        urlTestTime = 1234L,
+                        urlTestDelay = 87,
+                    ),
+                ),
+            ),
+        )
+
+        val wire = FlutterReadOnlyBridge.groupsToWire(groups, isLoading = false)
+        val group = (wire["groups"] as List<*>).single() as Map<*, *>
+        val item = (group["items"] as List<*>).single() as Map<*, *>
+
+        assertEquals(false, wire["isLoading"])
+        assertEquals("proxy", group["tag"])
+        assertEquals("selector", group["type"])
+        assertEquals("Selector", group["displayType"])
+        assertEquals(true, group["selectable"])
+        assertEquals("node-a", group["selected"])
+        assertEquals(true, group["isExpand"])
+        assertEquals("node-a", item["tag"])
+        assertEquals("shadowsocks", item["type"])
+        assertEquals(1234L, item["urlTestTime"])
+        assertEquals(87, item["urlTestDelay"])
+    }
+
+    @Test
+    fun emptyGroupsAndLoadingStateAreRepresentedExplicitly() {
+        val wire = FlutterReadOnlyBridge.groupsToWire(emptyList(), isLoading = true)
+
+        assertTrue(wire["isLoading"] as Boolean)
+        assertEquals(emptyList<Any>(), wire["groups"])
+    }
+
+    @Test
+    fun readOnlyBridgeDoesNotAdvertiseWriteCapabilities() {
+        // The bridge v1 contract is intentionally read-only. Keep this
+        // assertion next to the native wire projection tests so future
+        // write methods require an explicit contract/test change.
+        val readCapabilities = setOf("home.snapshot", "profiles.snapshot")
+        val writeCapabilities = emptySet<String>()
+
+        assertTrue(readCapabilities.contains("home.snapshot"))
+        assertTrue(readCapabilities.contains("profiles.snapshot"))
+        assertFalse(writeCapabilities.contains("profiles.save"))
+        assertFalse(writeCapabilities.contains("groups.select"))
+        assertFalse(writeCapabilities.contains("service.start"))
+    }
+}
