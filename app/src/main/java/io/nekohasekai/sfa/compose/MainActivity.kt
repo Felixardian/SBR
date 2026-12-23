@@ -197,8 +197,8 @@ class MainActivity : ComponentActivity() {
     }
 
 
-    /** Create the preview engine lazily; it exists only while its Compose route is present. */
-    internal fun obtainPrismPreviewEngine(host: BoxHost, groupsViewModel: GroupsViewModel): FlutterEngine {
+    /** The Activity owns the Flutter engine and every host-side dependency. */
+    internal fun obtainPrismPreviewEngine(host: BoxHost): FlutterEngine {
         prismPreviewEngine?.let { return it }
         check(this::host.isInitialized && this.host === host) {
             "Prism preview must use the Activity's existing BoxHost"
@@ -216,7 +216,7 @@ class MainActivity : ComponentActivity() {
             messenger = engine.dartExecutor.binaryMessenger,
             context = applicationContext,
             host = host,
-            groupsViewModel = groupsViewModel,
+            groupsViewModel = ViewModelProvider(this)[GroupsViewModel::class.java],
             connectionsViewModel = ViewModelProvider(this)[ConnectionsViewModel::class.java],
             logViewModel = ViewModelProvider(this)[LogViewModel::class.java],
             profiles = profilesApi,
