@@ -30,7 +30,7 @@ internal class FlutterRuleMetadata(
             mapOf("rawIndex" to index, "remark" to RuleMetaStore.remark(context, kind, rule))
         }
         return mapOf(
-            "schemaVersion" to FlutterReadOnlyBridge.SCHEMA_VERSION,
+            "schemaVersion" to FlutterWireFormat.SCHEMA_VERSION,
             "kind" to kind,
             "active" to active,
             "disabled" to metadataForKind(kind)["disabled"],
@@ -110,7 +110,7 @@ internal class FlutterRuleMetadata(
         }
         if (enabled) RuleMetaStore.saveRemark(context, kind, changedRule, remark)
         return mapOf(
-            "schemaVersion" to FlutterReadOnlyBridge.SCHEMA_VERSION,
+            "schemaVersion" to FlutterWireFormat.SCHEMA_VERSION,
             "profiles" to profiles.snapshot().toWire(),
             "metadata" to snapshot(id, kind),
         )
