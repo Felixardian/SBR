@@ -210,6 +210,9 @@ internal class BoxProfiles(
         fields.forEach { (path, value) ->
             require(path in allowed) { "Unsupported DNS server field: $path" }
             require(value == null || value is String || value is Boolean) { "Invalid DNS server field: $path" }
+            if (path == "server_port" && value is String && value.isNotBlank()) {
+                require(value.toLongOrNull() in 1L..65535L) { "DNS server port must be between 1 and 65535" }
+            }
         }
         val tag = (fields["tag"] as? String).orEmpty().trim()
         require(tag.isNotEmpty()) { "DNS server name is required" }
@@ -233,7 +236,9 @@ internal class BoxProfiles(
             if (path == "tag") server.put("tag", tag)
             else when (value) {
                 null -> removeGeneralPath(server, path)
-                is String -> if (value.isBlank()) removeGeneralPath(server, path) else putGeneralPath(server, path, value)
+                is String -> if (value.isBlank()) removeGeneralPath(server, path) else if (path == "server_port") {
+                    putGeneralPath(server, path, value.toLong())
+                } else putGeneralPath(server, path, value)
                 is Boolean -> putGeneralPath(server, path, value)
             }
         }
