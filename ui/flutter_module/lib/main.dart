@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/widgets.dart';
 // Prism UI 0.1.3 still targets the in-SDK Material widget types.
@@ -69,6 +70,12 @@ class _SbrHomePreviewState extends State<SbrHomePreview> {
   String _logQuery = '';
   bool _logsPaused = false;
   bool _profileActionBusy = false;
+  SbrProfileSummary? _editingProfile;
+  SbrProfileDocument? _profileDocument;
+  TextEditingController? _profileEditorController;
+  bool _profileDocumentLoading = false;
+  bool _profileDocumentSaving = false;
+  Object? _profileDocumentError;
   List<SbrLogSummary> _visibleLogs = const [];
 
   @override
@@ -281,6 +288,171 @@ class _SbrHomePreviewState extends State<SbrHomePreview> {
     }
   }
 
+  Future<void> _openProfileEditor(SbrProfileSummary profile) async {
+    _profileEditorController?.dispose();
+    setState(() {
+      _editingProfile = profile;
+      _profileDocument = null;
+      _profileEditorController = null;
+      _profileDocumentLoading = true;
+      _profileDocumentSaving = false;
+      _profileDocumentError = null;
+    });
+    try {
+      final document = await _bridge.getProfileDocument(profile.id);
+      if (!mounted || _editingProfile?.id != profile.id) return;
+      setState(() {
+        _profileDocument = document;
+        _profileEditorController = TextEditingController(text: document.content);
+        _profileDocumentLoading = false;
+      });
+    } catch (error) {
+      if (!mounted || _editingProfile?.id != profile.id) return;
+      setState(() {
+        _profileDocumentError = error;
+        _profileDocumentLoading = false;
+      });
+    }
+  }
+
+  void _closeProfileEditor() {
+    _profileEditorController?.dispose();
+    setState(() {
+      _editingProfile = null;
+      _profileDocument = null;
+      _profileEditorController = null;
+      _profileDocumentError = null;
+      _profileDocumentLoading = false;
+      _profileDocumentSaving = false;
+    });
+  }
+
+  Future<void> _reloadProfileDocument() async {
+    final profile = _editingProfile;
+    if (profile != null) await _openProfileEditor(profile);
+  }
+
+  Future<void> _saveProfileDocument() async {
+    final profile = _editingProfile;
+    final document = _profileDocument;
+    final controller = _profileEditorController;
+    if (profile == null || document == null || controller == null || _profileDocumentSaving) return;
+    final content = controller.text;
+    try {
+      final decoded = jsonDecode(content);
+      if (decoded is! Map<String, dynamic>) {
+        throw const FormatException('配置根节点必须是 JSON 对象');
+      }
+    } catch (error) {
+      setState(() => _profileDocumentError = error);
+      return;
+    }
+    setState(() {
+      _profileDocumentSaving = true;
+      _profileDocumentError = null;
+    });
+    try {
+      final profiles = await _bridge.saveProfileContent(
+        id: profile.id,
+        content: content,
+        revision: document.revision,
+      );
+      if (!mounted) return;
+      if (_snapshot != null) {
+        setState(() => _snapshot = _snapshot!.copyWith(profiles: profiles));
+      }
+      _closeProfileEditor();
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _profileDocumentError = error;
+        _profileDocumentSaving = false;
+      });
+    }
+  }
+
+  Widget _buildProfileEditor(dynamic colors) {
+    final profile = _editingProfile;
+    final document = _profileDocument;
+    final controller = _profileEditorController;
+    return ListView(
+      key: const PageStorageKey('profile-json-editor'),
+      padding: const EdgeInsets.fromLTRB(18, 4, 18, 28),
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: Text(profile?.name ?? '配置编辑',
+                  style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w600)),
+            ),
+            material.TextButton(
+              onPressed: _profileDocumentLoading || _profileDocumentSaving
+                  ? null
+                  : _reloadProfileDocument,
+              child: const Text('重新载入'),
+            ),
+            const SizedBox(width: 4),
+            material.FilledButton(
+              onPressed: document == null || _profileDocumentSaving
+                  ? null
+                  : _saveProfileDocument,
+              child: _profileDocumentSaving
+                  ? const SizedBox(width: 16, height: 16,
+                      child: material.CircularProgressIndicator(strokeWidth: 2))
+                  : const Text('保存'),
+            ),
+          ],
+        ),
+        const SizedBox(height: 8),
+        if (_profileDocumentLoading)
+          _emptyPanel('正在读取配置文件…', colors)
+        else if (controller == null || document == null)
+          _emptyPanel('无法读取配置文件', colors)
+        else ...[
+          Text(
+            '原始 JSON · revision ${document.revision.substring(0, document.revision.length > 12 ? 12 : document.revision.length)}',
+            style: TextStyle(color: colors.onSurfaceVariant, fontSize: 11),
+          ),
+          const SizedBox(height: 10),
+          Surface(
+            color: colors.surfaceContainer,
+            child: Padding(
+              padding: const EdgeInsets.all(10),
+              child: material.TextField(
+                controller: controller,
+                minLines: 18,
+                maxLines: null,
+                keyboardType: TextInputType.multiline,
+                autocorrect: false,
+                enableSuggestions: false,
+                style: const TextStyle(
+                  fontFamily: 'monospace',
+                  fontSize: 12,
+                  height: 1.45,
+                ),
+                decoration: const material.InputDecoration(
+                  border: material.InputBorder.none,
+                  hintText: '配置 JSON',
+                  isDense: true,
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(height: 12),
+          Text(
+            '保存会校验 JSON，并使用读取时的 revision 做并发保护；如果配置在编辑期间被其他操作修改，保存会被拒绝，不会覆盖新内容。',
+            style: TextStyle(color: colors.onSurfaceVariant, fontSize: 12),
+          ),
+        ],
+        if (_profileDocumentError != null) ...[
+          const SizedBox(height: 12),
+          Text('配置操作失败：$_profileDocumentError',
+              style: TextStyle(color: colors.error, fontSize: 12)),
+        ],
+      ],
+    );
+  }
+
   Future<void> _refreshProfiles() async {
     try {
       final profiles = await _bridge.getProfilesSnapshot();
@@ -294,6 +466,7 @@ class _SbrHomePreviewState extends State<SbrHomePreview> {
   @override
   void dispose() {
     unawaited(_events?.cancel());
+    _profileEditorController?.dispose();
     super.dispose();
   }
 
@@ -335,7 +508,10 @@ class _SbrHomePreviewState extends State<SbrHomePreview> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          _selectedTab == 3 && _moreRoute != null ? (_moreRoute == 'connections' ? '连接管理' : '运行日志') : destinations[_selectedTab].$1,
+                          _editingProfile?.name ??
+                              (_selectedTab == 3 && _moreRoute != null
+                                  ? (_moreRoute == 'connections' ? '连接管理' : '运行日志')
+                                  : destinations[_selectedTab].$1),
                           style: const TextStyle(
                             fontSize: 30,
                             fontWeight: FontWeight.w700,
@@ -353,7 +529,13 @@ class _SbrHomePreviewState extends State<SbrHomePreview> {
                       ],
                     ),
                   ),
-                  if (_selectedTab == 0)
+                  if (_editingProfile != null)
+                    material.IconButton(
+                      tooltip: '返回配置列表',
+                      onPressed: _profileDocumentSaving ? null : _closeProfileEditor,
+                      icon: const Icon(material.Icons.arrow_back),
+                    )
+                  else if (_selectedTab == 0)
                     GestureDetector(
                       onTap: _connect,
                       child: Padding(
@@ -370,8 +552,10 @@ class _SbrHomePreviewState extends State<SbrHomePreview> {
                 duration: const Duration(milliseconds: 220),
                 child: KeyedSubtree(
                   key: ValueKey('$_selectedTab:$_moreRoute'),
-                  child: _selectedTab == 0
-                      ? _buildHome(colors, snapshot, selectedProfile)
+                  child: _editingProfile != null
+                      ? _buildProfileEditor(colors)
+                      : _selectedTab == 0
+                          ? _buildHome(colors, snapshot, selectedProfile)
                       : _selectedTab == 1
                           ? _buildProfiles(colors, snapshot)
                           : _selectedTab == 2
@@ -380,6 +564,7 @@ class _SbrHomePreviewState extends State<SbrHomePreview> {
                 ),
               ),
             ),
+            if (_editingProfile == null)
             Container(
               padding: const EdgeInsets.fromLTRB(8, 8, 8, 6),
               decoration: BoxDecoration(
@@ -734,6 +919,10 @@ class _SbrHomePreviewState extends State<SbrHomePreview> {
                               material.TextButton(
                                 onPressed: _profileActionBusy ? null : () => _renameProfile(profile),
                                 child: const Text('改名'),
+                              ),
+                              material.TextButton(
+                                onPressed: _profileActionBusy ? null : () => _openProfileEditor(profile),
+                                child: const Text('编辑 JSON'),
                               ),
                               if (profile.isRemote)
                                 material.TextButton(
