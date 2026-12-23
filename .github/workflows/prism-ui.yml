@@ -87,63 +87,10 @@ jobs:
             --no-daemon --console=plain --max-workers=2 \
             '-Dorg.gradle.jvmargs=-Xmx4g -Dfile.encoding=UTF-8'
 
-      - name: Probe full SBR host with temporary Flutter Gradle wiring
+      - name: Compile SBR host and run unit tests with Flutter module
         run: |
-          cp settings.gradle.kts "$RUNNER_TEMP/sbr-settings.gradle.kts"
-          cp app/build.gradle.kts "$RUNNER_TEMP/sbr-app.gradle.kts"
-          python3 - <<'PY'
-          from pathlib import Path
-
-          settings_path = Path("settings.gradle.kts")
-          settings = settings_path.read_text()
-          strict_mode = "RepositoriesMode.FAIL_ON_PROJECT_REPOS"
-          flutter_repo_marker = 'mavenCentral(); maven { url = uri("https://jitpack.io") }'
-          include_marker = 'include(":interop-fetch")'
-          if strict_mode not in settings:
-              raise SystemExit("Expected strict repository mode was not found")
-          if flutter_repo_marker not in settings:
-              raise SystemExit("Expected centralized Maven repository block was not found")
-          if include_marker not in settings:
-              raise SystemExit("Expected :interop-fetch include was not found")
-          settings = settings.replace(strict_mode, "RepositoriesMode.PREFER_SETTINGS", 1)
-          settings = settings.replace(
-              flutter_repo_marker,
-              flutter_repo_marker + '\n        maven { url = uri("https://storage.googleapis.com/download.flutter.io") }',
-              1,
-          )
-          settings = settings.replace(
-              include_marker,
-              include_marker + '\napply(from = File(settingsDir, "ui/flutter_module/.android/include_flutter.groovy"))',
-              1,
-          )
-          settings_path.write_text(settings)
-
-          app_path = Path("app/build.gradle.kts")
-          app = app_path.read_text()
-          if 'implementation(project(":flutter"))' in app:
-              raise SystemExit("Flutter dependency already exists; probe must start from the unmodified host")
-          if "dependencies {" not in app:
-              raise SystemExit("App dependencies block was not found")
-          app = app.replace(
-              "dependencies {",
-              'dependencies {\n    implementation(project(":flutter"))',
-              1,
-          )
-          app_path.write_text(app)
-          PY
           export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/28.0.13004108"
           ./gradlew --build-cache :app:compileOtherDebugKotlin :app:testOtherDebugUnitTest \
             -Parm64Only=true --no-daemon --console=plain --max-workers=2 \
             '-Dorg.gradle.jvmargs=-Xmx4g -Dfile.encoding=UTF-8' \
             -Pkotlin.compiler.execution.strategy=in-process
-
-      - name: Restore production Gradle files after temporary probe
-        if: always()
-        run: |
-          if [ -f "$RUNNER_TEMP/sbr-settings.gradle.kts" ]; then
-            cp "$RUNNER_TEMP/sbr-settings.gradle.kts" settings.gradle.kts
-          fi
-          if [ -f "$RUNNER_TEMP/sbr-app.gradle.kts" ]; then
-            cp "$RUNNER_TEMP/sbr-app.gradle.kts" app/build.gradle.kts
-          fi
-          git diff --exit-code -- settings.gradle.kts app/build.gradle.kts
