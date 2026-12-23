@@ -791,6 +791,12 @@ class SbrBridgeClient {
     await _methods.invokeMethod<void>('theme.update', {'values': values});
   }
 
+  Future<WireMap> getSystemSettings() async =>
+      _wireMap(await _methods.invokeMethod<Object?>('settings.snapshot'), 'system settings');
+
+  Future<WireMap> updateSystemSettings(WireMap values) async =>
+      _wireMap(await _methods.invokeMethod<Object?>('settings.update', {'values': values}), 'updated system settings');
+
   Future<void> selectOutbound(String group, String outbound) async {
     if (group.trim().isEmpty || outbound.trim().isEmpty) {
       throw ArgumentError('Proxy group and outbound must not be empty');

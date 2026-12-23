@@ -19,6 +19,7 @@ import 'package:sbr_flutter_ui/providers_page.dart';
 import 'package:sbr_flutter_ui/rulesets_page.dart';
 import 'package:sbr_flutter_ui/nodes_page.dart';
 import 'package:sbr_flutter_ui/groups_page.dart';
+import 'package:sbr_flutter_ui/system_settings_page.dart';
 
 class _QrScannerPage extends material.StatefulWidget {
   const _QrScannerPage();
@@ -1983,6 +1984,10 @@ class _SbrHomePreviewState extends State<SbrHomePreview> {
 
   Widget _buildMore(dynamic colors) {
     if (_moreRoute == 'theme') return _buildThemeSettings();
+    if (_moreRoute == 'settings') return SystemSettingsPage(
+      key: const ValueKey('system-settings'), bridge: _bridge,
+      onBack: () => setState(() => _moreRoute = null),
+    );
     if (_moreRoute == 'providers' || _moreRoute == 'rulesets' || _moreRoute == 'nodes' || _moreRoute == 'groups') {
       final profileId = _snapshot?.profiles.selectedProfileId ?? -1;
       if (profileId <= 0) {
@@ -2140,6 +2145,8 @@ class _SbrHomePreviewState extends State<SbrHomePreview> {
         Surface(
           color: colors.surfaceContainer,
           child: Column(children: [
+            GestureDetector(behavior: HitTestBehavior.opaque, onTap: () => unawaited(_openMoreRoute('settings')),
+              child: const ListRow(title: Text('系统设置'), subtitle: Text('服务模式、通知、系统代理与 Root 重定向'), trailing: Text('设置'))),
             GestureDetector(behavior: HitTestBehavior.opaque, onTap: () => unawaited(_openMoreRoute('theme')),
               child: const ListRow(title: Text('主题与外观'), subtitle: Text('主题模式、配色、玻璃栏与触觉反馈'), trailing: Text('设置'))),
             GestureDetector(behavior: HitTestBehavior.opaque, onTap: () => unawaited(_openMoreRoute('connections')),

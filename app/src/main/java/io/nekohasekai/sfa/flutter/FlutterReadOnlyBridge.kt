@@ -131,6 +131,22 @@ internal class FlutterReadOnlyBridge(
                 }
             }
             "theme.snapshot" -> result.success(themeToWire())
+            "settings.snapshot" -> scope.launch {
+                runCatching { withContext(Dispatchers.IO) { settingsToWire() } }
+                    .onSuccess { payload -> withContext(Dispatchers.Main.immediate) { result.success(payload) } }
+                    .onFailure { error -> withContext(Dispatchers.Main.immediate) {
+                        result.error("settings_snapshot_failed", error.message ?: "Unable to read settings", null)
+                    } }
+            }
+            "settings.update" -> scope.launch {
+                runCatching {
+                    val values = requireNotNull(call.argument<Map<String, Any?>>("values")) { "Settings values are required" }
+                    withContext(Dispatchers.IO) { applySettingsUpdate(values); settingsToWire() }
+                }.onSuccess { payload -> withContext(Dispatchers.Main.immediate) { result.success(payload) } }
+                    .onFailure { error -> withContext(Dispatchers.Main.immediate) {
+                        result.error("settings_update_failed", error.message ?: "Unable to update settings", null)
+                    } }
+            }
             "theme.update" -> {
                 runCatching {
                     val values = requireNotNull(call.argument<Map<String, Any?>>("values")) { "Theme values are required" }
@@ -751,8 +767,37 @@ internal class FlutterReadOnlyBridge(
         const val METHOD_CHANNEL = "sbr/host.v1"
         const val EVENT_CHANNEL = "sbr/events.v1"
         const val TRAFFIC_DATABASE_NAME = "traffic.db"
-        val READ_CAPABILITIES = listOf("theme.snapshot", "home.snapshot", "profiles.snapshot", "profiles.detail", "providers.snapshot", "traffic.snapshot", "connections.snapshot", "logs.snapshot", "rules.metadata")
-        val WRITE_CAPABILITIES = listOf("theme.update", "service.start", "service.stop", "logs.clear", "groups.select", "profiles.select", "profiles.rename", "profiles.delete", "profiles.update", "profiles.create", "profiles.importUrl", "profiles.copy", "profiles.saveContent", "profiles.saveGeneral", "profiles.importFile", "profiles.importSharedText", "profiles.importNodeLinks", "providers.save", "providers.import", "providers.delete", "providers.update", "rulesets.update", "dns.saveOptions", "dns.saveServer", "dns.deleteServer", "rules.setEnabled", "rules.saveRemark", "rules.deleteDisabled")
+        val READ_CAPABILITIES = listOf("theme.snapshot", "settings.snapshot", "home.snapshot", "profiles.snapshot", "profiles.detail", "providers.snapshot", "traffic.snapshot", "connections.snapshot", "logs.snapshot", "rules.metadata")
+        val WRITE_CAPABILITIES = listOf("theme.update", "settings.update", "service.start", "service.stop", "logs.clear", "groups.select", "profiles.select", "profiles.rename", "profiles.delete", "profiles.update", "profiles.create", "profiles.importUrl", "profiles.copy", "profiles.saveContent", "profiles.saveGeneral", "profiles.importFile", "profiles.importSharedText", "profiles.importNodeLinks", "providers.save", "providers.import", "providers.delete", "providers.update", "rulesets.update", "dns.saveOptions", "dns.saveServer", "dns.deleteServer", "rules.setEnabled", "rules.saveRemark", "rules.deleteDisabled")
+
+        internal suspend fun settingsToWire(): Map<String, Any> {
+            io.nekohasekai.sfa.database.Settings.dataStore.initialize()
+            return mapOf(
+                "serviceMode" to io.nekohasekai.sfa.database.Settings.detectServiceMode(),
+                "dynamicNotification" to io.nekohasekai.sfa.database.Settings.dynamicNotification,
+                "systemProxyEnabled" to io.nekohasekai.sfa.database.Settings.systemProxyEnabled,
+                "allowBypass" to io.nekohasekai.sfa.database.Settings.allowBypass,
+                "autoRedirect" to io.nekohasekai.sfa.database.Settings.autoRedirect,
+            )
+        }
+
+        internal suspend fun applySettingsUpdate(values: Map<String, Any?>) {
+            val settings = io.nekohasekai.sfa.database.Settings
+            require(values.isNotEmpty()) { "No settings supplied" }
+            values.forEach { (key, value) ->
+                when (key) {
+                    "dynamicNotification" -> settings.dynamicNotification = value as? Boolean
+                        ?: error("dynamicNotification must be boolean")
+                    "systemProxyEnabled" -> settings.systemProxyEnabled = value as? Boolean
+                        ?: error("systemProxyEnabled must be boolean")
+                    "allowBypass" -> settings.allowBypass = value as? Boolean
+                        ?: error("allowBypass must be boolean")
+                    "autoRedirect" -> settings.autoRedirect = value as? Boolean
+                        ?: error("autoRedirect must be boolean")
+                    else -> error("Unknown setting: $key")
+                }
+            }
+        }
 
         internal fun themeToWire(): Map<String, Any> = mapOf(
             "mode" to ThemeState.mode,
