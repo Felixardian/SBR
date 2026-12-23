@@ -126,7 +126,7 @@ jobs:
       - name: Compile SBR host and run unit tests with Flutter module
         run: |
           export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/28.0.13004108"
-          ./gradlew --build-cache :app:compileOtherDebugKotlin :app:testOtherDebugUnitTest \
+          ./gradlew --build-cache :app:compileOtherDebugKotlin :app:compileOtherDebugAndroidTestKotlin :app:testOtherDebugUnitTest \
             -Parm64Only=true --no-daemon --console=plain --max-workers=2 \
             '-Dorg.gradle.jvmargs=-Xmx4g -Dfile.encoding=UTF-8' \
             -Pkotlin.compiler.execution.strategy=in-process

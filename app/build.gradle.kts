@@ -9,7 +9,6 @@ plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.parcelize")
-    id("org.jetbrains.kotlin.plugin.compose")
     id("com.google.devtools.ksp")
     id("org.jetbrains.kotlin.plugin.serialization")
 }
@@ -112,7 +111,6 @@ android {
     buildFeatures {
         aidl = true
         buildConfig = true
-        compose = true
     }
     packaging { jniLibs { useLegacyPackaging = true } }
     lint { fatal += "NewApi" }
@@ -124,24 +122,6 @@ dependencies {
     // Rust test package: libbox.aar (Go) replaced by the Kotlin shim in
     // io.nekohasekai.libbox + libsingbox_ffi.so in jniLibs (built by CI
     // from the private sing-box-rust repo). No gomobile artifact.
-
-    // Compose + Miuix (pinned; experimental API). 0.9.5-rc02 is the
-    // last release with miuix-icons (removed in rc03) and the first
-    // line with official miuix-glass GlassTopAppBar + miuix-squircle.
-    val composeBom = platform("androidx.compose:compose-bom:2026.06.01")
-    implementation(composeBom)
-    implementation("androidx.compose.ui:ui")
-    implementation("androidx.compose.ui:ui-graphics")
-    implementation("androidx.compose.foundation:foundation")
-    implementation("androidx.compose.material3:material3")
-    implementation("androidx.activity:activity-compose:1.13.0")
-    implementation("top.yukonga.miuix.kmp:miuix-ui-android:0.9.5-rc02")
-    implementation("top.yukonga.miuix.kmp:miuix-preference-android:0.9.5-rc02")
-    implementation("top.yukonga.miuix.kmp:miuix-icons-android:0.9.5-rc02")
-    implementation("top.yukonga.miuix.kmp:miuix-blur-android:0.9.5-rc02")
-    implementation("top.yukonga.miuix.kmp:miuix-glass-android:0.9.5-rc02")
-    implementation("top.yukonga.miuix.kmp:miuix-material-android:0.9.5-rc02")
-    implementation("top.yukonga.miuix.kmp:miuix-squircle-android:0.9.5-rc02")
 
     val lifecycleVersion = "2.11.0"
     val roomVersion = "2.8.4"
@@ -163,7 +143,6 @@ dependencies {
     implementation("com.google.guava:guava:33.6.0-android")
     implementation("androidx.lifecycle:lifecycle-livedata-ktx:$lifecycleVersion")
     implementation("androidx.lifecycle:lifecycle-viewmodel-ktx:$lifecycleVersion")
-    implementation("androidx.lifecycle:lifecycle-viewmodel-compose:$lifecycleVersion")
     implementation("androidx.lifecycle:lifecycle-process:$lifecycleVersion")
     implementation("androidx.room:room-runtime:$roomVersion")
     implementation("androidx.work:work-runtime-ktx:2.11.2")
@@ -189,9 +168,6 @@ dependencies {
     androidTestImplementation("androidx.test:core-ktx:1.7.0")
     androidTestImplementation("androidx.test:rules:1.7.0")
     androidTestImplementation("androidx.work:work-testing:2.11.2")
-    androidTestImplementation(platform("androidx.compose:compose-bom:2026.06.01"))
-    androidTestImplementation("androidx.compose.ui:ui-test-junit4")
-    debugImplementation("androidx.compose.ui:ui-test-manifest")
 
 }
 

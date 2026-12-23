@@ -1,28 +1,18 @@
-package io.nekohasekai.sfa.compose
+package io.nekohasekai.sfa
 
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.sbr.box.BuildConfig
-import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
 import org.junit.runner.RunWith
 
-/**
- * compose.19: App dead-code cleanup. The capture / terminal / USBIP /
- * Taildrop / OpenConnect clusters had no UI entry point and were removed;
- * they must not creep back into the APK.
- */
+/** Removed optional feature clusters must not regress into the Android host APK. */
 @RunWith(AndroidJUnit4::class)
-class Compose19Test {
-
-    @Test
-    fun versionCode19() {
-        assertTrue(BuildConfig.VERSION_CODE >= 19)
-    }
-
+class RemovedSubsystemsTest {
     @Test
     fun deadClustersAbsent() {
+        assertTrue(BuildConfig.VERSION_CODE >= 19)
         val dead = listOf(
             "io.nekohasekai.sfa.flutter.BoxCapture",
             "io.nekohasekai.sfa.flutter.BoxTools",
@@ -42,7 +32,7 @@ class Compose19Test {
             try {
                 Class.forName(name)
                 fail("dead class still present: $name")
-            } catch (expected: ClassNotFoundException) {
+            } catch (_: ClassNotFoundException) {
                 // expected
             }
         }

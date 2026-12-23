@@ -1,10 +1,6 @@
-package io.nekohasekai.sfa.compose
+package io.nekohasekai.sfa.database
 
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import io.nekohasekai.sfa.database.Profile
-import io.nekohasekai.sfa.database.ProfileManager
-import io.nekohasekai.sfa.database.Settings
-import io.nekohasekai.sfa.database.TypedProfile
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
