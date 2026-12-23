@@ -60,11 +60,9 @@ internal class FlutterReadOnlyBridge(
     private val sequence = AtomicLong(0)
     @Volatile private var eventSink: EventChannel.EventSink? = null
     private val pendingExternalEvents = mutableListOf<Map<String, String?>>()
-    private var remoteJob: Job? = null
     private val warpProfiles = BoxWarpProfiles(applySelected = { recover -> host.applyProfile(recover = recover) })
     private val warp = BoxWarp(prepare = warpProfiles::prepare, commit = warpProfiles::commit)
     private val ruleMetadata = FlutterRuleMetadata(context, profiles)
-    private val remoteControl = FlutterRemoteControl()
     private val runtimeSubscriptions = FlutterRuntimeSubscriptions(
         host = host,
         groupsViewModel = groupsViewModel,
@@ -85,6 +83,7 @@ internal class FlutterReadOnlyBridge(
         ruleMetadata = ruleMetadata,
         scope = scope,
     )
+    private val remoteBridge = FlutterRemoteMethodBridge(FlutterRemoteControl(), scope, ::emitEvent)
     private val tailscaleBridge = FlutterTailscaleBridge(context, host, profiles, tailscaleStatusViewModel, scope)
 
     init {
@@ -250,75 +249,6 @@ internal class FlutterReadOnlyBridge(
                     }
                 }
             }
-            "remote.snapshot" -> scope.launch {
-                runCatching { withContext(Dispatchers.IO) { remoteControl.snapshot() } }
-                    .onSuccess { payload -> withContext(Dispatchers.Main.immediate) { result.success(payload) } }
-                    .onFailure { error -> withContext(Dispatchers.Main.immediate) {
-                        result.error("remote_snapshot_failed", error.message ?: "Unable to read remote servers", null)
-                    } }
-            }
-            "remote.start" -> {
-                remoteJob?.cancel()
-                remoteJob = remoteControl.observe(scope) { payload -> emitEvent("remote.snapshot", payload) }
-                result.success(true)
-            }
-            "remote.stop" -> { remoteJob?.cancel(); remoteJob = null; result.success(true) }
-            "remote.save" -> scope.launch {
-                runCatching {
-                    withContext(Dispatchers.IO) {
-                        remoteControl.save(
-                            id = call.argument<Number>("id")?.toLong() ?: 0L,
-                            name = call.argument<String>("name")?.trim().orEmpty(),
-                            url = call.argument<String>("url")?.trim().orEmpty(),
-                            secret = call.argument<String>("secret"),
-                            clearSecret = call.argument<Boolean>("clearSecret") == true,
-                        )
-                    }
-                }.onSuccess { payload -> withContext(Dispatchers.Main.immediate) { result.success(payload) } }
-                    .onFailure { error -> withContext(Dispatchers.Main.immediate) {
-                        result.error("remote_save_failed", error.message ?: "Unable to save remote server", null)
-                    } }
-            }
-            "remote.delete" -> scope.launch {
-                runCatching {
-                    withContext(Dispatchers.IO) {
-                        remoteControl.delete(
-                            requireNotNull(call.argument<Number>("id")) { "Remote server ID is required" }.toLong(),
-                        )
-                    }
-                }.onSuccess { payload -> withContext(Dispatchers.Main.immediate) { result.success(payload) } }
-                    .onFailure { error -> withContext(Dispatchers.Main.immediate) {
-                        result.error("remote_delete_failed", error.message ?: "Unable to delete remote server", null)
-                    } }
-            }
-            "remote.connect" -> scope.launch {
-                runCatching {
-                    val id = requireNotNull(call.argument<Number>("id")) { "Remote server ID is required" }.toLong()
-                    remoteControl.connect(id)
-                }.onSuccess { payload -> withContext(Dispatchers.Main.immediate) { result.success(payload) } }
-                    .onFailure { error -> withContext(Dispatchers.Main.immediate) {
-                        result.error("remote_connect_failed", error.message ?: "Unable to connect to remote server", null)
-                    } }
-            }
-            "remote.restore" -> scope.launch {
-                runCatching {
-                    val token = requireNotNull(call.argument<String>("undoToken")) { "Undo token is required" }
-                    withContext(Dispatchers.IO) { remoteControl.restore(token) }
-                }.onSuccess { payload -> withContext(Dispatchers.Main.immediate) { result.success(payload) } }
-                    .onFailure { error -> withContext(Dispatchers.Main.immediate) {
-                        result.error("remote_restore_failed", error.message ?: "Unable to restore remote server", null)
-                    } }
-            }
-            "remote.disconnect" -> {
-                remoteControl.disconnect()
-                scope.launch {
-                    runCatching { remoteControl.snapshot() }
-                        .onSuccess { payload -> withContext(Dispatchers.Main.immediate) { result.success(payload) } }
-                        .onFailure { error -> withContext(Dispatchers.Main.immediate) {
-                            result.error("remote_disconnect_failed", error.message ?: "Unable to disconnect", null)
-                        } }
-                }
-            }
             "stun.snapshot" -> result.success(diagnosticsBridge.snapshot())
             "stun.update" -> result.success(
                 diagnosticsBridge.update(
@@ -406,7 +336,7 @@ internal class FlutterReadOnlyBridge(
                 "coreVersion" to Libbox.version(), "ui" to "Flutter + Prism UI",
                 "repository" to "https://github.com/Felixardian/SBR",
             ))
-            else -> if (!configurationBridge.handleMethodCall(call, result)) result.notImplemented()
+            else -> if (!configurationBridge.handleMethodCall(call, result) && !remoteBridge.handleMethodCall(call, result)) result.notImplemented()
         }
     }
 
@@ -423,8 +353,7 @@ internal class FlutterReadOnlyBridge(
     override fun close() {
         eventSink = null
         runtimeSubscriptions.close()
-        remoteJob?.cancel(); remoteJob = null
-        remoteControl.close()
+        remoteBridge.close()
         diagnosticsBridge.close()
         tailscaleBridge.close()
         warp.close()
