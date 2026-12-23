@@ -1771,28 +1771,43 @@ private fun HomePage(
     val context = LocalContext.current
     var networkLabel by remember { mutableStateOf("检测中") }
     var todayTraffic by remember { mutableStateOf<String?>(null) }
-    var exitInfo by remember { mutableStateOf<ExitInfo?>(null) }
+    var domesticExit by remember { mutableStateOf<ExitInfo?>(null) }
+    var foreignExit by remember { mutableStateOf<ExitInfo?>(null) }
     var exitLoading by remember { mutableStateOf(false) }
     var exitFailed by remember { mutableStateOf(false) }
     var exitRefresh by remember { mutableStateOf(0) }
     var uptimeSeconds by remember { mutableStateOf<Long?>(null) }
-    val selectedNode = runtimeGroups.firstOrNull()?.selected
-    LaunchedEffect(status, selectedNode, exitRefresh) {
-        // Always show the real exit: proxy exit while running, direct
-        // exit while stopped (reference screenshot shows the direct
-        // exit IP under 未运行). Re-queries on every status change.
+    // Dual exit IPs: queried through the 国内 / 国外 selectors
+    // themselves (kernel dials via the selector's current
+    // leaf), so each row shows that selector's real exit.
+    // Shown only while running; stopped shows neither.
+    val domesticGroup = runtimeGroups.firstOrNull { it.tag.contains("国内") }
+    val foreignGroup = runtimeGroups.firstOrNull { it.tag.contains("国外") }
+    LaunchedEffect(status, domesticGroup?.selected, foreignGroup?.selected, exitRefresh) {
+        if (status != Status.Started) {
+            domesticExit = null; foreignExit = null
+            exitLoading = false; exitFailed = false
+            return@LaunchedEffect
+        }
         exitLoading = true; exitFailed = false
-        // This app is not excluded from its own VPN: while
-        // running the query enters the TUN and measures the
-        // proxy exit (visible in kernel logs); while stopped
-        // it measures the direct exit. Kernel upstream sockets
-        // stay out via protect() before connect.
-        // Failure is shown as failure; nothing is fabricated.
-        val info = runCatching { fetchExitInfo() }
-            .onFailure { android.util.Log.w("ExitInfo", "exit query failed: ${it.javaClass.simpleName}: ${it.message}") }
-            .getOrNull()
+        suspend fun query(groupTag: String?): ExitInfo? {
+            if (groupTag == null) return null
+            return runCatching { fetchExitInfo(groupTag) }
+                .onFailure {
+                    android.util.Log.w(
+                        "ExitInfo",
+                        "exit query via $groupTag failed: ${it.javaClass.simpleName}: ${it.message}",
+                    )
+                }
+                .getOrNull()
+        }
+        val domestic = kotlinx.coroutines.async { query(domesticGroup?.tag) }
+        val foreign = kotlinx.coroutines.async { query(foreignGroup?.tag) }
+        domesticExit = domestic.await()
+        foreignExit = foreign.await()
         exitLoading = false
-        if (info == null) exitFailed = true else exitInfo = info
+        exitFailed = domesticExit == null && foreignExit == null &&
+            (domesticGroup != null || foreignGroup != null)
     }
     LaunchedEffect(status) {
         if (status != Status.Started) { uptimeSeconds = null; return@LaunchedEffect }
@@ -1892,62 +1907,24 @@ private fun HomePage(
                         )
                     }
                 }
-                Spacer(Modifier.height(14.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(
-                        Modifier.size(56.dp).clip(RoundedCornerShape(999.dp))
-                            .background(if (StashColors.dark) Color(0xFF2C2C2E) else Color(0xFFF0F0F3)),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(exitInfo?.flagEmoji ?: "🌐", fontSize = 34.sp)
+                if (status == Status.Started) {
+                    Spacer(Modifier.height(14.dp))
+                    ExitRow("国内", domesticGroup?.selected, domesticExit, exitLoading)
+                    Spacer(Modifier.height(12.dp))
+                    ExitRow("国外", foreignGroup?.selected, foreignExit, exitLoading)
+                    if (exitFailed) {
+                        Spacer(Modifier.height(8.dp))
+                        Text("出口查询失败，点卡片重试", color = StashColors.secondary, fontSize = 13.sp)
                     }
-                    Spacer(Modifier.width(12.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text(
-                            when {
-                                exitLoading && exitInfo == null -> "查询中…"
-                                exitFailed && exitInfo == null -> "查询失败，点卡片重试"
-                                else -> exitInfo?.ip ?: "—"
-                            },
-                            fontSize = 25.sp, fontWeight = FontWeight.Bold,
-                            color = if (StashColors.dark) StashColors.text else Color(0xFF16324F),
-                            maxLines = 1, overflow = TextOverflow.Ellipsis,
-                        )
-                        Spacer(Modifier.height(6.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            StatusBadge(exitInfo?.typeLabel ?: "类型未知")
-                            StatusBadge(
-                                exitInfo?.qualityLabel ?: "质量未知",
-                                color = when (exitInfo?.qualityLabel) {
-                                    "优" -> StashColors.green; "良" -> StashColors.blue
-                                    "差" -> StashColors.red; else -> StashColors.secondary
-                                },
-                                filled = exitInfo?.qualityLabel == "优",
-                            )
+                    Spacer(Modifier.height(16.dp))
+                    Row(Modifier.fillMaxWidth()) {
+                        Column(Modifier.weight(1f)) {
+                            Text("运行时间", color = StashColors.secondary, fontSize = 13.sp)
+                            Spacer(Modifier.height(4.dp))
+                            Text(uptimeSeconds?.let { formatUptime(it) } ?: "—",
+                                color = StashColors.text, fontSize = 16.sp, fontWeight = FontWeight.SemiBold,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
-                        exitInfo?.let { listOf(it.country, it.city).filter { v -> v.isNotEmpty() }.joinToString(" · ") }
-                            ?.ifEmpty { null }?.let { place ->
-                                Spacer(Modifier.height(5.dp))
-                                Text(place, color = StashColors.secondary, fontSize = 13.sp,
-                                    maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            }
-                    }
-                }
-                Spacer(Modifier.height(16.dp))
-                Row(Modifier.fillMaxWidth()) {
-                    Column(Modifier.weight(1f)) {
-                        Text("运行时间", color = StashColors.secondary, fontSize = 13.sp)
-                        Spacer(Modifier.height(4.dp))
-                        Text(uptimeSeconds?.let { formatUptime(it) } ?: "—",
-                            color = StashColors.text, fontSize = 16.sp, fontWeight = FontWeight.SemiBold,
-                            maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
-                    Column(Modifier.weight(1.4f)) {
-                        Text("组织", color = StashColors.secondary, fontSize = 13.sp)
-                        Spacer(Modifier.height(4.dp))
-                        Text(exitInfo?.org?.ifEmpty { null } ?: "—",
-                            color = StashColors.text, fontSize = 16.sp, fontWeight = FontWeight.SemiBold,
-                            maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
                 Spacer(Modifier.height(12.dp))
@@ -2036,6 +2013,59 @@ private fun HomePage(
 }
 
 
+@Composable
+private fun ExitRow(label: String, selected: String?, info: ExitInfo?, loading: Boolean) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Box(
+            Modifier.size(44.dp).clip(RoundedCornerShape(999.dp))
+                .background(if (StashColors.dark) Color(0xFF2C2C2E) else Color(0xFFF0F0F3)),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(info?.flagEmoji ?: "🌐", fontSize = 26.sp)
+        }
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text(
+                when {
+                    info != null -> info.ip
+                    loading -> "查询中…"
+                    selected == null -> "未配置"
+                    else -> "查询失败"
+                },
+                fontSize = 20.sp, fontWeight = FontWeight.Bold,
+                color = if (StashColors.dark) StashColors.text else Color(0xFF16324F),
+                maxLines = 1, overflow = TextOverflow.Ellipsis,
+            )
+            Spacer(Modifier.height(3.dp))
+            Text(
+                listOfNotNull(
+                    label,
+                    selected?.takeIf { it.isNotEmpty() },
+                    info?.let { listOf(it.country, it.city).filter { v -> v.isNotEmpty() }.joinToString(" · ") }
+                        ?.ifEmpty { null },
+                    info?.org?.ifEmpty { null },
+                ).joinToString(" · "),
+                color = StashColors.secondary, fontSize = 13.sp,
+                maxLines = 1, overflow = TextOverflow.Ellipsis,
+            )
+        }
+        if (info != null) {
+            Column(horizontalAlignment = Alignment.End) {
+                StatusBadge(info.typeLabel)
+                Spacer(Modifier.height(4.dp))
+                StatusBadge(
+                    info.qualityLabel,
+                    color = when (info.qualityLabel) {
+                        "优" -> StashColors.green; "良" -> StashColors.blue
+                        "差" -> StashColors.red; else -> StashColors.secondary
+                    },
+                    filled = info.qualityLabel == "优",
+                )
+            }
+        }
+    }
+}
+
 private data class ExitInfo(
     val ip: String, val country: String, val city: String, val org: String,
     val flagEmoji: String, val typeLabel: String, val qualityLabel: String,
@@ -2049,8 +2079,13 @@ private data class ExitInfo(
  * Quality rule: residential & not proxy = 优, hosting/mobile & not
  * proxy = 良, proxy/VPN flagged or high risk = 差.
  */
-private suspend fun fetchExitInfo(): ExitInfo {
-    val root = JSONObject(HTTPClient.getString("https://ipwho.is/"))
+private suspend fun fetchExitInfo(outbound: String): ExitInfo {
+    // Queried through the selector itself in the kernel, so
+    // the answer is that selector's exit, not the routed one.
+    suspend fun fetch(url: String): String = withContext(Dispatchers.IO) {
+        CommandTarget.standaloneClient().fetchViaOutbound(outbound, url)
+    }
+    val root = JSONObject(fetch("https://ipwho.is/"))
     check(root.optBoolean("success", true)) { "ipwho.is lookup failed" }
     val ip = root.optString("ip").ifEmpty { error("no ip in response") }
     val code = root.optString("country_code")
@@ -2062,7 +2097,7 @@ private suspend fun fetchExitInfo(): ExitInfo {
     var qualityLabel = "质量未知"
     runCatching {
         val check = JSONObject(
-            HTTPClient.getString("https://proxycheck.io/v2/$ip?vpn=1&risk=1"),
+            fetch("https://proxycheck.io/v2/$ip?vpn=1&risk=1"),
         )
         val entry = check.optJSONObject(ip)
         if (entry != null) {
