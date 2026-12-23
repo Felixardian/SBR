@@ -1,6 +1,9 @@
 import 'dart:async';
 
 import 'package:flutter/widgets.dart';
+// Prism UI 0.1.3 still targets the in-SDK Material widget types.
+// Keep the alias isolated until Prism publishes its material_ui migration.
+// ignore: deprecated_member_use
 import 'package:flutter/material.dart' as material;
 import 'package:prism_ui/prism_ui.dart';
 import 'package:sbr_flutter_ui/bridge/sbr_bridge.dart';
