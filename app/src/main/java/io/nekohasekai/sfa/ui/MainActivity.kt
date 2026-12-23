@@ -12,28 +12,11 @@ import androidx.activity.ComponentActivity
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
 import androidx.core.content.IntentCompat
-import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.lifecycleScope
 import io.flutter.embedding.android.FlutterFragment
 import io.flutter.embedding.android.FlutterFragmentActivity
-import io.flutter.embedding.engine.FlutterEngine
-import io.flutter.embedding.engine.FlutterEngineCache
-import io.flutter.embedding.engine.dart.DartExecutor
-import io.nekohasekai.sfa.backend.connections.ConnectionsViewModel
-import io.nekohasekai.sfa.backend.dashboard.groups.GroupsViewModel
-import io.nekohasekai.sfa.backend.log.LogViewModel
-import io.nekohasekai.sfa.backend.tools.STUNTestViewModel
-import io.nekohasekai.sfa.backend.tools.TailscaleStatusViewModel
 import io.nekohasekai.sfa.flutter.BoxHost
-import io.nekohasekai.sfa.flutter.BoxNodeSubscriptions
-import io.nekohasekai.sfa.flutter.BoxProfiles
-import io.nekohasekai.sfa.flutter.BoxRuleSets
-import io.nekohasekai.sfa.flutter.FlutterReadOnlyBridge
 import io.nekohasekai.sfa.flutter.ThemeState
-import io.nekohasekai.sfa.flutter.RuleSetUpdateProfile
-import io.nekohasekai.sfa.flutter.prepareProfileRuleSetUpdate
-import io.nekohasekai.sfa.flutter.validateProfileRuleSetUpdate
-import io.nekohasekai.sfa.utils.CommandTarget
 import io.nekohasekai.sfa.utils.friendlyError
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
@@ -41,23 +24,11 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 class MainActivity : FlutterFragmentActivity() {
-    companion object { private const val FLUTTER_ENGINE_ID = "sbr-root-engine" }
     internal lateinit var host: BoxHost
-    private var flutterEngine: FlutterEngine? = null
-    private var flutterBridge: FlutterReadOnlyBridge? = null
-    private val pendingFlutterImports = mutableListOf<Map<String, String?>>()
+    private val flutterRootEngine = FlutterRootEngine(this)
 
-    internal fun queueFlutterImport(text: String, nameHint: String?) {
-        val payload = mapOf("text" to text, "nameHint" to nameHint)
-        val bridge = flutterBridge
-        if (bridge != null) bridge.enqueueExternalImport(payload)
-        else synchronized(pendingFlutterImports) { pendingFlutterImports.add(payload) }
-    }
-
-    internal fun takePendingFlutterImports(): List<Map<String, String?>> =
-        synchronized(pendingFlutterImports) {
-            pendingFlutterImports.toList().also { pendingFlutterImports.clear() }
-        }
+    internal fun queueFlutterImport(text: String, nameHint: String?) =
+        flutterRootEngine.enqueueExternalImport(text, nameHint)
     private var profileFileDeferred: CompletableDeferred<Pair<String, String>?>? = null
     private var profileExportDeferred: CompletableDeferred<Uri?>? = null
     private val profileExportLauncher = registerForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
@@ -106,57 +77,6 @@ class MainActivity : FlutterFragmentActivity() {
         return deferred.await()
     }
 
-
-    /** The Activity owns the Flutter engine and every host-side dependency. */
-    internal fun obtainFlutterEngine(host: BoxHost): FlutterEngine {
-        flutterEngine?.let { return it }
-        check(this::host.isInitialized && this.host === host) {
-            "Flutter root must use the Activity's existing BoxHost"
-        }
-        val engine = FlutterEngine(this)
-        val profilesApi = BoxProfiles(applySelected = { host.applyProfile() })
-        val subscriptionsApi = BoxNodeSubscriptions(applySelected = { host.applyProfile() })
-        val ruleSetsApi = BoxRuleSets<RuleSetUpdateProfile>(
-            prepare = { request, created ->
-                prepareProfileRuleSetUpdate(request, CommandTarget.localSession(), created)
-            },
-            validate = ::validateProfileRuleSetUpdate,
-        )
-        val bridge = FlutterReadOnlyBridge(
-            messenger = engine.dartExecutor.binaryMessenger,
-            pendingExternalImports = ::takePendingFlutterImports,
-            context = applicationContext,
-            host = host,
-            groupsViewModel = ViewModelProvider(this)[GroupsViewModel::class.java],
-            connectionsViewModel = ViewModelProvider(this)[ConnectionsViewModel::class.java],
-            logViewModel = ViewModelProvider(this)[LogViewModel::class.java],
-            profiles = profilesApi,
-            subscriptions = subscriptionsApi,
-            ruleSets = ruleSetsApi,
-            importProfileFile = ::pickProfileFile,
-            exportProfileFile = ::pickProfileExportFile,
-            stunTestViewModel = ViewModelProvider(this)[STUNTestViewModel::class.java],
-            tailscaleStatusViewModel = ViewModelProvider(this)[TailscaleStatusViewModel::class.java],
-            scope = lifecycleScope,
-        )
-        flutterEngine = engine
-        flutterBridge = bridge
-        FlutterEngineCache.getInstance().put(FLUTTER_ENGINE_ID, engine)
-        engine.dartExecutor.executeDartEntrypoint(DartExecutor.DartEntrypoint.createDefault())
-        if (lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) {
-            engine.lifecycleChannel.appIsResumed()
-        }
-        return engine
-    }
-
-    internal fun releaseFlutterEngine(engine: FlutterEngine) {
-        if (flutterEngine !== engine) return
-        flutterBridge?.close()
-        flutterBridge = null
-        FlutterEngineCache.getInstance().remove(FLUTTER_ENGINE_ID)
-        engine.destroy()
-        flutterEngine = null
-    }
 
     private fun handleExternalIntent(intent: Intent?) {
         if (intent == null) return
@@ -311,8 +231,8 @@ class MainActivity : FlutterFragmentActivity() {
         }
         host.updateForeground(true)
         ThemeState.load(applicationContext)
-        obtainFlutterEngine(host)
-        val flutterRoot: FlutterFragment = FlutterFragment.withCachedEngine(FLUTTER_ENGINE_ID)
+        flutterRootEngine.obtain(host)
+        val flutterRoot: FlutterFragment = FlutterFragment.withCachedEngine(FlutterRootEngine.ENGINE_ID)
             .destroyEngineWithFragment(false)
             .build()
         supportFragmentManager.beginTransaction()
@@ -335,7 +255,7 @@ class MainActivity : FlutterFragmentActivity() {
 
     override fun onDestroy() {
         super.onDestroy()
-        flutterEngine?.let(::releaseFlutterEngine)
+        flutterRootEngine.release()
     }
 }
 
