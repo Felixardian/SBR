@@ -148,10 +148,8 @@ void main() {
     await tester.tap(find.text('取消'));
     await tester.pumpAndSettle();
 
-    await tester.scrollUntilVisible(
-      editButtons.at(2), 120,
-      scrollable: find.byType(Scrollable).first,
-    );
+    await tester.drag(find.byType(ListView), const Offset(0, -320));
+    await tester.pumpAndSettle();
     await tester.tap(editButtons.at(2));
     await tester.pumpAndSettle();
     expect(find.textContaining('未知/内联类型保持原样'), findsOneWidget);
