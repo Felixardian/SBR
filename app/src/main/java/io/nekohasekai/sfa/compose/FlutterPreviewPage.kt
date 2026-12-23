@@ -38,8 +38,9 @@ internal fun FlutterPreviewPage(
 
     AndroidView(
         modifier = Modifier.fillMaxSize(),
-        factory = { context ->
-            FlutterView(context).also { view ->
+        factory = { _ ->
+            // FlutterView requires an Activity context for platform-view plumbing.
+            FlutterView(activity).also { view ->
                 view.attachToFlutterEngine(engine)
             }
         },
