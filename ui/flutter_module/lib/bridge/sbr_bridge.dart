@@ -694,7 +694,7 @@ class SbrBridgeClient {
   Future<void> saveRuleRemark({
     required String kind,required String ruleJson,required String remark,
   }) async {
-    await __methods.invokeMethod<bool>('rules.saveRemark',{
+    await _methods.invokeMethod<bool>('rules.saveRemark',{
       'kind':kind,'ruleJson':ruleJson,'remark':remark,
     });
   }
@@ -795,25 +795,25 @@ class SbrBridgeClient {
     if (group.trim().isEmpty || outbound.trim().isEmpty) {
       throw ArgumentError('Proxy group and outbound must not be empty');
     }
-    await __methods.invokeMethod<bool>(
+    await _methods.invokeMethod<bool>(
       'groups.select',
       {'group': group, 'outbound': outbound},
     );
   }
   Future<void> startService() async {
-    await __methods.invokeMethod<bool>('service.start');
+    await _methods.invokeMethod<bool>('service.start');
   }
 
   Future<void> stopService() async {
-    await __methods.invokeMethod<bool>('service.stop');
+    await _methods.invokeMethod<bool>('service.stop');
   }
 
   Future<void> startConnections() async {
-    await __methods.invokeMethod<bool>('connections.start');
+    await _methods.invokeMethod<bool>('connections.start');
   }
 
   Future<void> stopConnections() async {
-    await __methods.invokeMethod<bool>('connections.stop');
+    await _methods.invokeMethod<bool>('connections.stop');
   }
 
   Future<SbrConnectionsSnapshot> getConnectionsSnapshot() async {
@@ -823,11 +823,11 @@ class SbrBridgeClient {
   }
 
   Future<void> startLogs() async {
-    await __methods.invokeMethod<bool>('logs.start');
+    await _methods.invokeMethod<bool>('logs.start');
   }
 
   Future<void> stopLogs() async {
-    await __methods.invokeMethod<bool>('logs.stop');
+    await _methods.invokeMethod<bool>('logs.stop');
   }
 
   Future<SbrLogsSnapshot> getLogsSnapshot() async {
@@ -837,7 +837,7 @@ class SbrBridgeClient {
   }
 
   Future<void> clearLogs() async {
-    await __methods.invokeMethod<bool>('logs.clear');
+    await _methods.invokeMethod<bool>('logs.clear');
   }
 
   Future<SbrTrafficSnapshot> getTrafficSnapshot(String period) async {
