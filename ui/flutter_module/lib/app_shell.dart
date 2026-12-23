@@ -65,17 +65,26 @@ class SbrApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = ThemeData(
+    final lightTheme = ThemeData(
       colorScheme: ColorScheme.fromSeed(
-        seedColor: const Color(0xFF007AFF),
+        seedColor: const Color(0xFF397FE8),
+        brightness: Brightness.light,
+        style: ColorStyle.soft,
+      ),
+    );
+    final darkTheme = ThemeData(
+      colorScheme: ColorScheme.fromSeed(
+        seedColor: const Color(0xFF6CA9FF),
+        brightness: Brightness.dark,
+        surface: const Color(0xFF090D16),
         style: ColorStyle.soft,
       ),
     );
 
     return PrismApp(
       title: 'Singbox R',
-      theme: theme,
-      darkTheme: theme,
+      theme: lightTheme,
+      darkTheme: darkTheme,
       // ignore: deprecated_member_use
       localizationsDelegates: const [GlobalMaterialLocalizations.delegate, GlobalWidgetsLocalizations.delegate, GlobalCupertinoLocalizations.delegate, SbrUiLocalizations.delegate],
       supportedLocales: const [Locale('zh', 'CN'), Locale('en', 'US')],

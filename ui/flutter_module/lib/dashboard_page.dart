@@ -44,9 +44,9 @@ extension _SbrDashboardPage on _SbrHomePageState {
                     Container(
                       width: 38, height: 38,
                       decoration: BoxDecoration(
-                        color: Colors.white.withValues(alpha: .10),
+                        color: material.Colors.white.withValues(alpha: .10),
                         borderRadius: BorderRadius.circular(13),
-                        border: Border.all(color: Colors.white.withValues(alpha: .12)),
+                        border: Border.all(color: material.Colors.white.withValues(alpha: .12)),
                       ),
                       child: const Icon(material.Icons.hub_rounded, color: Color(0xFFB9D8FF), size: 21),
                     ),
@@ -67,9 +67,9 @@ extension _SbrDashboardPage on _SbrHomePageState {
                       child: Container(
                         padding: const EdgeInsets.all(9),
                         decoration: BoxDecoration(
-                          color: Colors.white.withValues(alpha: .09),
+                          color: material.Colors.white.withValues(alpha: .09),
                           shape: BoxShape.circle,
-                          border: Border.all(color: Colors.white.withValues(alpha: .12)),
+                          border: Border.all(color: material.Colors.white.withValues(alpha: .12)),
                         ),
                         child: const Icon(material.Icons.refresh_rounded, color: Color(0xFFD9E8FF), size: 18),
                       ),
@@ -97,9 +97,9 @@ extension _SbrDashboardPage on _SbrHomePageState {
                     Container(
                       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
                       decoration: BoxDecoration(
-                        color: (running ? mint : Colors.white).withValues(alpha: .10),
+                        color: (running ? mint : material.Colors.white).withValues(alpha: .10),
                         borderRadius: BorderRadius.circular(20),
-                        border: Border.all(color: (running ? mint : Colors.white).withValues(alpha: .22)),
+                        border: Border.all(color: (running ? mint : material.Colors.white).withValues(alpha: .22)),
                       ),
                       child: Text(running ? 'PROTECTED' : 'OFFLINE',
                         style: TextStyle(color: running ? mint : const Color(0xFFB6C2D4),
@@ -160,7 +160,7 @@ extension _SbrDashboardPage on _SbrHomePageState {
                         duration: const Duration(milliseconds: 180),
                         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
                         decoration: BoxDecoration(
-                          color: _trafficPeriod == entry.$1 ? const Color(0xFF2B4A70) : Colors.transparent,
+                          color: _trafficPeriod == entry.$1 ? const Color(0xFF2B4A70) : material.Colors.transparent,
                           borderRadius: BorderRadius.circular(10)),
                         child: Text(entry.$2, style: TextStyle(fontSize: 12,
                           color: _trafficPeriod == entry.$1 ? const Color(0xFFDCEBFF) : muted,
