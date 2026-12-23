@@ -24,6 +24,33 @@ void main() {
     }
   });
 
+  test('theme settings read and update are delegated to the native host', () async {
+    const channel = MethodChannel(sbrMethodChannelName);
+    final calls = <MethodCall>[];
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(channel, (call) async {
+      calls.add(call);
+      if (call.method == 'theme.snapshot') {
+        return {'mode': 'system', 'accentIndex': 0, 'monet': false,
+          'pureBlack': true, 'haptic': 1, 'blurEnabled': true,
+          'topBarStyle': 'liquid', 'bottomBarStyle': 'liquid',
+          'switchStyle': 'liquid'};
+      }
+      return null;
+    });
+    try {
+      final bridge = SbrBridgeClient(methods: channel);
+      final settings = await bridge.getThemeSettings();
+      expect(settings['mode'], 'system');
+      await bridge.updateThemeSettings({'mode': 'dark', 'accentIndex': 1});
+      expect(calls.map((call) => call.method), ['theme.snapshot', 'theme.update']);
+      expect(calls.last.arguments, {'values': {'mode': 'dark', 'accentIndex': 1}});
+    } finally {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, null);
+    }
+  });
+
   test('selectOutbound sends the groups.select command to the host', () async {
     const channel = MethodChannel(sbrMethodChannelName);
     final calls = <MethodCall>[];

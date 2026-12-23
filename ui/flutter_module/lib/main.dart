@@ -155,6 +155,7 @@ class _SbrHomePreviewState extends State<SbrHomePreview> {
   bool _profileDocumentSaving = false;
   Object? _profileDocumentError;
   WireMap? _routeRuleMetadata;
+  WireMap? _themeSettings;
   WireMap? _dnsRuleMetadata;
   List<SbrLogSummary> _visibleLogs = const [];
 
@@ -1870,8 +1871,89 @@ class _SbrHomePreviewState extends State<SbrHomePreview> {
     );
   }
 
+
+  Future<void> _updateThemeSetting(String key, Object value) async {
+    final current = _themeSettings;
+    if (current == null) return;
+    setState(() { _themeSettings = {...current, key: value}; _error = null; });
+    try {
+      await _bridge.updateThemeSettings({key: value});
+      final fresh = await _bridge.getThemeSettings();
+      if (mounted) setState(() => _themeSettings = fresh);
+    } catch (error) {
+      if (mounted) setState(() { _themeSettings = current; _error = error; });
+    }
+  }
+
+  Widget _buildThemeSettings() {
+    final settings = _themeSettings;
+    if (settings == null) return const Center(child: material.CircularProgressIndicator());
+    Widget selectRow(String title, String key, Map<String, String> options) {
+      final selected = settings[key] as String? ?? options.keys.first;
+      return material.ListTile(
+        title: Text(title),
+        trailing: material.DropdownButton<String>(
+          value: options.containsKey(selected) ? selected : options.keys.first,
+          items: options.entries.map((e) => material.DropdownMenuItem(value: e.key, child: Text(e.value))).toList(),
+          onChanged: (value) { if (value != null) unawaited(_updateThemeSetting(key, value)); },
+        ),
+      );
+    }
+    Widget toggleRow(String title, String key, {String? subtitle}) =>
+      material.SwitchListTile(
+        title: Text(title), subtitle: subtitle == null ? null : Text(subtitle),
+        value: settings[key] == true,
+        onChanged: (value) => unawaited(_updateThemeSetting(key, value)),
+      );
+    return material.ListView(padding: const EdgeInsets.all(16), children: [
+      material.ListTile(leading: const material.Icon(material.Icons.chevron_left), title: const Text('更多功能'),
+        onTap: () => setState(() => _moreRoute = null)),
+      const Text('外观', style: TextStyle(fontWeight: FontWeight.w600)),
+      material.Card(child: Column(children: [
+        selectRow('主题模式', 'mode', {'system':'跟随系统','light':'浅色','dark':'深色'}),
+        toggleRow('使用 Monet 取色', 'monet', subtitle: '按系统壁纸生成配色'),
+        toggleRow('深色使用纯黑背景', 'pureBlack'),
+      ])),
+      const SizedBox(height: 16),
+      const Text('主题色', style: TextStyle(fontWeight: FontWeight.w600)),
+      material.Card(child: Padding(padding: const EdgeInsets.all(12), child: Wrap(spacing: 8, runSpacing: 8,
+        children: [for (var i=0; i<7; i++) material.ChoiceChip(
+          label: Text(['Miuix 蓝','iOS 蓝','紫','绿','橙','红','青'][i]),
+          selected: settings['accentIndex'] == i,
+          onSelected: (_) => unawaited(_updateThemeSetting('accentIndex', i)),
+        )]))),
+      const SizedBox(height: 16),
+      const Text('玻璃栏', style: TextStyle(fontWeight: FontWeight.w600)),
+      material.Card(child: Column(children: [
+        toggleRow('模糊', 'blurEnabled', subtitle: '顶底栏背景模糊效果'),
+        selectRow('顶栏样式', 'topBarStyle', {'liquid':'液态玻璃','opaque':'不透明'}),
+        selectRow('底栏样式', 'bottomBarStyle', {'liquid':'液态玻璃','floating':'悬浮胶囊','edge':'贴边栏'}),
+      ])),
+      const SizedBox(height: 16),
+      const Text('开关与触觉反馈', style: TextStyle(fontWeight: FontWeight.w600)),
+      material.Card(child: Column(children: [
+        selectRow('开关样式', 'switchStyle', {'normal':'普通','liquid':'液态玻璃'}),
+        material.ListTile(title: const Text('触觉反馈'), trailing: material.DropdownButton<int>(
+          value: (settings['haptic'] as int? ?? 1).clamp(0,2).toInt(),
+          items: const [material.DropdownMenuItem(value:0,child:Text('关闭')),
+            material.DropdownMenuItem(value:1,child:Text('标准')),
+            material.DropdownMenuItem(value:2,child:Text('强'))],
+          onChanged: (value) { if (value != null) unawaited(_updateThemeSetting('haptic', value)); },
+        )),
+      ])),
+    ]);
+  }
+
   Future<void> _openMoreRoute(String route) async {
     setState(() => _moreRoute = route);
+    if (route == 'theme') {
+      try {
+        final settings = await _bridge.getThemeSettings();
+        if (mounted && _moreRoute == route) setState(() => _themeSettings = settings);
+      } catch (error) {
+        if (mounted) setState(() => _error = error);
+      }
+    }
     try {
       if (route == 'connections') {
         await _bridge.startConnections();
@@ -1898,6 +1980,7 @@ class _SbrHomePreviewState extends State<SbrHomePreview> {
   }
 
   Widget _buildMore(dynamic colors) {
+    if (_moreRoute == 'theme') return _buildThemeSettings();
     if (_moreRoute == 'providers' || _moreRoute == 'rulesets') {
       final profileId = _snapshot?.profiles.selectedProfileId ?? -1;
       if (profileId <= 0) {
@@ -2039,6 +2122,8 @@ class _SbrHomePreviewState extends State<SbrHomePreview> {
         Surface(
           color: colors.surfaceContainer,
           child: Column(children: [
+            GestureDetector(behavior: HitTestBehavior.opaque, onTap: () => unawaited(_openMoreRoute('theme')),
+              child: const ListRow(title: Text('主题与外观'), subtitle: Text('主题模式、配色、玻璃栏与触觉反馈'), trailing: Text('设置'))),
             GestureDetector(behavior: HitTestBehavior.opaque, onTap: () => unawaited(_openMoreRoute('connections')),
               child: const ListRow(title: Text('连接管理'), subtitle: Text('实时活动连接、流量与出站信息'), trailing: Text('查看'))),
             GestureDetector(behavior: HitTestBehavior.opaque, onTap: () => unawaited(_openMoreRoute('logs')),

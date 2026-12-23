@@ -783,6 +783,14 @@ class SbrBridgeClient {
   Future<SbrProfilesSnapshot> copyProfile(int id, String name) =>
       _profileAction('profiles.copy', {'id': id, 'name': name});
 
+  Future<WireMap> getThemeSettings() async {
+    return _wireMap(await methods.invokeMethod<Object?>('theme.snapshot'), 'theme settings');
+  }
+
+  Future<void> updateThemeSettings(WireMap values) async {
+    await methods.invokeMethod<void>('theme.update', {'values': values});
+  }
+
   Future<void> selectOutbound(String group, String outbound) async {
     if (group.trim().isEmpty || outbound.trim().isEmpty) {
       throw ArgumentError('Proxy group and outbound must not be empty');

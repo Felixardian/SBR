@@ -7,6 +7,7 @@ import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import io.nekohasekai.libbox.Libbox
 import io.nekohasekai.sfa.compose.RuleMetaStore
+import io.nekohasekai.sfa.compose.ThemeState
 import io.nekohasekai.sfa.backend.dashboard.groups.GroupsViewModel
 import io.nekohasekai.sfa.backend.connections.ConnectionsViewModel
 import io.nekohasekai.sfa.backend.log.LogViewModel
@@ -128,6 +129,15 @@ internal class FlutterReadOnlyBridge(
                         result.error("snapshot_failed", error.message ?: "Unable to read Home snapshot", null)
                     }
                 }
+            }
+            "theme.snapshot" -> result.success(themeToWire())
+            "theme.update" -> {
+                runCatching {
+                    val values = requireNotNull(call.argument<Map<String, Any?>>("values")) { "Theme values are required" }
+                    applyThemeUpdate(values)
+                    themeToWire()
+                }.onSuccess { result.success(it) }
+                    .onFailure { result.error("theme_update_failed", it.message ?: "Unable to update theme", null) }
             }
             "service.start" -> {
                 host.startService()
@@ -741,8 +751,61 @@ internal class FlutterReadOnlyBridge(
         const val METHOD_CHANNEL = "sbr/host.v1"
         const val EVENT_CHANNEL = "sbr/events.v1"
         const val TRAFFIC_DATABASE_NAME = "traffic.db"
-        val READ_CAPABILITIES = listOf("home.snapshot", "profiles.snapshot", "profiles.detail", "providers.snapshot", "traffic.snapshot", "connections.snapshot", "logs.snapshot", "rules.metadata")
-        val WRITE_CAPABILITIES = listOf("service.start", "service.stop", "logs.clear", "groups.select", "profiles.select", "profiles.rename", "profiles.delete", "profiles.update", "profiles.create", "profiles.importUrl", "profiles.copy", "profiles.saveContent", "profiles.saveGeneral", "profiles.importFile", "profiles.importSharedText", "profiles.importNodeLinks", "providers.save", "providers.import", "providers.delete", "providers.update", "rulesets.update", "dns.saveOptions", "dns.saveServer", "dns.deleteServer", "rules.setEnabled", "rules.saveRemark", "rules.deleteDisabled")
+        val READ_CAPABILITIES = listOf("theme.snapshot", "home.snapshot", "profiles.snapshot", "profiles.detail", "providers.snapshot", "traffic.snapshot", "connections.snapshot", "logs.snapshot", "rules.metadata")
+        val WRITE_CAPABILITIES = listOf("theme.update", "service.start", "service.stop", "logs.clear", "groups.select", "profiles.select", "profiles.rename", "profiles.delete", "profiles.update", "profiles.create", "profiles.importUrl", "profiles.copy", "profiles.saveContent", "profiles.saveGeneral", "profiles.importFile", "profiles.importSharedText", "profiles.importNodeLinks", "providers.save", "providers.import", "providers.delete", "providers.update", "rulesets.update", "dns.saveOptions", "dns.saveServer", "dns.deleteServer", "rules.setEnabled", "rules.saveRemark", "rules.deleteDisabled")
+
+        internal fun themeToWire(): Map<String, Any> = mapOf(
+            "mode" to ThemeState.mode,
+            "accentIndex" to ThemeState.accentIndex,
+            "monet" to ThemeState.monet,
+            "pureBlack" to ThemeState.pureBlack,
+            "haptic" to ThemeState.haptic,
+            "blurEnabled" to ThemeState.blurEnabled,
+            "topBarStyle" to ThemeState.topBarStyle,
+            "bottomBarStyle" to ThemeState.bottomBarStyle,
+            "switchStyle" to ThemeState.switchStyle,
+        )
+
+        internal fun applyThemeUpdate(values: Map<String, Any?>) {
+            values.forEach { (key, value) ->
+                when (key) {
+                    "mode" -> {
+                        val mode = value as? String ?: error("mode must be a string")
+                        require(mode in setOf("system", "light", "dark")) { "Unsupported theme mode" }
+                        ThemeState.updateMode(mode)
+                    }
+                    "accentIndex" -> {
+                        val index = value as? Int ?: error("accentIndex must be an integer")
+                        require(index in 0..6) { "Unsupported accent index" }
+                        ThemeState.setAccent(index)
+                    }
+                    "monet" -> ThemeState.updateMonet(value as? Boolean ?: error("monet must be boolean"))
+                    "pureBlack" -> ThemeState.updatePureBlack(value as? Boolean ?: error("pureBlack must be boolean"))
+                    "haptic" -> {
+                        val level = value as? Int ?: error("haptic must be an integer")
+                        require(level in 0..2) { "Unsupported haptic level" }
+                        ThemeState.updateHaptic(level)
+                    }
+                    "blurEnabled" -> ThemeState.updateBlurEnabled(value as? Boolean ?: error("blurEnabled must be boolean"))
+                    "topBarStyle" -> {
+                        val style = value as? String ?: error("topBarStyle must be a string")
+                        require(style in setOf("liquid", "opaque")) { "Unsupported top bar style" }
+                        ThemeState.updateTopBarStyle(style)
+                    }
+                    "bottomBarStyle" -> {
+                        val style = value as? String ?: error("bottomBarStyle must be a string")
+                        require(style in setOf("liquid", "floating", "edge")) { "Unsupported bottom bar style" }
+                        ThemeState.updateBottomBarStyle(style)
+                    }
+                    "switchStyle" -> {
+                        val style = value as? String ?: error("switchStyle must be a string")
+                        require(style in setOf("normal", "liquid")) { "Unsupported switch style" }
+                        ThemeState.updateSwitchStyle(style)
+                    }
+                    else -> error("Unknown theme setting: $key")
+                }
+            }
+        }
 
         internal fun connectionsToWire(connections: Map<String, Connection>, isLoading: Boolean): Map<String, Any?> =
             mapOf(
