@@ -25,6 +25,13 @@ void main() {
                   'displayType': 'Shadowsocks',
                   'urlTestTime': 1234,
                   'urlTestDelay': 87,
+                },
+                {
+                  'tag': 'node-b',
+                  'type': 'trojan',
+                  'displayType': 'Trojan',
+                  'urlTestTime': 1234,
+                  'urlTestDelay': 0,
                 }
               ],
             }
@@ -50,7 +57,10 @@ void main() {
 
       expect(snapshot.sequence, 12);
       expect(snapshot.runtimeStatus, 'Started');
-      expect(snapshot.groups.groups.single.items.single.urlTestDelay, 87);
+      expect(snapshot.groups.groups.single.items, hasLength(2));
+      expect(snapshot.groups.groups.single.items.first.urlTestDelay, 87);
+      expect(snapshot.groups.groups.single.items.last.tag, 'node-b');
+      expect(snapshot.groups.groups.single.items.last.displayType, 'Trojan');
       expect(snapshot.profiles.selectedProfileId, 8);
       expect(snapshot.profiles.profiles.single.name, 'Remote');
       expect(snapshot.profiles.profiles.single.isRemote, isTrue);
