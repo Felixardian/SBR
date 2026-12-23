@@ -238,6 +238,8 @@ internal class BoxProfiles(
                 null -> removeGeneralPath(server, path)
                 is String -> if (value.isBlank()) removeGeneralPath(server, path) else if (path == "server_port") {
                     putGeneralPath(server, path, value.toLong())
+                } else if (path == "domain_resolver" && value.trimStart().startsWith("{")) {
+                    putGeneralPath(server, path, JSONObject(value))
                 } else putGeneralPath(server, path, value)
                 is Boolean -> putGeneralPath(server, path, value)
             }
