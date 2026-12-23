@@ -80,10 +80,10 @@ class _QrScannerPageState extends material.State<_QrScannerPage> {
   );
 }
 
-void main() => runApp(const SbrPreviewApp());
+void main() => runApp(const SbrApp());
 
-class SbrPreviewApp extends StatelessWidget {
-  const SbrPreviewApp({super.key});
+class SbrApp extends StatelessWidget {
+  const SbrApp({super.key});
 
   @override
   Widget build(BuildContext context) {
@@ -110,19 +110,19 @@ class SbrPreviewApp extends StatelessWidget {
           child: child!,
         );
       },
-      home: const SbrHomePreview(),
+      home: const SbrHomePage(),
     );
   }
 }
 
-class SbrHomePreview extends StatefulWidget {
-  const SbrHomePreview({super.key});
+class SbrHomePage extends StatefulWidget {
+  const SbrHomePage({super.key});
 
   @override
-  State<SbrHomePreview> createState() => _SbrHomePreviewState();
+  State<SbrHomePage> createState() => _SbrHomePageState();
 }
 
-class _SbrHomePreviewState extends State<SbrHomePreview> {
+class _SbrHomePageState extends State<SbrHomePage> {
   final SbrBridgeClient _bridge = SbrBridgeClient();
   final SbrSequenceGate _sequenceGate = SbrSequenceGate();
   StreamSubscription<SbrBridgeEvent>? _events;
@@ -1341,8 +1341,8 @@ class _SbrHomePreviewState extends State<SbrHomePreview> {
       setState(() => _selectedTab = 0);
       return;
     }
-    // At the Flutter root, return control to the Compose host route.
-    const MethodChannel('sbr/navigation').invokeMethod<void>('backAtRoot');
+    // Flutter is the launcher root now; leave the Android task at its root.
+    SystemNavigator.pop();
   }
 
   Widget _buildHome(dynamic colors, SbrHomeSnapshot? snapshot,
