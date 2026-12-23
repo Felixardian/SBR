@@ -1,8 +1,6 @@
 package io.nekohasekai.sfa.flutter
 
 import android.content.Context
-import android.content.Intent
-import android.net.Uri
 import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodCall
@@ -13,8 +11,6 @@ import io.nekohasekai.sfa.backend.connections.ConnectionsViewModel
 import io.nekohasekai.sfa.backend.log.LogViewModel
 import io.nekohasekai.sfa.backend.tools.STUNTestViewModel
 import io.nekohasekai.sfa.backend.tools.TailscaleStatusViewModel
-import io.nekohasekai.sfa.backend.tools.TailscaleStatusState
-import io.nekohasekai.sfa.constant.Status
 import io.nekohasekai.sfa.database.Settings
 import io.nekohasekai.sfa.backend.model.Connection
 import io.nekohasekai.sfa.backend.model.Group
@@ -56,7 +52,7 @@ internal class FlutterReadOnlyBridge(
     private val importProfileFile: suspend () -> Pair<String, String>?,
     private val exportProfileFile: suspend (String) -> Uri?,
     stunTestViewModel: STUNTestViewModel,
-    private val tailscaleStatusViewModel: TailscaleStatusViewModel,
+    tailscaleStatusViewModel: TailscaleStatusViewModel,
     private val scope: CoroutineScope,
     private val pendingExternalImports: () -> List<Map<String, String?>> = { emptyList() },
 ) : Closeable {
@@ -66,7 +62,6 @@ internal class FlutterReadOnlyBridge(
     @Volatile private var eventSink: EventChannel.EventSink? = null
     private val pendingExternalEvents = mutableListOf<Map<String, String?>>()
     private var remoteJob: Job? = null
-    private var tailscaleJob: Job? = null
     private val warpProfiles = BoxWarpProfiles(applySelected = { recover -> host.applyProfile(recover = recover) })
     private val warp = BoxWarp(prepare = warpProfiles::prepare, commit = warpProfiles::commit)
     private val ruleMetadata = FlutterRuleMetadata(context, profiles)
@@ -80,6 +75,7 @@ internal class FlutterReadOnlyBridge(
         emitEvent = ::emitEvent,
     )
     private val diagnosticsBridge = FlutterDiagnosticsBridge(host, stunTestViewModel, scope)
+    private val tailscaleBridge = FlutterTailscaleBridge(context, host, profiles, tailscaleStatusViewModel, scope)
 
     init {
         methods.setMethodCallHandler(::handleMethodCall)
@@ -725,7 +721,7 @@ internal class FlutterReadOnlyBridge(
             "tailscale.snapshot" -> scope.launch {
                 runCatching {
                     val id = requireNotNull(call.argument<Number>("profileId")) { "Profile ID is required" }.toLong()
-                    withContext(Dispatchers.IO) { tailscaleConfigSnapshot(id) }
+                    withContext(Dispatchers.IO) { tailscaleBridge.configSnapshot(id) }
                 }.onSuccess { payload -> withContext(Dispatchers.Main.immediate) { result.success(payload) } }
                     .onFailure { error -> withContext(Dispatchers.Main.immediate) {
                         result.error("tailscale_snapshot_failed", error.message ?: "Unable to read Tailscale configuration", null)
@@ -738,29 +734,25 @@ internal class FlutterReadOnlyBridge(
                     val enabled = call.argument<Boolean>("enabled")
                     val key = call.argument<String>("field")
                     val value = call.argument<Any?>("value")
-                    withContext(Dispatchers.IO) { updateTailscaleConfig(id, revision, enabled, key, value) }
+                    withContext(Dispatchers.IO) {
+                        tailscaleBridge.updateConfig(id, revision, enabled, key, value)
+                    }
                 }.onSuccess { payload -> withContext(Dispatchers.Main.immediate) { result.success(payload) } }
                     .onFailure { error -> withContext(Dispatchers.Main.immediate) {
                         result.error("tailscale_update_failed", error.message ?: "Unable to update Tailscale configuration", null)
                     } }
             }
-            "tailscale.start" -> {
-                tailscaleJob?.cancel()
-                if (host.serviceStatus.value == Status.Started) tailscaleStatusViewModel.subscribe()
-                tailscaleJob = scope.launch { tailscaleStatusViewModel.uiState.collect { emitEvent("tailscale.snapshot", tailscaleToWire(it)) } }
-                result.success(tailscaleToWire(tailscaleStatusViewModel.uiState.value))
-            }
+            "tailscale.start" -> result.success(
+                tailscaleBridge.start { payload -> emitEvent("tailscale.snapshot", payload) },
+            )
             "tailscale.stop" -> {
-                tailscaleJob?.cancel(); tailscaleJob = null
-                tailscaleStatusViewModel.cancel()
+                tailscaleBridge.stop()
                 result.success(true)
             }
             "tailscale.openAuthUrl" -> {
                 runCatching {
                     val url = requireNotNull(call.argument<String>("url")) { "Authorization URL is required" }
-                    val uri = Uri.parse(url)
-                    require(uri.scheme == "https" || uri.scheme == "http") { "Authorization URL must use HTTP or HTTPS" }
-                    context.startActivity(Intent(Intent.ACTION_VIEW, uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                    tailscaleBridge.openAuthUrl(url)
                     true
                 }.onSuccess { result.success(it) }
                     .onFailure { error -> result.error("tailscale_open_auth_failed", error.message ?: "Unable to open authorization URL", null) }
@@ -787,69 +779,6 @@ internal class FlutterReadOnlyBridge(
             ))
             else -> result.notImplemented()
         }
-    }
-
-    private fun tailscaleToWire(state: TailscaleStatusState): Map<String, Any?> =
-        FlutterWireFormat.tailscaleToWire(state)
-
-    private suspend fun tailscaleConfigSnapshot(id: Long): Map<String, Any?> {
-        val document = profiles.config(id)
-        val content = document["content"] as? String ?: error("Profile content is unavailable")
-        val root = JSONObject(content)
-        val endpoints = root.optJSONArray("endpoints") ?: org.json.JSONArray()
-        val index = (0 until endpoints.length()).firstOrNull { endpoints.optJSONObject(it)?.optString("type") == "tailscale" }
-        val prefs = context.getSharedPreferences("sbr_tailscale", Context.MODE_PRIVATE)
-        val stashText = prefs.getString("endpoint_stash", null)
-        val raw = index?.let { endpoints.optJSONObject(it)?.let { item -> JSONObject(item.toString()) } }
-            ?: stashText?.let { runCatching { JSONObject(it) }.getOrNull() }
-        val safe = raw?.let { JSONObject(it.toString()).apply { remove("auth_key") } }
-        val tailscaleCount = (0 until endpoints.length()).count { endpoints.optJSONObject(it)?.optString("type") == "tailscale" }
-        return mapOf(
-            "schemaVersion" to SCHEMA_VERSION, "profileId" to id,
-            "revision" to (document["revision"] as? String ?: ""), "enabled" to (index != null),
-            "endpointJson" to safe?.toString(), "hasAuthKey" to (raw?.optString("auth_key").orEmpty().isNotEmpty()),
-            "extraEndpointCount" to (tailscaleCount - if (index != null) 1 else 0).coerceAtLeast(0),
-        )
-    }
-
-    private suspend fun updateTailscaleConfig(
-        id: Long, expectedRevision: String, enabled: Boolean?, field: String?, value: Any?,
-    ): Map<String, Any?> {
-        require((enabled != null) xor (field != null)) { "Specify either enabled or one Tailscale field" }
-        val document = profiles.config(id)
-        val previous = document["content"] as? String ?: error("Profile content is unavailable")
-        val revision = document["revision"] as? String ?: error("Profile revision is unavailable")
-        require(revision == expectedRevision) { "Configuration changed; reload it before saving" }
-        val root = JSONObject(previous)
-        val prefs = context.getSharedPreferences("sbr_tailscale", Context.MODE_PRIVATE)
-        if (enabled != null) {
-            val stash = prefs.getString("endpoint_stash", null)?.let { runCatching { JSONObject(it) }.getOrNull() }
-            val nextStash = setTailscaleEnabled(root, enabled, stash)
-            profiles.writeContent(id, root.toString(), expectedRevision)
-            if (enabled) prefs.edit().remove("endpoint_stash").apply()
-            else if (nextStash != null) prefs.edit().putString("endpoint_stash", nextStash.toString()).apply()
-        } else {
-            val allowed = setOf("detour", "hostname", "ephemeral", "accept_routes",
-                "exit_node_allow_lan_access", "advertise_exit_node", "control_url", "auth_key")
-            require(field in allowed) { "Unsupported Tailscale field" }
-            if (field in setOf("ephemeral", "accept_routes", "exit_node_allow_lan_access", "advertise_exit_node")) {
-                require(value is Boolean) { "Tailscale switch values must be boolean" }
-            } else {
-                val text = value as? String ?: error("Tailscale value must be text")
-                require(text.length <= 4096 && !text.any { it.isISOControl() }) {
-                    "Tailscale value is too long or contains control characters"
-                }
-                if (field == "control_url") {
-                    require(text.isBlank() || text.startsWith("https://") || text.startsWith("http://")) {
-                        "Control server must use HTTP or HTTPS"
-                    }
-                }
-            }
-            require(tailscaleEndpointIndex(root) >= 0) { "Enable Tailscale before editing its settings" }
-            updateTailscaleField(root, field!!, value)
-            profiles.writeContent(id, root.toString(), expectedRevision)
-        }
-        return tailscaleConfigSnapshot(id)
     }
 
     private fun profileMutation(result: MethodChannel.Result, action: suspend () -> Unit) {
@@ -884,9 +813,8 @@ internal class FlutterReadOnlyBridge(
         runtimeSubscriptions.close()
         remoteJob?.cancel(); remoteJob = null
         remoteControl.close()
-        tailscaleJob?.cancel(); tailscaleJob = null
         diagnosticsBridge.close()
-        tailscaleStatusViewModel.cancel()
+        tailscaleBridge.close()
         warp.close()
         ruleSets.close()
         methods.setMethodCallHandler(null)
