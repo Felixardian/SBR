@@ -17,6 +17,9 @@ on:
       - "ui/flutter_module/**"
       - "ui/android_add_to_app_smoke/**"
       - "gradle/wrapper/gradle-wrapper.properties"
+      - "settings.gradle.kts"
+      - "app/build.gradle.kts"
+      - "gradle.properties"
       - ".github/workflows/prism-ui.yml"
   workflow_dispatch:
 
