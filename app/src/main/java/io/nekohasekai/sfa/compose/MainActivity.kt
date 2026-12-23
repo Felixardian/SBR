@@ -80,6 +80,7 @@ import io.nekohasekai.sfa.flutter.BoxNodeSubscriptions
 import io.nekohasekai.sfa.flutter.BoxProfiles
 import io.nekohasekai.sfa.flutter.BoxRuleSets
 import io.nekohasekai.sfa.flutter.RuleSetUpdateRequest
+import io.nekohasekai.sfa.flutter.RuleSetUpdateProfile
 import io.nekohasekai.sfa.flutter.prepareProfileRuleSetUpdate
 import io.nekohasekai.sfa.flutter.validateProfileRuleSetUpdate
 import io.nekohasekai.sfa.bg.TrafficGroup
@@ -153,6 +154,14 @@ class MainActivity : ComponentActivity() {
             "Prism preview must use the Activity's existing BoxHost"
         }
         val engine = FlutterEngine(this)
+        val profilesApi = BoxProfiles(applySelected = { host.applyProfile() })
+        val subscriptionsApi = BoxNodeSubscriptions(applySelected = { host.applyProfile() })
+        val ruleSetsApi = BoxRuleSets<RuleSetUpdateProfile>(
+            prepare = { request, created ->
+                prepareProfileRuleSetUpdate(request, CommandTarget.localSession(), created)
+            },
+            validate = ::validateProfileRuleSetUpdate,
+        )
         val bridge = FlutterReadOnlyBridge(
             messenger = engine.dartExecutor.binaryMessenger,
             context = applicationContext,
@@ -160,7 +169,9 @@ class MainActivity : ComponentActivity() {
             groupsViewModel = groupsViewModel,
             connectionsViewModel = ViewModelProvider(this)[ConnectionsViewModel::class.java],
             logViewModel = ViewModelProvider(this)[LogViewModel::class.java],
-            profiles = BoxProfiles(applySelected = { host.applyProfile() }),
+            profiles = profilesApi,
+            subscriptions = subscriptionsApi,
+            ruleSets = ruleSetsApi,
             scope = lifecycleScope,
         )
         prismPreviewEngine = engine

@@ -41,6 +41,8 @@ internal class FlutterReadOnlyBridge(
     private val connectionsViewModel: ConnectionsViewModel,
     private val logViewModel: LogViewModel,
     private val profiles: BoxProfiles,
+    private val subscriptions: BoxNodeSubscriptions,
+    private val ruleSets: BoxRuleSets<RuleSetUpdateProfile>,
     private val scope: CoroutineScope,
 ) : Closeable {
     private val methods = MethodChannel(messenger, METHOD_CHANNEL)
@@ -136,6 +138,75 @@ internal class FlutterReadOnlyBridge(
                 }.onFailure { error ->
                     withContext(Dispatchers.Main.immediate) {
                         result.error("group_select_failed", error.message ?: "Unable to select outbound", null)
+                    }
+                }
+            }
+            "providers.snapshot" -> scope.launch {
+                runCatching {
+                    val id = requireNotNull(call.argument<Number>("profileId")) { "Profile ID is required" }.toLong()
+                    withContext(Dispatchers.IO) {
+                        mapOf(
+                            "schemaVersion" to SCHEMA_VERSION,
+                            "providers" to subscriptions.providers(id),
+                            "subscriptions" to subscriptions.list(id),
+                        )
+                    }
+                }.onSuccess { payload ->
+                    withContext(Dispatchers.Main.immediate) { result.success(payload) }
+                }.onFailure { error ->
+                    withContext(Dispatchers.Main.immediate) {
+                        result.error("providers_snapshot_failed", error.message ?: "Unable to read providers", null)
+                    }
+                }
+            }
+            "providers.save" -> profileMutation(result) {
+                val id = requireNotNull(call.argument<Number>("profileId")) { "Profile ID is required" }.toLong()
+                val revision = requireNotNull(call.argument<String>("revision")) { "Profile revision is required" }
+                val args = call.arguments as? Map<String, Any?> ?: error("Provider fields are required")
+                require(args["profileId"] == id && args["revision"] == revision) { "Invalid provider request" }
+                subscriptions.save(args)
+            }
+            "providers.delete" -> profileMutation(result) {
+                val id = requireNotNull(call.argument<Number>("profileId")) { "Profile ID is required" }.toLong()
+                val revision = requireNotNull(call.argument<String>("revision")) { "Profile revision is required" }
+                val sourceId = call.argument<String>("sourceId")?.takeIf(String::isNotBlank)
+                val tag = call.argument<String>("tag")?.takeIf(String::isNotBlank)
+                if (sourceId != null) subscriptions.delete(id, sourceId, revision)
+                else subscriptions.deleteProvider(id, requireNotNull(tag) { "Provider tag is required" }, revision)
+            }
+            "providers.update" -> scope.launch {
+                runCatching {
+                    val id = requireNotNull(call.argument<Number>("profileId")) { "Profile ID is required" }.toLong()
+                    val tag = requireNotNull(call.argument<String>("tag")) { "Provider tag is required" }
+                    withContext(Dispatchers.IO) {
+                        subscriptions.updateProvider(id, tag)
+                        mapOf(
+                            "schemaVersion" to SCHEMA_VERSION,
+                            "providers" to subscriptions.providers(id),
+                        )
+                    }
+                }.onSuccess { payload ->
+                    withContext(Dispatchers.Main.immediate) { result.success(payload) }
+                }.onFailure { error ->
+                    withContext(Dispatchers.Main.immediate) {
+                        result.error("provider_update_failed", error.message ?: "Unable to update provider", null)
+                    }
+                }
+            }
+            "rulesets.update" -> scope.launch {
+                runCatching {
+                    val id = requireNotNull(call.argument<Number>("profileId")) { "Profile ID is required" }.toLong()
+                    val revision = requireNotNull(call.argument<String>("revision")) { "Profile revision is required" }
+                    val tag = requireNotNull(call.argument<String>("tag")) { "Rule set tag is required" }
+                    withContext(Dispatchers.IO) {
+                        ruleSets.update(RuleSetUpdateRequest(id, revision, tag))
+                        mapOf("schemaVersion" to SCHEMA_VERSION, "profiles" to profiles.snapshot().toWire())
+                    }
+                }.onSuccess { payload ->
+                    withContext(Dispatchers.Main.immediate) { result.success(payload) }
+                }.onFailure { error ->
+                    withContext(Dispatchers.Main.immediate) {
+                        result.error("ruleset_update_failed", error.message ?: "Unable to update rule set", null)
                     }
                 }
             }
@@ -364,6 +435,7 @@ internal class FlutterReadOnlyBridge(
         logsJob?.cancel()
         connectionsJob = null
         logsJob = null
+        ruleSets.close()
         if (connectionsVisible) { connectionsVisible = false; connectionsViewModel.setVisible(false) }
         if (logsVisible) { logsVisible = false; logViewModel.setVisible(false) }
         methods.setMethodCallHandler(null)
@@ -375,8 +447,8 @@ internal class FlutterReadOnlyBridge(
         const val METHOD_CHANNEL = "sbr/host.v1"
         const val EVENT_CHANNEL = "sbr/events.v1"
         const val TRAFFIC_DATABASE_NAME = "traffic.db"
-        val READ_CAPABILITIES = listOf("home.snapshot", "profiles.snapshot", "profiles.detail", "traffic.snapshot", "connections.snapshot", "logs.snapshot")
-        val WRITE_CAPABILITIES = listOf("groups.select", "profiles.select", "profiles.rename", "profiles.delete", "profiles.update", "profiles.create", "profiles.importUrl", "profiles.copy", "profiles.saveContent", "profiles.saveGeneral", "dns.saveOptions", "dns.saveServer", "dns.deleteServer")
+        val READ_CAPABILITIES = listOf("home.snapshot", "profiles.snapshot", "profiles.detail", "providers.snapshot", "traffic.snapshot", "connections.snapshot", "logs.snapshot")
+        val WRITE_CAPABILITIES = listOf("groups.select", "profiles.select", "profiles.rename", "profiles.delete", "profiles.update", "profiles.create", "profiles.importUrl", "profiles.copy", "profiles.saveContent", "profiles.saveGeneral", "providers.save", "providers.delete", "providers.update", "rulesets.update", "dns.saveOptions", "dns.saveServer", "dns.deleteServer")
 
         internal fun connectionsToWire(connections: Map<String, Connection>, isLoading: Boolean): Map<String, Any?> =
             mapOf(

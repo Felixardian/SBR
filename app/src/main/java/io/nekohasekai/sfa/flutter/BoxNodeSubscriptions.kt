@@ -842,6 +842,11 @@ internal class BoxNodeSubscriptions(
         val profile = profile(profileId)
         val sources = profile.typed.subscriptions
         val content = File(profile.typed.path).readText()
+        val expectedRevision = args["revision"] as? String
+            ?: error("Profile revision is required")
+        require(expectedRevision == ProfileContent.revision(content)) {
+            "Configuration changed; reload it before saving"
+        }
         // The form sends the provider tag alongside the record id when
         // both are known; the tag identifies the config entry even when
         // the stored record's providerTag is empty or stale.
@@ -938,26 +943,43 @@ internal class BoxNodeSubscriptions(
     }
 
     /** Removing a hand-written provider drops its entry and group references. */
-    suspend fun deleteProvider(profileId: Long, tag: String, beforeCommit: () -> Unit = {}) =
-        ProfileContent.mutex.withLock {
-            beforeCommit()
-            val profile = profile(profileId)
-            val content = Libbox.removeUIProviderSubscription(File(profile.typed.path).readText(), tag)
-            ProfileContent.replaceLocked(profile, content, subscriptions = profile.typed.subscriptions,
-                beforeCommit = beforeCommit, beforeSave = beforeApply, applySelected = applySelected)
-            true
+    suspend fun deleteProvider(
+        profileId: Long,
+        tag: String,
+        expectedRevision: String? = null,
+        beforeCommit: () -> Unit = {},
+    ) = ProfileContent.mutex.withLock {
+        beforeCommit()
+        val profile = profile(profileId)
+        val previous = File(profile.typed.path).readText()
+        expectedRevision?.let {
+            require(it == ProfileContent.revision(previous)) { "Configuration changed; reload it before deleting" }
         }
+        val content = Libbox.removeUIProviderSubscription(previous, tag)
+        ProfileContent.replaceLocked(profile, content, subscriptions = profile.typed.subscriptions,
+            beforeCommit = beforeCommit, beforeSave = beforeApply, applySelected = applySelected)
+        true
+    }
 
     /** Removing a provider source drops its entry and group references; legacy nodes stay. */
-    suspend fun delete(profileId: Long, id: String, beforeCommit: () -> Unit = {}) = ProfileContent.mutex.withLock {
+    suspend fun delete(
+        profileId: Long,
+        id: String,
+        expectedRevision: String? = null,
+        beforeCommit: () -> Unit = {},
+    ) = ProfileContent.mutex.withLock {
         beforeCommit()
         val profile = profile(profileId)
         val sources = profile.typed.subscriptions
         val source = sources.firstOrNull { it.id == id } ?: error("Subscription no longer exists")
+        val previous = File(profile.typed.path).readText()
+        expectedRevision?.let {
+            require(it == ProfileContent.revision(previous)) { "Configuration changed; reload it before deleting" }
+        }
         val content = if (source.isProvider) {
-            Libbox.removeUIProviderSubscription(File(profile.typed.path).readText(), source.providerTag)
+            Libbox.removeUIProviderSubscription(previous, source.providerTag)
         } else {
-            Libbox.retainUISubscriptionNodes(File(profile.typed.path).readText(), JSONArray(source.tags).toString()).value
+            Libbox.retainUISubscriptionNodes(previous, JSONArray(source.tags).toString()).value
         }
         ProfileContent.replaceLocked(profile, content, subscriptions = sources.filterNot { it.id == id },
             beforeCommit = beforeCommit, beforeSave = beforeApply, applySelected = applySelected)
