@@ -25,6 +25,8 @@ on:
       - "app/build.gradle.kts"
       - "app/src/test/java/io/nekohasekai/sfa/flutter/**"
       - "app/src/main/java/io/nekohasekai/sfa/flutter/**"
+      - "app/src/main/java/io/nekohasekai/sfa/compose/**"
+      - "app/src/test/java/io/nekohasekai/sfa/compose/**"
       - "gradle.properties"
       - ".github/workflows/prism-ui.yml"
   workflow_dispatch:
