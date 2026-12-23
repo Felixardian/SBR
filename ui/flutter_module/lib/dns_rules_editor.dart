@@ -108,8 +108,8 @@ class _DnsRulesEditorState extends State<DnsRulesEditor> {
                   }
                   Navigator.pop(dialogContext, jsonEncode(parsed));
                 } catch (error) {
-                  ScaffoldMessenger.of(dialogContext).showSnackBar(
-                    SnackBar(content: Text('JSON 无效：$error')),
+                  material.ScaffoldMessenger.of(dialogContext).showSnackBar(
+                    material.SnackBar(content: Text('JSON 无效：$error')),
                   );
                 }
               },
@@ -208,7 +208,7 @@ class _DnsRulesEditorState extends State<DnsRulesEditor> {
             Padding(
               padding: const EdgeInsets.only(bottom: 8),
               child: Surface(
-                color: Theme.of(context).colorScheme.surfaceContainer,
+                color: material.Theme.of(context).colorScheme.surfaceContainer,
                 child: material.ListTile(
                   title: Text('规则 ${entry.key + 1}'),
                   subtitle: Text(_summary(entry.value),
@@ -236,7 +236,7 @@ class _DnsRulesEditorState extends State<DnsRulesEditor> {
           '当前阶段支持规则列表、新增、编辑和删除。规则对象及嵌套条件以 JSON 编辑，'
           '未知字段和数组中的非对象项会保留；禁用规则、备注、条件树可视化编辑和撤销仍由原生页面负责。',
           style: TextStyle(
-            color: Theme.of(context).colorScheme.onSurfaceVariant,
+            color: material.Theme.of(context).colorScheme.onSurfaceVariant,
             fontSize: 12,
           ),
         ),
