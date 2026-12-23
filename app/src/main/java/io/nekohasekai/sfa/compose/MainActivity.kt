@@ -84,6 +84,8 @@ import io.nekohasekai.sfa.utils.HTTPClient
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -1801,9 +1803,9 @@ private fun HomePage(
                 }
                 .getOrNull()
         }
-        kotlinx.coroutines.coroutineScope {
-            val domestic = kotlinx.coroutines.async { query(domesticGroup?.tag) }
-            val foreign = kotlinx.coroutines.async { query(foreignGroup?.tag) }
+        coroutineScope {
+            val domestic = async { query(domesticGroup?.tag) }
+            val foreign = async { query(foreignGroup?.tag) }
             domesticExit = domestic.await()
             foreignExit = foreign.await()
         }
