@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/widgets.dart';
+import 'package:flutter/material.dart' as material;
 import 'package:prism_ui/prism_ui.dart';
 import 'package:sbr_flutter_ui/bridge/sbr_bridge.dart';
 
@@ -64,6 +65,7 @@ class _SbrHomePreviewState extends State<SbrHomePreview> {
   String _connectionQuery = '';
   String _logQuery = '';
   bool _logsPaused = false;
+  bool _profileActionBusy = false;
   List<SbrLogSummary> _visibleLogs = const [];
 
   @override
@@ -173,6 +175,106 @@ class _SbrHomePreviewState extends State<SbrHomePreview> {
       }
     } catch (error) {
       setState(() => _error = error);
+    }
+  }
+
+  Future<String?> _askProfileText(String title, String initial) async {
+    final controller = TextEditingController(text: initial);
+    try {
+      return await material.showDialog<String>(
+        context: context,
+        builder: (dialogContext) => material.AlertDialog(
+          title: Text(title),
+          content: material.TextField(
+            controller: controller,
+            autofocus: true,
+            decoration: const material.InputDecoration(border: material.OutlineInputBorder()),
+          ),
+          actions: [
+            material.TextButton(
+              onPressed: () => Navigator.pop(dialogContext),
+              child: const Text('取消'),
+            ),
+            material.TextButton(
+              onPressed: () => Navigator.pop(dialogContext, controller.text.trim()),
+              child: const Text('确定'),
+            ),
+          ],
+        ),
+      );
+    } finally {
+      controller.dispose();
+    }
+  }
+
+  Future<void> _runProfileAction(
+    Future<SbrProfilesSnapshot> Function() action,
+  ) async {
+    if (_profileActionBusy) return;
+    setState(() => _profileActionBusy = true);
+    try {
+      final profiles = await action();
+      if (!mounted || _snapshot == null) return;
+      setState(() => _snapshot = _snapshot!.copyWith(profiles: profiles));
+    } catch (error) {
+      if (mounted) setState(() => _error = error);
+    } finally {
+      if (mounted) setState(() => _profileActionBusy = false);
+    }
+  }
+
+  Future<void> _createProfile() async {
+    final name = await _askProfileText('新建本地配置', '新配置');
+    if (name == null || name.isEmpty) return;
+    await _runProfileAction(() => _bridge.createProfile(name));
+  }
+
+  Future<void> _importProfileUrl() async {
+    final url = await _askProfileText('导入远程配置 URL', 'https://');
+    if (url == null || url.isEmpty) return;
+    final uri = Uri.tryParse(url);
+    if (uri == null || !{'http', 'https'}.contains(uri.scheme) || uri.host.isEmpty) {
+      if (mounted) setState(() => _error = const FormatException('请输入有效的 HTTP(S) URL'));
+      return;
+    }
+    await _runProfileAction(() => _bridge.importProfileUrl(
+      name: uri.host,
+      url: url,
+    ));
+  }
+
+  Future<void> _renameProfile(SbrProfileSummary profile) async {
+    final name = await _askProfileText('重命名配置', profile.name);
+    if (name == null || name.isEmpty || name == profile.name) return;
+    await _runProfileAction(() => _bridge.renameProfile(profile.id, name));
+  }
+
+  Future<void> _copyProfile(SbrProfileSummary profile) async {
+    final name = await _askProfileText('复制配置', '${profile.name} 副本');
+    if (name == null || name.isEmpty) return;
+    await _runProfileAction(() => _bridge.copyProfile(profile.id, name));
+  }
+
+  Future<void> _deleteProfile(SbrProfileSummary profile) async {
+    final confirmed = await material.showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => material.AlertDialog(
+        title: const Text('删除配置'),
+        content: Text('确定删除“${profile.name}”？此操作不可撤销。'),
+        actions: [
+          material.TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('取消'),
+          ),
+          material.TextButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('删除'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed == true) {
+      await _runProfileAction(() => _bridge.deleteProfile(profile.id));
     }
   }
 
@@ -540,15 +642,35 @@ class _SbrHomePreviewState extends State<SbrHomePreview> {
 
   Widget _buildProfiles(dynamic colors, SbrHomeSnapshot? snapshot) {
     final profiles = snapshot?.profiles.profiles ?? const <SbrProfileSummary>[];
+    final selectedId = snapshot?.profiles.selectedProfileId;
     return ListView(
       key: const PageStorageKey('profiles'),
       padding: const EdgeInsets.fromLTRB(20, 8, 20, 28),
       children: [
         _sectionLabel('配置管理', colors),
         const SizedBox(height: 6),
-        Text('查看本地配置与远程订阅。配置切换和编辑仍由原生页面执行。',
+        Text('配置切换、创建、改名、删除和远程更新已接入现有原生配置管理逻辑。文件与二维码导入、完整可视化编辑仍保留原生入口。',
             style: TextStyle(color: colors.onSurfaceVariant, fontSize: 13)),
-        const SizedBox(height: 18),
+        const SizedBox(height: 14),
+        Row(
+          children: [
+            material.OutlinedButton.icon(
+              onPressed: _profileActionBusy ? null : _createProfile,
+              icon: const Icon(Icons.add, size: 18),
+              label: const Text('新建本地'),
+            ),
+            const SizedBox(width: 8),
+            material.OutlinedButton.icon(
+              onPressed: _profileActionBusy ? null : _importProfileUrl,
+              icon: const Icon(Icons.link, size: 18),
+              label: const Text('导入 URL'),
+            ),
+            const Spacer(),
+            if (_profileActionBusy)
+              const SizedBox(width: 18, height: 18, child: material.CircularProgressIndicator(strokeWidth: 2)),
+          ],
+        ),
+        const SizedBox(height: 16),
         if (snapshot == null)
           _emptyPanel(_loading ? '正在读取配置…' : '配置数据不可用', colors)
         else if (profiles.isEmpty)
@@ -558,29 +680,90 @@ class _SbrHomePreviewState extends State<SbrHomePreview> {
             color: colors.surfaceContainer,
             child: Column(
               children: [
-                for (final profile in profiles)
-                  ListRow(
-                    title: Text(profile.name),
-                    subtitle: Text(
-                      '${profile.isRemote ? '远程订阅' : '本地配置'}  ·  '
-                      '${profile.autoUpdate ? '每 ${profile.updateInterval} 分钟更新' : '手动更新'}'
-                      '${profile.isDefault ? '  ·  默认配置' : ''}',
-                    ),
-                    trailing: Text(
-                      profile.id == snapshot.profiles.selectedProfileId
-                          ? '当前使用'
-                          : '只读',
-                      style: TextStyle(
-                        color: profile.id == snapshot.profiles.selectedProfileId
-                            ? colors.primary
-                            : colors.onSurfaceVariant,
-                        fontSize: 12,
+                for (var index = 0; index < profiles.length; index++) ...[
+                  if (index > 0) const Divider(height: 1),
+                  Builder(builder: (context) {
+                    final profile = profiles[index];
+                    final isSelected = profile.id == selectedId;
+                    return Padding(
+                      padding: const EdgeInsets.fromLTRB(14, 10, 8, 10),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          GestureDetector(
+                            behavior: HitTestBehavior.opaque,
+                            onTap: _profileActionBusy || isSelected
+                                ? null
+                                : () => _runProfileAction(() => _bridge.selectProfile(profile.id)),
+                            child: Row(
+                              children: [
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      Row(children: [
+                                        Flexible(child: Text(profile.name, maxLines: 1, overflow: TextOverflow.ellipsis,
+                                            style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600))),
+                                        if (profile.isDefault) ...[
+                                          const SizedBox(width: 7),
+                                          Text('默认', style: TextStyle(color: colors.primary, fontSize: 11)),
+                                        ],
+                                      ]),
+                                      const SizedBox(height: 4),
+                                      Text(
+                                        '${profile.isRemote ? '远程订阅' : '本地配置'} · ${profile.autoUpdate ? '每 ${profile.updateInterval} 分钟更新' : '手动更新'}',
+                                        style: TextStyle(color: colors.onSurfaceVariant, fontSize: 12),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                                const SizedBox(width: 8),
+                                Text(isSelected ? '当前使用 ✓' : '点击切换',
+                                    style: TextStyle(color: isSelected ? colors.primary : colors.onSurfaceVariant, fontSize: 12)),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(height: 7),
+                          Wrap(
+                            spacing: 2,
+                            runSpacing: 0,
+                            children: [
+                              material.TextButton(
+                                onPressed: _profileActionBusy ? null : () => _renameProfile(profile),
+                                child: const Text('改名'),
+                              ),
+                              if (profile.isRemote)
+                                material.TextButton(
+                                  onPressed: _profileActionBusy ? null : () => _runProfileAction(() => _bridge.updateProfile(profile.id)),
+                                  child: const Text('更新'),
+                                ),
+                              material.TextButton(
+                                onPressed: _profileActionBusy ? null : () => _copyProfile(profile),
+                                child: const Text('复制'),
+                              ),
+                              if (!isSelected && profiles.length > 1)
+                                material.TextButton(
+                                  onPressed: _profileActionBusy ? null : () => _deleteProfile(profile),
+                                  child: Text('删除', style: TextStyle(color: colors.error)),
+                                ),
+                            ],
+                          ),
+                        ],
                       ),
-                    ),
-                  ),
+                    );
+                  }),
+                ],
               ],
             ),
           ),
+        if (snapshot != null && snapshot.profiles.selectionState == 'missing') ...[
+          const SizedBox(height: 10),
+          Text('当前选择的配置不存在。请切换到列表中的有效配置。', style: TextStyle(color: colors.error, fontSize: 12)),
+        ],
+        if (_error != null) ...[
+          const SizedBox(height: 12),
+          Text('配置操作失败：$_error', style: TextStyle(color: colors.error, fontSize: 12)),
+        ],
       ],
     );
   }
