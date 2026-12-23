@@ -271,3 +271,16 @@ License and attribution findings from the exact release commit:
 Reproducibility gap (closed on 2026-12-23): the initial module commit lacked a lockfile. CI resolved the exact dependency graph under Flutter 3.50.1, exported the generated lockfile as artifact `prism-ui-pubspec-lock` (artifact digest `sha256:520fd4be28c84b77abaf65771547a0b5d3e0694f1b85f2a978c005a241ec4048`), and that exact generated `ui/flutter_module/pubspec.lock` was committed. The lock records `prism_ui 0.1.3` archive SHA-256 `160540501b25d6c1d8e06d8f0e67d964f649fa5ee09ca55f31b6a988ee9a0b69` and all transitive versions/hashes. The CI now runs `flutter pub get --enforce-lockfile`, so dependency drift fails the job rather than silently rewriting the lock.
 
 Decision: keep `prism_ui 0.1.3` pinned for the isolated proof of concept; do not upgrade to 0.2.0 or float the dependency during the host-integration gate. The package review does not authorize changing the Android host or replacing any Compose route.
+
+
+## 14. Flutter Gradle repository policy discovered by the add-to-app smoke build
+
+The first isolated source-module host build reached Flutter's Gradle plugin, then failed because the smoke host used `RepositoriesMode.FAIL_ON_PROJECT_REPOS`. Flutter 3.50.1's `FlutterPlugin.kt` adds the engine Maven repository through `rootProject.allprojects { repositories.maven { ... } }`; this conflicts with the strict host policy even when the Flutter Maven endpoint is also declared in settings.
+
+The official add-to-app setup documents `RepositoriesMode.PREFER_SETTINGS` and explicitly declares `https://storage.googleapis.com/download.flutter.io` in `dependencyResolutionManagement.repositories`. This still keeps dependency resolution centralized in settings; project-level repositories are ignored in favor of the settings repositories. The isolated fixture now follows that documented mode. The production root `settings.gradle.kts` remains unchanged until the fixture build proves the source-module integration.
+
+A read-only scan of the current root `build.gradle.kts`, `app/build.gradle.kts`, and `interop-fetch/build.gradle.kts` found no project-level `repositories { }` blocks. Therefore changing the production repository mode to `PREFER_SETTINGS` should not discard an existing project-level repository declaration, but it remains gated on the fixture build result and a full host build.
+
+References:
+- Flutter 3.50.1 plugin implementation: `packages/flutter_tools/gradle/src/main/kotlin/FlutterPlugin.kt` in `flutter/flutter`.
+- Official add-to-app repository setup: https://docs.flutter.dev/add-to-app/android/project-setup
