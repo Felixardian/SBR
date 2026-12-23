@@ -39,6 +39,14 @@ jobs:
         working-directory: ui/flutter_module
         run: flutter pub get
 
+      - name: Preserve resolved Flutter lockfile
+        uses: actions/upload-artifact@v4
+        with:
+          name: prism-ui-pubspec-lock
+          path: ui/flutter_module/pubspec.lock
+          if-no-files-found: error
+          retention-days: 7
+
       - name: Analyze Flutter module
         working-directory: ui/flutter_module
         run: flutter analyze --fatal-infos
