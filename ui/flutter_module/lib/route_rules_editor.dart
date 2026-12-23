@@ -106,7 +106,7 @@ class _RouteRulesEditorState extends State<RouteRulesEditor> {
           Padding(padding: const EdgeInsets.only(bottom: 8), child: Surface(color: colors.surfaceContainer, child: material.ListTile(
             title: Text('规则 ${index + 1}'),
             subtitle: Text(_summary(Map<String, dynamic>.from(_rules[index] as Map)), maxLines: 2, overflow: TextOverflow.ellipsis),
-            trailing: Wrap(mainAxisSize: MainAxisSize.min, children: [
+            trailing: Wrap(children: [
               material.IconButton(tooltip: '上移', onPressed: widget.saving || index == 0 ? null : () => _move(index, -1), icon: const Icon(material.Icons.arrow_upward, size: 18)),
               material.IconButton(tooltip: '下移', onPressed: widget.saving || index == _rules.length - 1 ? null : () => _move(index, 1), icon: const Icon(material.Icons.arrow_downward, size: 18)),
               material.IconButton(tooltip: '编辑 JSON', onPressed: widget.saving ? null : () => _mutate(index), icon: const Icon(material.Icons.edit_outlined)),
