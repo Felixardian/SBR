@@ -151,7 +151,7 @@ class _SbrHomePreviewState extends State<SbrHomePreview> {
 }
 
 class SbrUiLocalizations extends UiLocalizations {
-  const SbrUiLocalizations();
+  SbrUiLocalizations();
 
   static const delegate = _SbrUiLocalizationsDelegate();
 
@@ -207,7 +207,7 @@ class _SbrUiLocalizationsDelegate
 
   @override
   Future<UiLocalizations> load(Locale locale) async =>
-      const SbrUiLocalizations();
+      SbrUiLocalizations();
 
   @override
   bool shouldReload(_SbrUiLocalizationsDelegate old) => false;
