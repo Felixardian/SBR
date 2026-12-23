@@ -48,3 +48,5 @@ The Prism preview includes an inbound list editor with add, edit, and delete ope
 The Prism preview exposes a route-rules editor for the selected profile. It supports adding, editing the complete rule JSON, deleting, and reordering entries. Saves validate `route.rules`, use the existing profile revision guard, and replace only that array while retaining other root/route fields, unknown rule keys, and non-object array entries. This is a JSON editor, not parity with the native visual condition editor; disable/undo and advanced visual editing remain in the native Compose page.
 
 Route-rules UI implementation is tracked in the migration branch; CI validates Dart analysis, widget tests, Android embedding, and the host Kotlin test suite.
+
+The route-rules editor integration fix preserves the existing inbound editor source and uses Prism-compatible layout parameters.
