@@ -61,7 +61,7 @@ class FlutterReadOnlyBridgeTest {
         // assertion next to the native wire projection tests so future
         // write methods require an explicit contract/test change.
         assertEquals(
-            listOf("home.snapshot", "profiles.snapshot"),
+            listOf("home.snapshot", "profiles.snapshot", "traffic.snapshot"),
             FlutterReadOnlyBridge.READ_CAPABILITIES,
         )
         assertTrue(FlutterReadOnlyBridge.WRITE_CAPABILITIES.isEmpty())
@@ -69,4 +69,17 @@ class FlutterReadOnlyBridgeTest {
         assertFalse(FlutterReadOnlyBridge.WRITE_CAPABILITIES.contains("groups.select"))
         assertFalse(FlutterReadOnlyBridge.WRITE_CAPABILITIES.contains("service.start"))
     }
+    @Test
+    fun trafficPeriodsAreExplicitAndRejectUnknownValues() {
+        assertEquals(io.nekohasekai.sfa.bg.TrafficPeriod.TODAY,
+            FlutterReadOnlyBridge.trafficPeriodFromWire("today"))
+        assertEquals(io.nekohasekai.sfa.bg.TrafficPeriod.WEEK,
+            FlutterReadOnlyBridge.trafficPeriodFromWire("week"))
+        assertEquals(io.nekohasekai.sfa.bg.TrafficPeriod.MONTH,
+            FlutterReadOnlyBridge.trafficPeriodFromWire("month"))
+        assertTrue(runCatching {
+            FlutterReadOnlyBridge.trafficPeriodFromWire("last_month")
+        }.isFailure)
+    }
+
 }
