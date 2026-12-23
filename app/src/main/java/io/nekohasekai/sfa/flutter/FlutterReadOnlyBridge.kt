@@ -13,6 +13,7 @@ import io.nekohasekai.sfa.backend.model.Group
 import io.nekohasekai.sfa.bg.TrafficGroup
 import io.nekohasekai.sfa.bg.TrafficPeriod
 import io.nekohasekai.sfa.bg.TrafficStore
+import io.nekohasekai.sfa.utils.HTTPClient
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.collect
@@ -191,14 +192,28 @@ internal class FlutterReadOnlyBridge(
                 val url = requireNotNull(call.argument<String>("url")) { "Profile URL is required" }
                 val interval = call.argument<Number>("interval")?.toInt() ?: 360
                 require(url.startsWith("https://") || url.startsWith("http://")) { "Profile URL must use HTTP(S)" }
-                val root = JSONObject(BoxProfiles.RUST_TEST_SEED_CONFIG)
-                val providers = root.optJSONArray("providers") ?: JSONArray().also { root.put("providers", it) }
-                providers.put(JSONObject()
-                    .put("type", "remote")
-                    .put("tag", name)
-                    .put("url", url)
-                    .put("update_interval", "${interval}m"))
-                profiles.save(mapOf("name" to name, "content" to root.toString(2)))
+                val body = withContext(Dispatchers.IO) { HTTPClient.getString(url) }
+                val completeConfig = runCatching { JSONObject(body) }.isSuccess
+                if (completeConfig) {
+                    profiles.save(mapOf(
+                        "name" to name,
+                        "url" to url,
+                        "content" to body,
+                        "autoUpdate" to true,
+                        "interval" to interval,
+                    ))
+                } else {
+                    // Match the native import flow: subscription endpoints
+                    // are retained as a remote provider in a local seed config.
+                    val root = JSONObject(BoxProfiles.RUST_TEST_SEED_CONFIG)
+                    val providers = root.optJSONArray("providers") ?: JSONArray().also { root.put("providers", it) }
+                    providers.put(JSONObject()
+                        .put("type", "remote")
+                        .put("tag", name)
+                        .put("url", url)
+                        .put("update_interval", "${interval}m"))
+                    profiles.save(mapOf("name" to name, "content" to root.toString(2)))
+                }
             }
             "profiles.copy" -> profileMutation(result) {
                 val id = requireNotNull(call.argument<Number>("id")) { "Profile ID is required" }.toLong()
