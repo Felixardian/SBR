@@ -837,7 +837,7 @@ class _SbrHomePreviewState extends State<SbrHomePreview> {
       children: [
         _sectionLabel('配置管理', colors),
         const SizedBox(height: 6),
-        Text('配置切换、创建、改名、删除和远程更新已接入现有原生配置管理逻辑。文件与二维码导入、完整可视化编辑仍保留原生入口。',
+        Text('配置切换、创建、改名、删除、远程更新和 JSON 编辑已接入原生配置管理逻辑。文件/二维码导入与可视化表单编辑仍保留原生入口。',
             style: TextStyle(color: colors.onSurfaceVariant, fontSize: 13)),
         const SizedBox(height: 14),
         Row(
