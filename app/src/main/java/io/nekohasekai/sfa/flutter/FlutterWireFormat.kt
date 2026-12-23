@@ -1,7 +1,7 @@
 package io.nekohasekai.sfa.flutter
 
 import io.nekohasekai.libbox.Libbox
-import io.nekohasekai.sfa.backend.connections.Connection
+import io.nekohasekai.sfa.backend.model.Connection
 import io.nekohasekai.sfa.backend.log.ProcessedLogEntry
 import io.nekohasekai.sfa.backend.model.Group
 import io.nekohasekai.sfa.backend.tools.STUNTestState
