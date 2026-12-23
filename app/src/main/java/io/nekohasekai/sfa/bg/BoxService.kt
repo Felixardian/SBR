@@ -27,7 +27,7 @@ import io.nekohasekai.libbox.RustCore
 import io.nekohasekai.libbox.SystemProxyStatus
 import io.nekohasekai.sfa.Application
 import com.sbr.box.R
-import io.nekohasekai.sfa.compose.MainActivity
+import io.nekohasekai.sfa.ui.MainActivity
 import io.nekohasekai.sfa.constant.Action
 import io.nekohasekai.sfa.constant.Alert
 import io.nekohasekai.sfa.constant.Status

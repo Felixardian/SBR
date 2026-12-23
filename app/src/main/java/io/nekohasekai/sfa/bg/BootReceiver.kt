@@ -11,7 +11,7 @@ import android.util.Log
 import androidx.core.app.NotificationCompat
 import com.sbr.box.R
 import io.nekohasekai.sfa.Application
-import io.nekohasekai.sfa.compose.MainActivity
+import io.nekohasekai.sfa.ui.MainActivity
 import io.nekohasekai.sfa.database.Settings
 import kotlinx.coroutines.DelicateCoroutinesApi
 import kotlinx.coroutines.Dispatchers
