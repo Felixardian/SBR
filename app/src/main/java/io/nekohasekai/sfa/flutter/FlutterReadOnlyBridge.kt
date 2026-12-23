@@ -189,7 +189,6 @@ internal class FlutterReadOnlyBridge(
                 val name = requireNotNull(call.argument<String>("name")) { "Profile name is required" }
                 val url = requireNotNull(call.argument<String>("url")) { "Profile URL is required" }
                 val interval = call.argument<Number>("interval")?.toInt() ?: 360
-                val autoUpdate = call.argument<Boolean>("autoUpdate") ?: false
                 require(url.startsWith("https://") || url.startsWith("http://")) { "Profile URL must use HTTP(S)" }
                 val root = JSONObject(BoxProfiles.RUST_TEST_SEED_CONFIG)
                 val providers = root.optJSONArray("providers") ?: JSONArray().also { root.put("providers", it) }
@@ -290,7 +289,7 @@ internal class FlutterReadOnlyBridge(
             runCatching {
                 withContext(Dispatchers.IO) {
                     action()
-                    profiles.snapshot().toWire()
+                    mapOf("schemaVersion" to SCHEMA_VERSION, "profiles" to profiles.snapshot().toWire())
                 }
             }.onSuccess { payload ->
                 withContext(Dispatchers.Main.immediate) { result.success(payload) }
