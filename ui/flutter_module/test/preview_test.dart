@@ -9,7 +9,21 @@ void main() {
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(
       const MethodChannel(sbrMethodChannelName),
-      (call) async => null,
+      (call) async {
+        switch (call.method) {
+          case 'connections.start':
+          case 'connections.stop':
+          case 'logs.start':
+          case 'logs.stop':
+            return true;
+          case 'connections.snapshot':
+            return {'isLoading': false, 'connections': []};
+          case 'logs.snapshot':
+            return {'defaultLevel': 'Info', 'logs': []};
+          default:
+            return null;
+        }
+      },
     );
 
     await tester.pumpWidget(const SbrPreviewApp());
@@ -37,6 +51,18 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('连接管理'), findsOneWidget);
     expect(find.text('运行日志'), findsOneWidget);
+
+    await tester.tap(find.text('连接管理'));
+    await tester.pumpAndSettle();
+    expect(find.text('活动连接（0）'), findsOneWidget);
+    expect(find.text('暂无活动连接'), findsOneWidget);
+    await tester.tap(find.text('‹ 更多功能'));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('运行日志'));
+    await tester.pumpAndSettle();
+    expect(find.text('日志（0）'), findsOneWidget);
+    expect(find.text('暂无日志'), findsOneWidget);
 
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(
