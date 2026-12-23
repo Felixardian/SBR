@@ -1,0 +1,170 @@
+package io.nekohasekai.sfa.flutter
+
+import io.flutter.plugin.common.BinaryMessenger
+import io.flutter.plugin.common.EventChannel
+import io.flutter.plugin.common.MethodCall
+import io.flutter.plugin.common.MethodChannel
+import io.nekohasekai.sfa.backend.dashboard.groups.GroupsViewModel
+import io.nekohasekai.sfa.backend.model.Group
+import io.nekohasekai.sfa.bg.BoxService
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.Dispatchers
+import java.io.Closeable
+import java.util.concurrent.atomic.AtomicLong
+
+/**
+ * Read-only v1 bridge. It deliberately exposes no service controls, profile
+ * writes, group selection, permission prompts or arbitrary activity launches.
+ *
+ * The Activity owns this bridge and supplies the existing BoxHost and
+ * GroupsViewModel instances; the bridge never creates a service binding or
+ * CommandClient of its own.
+ */
+internal class FlutterReadOnlyBridge(
+    messenger: BinaryMessenger,
+    private val host: BoxHost,
+    private val groupsViewModel: GroupsViewModel,
+    private val profiles: BoxProfiles,
+    private val scope: CoroutineScope,
+) : Closeable {
+    private val methods = MethodChannel(messenger, METHOD_CHANNEL)
+    private val events = EventChannel(messenger, EVENT_CHANNEL)
+    private val sequence = AtomicLong(0)
+    @Volatile private var eventSink: EventChannel.EventSink? = null
+    private var statusJob: Job? = null
+    private var groupsJob: Job? = null
+
+    init {
+        methods.setMethodCallHandler(::handleMethodCall)
+        events.setStreamHandler(object : EventChannel.StreamHandler {
+            override fun onListen(arguments: Any?, sink: EventChannel.EventSink) {
+                eventSink = sink
+                statusJob?.cancel()
+                groupsJob?.cancel()
+                statusJob = scope.launch {
+                    host.serviceStatus.distinctUntilChanged().collect { status ->
+                        emitEvent("runtime.status", mapOf("status" to status.name))
+                    }
+                }
+                groupsJob = scope.launch {
+                    groupsViewModel.uiState.distinctUntilChanged().collect { state ->
+                        emitEvent("groups.snapshot", groupsToWire(state.groups, state.isLoading))
+                    }
+                }
+            }
+
+            override fun onCancel(arguments: Any?) {
+                eventSink = null
+                statusJob?.cancel()
+                groupsJob?.cancel()
+                statusJob = null
+                groupsJob = null
+            }
+        })
+    }
+
+    private fun handleMethodCall(call: MethodCall, result: MethodChannel.Result) {
+        when (call.method) {
+            "capabilities.get" -> result.success(
+                mapOf(
+                    "schemaVersion" to SCHEMA_VERSION,
+                    "readCapabilities" to listOf("home.snapshot", "profiles.snapshot"),
+                    "writeCapabilities" to emptyList<String>(),
+                ),
+            )
+            "home.snapshot" -> scope.launch {
+                // Capture the sequence before reading state. Events emitted
+                // during the snapshot have a larger sequence and remain valid
+                // for the client instead of being accidentally discarded.
+                val snapshotSequence = sequence.get()
+                runCatching {
+                    val profileSnapshot = profiles.snapshot()
+                    val groupState = groupsViewModel.uiState.value
+                    mapOf(
+                        "schemaVersion" to SCHEMA_VERSION,
+                        "sequence" to snapshotSequence,
+                        "runtimeStatus" to host.serviceStatus.value.name,
+                        "groups" to groupsToWire(groupState.groups, groupState.isLoading),
+                        "profiles" to profileSnapshot.toWire(),
+                    )
+                }.onSuccess { payload ->
+                    withContext(Dispatchers.Main.immediate) { result.success(payload) }
+                }.onFailure { error ->
+                    withContext(Dispatchers.Main.immediate) {
+                        result.error("snapshot_failed", error.message ?: "Unable to read Home snapshot", null)
+                    }
+                }
+            }
+            "profiles.snapshot" -> scope.launch {
+                runCatching {
+                    mapOf(
+                        "schemaVersion" to SCHEMA_VERSION,
+                        "profiles" to profiles.snapshot().toWire(),
+                    )
+                }.onSuccess { payload ->
+                    withContext(Dispatchers.Main.immediate) { result.success(payload) }
+                }.onFailure { error ->
+                    withContext(Dispatchers.Main.immediate) {
+                        result.error("snapshot_failed", error.message ?: "Unable to read profile snapshot", null)
+                    }
+                }
+            }
+            else -> result.notImplemented()
+        }
+    }
+
+    private fun emitEvent(name: String, payload: Map<String, Any?>) {
+        val envelope = mapOf(
+            "schemaVersion" to SCHEMA_VERSION,
+            "sequence" to sequence.incrementAndGet(),
+            "event" to name,
+            "payload" to payload,
+        )
+        eventSink?.success(envelope)
+    }
+
+    override fun close() {
+        eventSink = null
+        statusJob?.cancel()
+        groupsJob?.cancel()
+        statusJob = null
+        groupsJob = null
+        methods.setMethodCallHandler(null)
+        events.setStreamHandler(null)
+    }
+
+    companion object {
+        const val SCHEMA_VERSION = 1
+        const val METHOD_CHANNEL = "sbr/host.v1"
+        const val EVENT_CHANNEL = "sbr/events.v1"
+
+        internal fun groupsToWire(groups: List<Group>, isLoading: Boolean): Map<String, Any> =
+            mapOf(
+                "isLoading" to isLoading,
+                "groups" to groups.map { group ->
+                    mapOf(
+                        "tag" to group.tag,
+                        "type" to group.type,
+                        "displayType" to group.displayType,
+                        "selectable" to group.selectable,
+                        "selected" to group.selected,
+                        "isExpand" to group.isExpand,
+                        "items" to group.items.map { item ->
+                            mapOf(
+                                "tag" to item.tag,
+                                "type" to item.type,
+                                "displayType" to item.displayType,
+                                "urlTestTime" to item.urlTestTime,
+                                "urlTestDelay" to item.urlTestDelay,
+                            )
+                        },
+                    )
+                },
+            )
+    }
+}
