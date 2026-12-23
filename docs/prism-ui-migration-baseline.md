@@ -279,6 +279,8 @@ The first isolated source-module host build reached Flutter's Gradle plugin, the
 
 The official add-to-app setup documents `RepositoriesMode.PREFER_SETTINGS` and explicitly declares `https://storage.googleapis.com/download.flutter.io` in `dependencyResolutionManagement.repositories`. This still keeps dependency resolution centralized in settings; project-level repositories are ignored in favor of the settings repositories. The isolated fixture now follows that documented mode. The production root `settings.gradle.kts` remains unchanged until the fixture build proves the source-module integration.
 
+Validation update (2026-12-23): after switching the isolated fixture to `PREFER_SETTINGS`, CI run `51306131549` passed. Logs show `:flutter:compileFlutterBuildDebug`, `:app:compileDebugKotlin`, and `:app:assembleDebug` all succeeded with Gradle 9.7.0 / AGP 9.3.1 / KGP 2.4.10. A follow-on CI probe now applies the same Flutter settings and dependency wiring temporarily to the real SBR `:app` project, runs its Kotlin compile and unit tests, then restores the production Gradle files. This is still a temporary CI-only probe; no production Gradle dependency has been committed.
+
 A read-only scan of the current root `build.gradle.kts`, `app/build.gradle.kts`, and `interop-fetch/build.gradle.kts` found no project-level `repositories { }` blocks. Therefore changing the production repository mode to `PREFER_SETTINGS` should not discard an existing project-level repository declaration, but it remains gated on the fixture build result and a full host build.
 
 References:
