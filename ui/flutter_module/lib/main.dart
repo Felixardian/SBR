@@ -72,6 +72,7 @@ class _SbrHomePreviewState extends State<SbrHomePreview> {
   String _logQuery = '';
   bool _logsPaused = false;
   bool _profileActionBusy = false;
+  String? _selectingNode;
   SbrProfileSummary? _editingProfile;
   bool _generalEditorMode = false;
   bool _dnsEditorMode = false;
@@ -1228,6 +1229,23 @@ class _SbrHomePreviewState extends State<SbrHomePreview> {
     );
   }
 
+  Future<void> _selectProxyNode(SbrProxyGroup group, SbrGroupItem item) async {
+    if (!group.selectable || item.tag == group.selected || _selectingNode != null) return;
+    final selectionKey = '${group.tag}::${item.tag}';
+    setState(() {
+      _selectingNode = selectionKey;
+      _error = null;
+    });
+    try {
+      await _bridge.selectOutbound(group.tag, item.tag);
+    } catch (error) {
+      if (mounted) setState(() => _error = error);
+    } finally {
+      if (mounted && _selectingNode == selectionKey) {
+        setState(() => _selectingNode = null);
+      }
+    }
+  }
   Widget _buildProxyGroups(dynamic colors, SbrHomeSnapshot? snapshot) {
     final groups = snapshot?.groups.groups ?? const <SbrProxyGroup>[];
     return ListView(
@@ -1269,20 +1287,28 @@ class _SbrHomePreviewState extends State<SbrHomePreview> {
                     for (final item in group.items)
                       Padding(
                         padding: const EdgeInsets.only(left: 18),
-                        child: ListRow(
-                          title: Text(item.tag),
-                          subtitle: Text(item.displayType),
-                          trailing: Text(
-                            item.tag == group.selected
-                                ? '当前'
-                                : item.urlTestDelay > 0
-                                    ? '${item.urlTestDelay} ms'
-                                    : '—',
-                            style: TextStyle(
-                              color: item.tag == group.selected
-                                  ? colors.primary
-                                  : colors.onSurfaceVariant,
-                              fontSize: 12,
+                        child: GestureDetector(
+                          behavior: HitTestBehavior.opaque,
+                          onTap: group.selectable && _selectingNode == null
+                              ? () => unawaited(_selectProxyNode(group, item))
+                              : null,
+                          child: ListRow(
+                            title: Text(item.tag),
+                            subtitle: Text(item.displayType),
+                            trailing: Text(
+                              _selectingNode == '${group.tag}::${item.tag}'
+                                  ? '切换中…'
+                                  : item.tag == group.selected
+                                      ? '当前'
+                                      : item.urlTestDelay > 0
+                                          ? '${item.urlTestDelay} ms'
+                                          : group.selectable ? '选择' : '—',
+                              style: TextStyle(
+                                color: item.tag == group.selected
+                                    ? colors.primary
+                                    : colors.onSurfaceVariant,
+                                fontSize: 12,
+                              ),
                             ),
                           ),
                         ),
