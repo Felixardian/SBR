@@ -122,6 +122,101 @@ internal class BoxProfiles(
         writeContentLocked(id, content, expectedRevision, normalizeTemplateAuto = true)
     }
 
+    /**
+     * Applies only explicitly changed General-page fields to the existing
+     * JSON document. Parsing and merging stay native so Dart never
+     * round-trips unrelated numeric values or unknown configuration fields.
+     */
+    suspend fun saveGeneralOptions(
+        id: Long,
+        expectedRevision: String,
+        fields: Map<String, Any?>,
+    ): Map<String, Any?> = mutex.withLock {
+        val profile = get(id)
+        val file = File(profile.typed.path)
+        val previous = file.readText()
+        require(revision(previous) == expectedRevision) {
+            "Configuration changed; reload it before saving"
+        }
+        val root = JSONObject(previous)
+        val allowed = setOf(
+            "log.level", "log.timestamp", "route.final",
+            "route.auto_detect_interface", "route.default_domain_resolver",
+            "experimental.clash_api.default_mode", "experimental.cache_file.enabled",
+            "experimental.cache_file.store_fakeip", "experimental.cache_file.store_rdrc",
+        )
+        fields.forEach { (path, value) ->
+            require(path in allowed) { "Unsupported General field: $path" }
+            when (value) {
+                is Boolean -> {
+                    if (value) putGeneralPath(root, path, true)
+                    else {
+                        val existed = getGeneralPath(root, path) != null
+                        val parentPath = path.substringBeforeLast(".", "")
+                        val parent = parentPath.takeIf { it.isNotEmpty() }
+                            ?.let { getGeneralPath(root, it) as? JSONObject }
+                        if (existed || (parent != null && parent.length() > 0)) {
+                            putGeneralPath(root, path, false)
+                        } else removeGeneralPath(root, path)
+                    }
+                }
+                is String -> {
+                    if (value.isBlank()) removeGeneralPath(root, path)
+                    else putGeneralPath(root, path, value)
+                }
+                else -> error("Invalid value for General field: $path")
+            }
+        }
+        val mode = (getGeneralPath(root, "experimental.clash_api.default_mode") as? String).orEmpty()
+        if (mode.isNotEmpty() && mode != "Rule") {
+            require(containsGeneralClashMode(root.optJSONObject("route")?.optJSONArray("rules"), mode)) {
+                "配置没有 clash_mode=$mode 规则，默认模式不会生效"
+            }
+        }
+        writeContentLocked(id, root.toString(), expectedRevision, normalizeTemplateAuto = true)
+    }
+
+    private fun getGeneralPath(root: JSONObject, path: String): Any? {
+        var current: Any? = root
+        for (part in path.split(".")) current = (current as? JSONObject)?.opt(part)
+        return current
+    }
+
+    private fun putGeneralPath(root: JSONObject, path: String, value: Any) {
+        val parts = path.split(".")
+        var current = root
+        for (part in parts.dropLast(1)) {
+            val child = current.optJSONObject(part) ?: JSONObject().also { current.put(part, it) }
+            current = child
+        }
+        current.put(parts.last(), value)
+    }
+
+    private fun removeGeneralPath(root: JSONObject, path: String) {
+        val parts = path.split(".")
+        val parents = mutableListOf<Pair<JSONObject, String>>()
+        var current = root
+        for (part in parts.dropLast(1)) {
+            val child = current.optJSONObject(part) ?: return
+            parents += current to part
+            current = child
+        }
+        current.remove(parts.last())
+        for ((parent, key) in parents.asReversed()) {
+            val child = parent.optJSONObject(key) ?: break
+            if (child.length() == 0) parent.remove(key) else break
+        }
+    }
+
+    private fun containsGeneralClashMode(value: Any?, mode: String): Boolean = when (value) {
+        is JSONObject -> {
+            (value.opt("clash_mode") == mode) ||
+                value.keys().asSequence().any { containsGeneralClashMode(value.opt(it), mode) }
+        }
+        is JSONArray -> (0 until value.length()).any { containsGeneralClashMode(value.opt(it), mode) }
+        else -> false
+    }
+
     /** Network edits target the opened profile, including one that is not selected. */
     suspend fun setNode(id: Long, tag: String, content: String, expectedRevision: String): Map<String, Any?> = mutex.withLock {
         require(tag.isNotEmpty()) { "A node name is required" }
