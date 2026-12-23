@@ -13,9 +13,7 @@ import io.nekohasekai.sfa.backend.connections.ConnectionsViewModel
 import io.nekohasekai.sfa.backend.log.LogViewModel
 import io.nekohasekai.sfa.backend.tools.STUNTestViewModel
 import io.nekohasekai.sfa.backend.tools.TailscaleStatusViewModel
-import io.nekohasekai.sfa.backend.tools.STUNTestState
 import io.nekohasekai.sfa.backend.tools.TailscaleStatusState
-import io.nekohasekai.sfa.bg.BoxService
 import io.nekohasekai.sfa.constant.Status
 import io.nekohasekai.sfa.database.Settings
 import io.nekohasekai.sfa.backend.model.Connection
@@ -57,7 +55,7 @@ internal class FlutterReadOnlyBridge(
     private val ruleSets: BoxRuleSets<RuleSetUpdateProfile>,
     private val importProfileFile: suspend () -> Pair<String, String>?,
     private val exportProfileFile: suspend (String) -> Uri?,
-    private val stunTestViewModel: STUNTestViewModel,
+    stunTestViewModel: STUNTestViewModel,
     private val tailscaleStatusViewModel: TailscaleStatusViewModel,
     private val scope: CoroutineScope,
     private val pendingExternalImports: () -> List<Map<String, String?>> = { emptyList() },
@@ -68,7 +66,6 @@ internal class FlutterReadOnlyBridge(
     @Volatile private var eventSink: EventChannel.EventSink? = null
     private val pendingExternalEvents = mutableListOf<Map<String, String?>>()
     private var remoteJob: Job? = null
-    private var stunJob: Job? = null
     private var tailscaleJob: Job? = null
     private val warpProfiles = BoxWarpProfiles(applySelected = { recover -> host.applyProfile(recover = recover) })
     private val warp = BoxWarp(prepare = warpProfiles::prepare, commit = warpProfiles::commit)
@@ -82,6 +79,7 @@ internal class FlutterReadOnlyBridge(
         scope = scope,
         emitEvent = ::emitEvent,
     )
+    private val diagnosticsBridge = FlutterDiagnosticsBridge(host, stunTestViewModel, scope)
 
     init {
         methods.setMethodCallHandler(::handleMethodCall)
@@ -696,53 +694,28 @@ internal class FlutterReadOnlyBridge(
                         } }
                 }
             }
-            "stun.snapshot" -> result.success(stunToWire(stunTestViewModel.uiState.value))
-            "stun.update" -> {
-                call.argument<String>("server")?.let(stunTestViewModel::updateServer)
-                call.argument<String>("outbound")?.let(stunTestViewModel::selectOutbound)
-                result.success(stunToWire(stunTestViewModel.uiState.value))
-            }
-            "stun.start" -> {
-                stunJob?.cancel()
-                stunJob = scope.launch { stunTestViewModel.uiState.collect { emitEvent("stun.snapshot", stunToWire(it)) } }
-                stunTestViewModel.startTest(host.serviceStatus.value == Status.Started)
-                result.success(stunToWire(stunTestViewModel.uiState.value))
-            }
-            "stun.cancel" -> {
-                stunTestViewModel.cancelTest()
-                stunJob?.cancel(); stunJob = null
-                result.success(stunToWire(stunTestViewModel.uiState.value))
-            }
+            "stun.snapshot" -> result.success(diagnosticsBridge.snapshot())
+            "stun.update" -> result.success(
+                diagnosticsBridge.update(
+                    server = call.argument<String>("server"),
+                    outbound = call.argument<String>("outbound"),
+                ),
+            )
+            "stun.start" -> result.success(
+                diagnosticsBridge.start { payload -> emitEvent("stun.snapshot", payload) },
+            )
+            "stun.cancel" -> result.success(diagnosticsBridge.cancel())
             "diagnostics.execute" -> scope.launch {
                 runCatching {
                     withContext(Dispatchers.IO) {
-                        val operation = requireNotNull(call.argument<String>("operation")) { "Diagnostic operation is required" }
-                        when (operation) {
-                            "routeMatch" -> {
-                                val target = call.argument<String>("target")?.trim().orEmpty()
-                                require(target.isNotEmpty()) { "Enter a domain or IP address" }
-                                val server = BoxService.dashboardServer ?: error("Start the service first")
-                                server.testUIRouteMatch(JSONObject().put("target", target).toString())
-                            }
-                            "endpointProbe" -> {
-                                val target = call.argument<String>("target")?.trim().orEmpty()
-                                require(target.isNotEmpty()) { "Enter a domain or IP address" }
-                                val server = BoxService.dashboardServer ?: error("Start the service first")
-                                server.probeUIEndpoint(JSONObject().put("target", target).toString())
-                            }
-                            "dnsQuery" -> {
-                                val domain = call.argument<String>("domain")?.trim().orEmpty()
-                                require(domain.isNotEmpty()) { "Enter a domain name" }
-                                val server = BoxService.dashboardServer ?: error("Start the service first")
-                                server.queryUIDNS(JSONObject().put("domain", domain).toString())
-                            }
-                            "dnsClear" -> {
-                                val server = BoxService.dashboardServer ?: error("Start the service first")
-                                server.clearUIDNSCache()
-                                "DNS cache cleared"
-                            }
-                            else -> error("Unsupported diagnostic operation")
+                        val operation = requireNotNull(call.argument<String>("operation")) {
+                            "Diagnostic operation is required"
                         }
+                        diagnosticsBridge.execute(
+                            operation = operation,
+                            target = call.argument<String>("target")?.trim().orEmpty(),
+                            domain = call.argument<String>("domain")?.trim().orEmpty(),
+                        )
                     }
                 }.onSuccess { output -> withContext(Dispatchers.Main.immediate) { result.success(output) } }
                     .onFailure { error -> withContext(Dispatchers.Main.immediate) {
@@ -815,9 +788,6 @@ internal class FlutterReadOnlyBridge(
             else -> result.notImplemented()
         }
     }
-
-    private fun stunToWire(state: STUNTestState): Map<String, Any?> =
-        FlutterWireFormat.stunToWire(state)
 
     private fun tailscaleToWire(state: TailscaleStatusState): Map<String, Any?> =
         FlutterWireFormat.tailscaleToWire(state)
@@ -914,9 +884,8 @@ internal class FlutterReadOnlyBridge(
         runtimeSubscriptions.close()
         remoteJob?.cancel(); remoteJob = null
         remoteControl.close()
-        stunJob?.cancel(); stunJob = null
         tailscaleJob?.cancel(); tailscaleJob = null
-        stunTestViewModel.cancelTest()
+        diagnosticsBridge.close()
         tailscaleStatusViewModel.cancel()
         warp.close()
         ruleSets.close()
