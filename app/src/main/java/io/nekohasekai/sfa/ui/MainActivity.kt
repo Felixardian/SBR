@@ -29,6 +29,7 @@ import io.nekohasekai.sfa.flutter.BoxNodeSubscriptions
 import io.nekohasekai.sfa.flutter.BoxProfiles
 import io.nekohasekai.sfa.flutter.BoxRuleSets
 import io.nekohasekai.sfa.flutter.FlutterReadOnlyBridge
+import io.nekohasekai.sfa.flutter.ThemeState
 import io.nekohasekai.sfa.flutter.RuleSetUpdateProfile
 import io.nekohasekai.sfa.flutter.prepareProfileRuleSetUpdate
 import io.nekohasekai.sfa.flutter.validateProfileRuleSetUpdate
@@ -309,6 +310,7 @@ class MainActivity : FlutterFragmentActivity() {
             ).show()
         }
         host.updateForeground(true)
+        ThemeState.load(applicationContext)
         obtainFlutterEngine(host)
         val flutterRoot: FlutterFragment = FlutterFragment.withCachedEngine(FLUTTER_ENGINE_ID)
             .destroyEngineWithFragment(false)

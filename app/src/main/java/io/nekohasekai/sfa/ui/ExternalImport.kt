@@ -19,12 +19,6 @@ internal suspend fun displayNameForUri(context: android.content.Context, uri: Ur
         ?.removeSuffix(".json")?.removeSuffix(".bpf")
         ?.takeIf { it.isNotBlank() && !it.contains(':') && it.length <= 80 }
 
-/**
- * Create a profile whose provider really points at [url]: default
- * template + remote provider entry, so the subscription link is saved
- * in the config instead of being dropped after creating an empty shell.
- */
-
 /** Read share/file intents on Android before passing their content to Dart. */
 internal suspend fun handleExternalImport(
     context: android.content.Context, intent: Intent,
