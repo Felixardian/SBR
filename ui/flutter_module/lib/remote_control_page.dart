@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'package:flutter/widgets.dart';
+// ignore: deprecated_member_use
 import 'package:flutter/material.dart' as material;
 import 'package:sbr_flutter_ui/bridge/sbr_bridge.dart';
 import 'package:sbr_flutter_ui/tool_shared.dart';
