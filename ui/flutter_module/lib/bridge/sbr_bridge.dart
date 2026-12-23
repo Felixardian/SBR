@@ -493,6 +493,17 @@ class SbrBridgeClient {
     return SbrProfileDocument.fromWire(map['document']);
   }
 
+  Future<SbrProfilesSnapshot> saveGeneralOptions({
+    required int id,
+    required String revision,
+    required WireMap fields,
+  }) =>
+      _profileAction('profiles.saveGeneral', {
+        'id': id,
+        'revision': revision,
+        'fields': fields,
+      });
+
   Future<SbrProfilesSnapshot> saveProfileContent({
     required int id,
     required String content,
