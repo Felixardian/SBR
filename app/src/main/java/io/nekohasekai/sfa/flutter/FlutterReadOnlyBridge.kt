@@ -160,7 +160,8 @@ internal class FlutterReadOnlyBridge(
                 val url = requireNotNull(call.argument<String>("url")) { "Profile URL is required" }
                 val interval = call.argument<Number>("interval")?.toInt() ?: 360
                 val autoUpdate = call.argument<Boolean>("autoUpdate") ?: false
-                profiles.save(mapOf("name" to name, "url" to url, "interval" to interval, "autoUpdate" to autoUpdate))
+                val id = profiles.save(mapOf("name" to name, "url" to url, "interval" to interval, "autoUpdate" to autoUpdate))
+                profiles.update(id)
             }
             "profiles.copy" -> profileMutation(result) {
                 val id = requireNotNull(call.argument<Number>("id")) { "Profile ID is required" }.toLong()
