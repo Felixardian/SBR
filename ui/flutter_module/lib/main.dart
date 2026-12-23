@@ -51,7 +51,7 @@ class _SbrHomePreviewState extends State<SbrHomePreview> {
   StreamSubscription<SbrBridgeEvent>? _events;
   SbrHomeSnapshot? _snapshot;
   Object? _error;
-  bool _loading = true;
+  bool _loading = true;\n  int _selectedTab = 0;
   bool _showProfiles = false;
   final Set<String> _expandedGroups = <String>{};
   String _trafficPeriod = 'today';
@@ -194,289 +194,496 @@ class _SbrHomePreviewState extends State<SbrHomePreview> {
         : snapshot.profiles.profiles
             .where((profile) => profile.id == snapshot.profiles.selectedProfileId)
             .firstOrNull;
+    const destinations = [
+      ('首页', '⌂'),
+      ('配置', '▤'),
+      ('代理', '⇄'),
+      ('更多', '•••'),
+    ];
 
     return Surface(
       color: colors.surface,
       child: SafeArea(
-        child: ListView(
-            padding: const EdgeInsets.fromLTRB(20, 18, 20, 32),
-            children: [
-              const Text(
-                'Singbox R',
-                style: TextStyle(fontSize: 32, fontWeight: FontWeight.w700),
-              ),
-              const SizedBox(height: 6),
-              Text(
-                '网络代理控制面板',
-                style: TextStyle(color: colors.onSurfaceVariant, fontSize: 14),
-              ),
-              const SizedBox(height: 28),
-              _sectionLabel('服务', colors),
-              const SizedBox(height: 10),
-              Surface(
-                color: colors.surfaceContainer,
-                child: ListRow(
-                  title: const Text('运行状态'),
-                  subtitle: Text(
-                    snapshot == null ? (_loading ? '正在连接宿主…' : '状态不可用') :
-                        _statusLabel(snapshot.runtimeStatus),
-                  ),
-                  trailing: snapshot == null && _loading
-                      ? const Text('…')
-                      : Text(
-                          snapshot?.runtimeStatus == 'Started' ? '●' : '○',
-                          style: TextStyle(
-                            color: snapshot?.runtimeStatus == 'Started'
-                                ? colors.primary
-                                : colors.onSurfaceVariant,
+        child: Column(
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(22, 18, 22, 14),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.center,
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          destinations[_selectedTab].$1,
+                          style: const TextStyle(
+                            fontSize: 30,
+                            fontWeight: FontWeight.w750,
+                            letterSpacing: -0.8,
                           ),
                         ),
+                        const SizedBox(height: 3),
+                        Text(
+                          'Singbox R  ·  网络代理',
+                          style: TextStyle(
+                            color: colors.onSurfaceVariant,
+                            fontSize: 12,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  if (_selectedTab == 0)
+                    GestureDetector(
+                      onTap: _connect,
+                      child: Padding(
+                        padding: const EdgeInsets.all(8),
+                        child: Text('刷新',
+                            style: TextStyle(color: colors.primary)),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+            Expanded(
+              child: AnimatedSwitcher(
+                duration: const Duration(milliseconds: 220),
+                child: KeyedSubtree(
+                  key: ValueKey(_selectedTab),
+                  child: _selectedTab == 0
+                      ? _buildHome(colors, snapshot, selectedProfile)
+                      : _selectedTab == 1
+                          ? _buildProfiles(colors, snapshot)
+                          : _selectedTab == 2
+                              ? _buildProxyGroups(colors, snapshot)
+                              : _buildMore(colors),
                 ),
               ),
-              const SizedBox(height: 24),
-              _sectionLabel('流量统计', colors),
-              const SizedBox(height: 10),
-              Row(
+            ),
+            Container(
+              padding: const EdgeInsets.fromLTRB(8, 8, 8, 6),
+              decoration: BoxDecoration(
+                color: colors.surface,
+                border: Border(
+                  top: BorderSide(
+                    color: colors.outlineVariant.withValues(alpha: 0.45),
+                  ),
+                ),
+              ),
+              child: Row(
                 children: [
-                  for (final entry in const [
-                    ('today', '日'),
-                    ('week', '周'),
-                    ('month', '月'),
-                  ])
+                  for (var i = 0; i < destinations.length; i++)
                     Expanded(
                       child: GestureDetector(
                         behavior: HitTestBehavior.opaque,
-                        onTap: () {
-                          if (_trafficPeriod == entry.$1) return;
-                          setState(() => _trafficPeriod = entry.$1);
-                          unawaited(_loadTraffic(entry.$1));
-                        },
+                        onTap: () => setState(() => _selectedTab = i),
                         child: Padding(
-                          padding: const EdgeInsets.symmetric(vertical: 10),
-                          child: Center(
-                            child: Text(
-                              entry.$2,
-                              style: TextStyle(
-                                color: _trafficPeriod == entry.$1
-                                    ? colors.primary
-                                    : colors.onSurfaceVariant,
-                                fontWeight: _trafficPeriod == entry.$1
-                                    ? FontWeight.w700
-                                    : FontWeight.normal,
+                          padding: const EdgeInsets.symmetric(vertical: 5),
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Text(
+                                destinations[i].$2,
+                                style: TextStyle(
+                                  fontSize: 21,
+                                  color: _selectedTab == i
+                                      ? colors.primary
+                                      : colors.onSurfaceVariant,
+                                ),
                               ),
-                            ),
+                              const SizedBox(height: 3),
+                              Text(
+                                destinations[i].$1,
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  fontWeight: _selectedTab == i
+                                      ? FontWeight.w700
+                                      : FontWeight.normal,
+                                  color: _selectedTab == i
+                                      ? colors.primary
+                                      : colors.onSurfaceVariant,
+                                ),
+                              ),
+                            ],
                           ),
                         ),
                       ),
                     ),
                 ],
               ),
-              Surface(
-                color: colors.surfaceContainer,
-                child: Padding(
-                  padding: const EdgeInsets.all(16),
-                  child: _trafficLoading
-                      ? const Text('正在读取流量统计…')
-                      : _trafficError != null
-                          ? Text('流量统计暂时不可用：$_trafficError',
-                              style: TextStyle(color: colors.error))
-                          : _traffic?.available != true
-                              ? Text('暂无记账数据，运行服务后开始统计',
-                                  style: TextStyle(color: colors.onSurfaceVariant))
-                              : Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text(
-                                      _formatBytes(_traffic!.totalUp + _traffic!.totalDown),
-                                      style: const TextStyle(
-                                        fontSize: 25,
-                                        fontWeight: FontWeight.w700,
-                                      ),
-                                    ),
-                                    const SizedBox(height: 4),
-                                    Text('↑ ${_formatBytes(_traffic!.totalUp)}  ·  ↓ ${_formatBytes(_traffic!.totalDown)}',
-                                        style: TextStyle(color: colors.onSurfaceVariant)),
-                                    const SizedBox(height: 12),
-                                    Row(
-                                      children: [
-                                        Expanded(
-                                          child: Column(
-                                            crossAxisAlignment: CrossAxisAlignment.start,
-                                            children: [
-                                              Text('代理', style: TextStyle(color: colors.primary)),
-                                              Text(_formatBytes(_traffic!.proxyUp + _traffic!.proxyDown),
-                                                  style: const TextStyle(fontWeight: FontWeight.w600)),
-                                            ],
-                                          ),
-                                        ),
-                                        Expanded(
-                                          child: Column(
-                                            crossAxisAlignment: CrossAxisAlignment.start,
-                                            children: [
-                                              Text('直连', style: TextStyle(color: colors.onSurfaceVariant)),
-                                              Text(_formatBytes(_traffic!.directUp + _traffic!.directDown),
-                                                  style: const TextStyle(fontWeight: FontWeight.w600)),
-                                            ],
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                  ],
-                                ),
-                ),
-              ),
-              const SizedBox(height: 24),
-              _sectionLabel('配置', colors),
-              const SizedBox(height: 10),
-              Surface(
-                color: colors.surfaceContainer,
-                child: ListRow(
-                  title: const Text('当前配置'),
-                  subtitle: Text(selectedProfile?.name ??
-                      (snapshot?.profiles.selectionState == 'missing'
-                          ? '所选配置不存在'
-                          : '未选择配置')),
-                  trailing: Text(
-                    selectedProfile == null ? '—' : '已选择',
-                    style: TextStyle(color: colors.onSurfaceVariant),
-                  ),
-                ),
-              ),
-              const SizedBox(height: 8),
-              GestureDetector(
-                onTap: snapshot == null
-                    ? null
-                    : () => setState(() => _showProfiles = !_showProfiles),
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 10),
-                  child: Text(
-                    _showProfiles ? '收起配置列表' : '查看全部配置（${snapshot?.profiles.profiles.length ?? 0}）',
-                    style: TextStyle(color: colors.primary, fontSize: 13),
-                  ),
-                ),
-              ),
-              if (_showProfiles && snapshot != null)
-                Surface(
-                  color: colors.surfaceContainer,
-                  child: snapshot.profiles.profiles.isEmpty
-                      ? Padding(
-                          padding: const EdgeInsets.all(16),
-                          child: Text(
-                            '暂无配置',
-                            style: TextStyle(color: colors.onSurfaceVariant),
-                          ),
-                        )
-                      : Column(
-                          children: [
-                            for (final profile in snapshot.profiles.profiles)
-                              ListRow(
-                                title: Text(profile.name),
-                                subtitle: Text(
-                                  '${profile.isRemote ? '远程订阅' : '本地配置'} · '
-                                  '${profile.autoUpdate ? '每 ${profile.updateInterval} 分钟更新' : '手动更新'}'
-                                  '${profile.isDefault ? ' · 默认配置' : ''}',
-                                ),
-                                trailing: Text(
-                                  profile.id == snapshot.profiles.selectedProfileId
-                                      ? '当前'
-                                      : '只读',
-                                  style: TextStyle(
-                                    color: profile.id == snapshot.profiles.selectedProfileId
-                                        ? colors.primary
-                                        : colors.onSurfaceVariant,
-                                  ),
-                                ),
-                              ),
-                          ],
-                        ),
-                ),
-              const SizedBox(height: 24),
-              _sectionLabel('代理组', colors),
-              const SizedBox(height: 10),
-              Surface(
-                color: colors.surfaceContainer,
-                child: snapshot == null || snapshot.groups.groups.isEmpty
-                    ? Padding(
-                        padding: const EdgeInsets.all(16),
-                        child: Text(
-                          snapshot?.groups.isLoading == true
-                              ? '正在读取代理组…'
-                              : '暂无代理组',
-                          style: TextStyle(color: colors.onSurfaceVariant),
-                        ),
-                      )
-                    : Column(
-                        children: [
-                          for (final group in snapshot.groups.groups) ...[
-                            GestureDetector(
-                              behavior: HitTestBehavior.opaque,
-                              onTap: () => setState(() {
-                                if (!_expandedGroups.add(group.tag)) {
-                                  _expandedGroups.remove(group.tag);
-                                }
-                              }),
-                              child: ListRow(
-                                title: Text(group.tag),
-                                subtitle: Text(_groupSummary(group)),
-                                trailing: Text(
-                                  _expandedGroups.contains(group.tag) ? '⌃' : '⌄',
-                                  style: TextStyle(color: colors.onSurfaceVariant),
-                                ),
-                              ),
-                            ),
-                            if (_expandedGroups.contains(group.tag))
-                              for (final item in group.items)
-                                Padding(
-                                  padding: const EdgeInsets.only(left: 18),
-                                  child: ListRow(
-                                    title: Text(item.tag),
-                                    subtitle: Text(item.displayType),
-                                    trailing: Text(
-                                      item.tag == group.selected
-                                          ? '当前'
-                                          : item.urlTestDelay > 0
-                                              ? '${item.urlTestDelay} ms'
-                                              : '—',
-                                      style: TextStyle(
-                                        color: item.tag == group.selected
-                                            ? colors.primary
-                                            : colors.onSurfaceVariant,
-                                        fontSize: 12,
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                          ],
-                        ],
-                      ),
-              ),
-              if (_error != null) ...[
-                const SizedBox(height: 18),
-                Text(
-                  '宿主连接或数据读取失败：$_error',
-                  style: TextStyle(color: colors.error, fontSize: 12),
-                ),
-                Align(
-                  alignment: Alignment.centerLeft,
-                  child: GestureDetector(
-                    onTap: _connect,
-                    child: const Padding(
-                      padding: EdgeInsets.symmetric(vertical: 10),
-                      child: Text('重新连接'),
-                    ),
-                  ),
-                ),
-              ],
-              const SizedBox(height: 18),
-              Text(
-                '只读界面：服务控制、配置切换和代理组选择仍由原生 Compose 页面负责。',
-                style: TextStyle(color: colors.onSurfaceVariant, fontSize: 12),
-              ),
-            ],
-          ),
+            ),
+          ],
+        ),
       ),
     );
   }
+
+  Widget _buildHome(dynamic colors, SbrHomeSnapshot? snapshot,
+      SbrProfileSummary? selectedProfile) {
+    return ListView(
+      key: const PageStorageKey('home'),
+      padding: const EdgeInsets.fromLTRB(20, 8, 20, 28),
+      children: [
+        _sectionLabel('服务状态', colors),
+        const SizedBox(height: 10),
+        Surface(
+          color: colors.surfaceContainer,
+          child: Padding(
+            padding: const EdgeInsets.all(18),
+            child: Row(
+              children: [
+                Container(
+                  width: 10,
+                  height: 10,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: snapshot?.runtimeStatus == 'Started'
+                        ? const Color(0xFF30C878)
+                        : colors.onSurfaceVariant,
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        snapshot == null
+                            ? (_loading ? '正在连接宿主…' : '状态不可用')
+                            : _statusLabel(snapshot.runtimeStatus),
+                        style: const TextStyle(
+                            fontSize: 18, fontWeight: FontWeight.w700),
+                      ),
+                      const SizedBox(height: 3),
+                      Text(
+                        selectedProfile?.name ?? '尚未选择配置',
+                        style: TextStyle(
+                            color: colors.onSurfaceVariant, fontSize: 13),
+                      ),
+                    ],
+                  ),
+                ),
+                Text(
+                  snapshot?.runtimeStatus == 'Started' ? '运行中' : '详情',
+                  style: TextStyle(color: colors.primary, fontSize: 12),
+                ),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 24),
+        _sectionLabel('流量统计', colors),
+        const SizedBox(height: 10),
+        Row(
+          children: [
+            for (final entry in const [
+              ('today', '日'),
+              ('week', '周'),
+              ('month', '月'),
+            ])
+              Expanded(
+                child: GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: () {
+                    if (_trafficPeriod == entry.$1) return;
+                    setState(() => _trafficPeriod = entry.$1);
+                    unawaited(_loadTraffic(entry.$1));
+                  },
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 10),
+                    child: Center(
+                      child: Text(
+                        entry.$2,
+                        style: TextStyle(
+                          color: _trafficPeriod == entry.$1
+                              ? colors.primary
+                              : colors.onSurfaceVariant,
+                          fontWeight: _trafficPeriod == entry.$1
+                              ? FontWeight.w700
+                              : FontWeight.normal,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        ),
+        Surface(
+          color: colors.surfaceContainer,
+          child: Padding(
+            padding: const EdgeInsets.all(18),
+            child: _trafficLoading
+                ? const Text('正在读取流量统计…')
+                : _trafficError != null
+                    ? Text('流量统计暂时不可用：$_trafficError',
+                        style: TextStyle(color: colors.error))
+                    : _traffic?.available != true
+                        ? Text('暂无记账数据，运行服务后开始统计',
+                            style: TextStyle(
+                                color: colors.onSurfaceVariant))
+                        : Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                _formatBytes(
+                                    _traffic!.totalUp + _traffic!.totalDown),
+                                style: const TextStyle(
+                                    fontSize: 30,
+                                    fontWeight: FontWeight.w750,
+                                    letterSpacing: -0.8),
+                              ),
+                              const SizedBox(height: 5),
+                              Text(
+                                '↑ ${_formatBytes(_traffic!.totalUp)}   ↓ ${_formatBytes(_traffic!.totalDown)}',
+                                style: TextStyle(
+                                    color: colors.onSurfaceVariant,
+                                    fontSize: 13),
+                              ),
+                              const SizedBox(height: 18),
+                              Row(
+                                children: [
+                                  Expanded(
+                                    child: _trafficMetric(
+                                      '代理流量',
+                                      _formatBytes(_traffic!.proxyUp +
+                                          _traffic!.proxyDown),
+                                      colors.primary,
+                                      colors,
+                                    ),
+                                  ),
+                                  Expanded(
+                                    child: _trafficMetric(
+                                      '直连流量',
+                                      _formatBytes(_traffic!.directUp +
+                                          _traffic!.directDown),
+                                      colors.onSurfaceVariant,
+                                      colors,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ],
+                          ),
+          ),
+        ),
+        const SizedBox(height: 24),
+        _sectionLabel('代理组', colors),
+        const SizedBox(height: 10),
+        Surface(
+          color: colors.surfaceContainer,
+          child: ListRow(
+            title: const Text('代理组与节点'),
+            subtitle: Text(snapshot == null
+                ? '等待宿主数据'
+                : '${snapshot.groups.groups.length} 个代理组'),
+            trailing: Text('查看',
+                style: TextStyle(color: colors.primary)),
+          ),
+        ),
+        const SizedBox(height: 8),
+        GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: () => setState(() => _selectedTab = 2),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 12),
+            child: Text('查看代理组 →',
+                style: TextStyle(color: colors.primary, fontSize: 13)),
+          ),
+        ),
+        if (_error != null) ...[
+          const SizedBox(height: 14),
+          Text('宿主连接或数据读取失败：$_error',
+              style: TextStyle(color: colors.error, fontSize: 12)),
+          GestureDetector(
+            onTap: _connect,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 10),
+              child: Text('重新连接',
+                  style: TextStyle(color: colors.primary)),
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+
+  Widget _trafficMetric(String label, String value, Color accent,
+      dynamic colors) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(label,
+            style: TextStyle(color: accent, fontSize: 12)),
+        const SizedBox(height: 4),
+        Text(value,
+            style: const TextStyle(
+                fontSize: 17, fontWeight: FontWeight.w650)),
+      ],
+    );
+  }
+
+  Widget _buildProfiles(dynamic colors, SbrHomeSnapshot? snapshot) {
+    final profiles = snapshot?.profiles.profiles ?? const <SbrProfileSummary>[];
+    return ListView(
+      key: const PageStorageKey('profiles'),
+      padding: const EdgeInsets.fromLTRB(20, 8, 20, 28),
+      children: [
+        _sectionLabel('配置管理', colors),
+        const SizedBox(height: 6),
+        Text('查看本地配置与远程订阅。配置切换和编辑仍由原生页面执行。',
+            style: TextStyle(color: colors.onSurfaceVariant, fontSize: 13)),
+        const SizedBox(height: 18),
+        if (snapshot == null)
+          _emptyPanel(_loading ? '正在读取配置…' : '配置数据不可用', colors)
+        else if (profiles.isEmpty)
+          _emptyPanel('暂无配置', colors)
+        else
+          Surface(
+            color: colors.surfaceContainer,
+            child: Column(
+              children: [
+                for (final profile in profiles)
+                  ListRow(
+                    title: Text(profile.name),
+                    subtitle: Text(
+                      '${profile.isRemote ? '远程订阅' : '本地配置'}  ·  '
+                      '${profile.autoUpdate ? '每 ${profile.updateInterval} 分钟更新' : '手动更新'}'
+                      '${profile.isDefault ? '  ·  默认配置' : ''}',
+                    ),
+                    trailing: Text(
+                      profile.id == snapshot.profiles.selectedProfileId
+                          ? '当前使用'
+                          : '只读',
+                      style: TextStyle(
+                        color: profile.id == snapshot.profiles.selectedProfileId
+                            ? colors.primary
+                            : colors.onSurfaceVariant,
+                        fontSize: 12,
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+      ],
+    );
+  }
+
+  Widget _buildProxyGroups(dynamic colors, SbrHomeSnapshot? snapshot) {
+    final groups = snapshot?.groups.groups ?? const <SbrProxyGroup>[];
+    return ListView(
+      key: const PageStorageKey('proxy-groups'),
+      padding: const EdgeInsets.fromLTRB(20, 8, 20, 28),
+      children: [
+        _sectionLabel('代理策略', colors),
+        const SizedBox(height: 6),
+        Text('查看策略组、当前节点与测速结果。',
+            style: TextStyle(color: colors.onSurfaceVariant, fontSize: 13)),
+        const SizedBox(height: 18),
+        if (snapshot == null || groups.isEmpty)
+          _emptyPanel(snapshot?.groups.isLoading == true
+              ? '正在读取代理组…'
+              : '暂无代理组', colors)
+        else
+          Surface(
+            color: colors.surfaceContainer,
+            child: Column(
+              children: [
+                for (final group in groups) ...[
+                  GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: () => setState(() {
+                      if (!_expandedGroups.add(group.tag)) {
+                        _expandedGroups.remove(group.tag);
+                      }
+                    }),
+                    child: ListRow(
+                      title: Text(group.tag),
+                      subtitle: Text(_groupSummary(group)),
+                      trailing: Text(
+                        _expandedGroups.contains(group.tag) ? '⌃' : '⌄',
+                        style: TextStyle(color: colors.onSurfaceVariant),
+                      ),
+                    ),
+                  ),
+                  if (_expandedGroups.contains(group.tag))
+                    for (final item in group.items)
+                      Padding(
+                        padding: const EdgeInsets.only(left: 18),
+                        child: ListRow(
+                          title: Text(item.tag),
+                          subtitle: Text(item.displayType),
+                          trailing: Text(
+                            item.tag == group.selected
+                                ? '当前'
+                                : item.urlTestDelay > 0
+                                    ? '${item.urlTestDelay} ms'
+                                    : '—',
+                            style: TextStyle(
+                              color: item.tag == group.selected
+                                  ? colors.primary
+                                  : colors.onSurfaceVariant,
+                              fontSize: 12,
+                            ),
+                          ),
+                        ),
+                      ),
+                ],
+              ],
+            ),
+          ),
+      ],
+    );
+  }
+
+  Widget _buildMore(dynamic colors) {
+    return ListView(
+      key: const PageStorageKey('more'),
+      padding: const EdgeInsets.fromLTRB(20, 8, 20, 28),
+      children: [
+        _sectionLabel('更多功能', colors),
+        const SizedBox(height: 10),
+        Surface(
+          color: colors.surfaceContainer,
+          child: Column(
+            children: [
+              const ListRow(
+                title: Text('连接管理'),
+                subtitle: Text('保留原生 Compose 完整功能'),
+                trailing: Text('原生'),
+              ),
+              const ListRow(
+                title: Text('运行日志'),
+                subtitle: Text('保留原生 Compose 完整功能'),
+                trailing: Text('原生'),
+              ),
+              const ListRow(
+                title: Text('规则、DNS 与入站'),
+                subtitle: Text('配置可视化读写暂不迁移'),
+                trailing: Text('原生'),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 18),
+        Text(
+          'Prism UI 正在逐页替换展示层。涉及服务控制、配置写入和系统权限的操作继续由原生宿主负责。',
+          style: TextStyle(color: colors.onSurfaceVariant, fontSize: 12),
+        ),
+      ],
+    );
+  }
+
+  Widget _emptyPanel(String message, dynamic colors) => Surface(
+        color: colors.surfaceContainer,
+        child: Padding(
+          padding: const EdgeInsets.all(18),
+          child: Text(message,
+              style: TextStyle(color: colors.onSurfaceVariant)),
+        ),
+      );
 
   String _groupSummary(SbrProxyGroup group) {
     final selected = group.items
