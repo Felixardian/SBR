@@ -167,6 +167,19 @@ class SbrHomeSnapshot {
   final SbrGroupsSnapshot groups;
   final SbrProfilesSnapshot profiles;
 
+  SbrHomeSnapshot copyWith({
+    int? sequence,
+    String? runtimeStatus,
+    SbrGroupsSnapshot? groups,
+    SbrProfilesSnapshot? profiles,
+  }) =>
+      SbrHomeSnapshot(
+        sequence: sequence ?? this.sequence,
+        runtimeStatus: runtimeStatus ?? this.runtimeStatus,
+        groups: groups ?? this.groups,
+        profiles: profiles ?? this.profiles,
+      );
+
   factory SbrHomeSnapshot.fromWire(Object? value) {
     final map = _wireMap(value, 'home snapshot');
     _checkSchema(map);
