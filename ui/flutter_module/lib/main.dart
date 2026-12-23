@@ -851,7 +851,7 @@ class _SbrHomePreviewState extends State<SbrHomePreview> {
             material.OutlinedButton.icon(
               onPressed: _profileActionBusy ? null : _importProfileUrl,
               icon: const Icon(material.Icons.link, size: 18),
-              label: const Text('导入 URL'),
+              label: const Text('从 URL 下载'),
             ),
             const Spacer(),
             if (_profileActionBusy)
