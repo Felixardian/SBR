@@ -1,3 +1,4 @@
+// ignore_for_file: invalid_use_of_protected_member
 part of 'main.dart';
 
 extension _SbrMorePage on _SbrHomePageState {
@@ -11,7 +12,7 @@ extension _SbrMorePage on _SbrHomePageState {
           trailing: material.DropdownButton<String>(
             value: options.containsKey(selected) ? selected : options.keys.first,
             items: options.entries.map((e) => material.DropdownMenuItem(value: e.key, child: Text(e.value))).toList(),
-            onChanged: (value) { if (value != null) unawaited(_updateThemeSetting(key, value)); },
+            onChanged: (value) { if (value != null) unawaited(_SbrProxyPage(this)._updateThemeSetting(key, value)); },
           ),
         );
       }
@@ -19,7 +20,7 @@ extension _SbrMorePage on _SbrHomePageState {
         material.SwitchListTile(
           title: Text(title), subtitle: subtitle == null ? null : Text(subtitle),
           value: settings[key] == true,
-          onChanged: (value) => unawaited(_updateThemeSetting(key, value)),
+          onChanged: (value) => unawaited(_SbrProxyPage(this)._updateThemeSetting(key, value)),
         );
       return material.ListView(padding: const EdgeInsets.all(16), children: [
         material.ListTile(leading: const material.Icon(material.Icons.chevron_left), title: const Text('更多功能'),
@@ -36,7 +37,7 @@ extension _SbrMorePage on _SbrHomePageState {
           children: [for (var i=0; i<7; i++) material.ChoiceChip(
             label: Text(['Miuix 蓝','iOS 蓝','紫','绿','橙','红','青'][i]),
             selected: settings['accentIndex'] == i,
-            onSelected: (_) => unawaited(_updateThemeSetting('accentIndex', i)),
+            onSelected: (_) => unawaited(_SbrProxyPage(this)._updateThemeSetting('accentIndex', i)),
           )]))),
         const SizedBox(height: 16),
         const Text('玻璃栏', style: TextStyle(fontWeight: FontWeight.w600)),
@@ -54,7 +55,7 @@ extension _SbrMorePage on _SbrHomePageState {
             items: const [material.DropdownMenuItem(value:0,child:Text('关闭')),
               material.DropdownMenuItem(value:1,child:Text('标准')),
               material.DropdownMenuItem(value:2,child:Text('强'))],
-            onChanged: (value) { if (value != null) unawaited(_updateThemeSetting('haptic', value)); },
+            onChanged: (value) { if (value != null) unawaited(_SbrProxyPage(this)._updateThemeSetting('haptic', value)); },
           )),
         ])),
       ]);
@@ -123,7 +124,7 @@ extension _SbrMorePage on _SbrHomePageState {
           stunSnapshot: _stunSnapshot,
           tailscaleRuntime: _tailscaleRuntime,
           onBack: () => setState(() => _moreRoute = null),
-          onChanged: () => unawaited(_refreshProfiles()),
+          onChanged: () => unawaited(_SbrProfileDomain(this)._refreshProfiles()),
         );
       }
       if (_moreRoute == 'providers' || _moreRoute == 'rulesets' || _moreRoute == 'nodes' || _moreRoute == 'groups') {
@@ -300,13 +301,13 @@ extension _SbrMorePage on _SbrHomePageState {
                 child: const ListRow(title: Text('节点订阅 / Providers'), subtitle: Text('订阅导入、编辑、分组、更新与节点状态'), trailing: Text('管理'))),
               GestureDetector(behavior: HitTestBehavior.opaque, onTap: () => unawaited(_openMoreRoute('rulesets')),
                 child: const ListRow(title: Text('Rule Sets'), subtitle: Text('规则集列表、JSON 编辑、排序与原生更新任务'), trailing: Text('管理'))),
-              GestureDetector(behavior: HitTestBehavior.opaque, onTap: _openDnsEditor,
+              GestureDetector(behavior: HitTestBehavior.opaque, onTap: _SbrProfileDomain(this)._openDnsEditor,
                 child: const ListRow(title: Text('DNS 设置'), subtitle: Text('服务器增删改与 DNS 选项'), trailing: Text('编辑'))),
-              GestureDetector(behavior: HitTestBehavior.opaque, onTap: _openDnsRulesEditor,
+              GestureDetector(behavior: HitTestBehavior.opaque, onTap: _SbrProfileDomain(this)._openDnsRulesEditor,
                 child: const ListRow(title: Text('DNS 规则'), subtitle: Text('规则列表、新增、JSON 编辑与删除'), trailing: Text('编辑'))),
-              GestureDetector(behavior: HitTestBehavior.opaque, onTap: _openInboundsEditor,
+              GestureDetector(behavior: HitTestBehavior.opaque, onTap: _SbrProfileDomain(this)._openInboundsEditor,
                 child: const ListRow(title: Text('入站管理'), subtitle: Text('入站列表、新增、编辑与删除'), trailing: Text('编辑'))),
-              GestureDetector(behavior: HitTestBehavior.opaque, onTap: _openRouteRulesEditor,
+              GestureDetector(behavior: HitTestBehavior.opaque, onTap: _SbrProfileDomain(this)._openRouteRulesEditor,
                 child: const ListRow(title: Text('路由规则'), subtitle: Text('规则列表、JSON 编辑、排序与删除'), trailing: Text('编辑'))),
               GestureDetector(behavior: HitTestBehavior.opaque, onTap: () => unawaited(_openMoreRoute('backup')),
                 child: const ListRow(title: Text('备份与恢复'), subtitle: Text('导出当前配置 JSON，或从文件恢复为新配置'), trailing: Text('文件'))),

@@ -1,3 +1,4 @@
+// ignore_for_file: invalid_use_of_protected_member
 part of 'main.dart';
 
 extension _SbrProxyPage on _SbrHomePageState {
@@ -24,13 +25,13 @@ extension _SbrProxyPage on _SbrHomePageState {
         key: const PageStorageKey('proxy-groups'),
         padding: const EdgeInsets.fromLTRB(20, 8, 20, 28),
         children: [
-          _sectionLabel('代理策略', colors),
+          _SbrMorePage(this)._sectionLabel('代理策略', colors),
           const SizedBox(height: 6),
           Text('查看策略组、当前节点与测速结果。',
               style: TextStyle(color: colors.onSurfaceVariant, fontSize: 13)),
           const SizedBox(height: 18),
           if (snapshot == null || groups.isEmpty)
-            _emptyPanel(snapshot?.groups.isLoading == true
+            _SbrMorePage(this)._emptyPanel(snapshot?.groups.isLoading == true
                 ? '正在读取代理组…'
                 : '暂无代理组', colors)
           else
@@ -48,7 +49,7 @@ extension _SbrProxyPage on _SbrHomePageState {
                       }),
                       child: ListRow(
                         title: Text(group.tag),
-                        subtitle: Text(_groupSummary(group)),
+                        subtitle: Text(_SbrMorePage(this)._groupSummary(group)),
                         trailing: Text(
                           _expandedGroups.contains(group.tag) ? '⌃' : '⌄',
                           style: TextStyle(color: colors.onSurfaceVariant),

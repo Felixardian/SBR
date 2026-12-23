@@ -1,3 +1,4 @@
+// ignore_for_file: invalid_use_of_protected_member
 part of 'main.dart';
 
 extension _SbrDashboardPage on _SbrHomePageState {
@@ -7,7 +8,7 @@ extension _SbrDashboardPage on _SbrHomePageState {
         key: const PageStorageKey('home'),
         padding: const EdgeInsets.fromLTRB(20, 8, 20, 28),
         children: [
-          _sectionLabel('服务状态', colors),
+          _SbrMorePage(this)._sectionLabel('服务状态', colors),
           const SizedBox(height: 10),
           Surface(
             color: colors.surfaceContainer,
@@ -70,7 +71,7 @@ extension _SbrDashboardPage on _SbrHomePageState {
             ),
           ),
           const SizedBox(height: 24),
-          _sectionLabel('流量统计', colors),
+          _SbrMorePage(this)._sectionLabel('流量统计', colors),
           const SizedBox(height: 10),
           Row(
             children: [
@@ -164,7 +165,7 @@ extension _SbrDashboardPage on _SbrHomePageState {
             ),
           ),
           const SizedBox(height: 24),
-          _sectionLabel('代理组', colors),
+          _SbrMorePage(this)._sectionLabel('代理组', colors),
           const SizedBox(height: 10),
           Surface(
             color: colors.surfaceContainer,

@@ -1,3 +1,4 @@
+// ignore_for_file: invalid_use_of_protected_member
 part of 'main.dart';
 
 extension _SbrProfilesPage on _SbrHomePageState {
@@ -8,7 +9,7 @@ extension _SbrProfilesPage on _SbrHomePageState {
         key: const PageStorageKey('profiles'),
         padding: const EdgeInsets.fromLTRB(20, 8, 20, 28),
         children: [
-          _sectionLabel('配置管理', colors),
+          _SbrMorePage(this)._sectionLabel('配置管理', colors),
           const SizedBox(height: 6),
           Text('配置切换、创建、文件/URL/二维码导入、改名、删除、远程更新、通用可视化设置和 JSON 编辑已接入宿主。',
               style: TextStyle(color: colors.onSurfaceVariant, fontSize: 13)),
@@ -16,19 +17,19 @@ extension _SbrProfilesPage on _SbrHomePageState {
           Row(
             children: [
               material.OutlinedButton.icon(
-                onPressed: _profileActionBusy ? null : _createProfile,
+                onPressed: _profileActionBusy ? null : _SbrProfileDomain(this)._createProfile,
                 icon: const Icon(material.Icons.add, size: 18),
                 label: const Text('新建本地'),
               ),
               const SizedBox(width: 8),
               material.OutlinedButton.icon(
-                onPressed: _profileActionBusy ? null : _importProfileUrl,
+                onPressed: _profileActionBusy ? null : _SbrProfileDomain(this)._importProfileUrl,
                 icon: const Icon(material.Icons.link, size: 18),
                 label: const Text('从 URL 下载'),
               ),
               const SizedBox(width: 8),
               material.OutlinedButton.icon(
-                onPressed: _profileActionBusy ? null : _importProfileFile,
+                onPressed: _profileActionBusy ? null : _SbrProfileDomain(this)._importProfileFile,
                 icon: const Icon(material.Icons.file_open, size: 18),
                 label: const Text('从文件导入'),
               ),
@@ -39,15 +40,15 @@ extension _SbrProfilesPage on _SbrHomePageState {
           ),
           const SizedBox(height: 10),
           Align(alignment: Alignment.centerLeft, child: material.OutlinedButton.icon(
-            onPressed: _profileActionBusy ? null : _scanAndImportProfile,
+            onPressed: _profileActionBusy ? null : _SbrProfileDomain(this)._scanAndImportProfile,
             icon: const Icon(material.Icons.qr_code_scanner, size: 18),
             label: const Text('扫码导入'),
           )),
           const SizedBox(height: 16),
           if (snapshot == null)
-            _emptyPanel(_loading ? '正在读取配置…' : '配置数据不可用', colors)
+            _SbrMorePage(this)._emptyPanel(_loading ? '正在读取配置…' : '配置数据不可用', colors)
           else if (profiles.isEmpty)
-            _emptyPanel('暂无配置', colors)
+            _SbrMorePage(this)._emptyPanel('暂无配置', colors)
           else
             Surface(
               color: colors.surfaceContainer,
@@ -67,7 +68,7 @@ extension _SbrProfilesPage on _SbrHomePageState {
                               behavior: HitTestBehavior.opaque,
                               onTap: _profileActionBusy || isSelected
                                   ? null
-                                  : () => _runProfileAction(() => _bridge.selectProfile(profile.id)),
+                                  : () => _SbrProfileDomain(this)._runProfileAction(() => _bridge.selectProfile(profile.id)),
                               child: Row(
                                 children: [
                                   Expanded(
@@ -102,29 +103,29 @@ extension _SbrProfilesPage on _SbrHomePageState {
                               runSpacing: 0,
                               children: [
                                 material.TextButton(
-                                  onPressed: _profileActionBusy ? null : () => _renameProfile(profile),
+                                  onPressed: _profileActionBusy ? null : () => _SbrProfileDomain(this)._renameProfile(profile),
                                   child: const Text('改名'),
                                 ),
                                 material.TextButton(
-                                  onPressed: _profileActionBusy ? null : () => _openGeneralEditor(profile),
+                                  onPressed: _profileActionBusy ? null : () => _SbrProfileDomain(this)._openGeneralEditor(profile),
                                   child: const Text('通用设置'),
                                 ),
                                 material.TextButton(
-                                  onPressed: _profileActionBusy ? null : () => _openProfileEditor(profile),
+                                  onPressed: _profileActionBusy ? null : () => _SbrProfileDomain(this)._openProfileEditor(profile),
                                   child: const Text('编辑 JSON'),
                                 ),
                                 if (profile.isRemote)
                                   material.TextButton(
-                                    onPressed: _profileActionBusy ? null : () => _runProfileAction(() => _bridge.updateProfile(profile.id)),
+                                    onPressed: _profileActionBusy ? null : () => _SbrProfileDomain(this)._runProfileAction(() => _bridge.updateProfile(profile.id)),
                                     child: const Text('更新'),
                                   ),
                                 material.TextButton(
-                                  onPressed: _profileActionBusy ? null : () => _copyProfile(profile),
+                                  onPressed: _profileActionBusy ? null : () => _SbrProfileDomain(this)._copyProfile(profile),
                                   child: const Text('复制'),
                                 ),
                                 if (!isSelected && profiles.length > 1)
                                   material.TextButton(
-                                    onPressed: _profileActionBusy ? null : () => _deleteProfile(profile),
+                                    onPressed: _profileActionBusy ? null : () => _SbrProfileDomain(this)._deleteProfile(profile),
                                     child: Text('删除', style: TextStyle(color: colors.error)),
                                   ),
                               ],

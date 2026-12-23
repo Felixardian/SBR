@@ -197,7 +197,7 @@ class _SbrHomePageState extends State<SbrHomePage> {
           setState(() => _snapshot = current.copyWith(groups: groups));
           break;
         case 'profile.selection':
-          unawaited(_refreshProfiles());
+          unawaited(_SbrProfileDomain(this)._refreshProfiles());
           break;
         case 'connections.snapshot':
           setState(() => _connections = SbrConnectionsSnapshot.fromWire(event.payload));
@@ -221,7 +221,7 @@ class _SbrHomePageState extends State<SbrHomePage> {
           if (text is! String || (nameHint != null && nameHint is! String)) {
             throw const FormatException('Invalid external import payload');
           }
-          unawaited(_handleSharedText(text, nameHint: nameHint as String?));
+          unawaited(_SbrProfileDomain(this)._handleSharedText(text, nameHint: nameHint as String?));
           break;
       }
     } catch (error) {
@@ -305,7 +305,7 @@ class _SbrHomePageState extends State<SbrHomePage> {
                   if (_editingProfile != null)
                     material.IconButton(
                       tooltip: '返回配置列表',
-                      onPressed: _profileDocumentSaving ? null : _closeProfileEditor,
+                      onPressed: _profileDocumentSaving ? null : _SbrProfileDomain(this)._closeProfileEditor,
                       icon: const Icon(material.Icons.arrow_back),
                     )
                   else if (_selectedTab == 0)
@@ -326,14 +326,14 @@ class _SbrHomePageState extends State<SbrHomePage> {
                 child: KeyedSubtree(
                   key: ValueKey('$_selectedTab:$_moreRoute'),
                   child: _editingProfile != null
-                      ? (_routeRulesEditorMode ? _buildRouteRulesEditor(colors) : (_inboundsEditorMode ? _buildInboundsEditor(colors) : (_dnsRulesEditorMode ? _buildDnsRulesEditor(colors) : (_dnsEditorMode ? _buildDnsEditor(colors) : (_generalEditorMode ? _buildGeneralEditor(colors) : _buildProfileEditor(colors))))))
+                      ? (_routeRulesEditorMode ? _SbrProfileDomain(this)._buildRouteRulesEditor(colors) : (_inboundsEditorMode ? _SbrProfileDomain(this)._buildInboundsEditor(colors) : (_dnsRulesEditorMode ? _SbrProfileDomain(this)._buildDnsRulesEditor(colors) : (_dnsEditorMode ? _SbrProfileDomain(this)._buildDnsEditor(colors) : (_generalEditorMode ? _SbrProfileDomain(this)._buildGeneralEditor(colors) : _SbrProfileDomain(this)._buildProfileEditor(colors))))))
                       : _selectedTab == 0
-                          ? _buildHome(colors, snapshot, selectedProfile)
+                          ? _SbrDashboardPage(this)._buildHome(colors, snapshot, selectedProfile)
                       : _selectedTab == 1
-                          ? _buildProfiles(colors, snapshot)
+                          ? _SbrProfilesPage(this)._buildProfiles(colors, snapshot)
                           : _selectedTab == 2
-                              ? _buildProxyGroups(colors, snapshot)
-                              : _buildMore(colors),
+                              ? _SbrProxyPage(this)._buildProxyGroups(colors, snapshot)
+                              : _SbrMorePage(this)._buildMore(colors),
                 ),
               ),
             ),
@@ -354,7 +354,7 @@ class _SbrHomePageState extends State<SbrHomePage> {
                     Expanded(
                       child: GestureDetector(
                         behavior: HitTestBehavior.opaque,
-                        onTap: () { if (i != 3 && _moreRoute != null) { unawaited(_stopMoreRoute(_moreRoute!)); _moreRoute = null; } setState(() => _selectedTab = i); },
+                        onTap: () { if (i != 3 && _moreRoute != null) { unawaited(_SbrMorePage(this)._stopMoreRoute(_moreRoute!)); _moreRoute = null; } setState(() => _selectedTab = i); },
                         child: Padding(
                           padding: const EdgeInsets.symmetric(vertical: 5),
                           child: Column(
@@ -400,13 +400,13 @@ class _SbrHomePageState extends State<SbrHomePage> {
   void _handleSystemBack() {
     if (_profileDocumentSaving) return;
     if (_editingProfile != null) {
-      _closeProfileEditor();
+      _SbrProfileDomain(this)._closeProfileEditor();
       return;
     }
     if (_selectedTab == 3 && _moreRoute != null) {
       final route = _moreRoute!;
       setState(() => _moreRoute = null);
-      unawaited(_stopMoreRoute(route));
+      unawaited(_SbrMorePage(this)._stopMoreRoute(route));
       return;
     }
     if (_selectedTab != 0) {
@@ -416,7 +416,4 @@ class _SbrHomePageState extends State<SbrHomePage> {
     // Flutter is the launcher root now; leave the Android task at its root.
     SystemNavigator.pop();
   }
-
-
-
-
+}

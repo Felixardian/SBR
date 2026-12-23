@@ -1,3 +1,4 @@
+// ignore_for_file: invalid_use_of_protected_member
 part of 'main.dart';
 
 extension _SbrProfileDomain on _SbrHomePageState {
@@ -693,8 +694,8 @@ extension _SbrProfileDomain on _SbrHomePageState {
   
     Widget _buildGeneralEditor(dynamic colors) {
       final document = _profileDocument;
-      if (_profileDocumentLoading) return _emptyPanel('正在读取配置文件…', colors);
-      if (document == null) return _emptyPanel('无法读取配置文件', colors);
+      if (_profileDocumentLoading) return _SbrMorePage(this)._emptyPanel('正在读取配置文件…', colors);
+      if (document == null) return _SbrMorePage(this)._emptyPanel('无法读取配置文件', colors);
       return GeneralConfigEditor(
         key: ValueKey('general-' + (_editingProfile?.id.toString() ?? '')),
         content: document.formatted,
@@ -706,15 +707,15 @@ extension _SbrProfileDomain on _SbrHomePageState {
   
     Widget _buildRouteRulesEditor(dynamic colors) {
       final document = _profileDocument;
-      if (_profileDocumentLoading) return _emptyPanel('正在读取路由规则…', colors);
-      if (document == null) return _emptyPanel('无法读取配置文件', colors);
+      if (_profileDocumentLoading) return _SbrMorePage(this)._emptyPanel('正在读取路由规则…', colors);
+      if (document == null) return _SbrMorePage(this)._emptyPanel('无法读取配置文件', colors);
       return RouteRulesEditor(key: ValueKey('route-rules-' + (_editingProfile?.id.toString() ?? '') + '-' + document.revision), content: document.formatted, saving: _profileDocumentSaving, metadata: _routeRuleMetadata ?? const {}, onSave: _saveRouteRulesContent, onToggleEnabled: (rawIndex, disabledIndex, enabled, ruleJson, remark) => _toggleRuleEnabled('route', rawIndex, disabledIndex, enabled, ruleJson, remark), onSaveRemark: (ruleJson, remark) => _saveRuleRemark('route', ruleJson, remark), onDeleteDisabled: (disabledIndex, ruleJson) => _deleteDisabledRule('route', disabledIndex, ruleJson));
     }
   
     Widget _buildInboundsEditor(dynamic colors) {
       final document = _profileDocument;
-      if (_profileDocumentLoading) return _emptyPanel('正在读取入站配置…', colors);
-      if (document == null) return _emptyPanel('无法读取配置文件', colors);
+      if (_profileDocumentLoading) return _SbrMorePage(this)._emptyPanel('正在读取入站配置…', colors);
+      if (document == null) return _SbrMorePage(this)._emptyPanel('无法读取配置文件', colors);
       return InboundsEditor(
         key: ValueKey('inbounds-' + (_editingProfile?.id.toString() ?? '') + '-' + document.revision),
         content: document.formatted,
@@ -725,8 +726,8 @@ extension _SbrProfileDomain on _SbrHomePageState {
   
     Widget _buildDnsRulesEditor(dynamic colors) {
       final document = _profileDocument;
-      if (_profileDocumentLoading) return _emptyPanel('正在读取 DNS 规则…', colors);
-      if (document == null) return _emptyPanel('无法读取配置文件', colors);
+      if (_profileDocumentLoading) return _SbrMorePage(this)._emptyPanel('正在读取 DNS 规则…', colors);
+      if (document == null) return _SbrMorePage(this)._emptyPanel('无法读取配置文件', colors);
       return DnsRulesEditor(
         key: ValueKey('dns-rules-' + (_editingProfile?.id.toString() ?? '') + '-' + document.revision),
         content: document.formatted,
@@ -741,8 +742,8 @@ extension _SbrProfileDomain on _SbrHomePageState {
   
     Widget _buildDnsEditor(dynamic colors) {
       final document = _profileDocument;
-      if (_profileDocumentLoading) return _emptyPanel('正在读取 DNS 配置…', colors);
-      if (document == null) return _emptyPanel('无法读取配置文件', colors);
+      if (_profileDocumentLoading) return _SbrMorePage(this)._emptyPanel('正在读取 DNS 配置…', colors);
+      if (document == null) return _SbrMorePage(this)._emptyPanel('无法读取配置文件', colors);
       return DnsConfigEditor(
         key: ValueKey('dns-' + (_editingProfile?.id.toString() ?? '') + '-' + document.revision),
         content: document.formatted,
@@ -788,9 +789,9 @@ extension _SbrProfileDomain on _SbrHomePageState {
           ),
           const SizedBox(height: 8),
           if (_profileDocumentLoading)
-            _emptyPanel('正在读取配置文件…', colors)
+            _SbrMorePage(this)._emptyPanel('正在读取配置文件…', colors)
           else if (controller == null || document == null)
-            _emptyPanel('无法读取配置文件', colors)
+            _SbrMorePage(this)._emptyPanel('无法读取配置文件', colors)
           else ...[
             Text(
               '原始 JSON · revision ${document.revision.substring(0, document.revision.length > 12 ? 12 : document.revision.length)}',
