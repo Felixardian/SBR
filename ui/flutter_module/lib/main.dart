@@ -71,6 +71,7 @@ class _SbrHomePreviewState extends State<SbrHomePreview> {
   bool _logsPaused = false;
   bool _profileActionBusy = false;
   SbrProfileSummary? _editingProfile;
+  bool _generalEditorMode = false;
   SbrProfileDocument? _profileDocument;
   TextEditingController? _profileEditorController;
   bool _profileDocumentLoading = false;
@@ -288,6 +289,61 @@ class _SbrHomePreviewState extends State<SbrHomePreview> {
     }
   }
 
+  Future<void> _openGeneralEditor(SbrProfileSummary profile) async {
+    _profileEditorController?.dispose();
+    setState(() {
+      _editingProfile = profile;
+      _generalEditorMode = true;
+      _profileDocument = null;
+      _profileEditorController = null;
+      _profileDocumentLoading = true;
+      _profileDocumentSaving = false;
+      _profileDocumentError = null;
+    });
+    try {
+      final document = await _bridge.getProfileDocument(profile.id);
+      if (!mounted || _editingProfile?.id != profile.id) return;
+      setState(() {
+        _profileDocument = document;
+        _profileDocumentLoading = false;
+      });
+    } catch (error) {
+      if (!mounted || _editingProfile?.id != profile.id) return;
+      setState(() {
+        _profileDocumentError = error;
+        _profileDocumentLoading = false;
+      });
+    }
+  }
+
+  Future<void> _saveGeneralOptions(WireMap fields) async {
+    final profile = _editingProfile;
+    final document = _profileDocument;
+    if (profile == null || document == null || _profileDocumentSaving || fields.isEmpty) return;
+    setState(() {
+      _profileDocumentSaving = true;
+      _profileDocumentError = null;
+    });
+    try {
+      final profiles = await _bridge.saveGeneralOptions(
+        id: profile.id,
+        revision: document.revision,
+        fields: fields,
+      );
+      if (!mounted) return;
+      if (_snapshot != null) {
+        setState(() => _snapshot = _snapshot!.copyWith(profiles: profiles));
+      }
+      _closeProfileEditor();
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _profileDocumentError = error;
+        _profileDocumentSaving = false;
+      });
+    }
+  }
+
   Future<void> _openProfileEditor(SbrProfileSummary profile) async {
     _profileEditorController?.dispose();
     setState(() {
@@ -319,6 +375,7 @@ class _SbrHomePreviewState extends State<SbrHomePreview> {
     _profileEditorController?.dispose();
     setState(() {
       _editingProfile = null;
+      _generalEditorMode = false;
       _profileDocument = null;
       _profileEditorController = null;
       _profileDocumentError = null;
@@ -369,6 +426,18 @@ class _SbrHomePreviewState extends State<SbrHomePreview> {
         _profileDocumentSaving = false;
       });
     }
+  }
+
+  Widget _buildGeneralEditor(dynamic colors) {
+    final document = _profileDocument;
+    if (_profileDocumentLoading) return _emptyPanel('正在读取配置文件…', colors);
+    if (document == null) return _emptyPanel('无法读取配置文件', colors);
+    return GeneralConfigEditor(
+      key: ValueKey('general-' + (_editingProfile?.id.toString() ?? '')),
+      content: document.content,
+      saving: _profileDocumentSaving,
+      onSave: _saveGeneralOptions,
+    );
   }
 
   Widget _buildProfileEditor(dynamic colors) {
@@ -508,7 +577,7 @@ class _SbrHomePreviewState extends State<SbrHomePreview> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          _editingProfile?.name ??
+                          (_generalEditorMode ? '通用设置' : _editingProfile?.name) ??
                               (_selectedTab == 3 && _moreRoute != null
                                   ? (_moreRoute == 'connections' ? '连接管理' : '运行日志')
                                   : destinations[_selectedTab].$1),
@@ -553,7 +622,7 @@ class _SbrHomePreviewState extends State<SbrHomePreview> {
                 child: KeyedSubtree(
                   key: ValueKey('$_selectedTab:$_moreRoute'),
                   child: _editingProfile != null
-                      ? _buildProfileEditor(colors)
+                      ? (_generalEditorMode ? _buildGeneralEditor(colors) : _buildProfileEditor(colors))
                       : _selectedTab == 0
                           ? _buildHome(colors, snapshot, selectedProfile)
                       : _selectedTab == 1
@@ -921,6 +990,10 @@ class _SbrHomePreviewState extends State<SbrHomePreview> {
                                 child: const Text('改名'),
                               ),
                               material.TextButton(
+                                onPressed: _profileActionBusy ? null : () => _openGeneralEditor(profile),
+                                child: const Text('通用设置'),
+                              ),
+                              material.TextButton(
                                 onPressed: _profileActionBusy ? null : () => _openProfileEditor(profile),
                                 child: const Text('编辑 JSON'),
                               ),
@@ -1155,6 +1228,148 @@ class _SbrHomePreviewState extends State<SbrHomePreview> {
           fontWeight: FontWeight.w600,
         ),
       );
+}
+
+
+class GeneralConfigEditor extends StatefulWidget {
+  const GeneralConfigEditor({super.key, required this.content, required this.saving, required this.onSave});
+  final String content;
+  final bool saving;
+  final Future<void> Function(WireMap fields) onSave;
+  @override
+  State<GeneralConfigEditor> createState() => _GeneralConfigEditorState();
+}
+
+class _GeneralConfigEditorState extends State<GeneralConfigEditor> {
+  late final Map<String, dynamic> root;
+  final WireMap changes = <String, Object?>{};
+
+  @override
+  void initState() {
+    super.initState();
+    final decoded = jsonDecode(widget.content);
+    if (decoded is! Map<String, dynamic>) throw const FormatException('配置根节点必须是 JSON 对象');
+    root = decoded;
+  }
+
+  Object? readPath(String path) {
+    Object? value = root;
+    for (final part in path.split('.')) {
+      if (value is! Map) return null;
+      value = value[part];
+    }
+    return value;
+  }
+
+  String asText(Object? value) => value == null ? '' : value is String ? value : jsonEncode(value);
+
+  List<String> tags(String path) {
+    final value = readPath(path);
+    if (value is! List) return const [];
+    return value.whereType<Map>().map((item) => item['tag'])
+        .whereType<String>().where((item) => item.isNotEmpty).toSet().toList();
+  }
+
+  void collectModes(Object? value, Set<String> modes) {
+    if (value is Map) {
+      final mode = value['clash_mode'];
+      if (mode is String && mode.isNotEmpty) modes.add(mode);
+      for (final child in value.values) { collectModes(child, modes); }
+    } else if (value is List) {
+      for (final child in value) { collectModes(child, modes); }
+    }
+  }
+
+  Widget enumField(String label, String key, List<String> options) {
+    final current = changes[key] as String? ?? asText(readPath(key));
+    final values = <String>{...options, if (current.isNotEmpty) current}.toList();
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 9),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text(label, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
+        const SizedBox(height: 6),
+        DropdownButtonFormField<String>(
+          value: current,
+          isExpanded: true,
+          items: [
+            const DropdownMenuItem(value: '', child: Text('未设置')),
+            for (final item in values.where((item) => item.isNotEmpty))
+              DropdownMenuItem(value: item, child: Text(item, overflow: TextOverflow.ellipsis)),
+          ],
+          onChanged: widget.saving ? null : (value) {
+            if (value != null) setState(() => changes[key] = value);
+          },
+          decoration: const InputDecoration(isDense: true, border: OutlineInputBorder()),
+        ),
+      ]),
+    );
+  }
+
+  Widget boolField(String label, String key) {
+    final value = changes[key] as bool? ?? (readPath(key) == true);
+    return SwitchListTile(
+      contentPadding: const EdgeInsets.symmetric(horizontal: 16),
+      title: Text(label, style: const TextStyle(fontSize: 15)),
+      value: value,
+      onChanged: widget.saving ? null : (next) => setState(() => changes[key] = next),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.colorScheme;
+    final modes = <String>{'Rule'};
+    collectModes(readPath('route.rules'), modes);
+    final currentMode = asText(readPath('experimental.clash_api.default_mode'));
+    if (currentMode.isNotEmpty) modes.add(currentMode);
+    return ListView(
+      key: const PageStorageKey('prism-general-editor'),
+      padding: const EdgeInsets.fromLTRB(18, 6, 18, 28),
+      children: [
+        Text('基础运行选项', style: TextStyle(color: colors.onSurfaceVariant, fontSize: 12)),
+        const SizedBox(height: 8),
+        Surface(color: colors.surfaceContainer, child: Column(children: [
+          enumField('日志级别', 'log.level', const ['panic', 'fatal', 'error', 'warn', 'info', 'debug', 'trace']),
+          const Divider(height: 1),
+          boolField('日志时间戳', 'log.timestamp'),
+        ])),
+        const SizedBox(height: 18),
+        Text('路由', style: TextStyle(color: colors.onSurfaceVariant, fontSize: 12)),
+        const SizedBox(height: 8),
+        Surface(color: colors.surfaceContainer, child: Column(children: [
+          enumField('最终出站', 'route.final', [...tags('outbounds'), 'direct', 'block']),
+          const Divider(height: 1),
+          boolField('自动检测网络接口', 'route.auto_detect_interface'),
+          const Divider(height: 1),
+          enumField('默认域名解析器', 'route.default_domain_resolver', tags('dns.servers')),
+        ])),
+        const SizedBox(height: 18),
+        Text('Clash API', style: TextStyle(color: colors.onSurfaceVariant, fontSize: 12)),
+        const SizedBox(height: 8),
+        Surface(color: colors.surfaceContainer, child: enumField('默认模式', 'experimental.clash_api.default_mode', modes.toList())),
+        const SizedBox(height: 18),
+        Text('缓存文件', style: TextStyle(color: colors.onSurfaceVariant, fontSize: 12)),
+        const SizedBox(height: 8),
+        Surface(color: colors.surfaceContainer, child: Column(children: [
+          boolField('启用缓存文件', 'experimental.cache_file.enabled'),
+          const Divider(height: 1),
+          boolField('保存 FakeIP', 'experimental.cache_file.store_fakeip'),
+          const Divider(height: 1),
+          boolField('保存 RDRC', 'experimental.cache_file.store_rdrc'),
+        ])),
+        const SizedBox(height: 12),
+        Text('只提交本页实际修改的字段。原生端按 revision 校验并合并，未展示字段及数值类型不会经过 Dart JSON 重编码。',
+            style: TextStyle(color: colors.onSurfaceVariant, fontSize: 12)),
+        const SizedBox(height: 14),
+        material.FilledButton(
+          onPressed: widget.saving || changes.isEmpty ? null : () => widget.onSave(Map<String, Object?>.from(changes)),
+          child: widget.saving
+              ? const SizedBox(width: 18, height: 18, child: material.CircularProgressIndicator(strokeWidth: 2))
+              : Text(changes.isEmpty ? '没有修改' : '保存 ' + changes.length.toString() + ' 项'),
+        ),
+      ],
+    );
+  }
 }
 
 class SbrUiLocalizations extends UiLocalizations {
