@@ -6,7 +6,7 @@ This module is the first incremental `prism_ui` page in SBR. It is mounted as an
 
 - Pinned `prism_ui` 0.1.3.
 - Uses a restrained blue accent, soft surfaces and grouped rows.
-- Reads the real runtime status, selected profile and proxy-group snapshot through the versioned native bridge.
+- Reads the real runtime status, selected profile, proxy-group snapshot and persisted traffic totals through the versioned native bridge.
 - Has no write capabilities: service controls, profile selection, proxy-group selection and all configuration editing remain in Compose.
 - Shows an unavailable/retry state when the native host channel is absent; it never substitutes demo runtime state.
 
@@ -25,9 +25,10 @@ The Tools page exposes **Prism UI preview**. Opening it lazily creates an Activi
 
 The native bridge is deliberately read-only and versioned:
 
-- MethodChannel `sbr/host.v1`: `capabilities.get`, `home.snapshot` and `profiles.snapshot`.
+- MethodChannel `sbr/host.v1`: `capabilities.get`, `home.snapshot`, `profiles.snapshot` and `traffic.snapshot` (today/week/month).
 - EventChannel `sbr/events.v1`: runtime status and proxy-group snapshots.
 - Profile reads use the side-effect-free `BoxProfiles.snapshot()`; opening this page does not create a default profile or repair the selected profile.
+- Traffic reads query the existing `traffic.db` on an IO dispatcher and return aggregate totals only. If the database does not exist, the bridge reports unavailable instead of creating an empty database. No recorder or connection subscription is started by the preview.
 - The Flutter route shares the existing `GroupsViewModel` and `BoxHost` rather than creating another service binding.
 
 The engine and bridge collectors are released when the preview route leaves composition or the Activity is destroyed. Activity resume/pause/stop and window-focus changes are forwarded to the engine lifecycle channel. This is an incremental read-only integration, not a replacement of the Compose host.
