@@ -1782,9 +1782,11 @@ private fun HomePage(
         // exit while stopped (reference screenshot shows the direct
         // exit IP under 未运行). Re-queries on every status change.
         exitLoading = true; exitFailed = false
-        // NOTE: this app is excluded from its own VPN
-        // (addDisallowedApplication), so this query always
-        // measures the direct exit, even while running.
+        // This app is not excluded from its own VPN: while
+        // running the query enters the TUN and measures the
+        // proxy exit (visible in kernel logs); while stopped
+        // it measures the direct exit. Kernel upstream sockets
+        // stay out via protect() before connect.
         // Failure is shown as failure; nothing is fabricated.
         val info = runCatching { fetchExitInfo() }
             .onFailure { android.util.Log.w("ExitInfo", "exit query failed: ${it.javaClass.simpleName}: ${it.message}") }

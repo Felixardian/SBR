@@ -142,19 +142,24 @@ class VPNService :
                 }
             }
 
-            // Rust test package: always keep this app itself out of
-            // the VPN. The Rust kernel has no LocalDNSTransport
-            // platform callback yet, so its `dns local` resolver
-            // (getaddrinfo in-process) would query through the TUN
-            // and hijack itself into a loop; bypassing the VPN lets
-            // it resolve on the underlying network. Kernel dials
-            // still protect() every socket. Remove once the kernel
-            // gains a local-DNS host callback.
+            // Two channels, kept separate:
+            //  - Business traffic from this app (exit-IP query,
+            //    profile/subscription downloads) enters the TUN
+            //    like any other app, so it follows routing rules
+            //    and shows up in kernel logs. This app is NOT
+            //    excluded from its own VPN (config exclude_package
+            //    naming it is still honoured below).
+            //  - Kernel upstream sockets never enter the TUN:
+            //    every egress socket is protect()ed before
+            //    connect/send (R5 fail-closed: a failed protect
+            //    blocks the dial), and `dns local` resolves via
+            //    the LocalDNSTransport host callback on the
+            //    underlying NOT_VPN default network, so neither
+            //    can loop back into the TUN.
             val includePackage = options.includePackage
             if (includePackage.hasNext()) {
                 while (includePackage.hasNext()) {
                     val nextPackage = includePackage.next()
-                    if (nextPackage == packageName) continue
                     try {
                         builder.addAllowedApplication(nextPackage)
                         Log.d("VPNService", "addAllowedApplication: $nextPackage")
@@ -163,7 +168,7 @@ class VPNService :
                     }
                 }
             } else {
-                val excluded = mutableSetOf(packageName)
+                val excluded = mutableSetOf<String>()
                 val excludePackage = options.excludePackage
                 while (excludePackage.hasNext()) {
                     excluded.add(excludePackage.next())
