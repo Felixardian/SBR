@@ -503,7 +503,7 @@ class SbrBridgeEvent {
     final map = _wireMap(value, 'event');
     _checkSchema(map);
     final name = _string(map['event'], 'event');
-    if (!const {'runtime.status', 'groups.snapshot', 'profile.selection', 'connections.snapshot', 'logs.snapshot', 'remote.snapshot', 'stun.snapshot', 'tailscale.snapshot'}
+    if (!const {'runtime.status', 'groups.snapshot', 'profile.selection', 'connections.snapshot', 'logs.snapshot', 'remote.snapshot', 'stun.snapshot', 'tailscale.snapshot', 'external.import'}
         .contains(name)) {
       throw FormatException('Unknown bridge event: $name');
     }
@@ -913,9 +913,9 @@ class SbrBridgeClient {
     return map;
   }
 
-  Future<Map<String, Object?>> importSharedText(String text) async {
+  Future<Map<String, Object?>> importSharedText(String text, {String? nameHint}) async {
     final result = await _methods.invokeMapMethod<String, Object?>(
-      'profiles.importSharedText', {'text': text},
+      'profiles.importSharedText', {'text': text, if (nameHint != null) 'nameHint': nameHint},
     );
     return _wireMap(result, 'shared import response');
   }
