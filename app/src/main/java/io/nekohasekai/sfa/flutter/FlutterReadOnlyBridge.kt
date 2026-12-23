@@ -50,8 +50,8 @@ internal class FlutterReadOnlyBridge(
     private val context: Context,
     private val host: BoxHost,
     private val groupsViewModel: GroupsViewModel,
-    private val connectionsViewModel: ConnectionsViewModel,
-    private val logViewModel: LogViewModel,
+    connectionsViewModel: ConnectionsViewModel,
+    logViewModel: LogViewModel,
     private val profiles: BoxProfiles,
     private val subscriptions: BoxNodeSubscriptions,
     private val ruleSets: BoxRuleSets<RuleSetUpdateProfile>,
@@ -67,10 +67,6 @@ internal class FlutterReadOnlyBridge(
     private val sequence = AtomicLong(0)
     @Volatile private var eventSink: EventChannel.EventSink? = null
     private val pendingExternalEvents = mutableListOf<Map<String, String?>>()
-    private var statusJob: Job? = null
-    private var groupsJob: Job? = null
-    private var connectionsJob: Job? = null
-    private var logsJob: Job? = null
     private var remoteJob: Job? = null
     private var stunJob: Job? = null
     private var tailscaleJob: Job? = null
@@ -78,8 +74,14 @@ internal class FlutterReadOnlyBridge(
     private val warp = BoxWarp(prepare = warpProfiles::prepare, commit = warpProfiles::commit)
     private val ruleMetadata = FlutterRuleMetadata(context, profiles)
     private val remoteControl = FlutterRemoteControl()
-    private var connectionsVisible = false
-    private var logsVisible = false
+    private val runtimeSubscriptions = FlutterRuntimeSubscriptions(
+        host = host,
+        groupsViewModel = groupsViewModel,
+        connectionsViewModel = connectionsViewModel,
+        logViewModel = logViewModel,
+        scope = scope,
+        emitEvent = ::emitEvent,
+    )
 
     init {
         methods.setMethodCallHandler(::handleMethodCall)
@@ -89,34 +91,12 @@ internal class FlutterReadOnlyBridge(
                 (pendingExternalImports() + synchronized(pendingExternalEvents) {
                     pendingExternalEvents.toList().also { pendingExternalEvents.clear() }
                 }).forEach(::enqueueExternalImport)
-                statusJob?.cancel()
-                groupsJob?.cancel()
-                statusJob = scope.launch {
-                    host.serviceStatus.collect { status ->
-                        connectionsViewModel.updateServiceStatus(status)
-                        logViewModel.updateServiceStatus(status)
-                        emitEvent("runtime.status", mapOf("status" to status.name))
-                    }
-                }
-                groupsJob = scope.launch {
-                    groupsViewModel.uiState.collect { state ->
-                        emitEvent("groups.snapshot", groupsToWire(state.groups, state.isLoading))
-                    }
-                }
+                runtimeSubscriptions.onListen()
             }
 
             override fun onCancel(arguments: Any?) {
                 eventSink = null
-                statusJob?.cancel()
-                groupsJob?.cancel()
-                statusJob = null
-                groupsJob = null
-                connectionsJob?.cancel()
-                logsJob?.cancel()
-                connectionsJob = null
-                logsJob = null
-                if (connectionsVisible) { connectionsVisible = false; connectionsViewModel.setVisible(false) }
-                if (logsVisible) { logsVisible = false; logViewModel.setVisible(false) }
+                runtimeSubscriptions.onCancel()
             }
         })
     }
@@ -593,49 +573,25 @@ internal class FlutterReadOnlyBridge(
                 profiles.save(mapOf("name" to name, "content" to content))
             }
             "connections.start" -> {
-                connectionsViewModel.updateServiceStatus(host.serviceStatus.value)
-                if (!connectionsVisible) { connectionsVisible = true; connectionsViewModel.setVisible(true) }
-                connectionsJob?.cancel()
-                connectionsJob = scope.launch {
-                    connectionsViewModel.uiState.collect { state ->
-                        emitEvent("connections.snapshot", connectionsToWire(state.allConnections, state.isLoading))
-                    }
-                }
+                runtimeSubscriptions.startConnections()
                 result.success(true)
             }
             "connections.stop" -> {
-                connectionsJob?.cancel()
-                connectionsJob = null
-                if (connectionsVisible) { connectionsVisible = false; connectionsViewModel.setVisible(false) }
+                runtimeSubscriptions.stopConnections()
                 result.success(true)
             }
-            "connections.snapshot" -> result.success(connectionsToWire(
-                connectionsViewModel.uiState.value.allConnections,
-                connectionsViewModel.uiState.value.isLoading,
-            ))
+            "connections.snapshot" -> result.success(runtimeSubscriptions.connectionsSnapshot())
             "logs.start" -> {
-                logViewModel.updateServiceStatus(host.serviceStatus.value)
-                if (!logsVisible) { logsVisible = true; logViewModel.setVisible(true) }
-                logsJob?.cancel()
-                logsJob = scope.launch {
-                    logViewModel.uiState.collect { state ->
-                        emitEvent("logs.snapshot", logsToWire(state.logs, state.defaultLogLevel?.label))
-                    }
-                }
+                runtimeSubscriptions.startLogs()
                 result.success(true)
             }
             "logs.stop" -> {
-                logsJob?.cancel()
-                logsJob = null
-                if (logsVisible) { logsVisible = false; logViewModel.setVisible(false) }
+                runtimeSubscriptions.stopLogs()
                 result.success(true)
             }
-            "logs.snapshot" -> result.success(logsToWire(
-                logViewModel.uiState.value.logs,
-                logViewModel.uiState.value.defaultLogLevel?.label,
-            ))
+            "logs.snapshot" -> result.success(runtimeSubscriptions.logsSnapshot())
             "logs.clear" -> {
-                logViewModel.requestClearLogs()
+                runtimeSubscriptions.clearLogs()
                 result.success(true)
             }
             "traffic.snapshot" -> scope.launch {
@@ -955,14 +911,7 @@ internal class FlutterReadOnlyBridge(
 
     override fun close() {
         eventSink = null
-        statusJob?.cancel()
-        groupsJob?.cancel()
-        statusJob = null
-        groupsJob = null
-        connectionsJob?.cancel()
-        logsJob?.cancel()
-        connectionsJob = null
-        logsJob = null
+        runtimeSubscriptions.close()
         remoteJob?.cancel(); remoteJob = null
         remoteControl.close()
         stunJob?.cancel(); stunJob = null
@@ -971,8 +920,6 @@ internal class FlutterReadOnlyBridge(
         tailscaleStatusViewModel.cancel()
         warp.close()
         ruleSets.close()
-        if (connectionsVisible) { connectionsVisible = false; connectionsViewModel.setVisible(false) }
-        if (logsVisible) { logsVisible = false; logViewModel.setVisible(false) }
         methods.setMethodCallHandler(null)
         events.setStreamHandler(null)
     }

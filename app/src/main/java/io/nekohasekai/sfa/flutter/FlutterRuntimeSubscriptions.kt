@@ -1,0 +1,139 @@
+package io.nekohasekai.sfa.flutter
+
+import io.nekohasekai.sfa.backend.connections.ConnectionsViewModel
+import io.nekohasekai.sfa.backend.dashboard.groups.GroupsViewModel
+import io.nekohasekai.sfa.backend.log.LogViewModel
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.launch
+
+/**
+ * Owns the lifecycle of the runtime, proxy-group, connection and log streams
+ * consumed by the Flutter UI.
+ *
+ * ViewModel visibility is kept in sync with the active Flutter event stream
+ * and individual page subscriptions.
+ */
+internal class FlutterRuntimeSubscriptions(
+    private val host: BoxHost,
+    private val groupsViewModel: GroupsViewModel,
+    private val connectionsViewModel: ConnectionsViewModel,
+    private val logViewModel: LogViewModel,
+    private val scope: CoroutineScope,
+    private val emitEvent: (String, Map<String, Any?>) -> Unit,
+) {
+    private var statusJob: Job? = null
+    private var groupsJob: Job? = null
+    private var connectionsJob: Job? = null
+    private var logsJob: Job? = null
+    private var connectionsVisible = false
+    private var logsVisible = false
+
+    fun onListen() {
+        statusJob?.cancel()
+        groupsJob?.cancel()
+        statusJob = scope.launch {
+            host.serviceStatus.collect { status ->
+                connectionsViewModel.updateServiceStatus(status)
+                logViewModel.updateServiceStatus(status)
+                emitEvent("runtime.status", mapOf("status" to status.name))
+            }
+        }
+        groupsJob = scope.launch {
+            groupsViewModel.uiState.collect { state ->
+                emitEvent(
+                    "groups.snapshot",
+                    FlutterWireFormat.groupsToWire(state.groups, state.isLoading),
+                )
+            }
+        }
+    }
+
+    fun onCancel() {
+        statusJob?.cancel()
+        groupsJob?.cancel()
+        statusJob = null
+        groupsJob = null
+        connectionsJob?.cancel()
+        logsJob?.cancel()
+        connectionsJob = null
+        logsJob = null
+        if (connectionsVisible) {
+            connectionsVisible = false
+            connectionsViewModel.setVisible(false)
+        }
+        if (logsVisible) {
+            logsVisible = false
+            logViewModel.setVisible(false)
+        }
+    }
+
+    fun startConnections() {
+        connectionsViewModel.updateServiceStatus(host.serviceStatus.value)
+        if (!connectionsVisible) {
+            connectionsVisible = true
+            connectionsViewModel.setVisible(true)
+        }
+        connectionsJob?.cancel()
+        connectionsJob = scope.launch {
+            connectionsViewModel.uiState.collect { state ->
+                emitEvent(
+                    "connections.snapshot",
+                    FlutterWireFormat.connectionsToWire(state.allConnections, state.isLoading),
+                )
+            }
+        }
+    }
+
+    fun stopConnections() {
+        connectionsJob?.cancel()
+        connectionsJob = null
+        if (connectionsVisible) {
+            connectionsVisible = false
+            connectionsViewModel.setVisible(false)
+        }
+    }
+
+    fun connectionsSnapshot(): Map<String, Any?> {
+        val state = connectionsViewModel.uiState.value
+        return FlutterWireFormat.connectionsToWire(state.allConnections, state.isLoading)
+    }
+
+    fun startLogs() {
+        logViewModel.updateServiceStatus(host.serviceStatus.value)
+        if (!logsVisible) {
+            logsVisible = true
+            logViewModel.setVisible(true)
+        }
+        logsJob?.cancel()
+        logsJob = scope.launch {
+            logViewModel.uiState.collect { state ->
+                emitEvent(
+                    "logs.snapshot",
+                    FlutterWireFormat.logsToWire(state.logs, state.defaultLogLevel?.label),
+                )
+            }
+        }
+    }
+
+    fun stopLogs() {
+        logsJob?.cancel()
+        logsJob = null
+        if (logsVisible) {
+            logsVisible = false
+            logViewModel.setVisible(false)
+        }
+    }
+
+    fun logsSnapshot(): Map<String, Any?> {
+        val state = logViewModel.uiState.value
+        return FlutterWireFormat.logsToWire(state.logs, state.defaultLogLevel?.label)
+    }
+
+    fun clearLogs() {
+        logViewModel.requestClearLogs()
+    }
+
+    fun close() = onCancel()
+}
