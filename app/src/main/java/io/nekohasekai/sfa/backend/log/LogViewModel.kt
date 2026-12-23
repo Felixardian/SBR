@@ -35,14 +35,25 @@ class LogViewModel :
 
     init {
         viewModelScope.launch {
-            combine(
+            // Keep each combine within the typed overloads. The six-flow
+            // vararg overload exposes Array<Any?> and loses the flow value types.
+            val remoteState = combine(
                 AppLifecycleObserver.isForeground,
                 RemoteControlManager.remoteServer,
                 RemoteControlManager.isConnected,
+            ) { foreground, remoteServer, remoteConnected ->
+                Triple(foreground, remoteServer, remoteConnected)
+            }
+            val localState = combine(
                 serviceStatusFlow,
                 visibleFlow,
                 BoxService.dashboardConfig,
-            ) { foreground, remoteServer, remoteConnected, status, visible, config ->
+            ) { status, visible, config ->
+                Triple(status, visible, config)
+            }
+            combine(remoteState, localState) { remote, local ->
+                val (foreground, remoteServer, remoteConnected) = remote
+                val (status, visible, config) = local
                 SessionTarget(
                     connect = visible && foreground &&
                         if (remoteServer != null) remoteConnected else status == Status.Started && config != null,
