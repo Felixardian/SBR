@@ -144,9 +144,11 @@ class MainActivity : ComponentActivity() {
     private var prismPreviewBridge: FlutterReadOnlyBridge? = null
 
     /** Create the preview engine lazily; it exists only while its Compose route is present. */
-    internal fun obtainPrismPreviewEngine(groupsViewModel: GroupsViewModel): FlutterEngine {
+    internal fun obtainPrismPreviewEngine(host: BoxHost, groupsViewModel: GroupsViewModel): FlutterEngine {
         prismPreviewEngine?.let { return it }
-        check(::host.isInitialized) { "BoxHost must be initialized before opening Prism preview" }
+        check(::host.isInitialized && this.host === host) {
+            "Prism preview must use the Activity's existing BoxHost"
+        }
         val engine = FlutterEngine(this)
         val bridge = FlutterReadOnlyBridge(
             messenger = engine.dartExecutor.binaryMessenger,
