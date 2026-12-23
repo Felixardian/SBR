@@ -52,6 +52,7 @@ class _SbrHomePreviewState extends State<SbrHomePreview> {
   SbrHomeSnapshot? _snapshot;
   Object? _error;
   bool _loading = true;
+  bool _showProfiles = false;
 
   @override
   void initState() {
@@ -210,6 +211,54 @@ class _SbrHomePreviewState extends State<SbrHomePreview> {
                   ),
                 ),
               ),
+              const SizedBox(height: 8),
+              GestureDetector(
+                onTap: snapshot == null
+                    ? null
+                    : () => setState(() => _showProfiles = !_showProfiles),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 10),
+                  child: Text(
+                    _showProfiles ? '收起配置列表' : '查看全部配置（${snapshot?.profiles.profiles.length ?? 0}）',
+                    style: TextStyle(color: colors.primary, fontSize: 13),
+                  ),
+                ),
+              ),
+              if (_showProfiles && snapshot != null)
+                Surface(
+                  color: colors.surfaceContainer,
+                  child: snapshot.profiles.profiles.isEmpty
+                      ? Padding(
+                          padding: const EdgeInsets.all(16),
+                          child: Text(
+                            '暂无配置',
+                            style: TextStyle(color: colors.onSurfaceVariant),
+                          ),
+                        )
+                      : Column(
+                          children: [
+                            for (final profile in snapshot.profiles.profiles)
+                              ListRow(
+                                title: Text(profile.name),
+                                subtitle: Text(
+                                  '${profile.isRemote ? '远程订阅' : '本地配置'} · '
+                                  '${profile.autoUpdate ? '每 ${profile.updateInterval} 分钟更新' : '手动更新'}'
+                                  '${profile.isDefault ? ' · 默认配置' : ''}',
+                                ),
+                                trailing: Text(
+                                  profile.id == snapshot.profiles.selectedProfileId
+                                      ? '当前'
+                                      : '只读',
+                                  style: TextStyle(
+                                    color: profile.id == snapshot.profiles.selectedProfileId
+                                        ? colors.primary
+                                        : colors.onSurfaceVariant,
+                                  ),
+                                ),
+                              ),
+                          ],
+                        ),
+                ),
               const SizedBox(height: 24),
               _sectionLabel('代理组', colors),
               const SizedBox(height: 10),
