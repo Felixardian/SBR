@@ -1,3 +1,4 @@
+import 'dart:convert';
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -9,21 +10,32 @@ import 'package:sbr_flutter_ui/rulesets_page.dart';
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   const channel = MethodChannel(sbrMethodChannelName);
+  var profileContent = '{"route":{"rule_set":[{"type":"remote","tag":"geoip","format":"binary","url":"https://example.com/geoip"}]}}';
+  String? savedProfileContent;
 
   setUp(() {
+    profileContent = '{"route":{"rule_set":[{"type":"remote","tag":"geoip","format":"binary","url":"https://example.com/geoip"}]}}';
+    savedProfileContent = null;
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(channel, (call) async {
       switch (call.method) {
         case 'profiles.detail':
-          const content = '{"route":{"rule_set":[{"type":"remote","tag":"geoip","format":"binary","url":"https://example.com/geoip"}]}}';
           return {
             'schemaVersion': 1,
             'document': {
-              'content': content,
-              'formatted': content,
+              'content': profileContent,
+              'formatted': profileContent,
               'revision': '0123456789abcdef',
               'stats': {'ruleSets': 1},
             },
+          };
+        case 'profiles.saveContent':
+          savedProfileContent = call.arguments is Map ? (call.arguments as Map)['content'] as String? : null;
+          if (savedProfileContent == null) throw const FormatException('missing saved content');
+          profileContent = savedProfileContent!;
+          return {
+            'schemaVersion': 1,
+            'profiles': {'selectedProfileId': 7, 'selectionState': 'valid', 'profiles': []},
           };
         case 'providers.snapshot':
           return {
@@ -141,6 +153,48 @@ void main() {
     expect(find.textContaining('未知/内联类型保持原样'), findsOneWidget);
     expect(find.textContaining('高级选项 JSON'), findsNothing);
     expect(find.text('加入策略组'), findsOneWidget);
+  });
+
+  testWidgets('provider list search filters by provider metadata', (tester) async {
+    await tester.pumpWidget(MaterialApp(
+      home: ProviderManagementPage(
+        bridge: SbrBridgeClient(methods: channel),
+        profileId: 7,
+        onBack: () {},
+      ),
+    ));
+    await tester.pumpAndSettle();
+
+    await tester.enterText(find.byType(TextField).first, 'inline');
+    await tester.pumpAndSettle();
+    expect(find.text('inline-a'), findsOneWidget);
+    expect(find.text('Remote A'), findsNothing);
+    expect(find.text('没有匹配的 Provider。'), findsNothing);
+  });
+
+  testWidgets('rule-set deletion requires confirmation and persists the change', (tester) async {
+    await tester.pumpWidget(MaterialApp(
+      home: RuleSetsManagementPage(
+        bridge: SbrBridgeClient(methods: channel),
+        profileId: 7,
+        onBack: () {},
+      ),
+    ));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byType(PopupMenuButton<String>));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('删除'));
+    await tester.pumpAndSettle();
+    expect(find.text('删除 Rule Set'), findsOneWidget);
+    expect(savedProfileContent, isNull);
+
+    await tester.tap(find.text('删除').last);
+    await tester.pumpAndSettle();
+    expect(savedProfileContent, isNotNull);
+    final saved = jsonDecode(savedProfileContent!) as Map<String, dynamic>;
+    expect((saved['route'] as Map)['rule_set'], isEmpty);
+    expect(find.text('geoip'), findsNothing);
   });
 
 }
