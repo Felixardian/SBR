@@ -1,15 +1,11 @@
 import 'package:flutter/services.dart';
-import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sbr_flutter_ui/bridge/sbr_bridge.dart';
 import 'package:sbr_flutter_ui/main.dart';
 
 void main() {
-  testWidgets('home reports unavailable host data instead of fake service state', (
-    tester,
-  ) async {
-    // Model a host that has not registered the v1 channel. Returning null
-    // exercises the same unavailable-snapshot path deterministically.
+  testWidgets('Prism shell exposes native-backed tabs without inventing runtime state',
+      (tester) async {
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(
       const MethodChannel(sbrMethodChannelName),
@@ -20,16 +16,27 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 1));
 
-    expect(find.text('网络代理控制面板'), findsOneWidget);
-    await tester.scrollUntilVisible(
-      find.text('只读界面：服务控制、配置切换和代理组选择仍由原生 Compose 页面负责。'),
-      300,
-      scrollable: find.byType(Scrollable).first,
-    );
-    expect(find.text('只读界面：服务控制、配置切换和代理组选择仍由原生 Compose 页面负责。'), findsOneWidget);
-    expect(find.text('未运行'), findsNothing);
+    expect(find.text('首页'), findsWidgets);
+    expect(find.text('状态不可用'), findsOneWidget);
     expect(find.text('运行中'), findsNothing);
-    expect(find.text('重新连接'), findsOneWidget);
+    expect(find.text('配置'), findsOneWidget);
+    expect(find.text('代理'), findsOneWidget);
+    expect(find.text('更多'), findsOneWidget);
+
+    await tester.tap(find.text('配置'));
+    await tester.pumpAndSettle();
+    expect(find.text('配置管理'), findsOneWidget);
+    expect(find.text('暂无配置'), findsOneWidget);
+
+    await tester.tap(find.text('代理'));
+    await tester.pumpAndSettle();
+    expect(find.text('代理策略'), findsOneWidget);
+    expect(find.text('暂无代理组'), findsOneWidget);
+
+    await tester.tap(find.text('更多'));
+    await tester.pumpAndSettle();
+    expect(find.text('连接管理'), findsOneWidget);
+    expect(find.text('运行日志'), findsOneWidget);
 
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(
