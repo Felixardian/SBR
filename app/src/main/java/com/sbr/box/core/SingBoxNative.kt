@@ -1,0 +1,412 @@
+package com.sbr.box.core
+
+import android.util.Base64
+import android.util.Log
+import org.json.JSONObject
+import java.util.concurrent.ConcurrentHashMap
+
+/**
+ * Host callbacks invoked by the Rust kernel. The reverse
+ * platform calls (protect/openTun/interfaces/wifi/owner/
+ * notification/local DNS) are resolved by name+signature in
+ * the kernel's JNI layer, so names/signatures must match
+ * exactly and R8 must keep them (see proguard-rules.pro).
+ * onLog/onClashMode/onSelect are no longer JNI callbacks:
+ * they arrive as hub event notifications (events.log /
+ * events.clash_mode / events.select) routed by [SingBoxNative].
+ *
+ * Callbacks run on kernel worker threads. Implementations
+ * must never synchronously call back into [SingBoxNative]
+ * snapshot/control methods: the native service lock is held
+ * across start/stop/reload and snapshot calls, so a
+ * synchronous re-entry deadlocks. Queue the work onto
+ * another thread instead. (nativeSetVpnLifecycle is the one
+ * exception: it takes no service lock.)
+ */
+interface PlatformCallbacks {
+    /**
+     * Protect an egress socket before connect/send; true when
+     * protected. [destination] is the dial destination IP when
+     * the kernel knows it: protect() alone binds the socket to
+     * the default network, so LAN destinations must first be
+     * explicitly bound to the network holding their connected
+     * route or they die whenever the default network is
+     * cellular.
+     */
+    fun protectSocket(fd: Int, destination: String?): Boolean
+
+    /**
+     * Create the TUN interface from the kernel's TunOptions JSON and
+     * return its fd, or -1 on failure. The host keeps ownership
+     * of the fd (ParcelFileDescriptor) and closes it on stop;
+     * the kernel dups it.
+     */
+    fun openTun(tag: String, optionsJson: String): Int
+
+    /** JSON array of interfaces, or null when unavailable. */
+    fun getInterfacesJson(): String?
+
+    /** [ssid, bssid], or null when unavailable. */
+    fun readWifiState(): Array<String>?
+
+    /** JSON {user_id,user_name,process_path,package_names[]}, or null. */
+    fun findConnectionOwnerJson(
+        ipProtocol: Int,
+        source: String,
+        sourcePort: Int,
+        destination: String,
+        destinationPort: Int,
+    ): String?
+
+    fun sendNotification(
+        identifier: String,
+        typeName: String,
+        typeId: Int,
+        title: String,
+        body: String,
+        openUrl: String,
+    ): Boolean
+
+    fun clearDnsCache()
+    fun localDnsRaw(): Boolean?
+    fun localDnsExchange(query: ByteArray): ByteArray?
+    fun localDnsLookup(network: String, domain: String): String?
+    fun onLog(level: Int, message: String)
+    fun onClashMode(mode: String)
+    fun onSelect(group: String, member: String)
+}
+
+/** Hub session receiver; the kernel resolves onMessage by name. */
+interface HubReceiver {
+    fun onMessage(message: String): Boolean
+}
+
+/**
+ * Hub client for libsingbox_ffi.so (netlab-core ffi crate).
+ *
+ * The native surface is five hub entries; every operation
+ * below is a JSON hub message (`{"id","method","params"}`)
+ * dispatched by the kernel, with responses and subscribed
+ * events delivered to [HubReceiver.onMessage] on kernel
+ * threads. The public API keeps the pre-hub shapes (handle
+ * Long, JSON String results, IllegalStateException on error)
+ * so call sites did not change; blocking calls still block
+ * the calling thread and must run in the background.
+ *
+ * The Kotlin package must stay `com.sbr.box.core`: JNI names
+ * are hard-coded in the kernel even though the test
+ * package's applicationId is isolated.
+ */
+object SingBoxNative {
+    init {
+        System.loadLibrary("singbox_ffi")
+    }
+
+    private external fun nativeHubOpen(receiver: HubReceiver): Long
+    private external fun nativeHubSend(session: Long, message: String): Boolean
+    private external fun nativeHubClose(session: Long)
+    private external fun nativeHubSetPlatformHost(callbacks: PlatformCallbacks?)
+    private external fun nativeHubAdoptFd(fd: Int): Long
+
+    private const val TAG = "SingBoxNative"
+
+    @Volatile
+    private var registeredCallbacks: PlatformCallbacks? = null
+
+    @Volatile
+    private var eventTarget: PlatformCallbacks? = null
+
+    private val handleCallbacks = ConcurrentHashMap<Long, PlatformCallbacks>()
+
+    /**
+     * Hub session state machine (pending waiters, session
+     * invalidation/reopen, request timeout, close semantics:
+     * E8) lives in [HubClient]; this object only wires the
+     * JNI transport and event routing into it.
+     */
+    private val hub = HubClient(
+        openSession = { onMessage ->
+            nativeHubOpen(object : HubReceiver {
+                override fun onMessage(message: String): Boolean = onMessage(message)
+            })
+        },
+        sendMessage = { session, message -> nativeHubSend(session, message) },
+        closeSession = { session -> nativeHubClose(session) },
+        onEvent = { topic, params -> routeEvent(topic, params) },
+        onSessionError = { message -> Log.w(TAG, "hub session error: $message") },
+    )
+
+    private fun routeEvent(topic: String, params: JSONObject) {
+        val target = eventTarget ?: return
+        when (topic) {
+            "log" -> target.onLog(params.optInt("level"), params.optString("message"))
+            "clash_mode" -> target.onClashMode(params.optString("mode"))
+            "select" -> target.onSelect(params.optString("group"), params.optString("member"))
+            else -> Log.w(TAG, "unrouted hub event topic: $topic")
+        }
+    }
+
+    private fun request(method: String, params: JSONObject): Any? =
+        hub.request(method, params)
+
+    private fun callVoid(method: String, params: JSONObject) {
+        request(method, params)
+    }
+
+    private fun callString(method: String, params: JSONObject): String =
+        request(method, params) as? String
+            ?: throw IllegalStateException("hub method $method returned no string result")
+
+    private fun serviceParams(handle: Long): JSONObject = JSONObject().put("service", handle)
+
+    fun nativeVersion(): String =
+        (request("core.version", JSONObject()) as JSONObject).optString("version")
+
+    fun nativeCheckConfig(config: String) =
+        callVoid("config.check", JSONObject().put("config", config))
+
+    fun nativeCreate(config: String, callbacks: PlatformCallbacks?): Long {
+        if (callbacks != null && callbacks !== registeredCallbacks) {
+            nativeHubSetPlatformHost(callbacks)
+            registeredCallbacks = callbacks
+        }
+        eventTarget = callbacks
+        val params = JSONObject().put("config", config)
+        if (callbacks == null) params.put("platform", "none")
+        val handle = (request("service.create", params) as JSONObject).optLong("service")
+        check(handle != 0L) { "service.create returned no handle" }
+        if (callbacks != null) handleCallbacks[handle] = callbacks
+        return handle
+    }
+
+    fun nativeStart(handle: Long) = callVoid("service.start", serviceParams(handle))
+
+    fun nativeStop(handle: Long) = callVoid("service.stop", serviceParams(handle))
+
+    fun nativeReload(handle: Long, config: String) =
+        callVoid("service.reload", serviceParams(handle).put("config", config))
+
+    fun nativeDestroy(handle: Long) {
+        try {
+            callVoid("service.destroy", serviceParams(handle))
+        } finally {
+            val callbacks = handleCallbacks.remove(handle)
+            if (callbacks != null && eventTarget === callbacks) {
+                eventTarget = null
+            }
+        }
+    }
+
+    fun nativeSelectOutbound(handle: Long, group: String, member: String) =
+        callVoid(
+            "service.selectOutbound",
+            serviceParams(handle).put("group", group).put("member", member)
+        )
+
+    fun nativeUrlTest(handle: Long, group: String): String =
+        callString("service.urlTest", serviceParams(handle).put("group", group))
+
+    fun nativeSetClashMode(handle: Long, mode: String) =
+        callVoid("service.setClashMode", serviceParams(handle).put("mode", mode))
+
+    fun nativeClashMode(handle: Long): String =
+        callString("service.clashMode", serviceParams(handle))
+
+    fun nativeGroups(handle: Long): String =
+        callString("service.groups", serviceParams(handle))
+
+    fun nativeOutbounds(handle: Long): String =
+        callString("service.outbounds", serviceParams(handle))
+
+    fun nativeProviders(handle: Long): String =
+        callString("service.providers", serviceParams(handle))
+
+    fun nativeRefreshProvider(handle: Long, tag: String) =
+        callVoid("service.refreshProvider", serviceParams(handle).put("tag", tag))
+
+    fun nativeProviderHealthCheck(handle: Long, tag: String): String =
+        callString("service.providerHealthCheck", serviceParams(handle).put("tag", tag))
+
+    fun nativeRuleSets(handle: Long): String =
+        callString("service.ruleSets", serviceParams(handle))
+
+    fun nativeRefreshRuleSet(handle: Long, tag: String) =
+        callVoid("service.refreshRuleSet", serviceParams(handle).put("tag", tag))
+
+    fun nativeConnections(handle: Long): String =
+        callString("service.connections", serviceParams(handle))
+
+    fun nativeCloseConnection(handle: Long, id: String) =
+        callVoid("service.closeConnection", serviceParams(handle).put("id", id))
+
+    fun nativeCloseConnections(handle: Long) =
+        callVoid("service.closeConnections", serviceParams(handle))
+
+    fun nativeStatus(handle: Long): String =
+        callString("service.status", serviceParams(handle))
+
+    fun nativeClearLogs(handle: Long) = callVoid("service.clearLogs", serviceParams(handle))
+
+    fun nativeUpdateHostEnvironment(handle: Long, json: String) =
+        callVoid("service.updateHostEnvironment", serviceParams(handle).put("environment_json", json))
+
+    fun nativeRefreshPlatformState(handle: Long) =
+        callVoid("service.refreshPlatformState", serviceParams(handle))
+
+    fun nativeUpdateDefaultInterface(
+        handle: Long,
+        name: String,
+        index: Int,
+        type: Int,
+        expensive: Boolean,
+        constrained: Boolean,
+    ) = callVoid(
+        "service.updateDefaultInterface",
+        serviceParams(handle)
+            .put("interface_name", name)
+            .put("interface_index", index)
+            .put("interface_type", type)
+            .put("is_expensive", expensive)
+            .put("is_constrained", constrained)
+    )
+
+    fun nativeSetWorkingDirectory(handle: Long, directory: String) =
+        callVoid("service.setWorkingDirectory", serviceParams(handle).put("directory", directory))
+
+    /**
+     * R5 fail-closed protect gate: report VPN lifecycle to the
+     * kernel. state: 1 starting, 2 running, 3 stopping,
+     * 4 stopped, 5 revoked. routesWithdrawn confirms VPN
+     * routes no longer capture egress. Takes no kernel service
+     * lock, so it is safe inside openTun and while a blocking
+     * start/stop runs on another thread; handle may be 0.
+     * RUNNING requires protectSocket success per socket
+     * (false blocks the dial), STOPPING refuses new dials,
+     * STOPPED/REVOKED allow direct only when routesWithdrawn.
+     */
+    fun nativeSetVpnLifecycle(handle: Long, state: Int, routesWithdrawn: Boolean) =
+        callVoid(
+            "service.setVpnLifecycle",
+            serviceParams(handle).put("state", state).put("routes_withdrawn", routesWithdrawn)
+        )
+
+    // SBR ui_* config transforms (hub ui.* methods).
+
+    fun nativeUiDefaultConfig(): String = callString("ui.defaultConfig", JSONObject())
+
+    fun nativeUiParseNodes(content: String): String =
+        callString("ui.parseNodes", JSONObject().put("content", content))
+
+    fun nativeUiAddConfigNodes(config: String, nodes: String, defaultProfile: Boolean): String =
+        callString(
+            "ui.addConfigNodes",
+            JSONObject().put("config", config).put("nodes", nodes)
+                .put("default_profile", defaultProfile)
+        )
+
+    fun nativeUiSetConfigNode(config: String, tag: String, node: String): String =
+        callString(
+            "ui.setConfigNode",
+            JSONObject().put("config", config).put("tag", tag).put("node", node)
+        )
+
+    fun nativeUiRemoveConfigNodes(config: String, tags: String, defaultProfile: Boolean): String =
+        callString(
+            "ui.removeConfigNodes",
+            JSONObject().put("config", config).put("tags", tags)
+                .put("default_profile", defaultProfile)
+        )
+
+    fun nativeUiPreserveConfigNodes(previous: String, edited: String): String =
+        callString(
+            "ui.preserveConfigNodes",
+            JSONObject().put("previous", previous).put("edited", edited)
+        )
+
+    fun nativeUiApplySubscriptionNodes(
+        config: String,
+        subscription: String,
+        previousTags: String,
+        defaultProfile: Boolean,
+    ): String = callString(
+        "ui.applySubscriptionNodes",
+        JSONObject().put("config", config).put("subscription", subscription)
+            .put("previous_tags", previousTags).put("default_profile", defaultProfile)
+    )
+
+    fun nativeUiRetainSubscriptionNodes(config: String, tags: String): String =
+        callString(
+            "ui.retainSubscriptionNodes",
+            JSONObject().put("config", config).put("tags", tags)
+        )
+
+    fun nativeUiApplyProviderSubscription(config: String, provider: String, groups: String): String =
+        callString(
+            "ui.applyProviderSubscription",
+            JSONObject().put("config", config).put("provider", provider).put("groups", groups)
+        )
+
+    fun nativeUiRemoveProviderSubscription(config: String, tag: String): String =
+        callString(
+            "ui.removeProviderSubscription",
+            JSONObject().put("config", config).put("tag", tag)
+        )
+
+    fun nativeUiListConfigProviders(config: String): String =
+        callString("ui.listConfigProviders", JSONObject().put("config", config))
+
+    fun nativeUiSetLanProxyEnabled(config: String, enabled: Boolean, initialPort: Int): String =
+        callString(
+            "ui.setLanProxyEnabled",
+            JSONObject().put("config", config).put("enabled", enabled)
+                .put("initial_port", initialPort)
+        )
+
+    fun nativeUiDecodeProfileContent(data: ByteArray): String =
+        callString(
+            "ui.decodeProfileContent",
+            JSONObject().put("data_base64", Base64.encodeToString(data, Base64.NO_WRAP))
+        )
+
+    fun nativeUiWarpTaskCreate(): Long =
+        (request("warpTask.create", JSONObject()) as JSONObject).optLong("task")
+
+    fun nativeUiWarpTaskRegister(task: Long, name: String, httpVersion: Int): String =
+        callString(
+            "warpTask.register",
+            JSONObject().put("task", task).put("name", name).put("http_version", httpVersion)
+        )
+
+    fun nativeUiWarpTaskRegisterWireGuard(task: Long, name: String): String =
+        callString(
+            "warpTask.registerWireGuard",
+            JSONObject().put("task", task).put("name", name)
+        )
+
+    fun nativeUiWarpTaskClose(task: Long) =
+        callVoid("warpTask.close", JSONObject().put("task", task))
+
+    fun nativeUiWarpTaskDestroy(task: Long) =
+        callVoid("warpTask.destroy", JSONObject().put("task", task))
+
+    /**
+     * Hand a TUN fd to the kernel (ownership transfers; the
+     * kernel closes it) and attach it to a service inbound
+     * tag, as an alternative to the openTun callback. Returns
+     * the fd handle named by tun.adoptFd.
+     */
+    fun hubAdoptFd(fd: Int): Long = nativeHubAdoptFd(fd)
+
+    fun hubAdoptTunFd(handle: Long, tag: String, fdHandle: Long) =
+        callVoid(
+            "tun.adoptFd",
+            serviceParams(handle).put("tag", tag).put("fd_handle", fdHandle)
+        )
+
+    /**
+     * Close the hub session (process teardown / tests).
+     * Pending waiters are completed exceptionally instead of
+     * hanging (E8); a later request reopens a fresh session.
+     */
+    fun closeHub() = hub.close()
+}
