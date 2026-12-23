@@ -41,3 +41,8 @@ No Flutter code calls the Rust Core, FFI Hub or service-control APIs directly. N
 ### Inbound editor
 
 The Prism preview includes an inbound list editor with add, edit, and delete operations. It edits each inbound as a complete JSON object so protocol-specific and unknown nested fields remain intact. Saves use the existing profile revision check and reload the document after mutation. The native Compose inbound form remains available for type-specific field guidance and advanced editing until field-level parity is complete.
+
+
+### Route rules editor
+
+The Prism preview exposes a route-rules editor for the selected profile. It supports adding, editing the complete rule JSON, deleting, and reordering entries. Saves validate `route.rules`, use the existing profile revision guard, and replace only that array while retaining other root/route fields, unknown rule keys, and non-object array entries. This is a JSON editor, not parity with the native visual condition editor; disable/undo and advanced visual editing remain in the native Compose page.
