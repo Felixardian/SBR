@@ -105,6 +105,45 @@ void main() {
     });
   });
 
+  group('SbrProfileDocument', () {
+    test('parses raw content, revision and native config statistics', () {
+      final document = SbrProfileDocument.fromWire({
+        'content': '{"log":{"level":"info"}}',
+        'formatted': '{\n  "log": {\n    "level": "info"\n  }\n}',
+        'revision': 'rev-123',
+        'stats': {
+          'groups': 2,
+          'outbounds': 8,
+          'rules': 12,
+          'ruleSets': 3,
+          'dnsServers': 2,
+          'endpoints': 0,
+          'logLevel': 'info',
+          'providers': 1,
+          'inbounds': 2,
+          'dnsRules': 4,
+        },
+      });
+
+      expect(document.content, contains('"log"'));
+      expect(document.revision, 'rev-123');
+      expect(document.stats['groups'], 2);
+      expect(document.stats['rules'], 12);
+      expect(document.stats['providers'], 1);
+    });
+
+    test('rejects a document missing its concurrency revision', () {
+      expect(
+        () => SbrProfileDocument.fromWire({
+          'content': '{}',
+          'formatted': '{}',
+          'stats': {},
+        }),
+        throwsFormatException,
+      );
+    });
+  });
+
   group('SbrTrafficSnapshot', () {
     test('parses an available traffic overview', () {
       final snapshot = SbrTrafficSnapshot.fromWire({
