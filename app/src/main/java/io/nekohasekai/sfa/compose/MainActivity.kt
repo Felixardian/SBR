@@ -152,6 +152,7 @@ class MainActivity : ComponentActivity() {
         val engine = FlutterEngine(this)
         val bridge = FlutterReadOnlyBridge(
             messenger = engine.dartExecutor.binaryMessenger,
+            context = applicationContext,
             host = host,
             groupsViewModel = groupsViewModel,
             profiles = BoxProfiles(applySelected = { host.applyProfile() }),
