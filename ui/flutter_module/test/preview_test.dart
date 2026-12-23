@@ -56,8 +56,10 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('活动连接（0 / 0）'), findsOneWidget);
     expect(find.text('暂无匹配连接'), findsOneWidget);
-    await tester.tap(find.text('‹ 更多功能'));
+    await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
+    expect(find.text('连接管理'), findsOneWidget);
+    expect(find.text('运行日志'), findsOneWidget);
 
     await tester.tap(find.text('运行日志'));
     await tester.pumpAndSettle();

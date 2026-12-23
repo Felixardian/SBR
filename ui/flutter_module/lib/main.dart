@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/widgets.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 // Prism UI 0.1.3 still targets the in-SDK Material widget types.
 // Keep the alias isolated until Prism publishes its material_ui migration.
@@ -1125,7 +1126,14 @@ class _SbrHomePreviewState extends State<SbrHomePreview> {
       ('更多', '•••'),
     ];
 
-    return Surface(
+    return PopScope<Object?>(
+      // Keep the embedded Flutter route alive. Android back is forwarded by
+      // FlutterPreviewPage; this scope first unwinds Flutter's own route state.
+      canPop: false,
+      onPopInvokedWithResult: (didPop, result) {
+        if (!didPop) _handleSystemBack();
+      },
+      child: Surface(
       color: colors.surface,
       child: SafeArea(
         child: Column(
@@ -1252,7 +1260,28 @@ class _SbrHomePreviewState extends State<SbrHomePreview> {
           ],
         ),
       ),
+      ),
     );
+  }
+
+  void _handleSystemBack() {
+    if (_profileDocumentSaving) return;
+    if (_editingProfile != null) {
+      _closeProfileEditor();
+      return;
+    }
+    if (_selectedTab == 3 && _moreRoute != null) {
+      final route = _moreRoute!;
+      setState(() => _moreRoute = null);
+      unawaited(_stopMoreRoute(route));
+      return;
+    }
+    if (_selectedTab != 0) {
+      setState(() => _selectedTab = 0);
+      return;
+    }
+    // At the Flutter root, return control to the Compose host route.
+    const MethodChannel('sbr/navigation').invokeMethod<void>('backAtRoot');
   }
 
   Widget _buildHome(dynamic colors, SbrHomeSnapshot? snapshot,

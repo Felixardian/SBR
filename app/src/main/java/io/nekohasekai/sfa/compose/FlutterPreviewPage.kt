@@ -9,14 +9,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
 import io.flutter.embedding.android.FlutterView
+import io.flutter.plugin.common.MethodChannel
 import io.nekohasekai.sfa.backend.dashboard.groups.GroupsViewModel
 import io.nekohasekai.sfa.flutter.BoxHost
 
 /**
- * Isolated, read-only Prism UI route. The existing Activity remains the host:
+ * Embedded Prism UI route. The existing Activity remains the host:
  * BoxHost, permission launchers, service lifecycle and Compose destinations
- * stay owned by MainActivity. Leaving this route detaches and destroys only
- * the preview engine and its read-only channels.
+ * stay owned by MainActivity. Leaving this route detaches and destroys the
+ * Flutter engine and its bridge channels.
  */
 @Composable
 internal fun FlutterPreviewPage(
@@ -27,14 +28,28 @@ internal fun FlutterPreviewPage(
     val activity = LocalContext.current as? MainActivity
         ?: error("Prism preview requires MainActivity")
 
-    BackHandler(onBack = onBack)
-
+    val currentOnBack = androidx.compose.runtime.rememberUpdatedState(onBack)
     val engine = remember(activity, groupsViewModel) {
         activity.obtainPrismPreviewEngine(host, groupsViewModel)
     }
     DisposableEffect(activity, engine) {
-        onDispose { activity.releasePrismPreviewEngine(engine) }
+        val channel = MethodChannel(engine.dartExecutor.binaryMessenger, "sbr/navigation")
+        channel.setMethodCallHandler { call, result ->
+            if (call.method == "backAtRoot") {
+                currentOnBack.value()
+                result.success(null)
+            } else {
+                result.notImplemented()
+            }
+        }
+        onDispose {
+            channel.setMethodCallHandler(null)
+            activity.releasePrismPreviewEngine(engine)
+        }
     }
+    // Compose owns the Activity back dispatcher; forward it into Flutter so
+    // Flutter can unwind dialogs, scanner routes, editors and its tab stack.
+    BackHandler { engine.navigationChannel.popRoute() }
 
     AndroidView(
         modifier = Modifier.fillMaxSize(),
