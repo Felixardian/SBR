@@ -93,15 +93,15 @@ class _SystemSettingsPageState extends State<SystemSettingsPage> {
                     '启用 Root 环境下的自动流量重定向。', settings),
               ])),
               const SizedBox(height: 12),
-              if (_saving) const LinearProgressIndicator(),
+              if (_saving) const material.LinearProgressIndicator(),
               if (_error != null) material.Card(
                 child: material.Padding(padding: const EdgeInsets.all(16),
                   child: Text('保存失败，已恢复原值：$_error',
-                    style: TextStyle(color: Theme.of(context).colorScheme.error))),
+                    style: TextStyle(color: material.Theme.of(context).colorScheme.error))),
               ),
               const Padding(padding: EdgeInsets.all(12),
                 child: Text('服务模式由当前配置是否包含 TUN 入站自动决定，不能手动指定。设置变更后可能需要重启服务生效。',
-                  style: TextStyle(fontSize: 12, color: Colors.grey))),
+                  style: TextStyle(fontSize: 12, color: material.Colors.grey))),
             ]),
     );
   }
