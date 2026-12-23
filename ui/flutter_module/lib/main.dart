@@ -109,11 +109,14 @@ class _SbrHomePreviewState extends State<SbrHomePreview> {
             throw FormatException('Invalid runtime.status event payload');
           }
           setState(() => _snapshot = current.copyWith(runtimeStatus: status));
+          break;
         case 'groups.snapshot':
           final groups = SbrGroupsSnapshot.fromWire(event.payload);
           setState(() => _snapshot = current.copyWith(groups: groups));
+          break;
         case 'profile.selection':
           unawaited(_refreshProfiles());
+          break;
       }
     } catch (error) {
       setState(() => _error = error);
