@@ -82,12 +82,13 @@ class FlutterReadOnlyBridgeTest {
             FlutterReadOnlyBridge.READ_CAPABILITIES,
         )
         assertEquals(
-            listOf("logs.clear", "groups.select", "profiles.select", "profiles.rename", "profiles.delete", "profiles.update", "profiles.create", "profiles.importUrl", "profiles.copy", "profiles.saveContent", "profiles.saveGeneral", "profiles.importFile", "profiles.importSharedText", "profiles.importNodeLinks", "providers.save", "providers.import", "providers.delete", "providers.update", "rulesets.update", "dns.saveOptions", "dns.saveServer", "dns.deleteServer", "rules.setEnabled", "rules.saveRemark", "rules.deleteDisabled"),
+            listOf("service.start", "service.stop", "logs.clear", "groups.select", "profiles.select", "profiles.rename", "profiles.delete", "profiles.update", "profiles.create", "profiles.importUrl", "profiles.copy", "profiles.saveContent", "profiles.saveGeneral", "profiles.importFile", "profiles.importSharedText", "profiles.importNodeLinks", "providers.save", "providers.import", "providers.delete", "providers.update", "rulesets.update", "dns.saveOptions", "dns.saveServer", "dns.deleteServer", "rules.setEnabled", "rules.saveRemark", "rules.deleteDisabled"),
             FlutterReadOnlyBridge.WRITE_CAPABILITIES,
         )
         assertFalse(FlutterReadOnlyBridge.WRITE_CAPABILITIES.contains("profiles.save"))
         assertTrue(FlutterReadOnlyBridge.WRITE_CAPABILITIES.contains("groups.select"))
-        assertFalse(FlutterReadOnlyBridge.WRITE_CAPABILITIES.contains("service.start"))
+        assertTrue(FlutterReadOnlyBridge.WRITE_CAPABILITIES.contains("service.start"))
+        assertTrue(FlutterReadOnlyBridge.WRITE_CAPABILITIES.contains("service.stop"))
     }
     @Test
     fun trafficPeriodsAreExplicitAndRejectUnknownValues() {

@@ -4,13 +4,30 @@ import 'package:sbr_flutter_ui/bridge/sbr_bridge.dart';
 import 'package:sbr_flutter_ui/main.dart';
 
 void main() {
-  testWidgets('Prism shell exposes native-backed tabs without inventing runtime state',
+  testWidgets('Prism shell exposes native-backed tabs and service controls',
       (tester) async {
+    final calls = <MethodCall>[];
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(
       const MethodChannel(sbrMethodChannelName),
       (call) async {
+        calls.add(call);
         switch (call.method) {
+          case 'home.snapshot':
+            return {
+              'schemaVersion': 1,
+              'sequence': 0,
+              'runtimeStatus': 'Stopped',
+              'groups': {'isLoading': false, 'groups': []},
+              'profiles': {
+                'selectedProfileId': -1,
+                'selectionState': 'none',
+                'profiles': [],
+              },
+            };
+          case 'service.start':
+          case 'service.stop':
+            return true;
           case 'connections.start':
           case 'connections.stop':
           case 'logs.start':
@@ -31,8 +48,11 @@ void main() {
     await tester.pump(const Duration(milliseconds: 1));
 
     expect(find.text('首页'), findsWidgets);
-    expect(find.text('状态不可用'), findsOneWidget);
-    expect(find.text('运行中'), findsNothing);
+    expect(find.text('未运行'), findsOneWidget);
+    expect(find.text('启动'), findsOneWidget);
+    await tester.tap(find.text('启动'));
+    await tester.pumpAndSettle();
+    expect(calls.any((call) => call.method == 'service.start'), isTrue);
     expect(find.text('配置'), findsOneWidget);
     expect(find.text('代理'), findsOneWidget);
     expect(find.text('更多'), findsOneWidget);
@@ -40,7 +60,7 @@ void main() {
     await tester.tap(find.text('配置'));
     await tester.pumpAndSettle();
     expect(find.text('配置管理'), findsOneWidget);
-    expect(find.text('配置数据不可用'), findsOneWidget);
+    expect(find.text('暂无配置'), findsOneWidget);
 
     await tester.tap(find.text('代理'));
     await tester.pumpAndSettle();

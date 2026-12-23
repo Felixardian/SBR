@@ -141,6 +141,7 @@ class _SbrHomePreviewState extends State<SbrHomePreview> {
   int _trafficRankTab = 0;
   bool _logsPaused = false;
   bool _profileActionBusy = false;
+  bool _serviceActionBusy = false;
   String? _selectingNode;
   SbrProfileSummary? _editingProfile;
   bool _generalEditorMode = false;
@@ -196,6 +197,25 @@ class _SbrHomePreviewState extends State<SbrHomePreview> {
         _loading = false;
         _error = error;
       });
+    }
+  }
+
+  Future<void> _toggleService() async {
+    final status = _snapshot?.runtimeStatus;
+    if (_serviceActionBusy || status == null || status == 'Starting' || status == 'Stopping') {
+      return;
+    }
+    setState(() => _serviceActionBusy = true);
+    try {
+      if (status == 'Started') {
+        await _bridge.stopService();
+      } else {
+        await _bridge.startService();
+      }
+    } catch (error) {
+      if (mounted) setState(() => _error = error);
+    } finally {
+      if (mounted) setState(() => _serviceActionBusy = false);
     }
   }
 
@@ -1329,9 +1349,24 @@ class _SbrHomePreviewState extends State<SbrHomePreview> {
                     ],
                   ),
                 ),
-                Text(
-                  snapshot?.runtimeStatus == 'Started' ? '运行中' : '详情',
-                  style: TextStyle(color: colors.primary, fontSize: 12),
+                material.TextButton(
+                  onPressed: _serviceActionBusy ||
+                          snapshot == null ||
+                          snapshot.runtimeStatus == 'Starting' ||
+                          snapshot.runtimeStatus == 'Stopping'
+                      ? null
+                      : _toggleService,
+                  child: Text(
+                    _serviceActionBusy
+                        ? '处理中…'
+                        : snapshot?.runtimeStatus == 'Started'
+                            ? '停止'
+                            : snapshot?.runtimeStatus == 'Starting'
+                                ? '启动中…'
+                                : snapshot?.runtimeStatus == 'Stopping'
+                                    ? '停止中…'
+                                    : '启动',
+                  ),
                 ),
               ],
             ),

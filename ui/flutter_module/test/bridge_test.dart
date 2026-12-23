@@ -5,6 +5,25 @@ import 'package:sbr_flutter_ui/bridge/sbr_bridge.dart';
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
+  test('service controls call the native BoxHost actions', () async {
+    const channel = MethodChannel(sbrMethodChannelName);
+    final calls = <MethodCall>[];
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(channel, (call) async {
+      calls.add(call);
+      return true;
+    });
+    try {
+      final bridge = SbrBridgeClient(methods: channel);
+      await bridge.startService();
+      await bridge.stopService();
+      expect(calls.map((call) => call.method), ['service.start', 'service.stop']);
+    } finally {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, null);
+    }
+  });
+
   test('selectOutbound sends the groups.select command to the host', () async {
     const channel = MethodChannel(sbrMethodChannelName);
     final calls = <MethodCall>[];

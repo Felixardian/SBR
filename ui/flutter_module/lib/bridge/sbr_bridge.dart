@@ -792,6 +792,14 @@ class SbrBridgeClient {
       {'group': group, 'outbound': outbound},
     );
   }
+  Future<void> startService() async {
+    await _methods.invokeMethod<bool>('service.start');
+  }
+
+  Future<void> stopService() async {
+    await _methods.invokeMethod<bool>('service.stop');
+  }
+
   Future<void> startConnections() async {
     await _methods.invokeMethod<bool>('connections.start');
   }
