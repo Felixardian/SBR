@@ -102,7 +102,7 @@ jobs:
           apk=$(find app/build/outputs/apk -name "*arm64-v8a*.apk" | head -1); test -n "$apk"
           echo "APK: $apk"
           case "$version" in *rusttest*) ;; *) echo "::error::version $version is not a rusttest version; refusing to publish"; exit 1;; esac
-          gh release create "v$version" "$apk" --repo "$GITHUB_REPOSITORY" --title "SBR Rust 测试 $version" --draft --notes "Rust 内核隔离测试包（applicationId com.sbr.box.rusttest，可覆盖 rusttest.1-.25，同签名）。内核 netlab-core @70d0a19。本版含 .25 停止后 VPN 图标残留修复，并关闭启动自动测速：启动及首次拨号不再对 urltest/loadbalance 组全员探针（手动测速、interval 周期、网络切换重测不变）。验项：启动后无自动测速、手动测速正常、测速中途停止图标立即消失、双出口 IP。draft 需登录 GitHub 下载。" || gh release upload "v$version" "$apk" --repo "$GITHUB_REPOSITORY" --clobber
+          gh release create "v$version" "$apk" --repo "$GITHUB_REPOSITORY" --title "SBR Rust 测试 $version" --draft --notes "Rust 内核隔离测试包（applicationId com.sbr.box.rusttest，可覆盖 rusttest.1-.26，同签名）。内核 netlab-core @4d6fcfa。本版修复导入节点报错 param default_profile must be an integer（hy2 等链接导入/删除/订阅应用），含 .26 关闭启动自动测速、.25 停止 VPN 残留修复。验项：导入节点成功、启动无自动测速、停止图标消失、双出口 IP。draft 需登录 GitHub 下载。" || gh release upload "v$version" "$apk" --repo "$GITHUB_REPOSITORY" --clobber
       - name: Remove signing key
         if: always()
         run: rm -f app/release.keystore
