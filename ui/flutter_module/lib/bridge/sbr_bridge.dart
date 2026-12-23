@@ -694,7 +694,7 @@ class SbrBridgeClient {
   Future<void> saveRuleRemark({
     required String kind,required String ruleJson,required String remark,
   }) async {
-    await _methods.invokeMethod<bool>('rules.saveRemark',{
+    await __methods.invokeMethod<bool>('rules.saveRemark',{
       'kind':kind,'ruleJson':ruleJson,'remark':remark,
     });
   }
@@ -784,36 +784,36 @@ class SbrBridgeClient {
       _profileAction('profiles.copy', {'id': id, 'name': name});
 
   Future<WireMap> getThemeSettings() async {
-    return _wireMap(await methods.invokeMethod<Object?>('theme.snapshot'), 'theme settings');
+    return _wireMap(await _methods.invokeMethod<Object?>('theme.snapshot'), 'theme settings');
   }
 
   Future<void> updateThemeSettings(WireMap values) async {
-    await methods.invokeMethod<void>('theme.update', {'values': values});
+    await _methods.invokeMethod<void>('theme.update', {'values': values});
   }
 
   Future<void> selectOutbound(String group, String outbound) async {
     if (group.trim().isEmpty || outbound.trim().isEmpty) {
       throw ArgumentError('Proxy group and outbound must not be empty');
     }
-    await _methods.invokeMethod<bool>(
+    await __methods.invokeMethod<bool>(
       'groups.select',
       {'group': group, 'outbound': outbound},
     );
   }
   Future<void> startService() async {
-    await _methods.invokeMethod<bool>('service.start');
+    await __methods.invokeMethod<bool>('service.start');
   }
 
   Future<void> stopService() async {
-    await _methods.invokeMethod<bool>('service.stop');
+    await __methods.invokeMethod<bool>('service.stop');
   }
 
   Future<void> startConnections() async {
-    await _methods.invokeMethod<bool>('connections.start');
+    await __methods.invokeMethod<bool>('connections.start');
   }
 
   Future<void> stopConnections() async {
-    await _methods.invokeMethod<bool>('connections.stop');
+    await __methods.invokeMethod<bool>('connections.stop');
   }
 
   Future<SbrConnectionsSnapshot> getConnectionsSnapshot() async {
@@ -823,11 +823,11 @@ class SbrBridgeClient {
   }
 
   Future<void> startLogs() async {
-    await _methods.invokeMethod<bool>('logs.start');
+    await __methods.invokeMethod<bool>('logs.start');
   }
 
   Future<void> stopLogs() async {
-    await _methods.invokeMethod<bool>('logs.stop');
+    await __methods.invokeMethod<bool>('logs.stop');
   }
 
   Future<SbrLogsSnapshot> getLogsSnapshot() async {
@@ -837,7 +837,7 @@ class SbrBridgeClient {
   }
 
   Future<void> clearLogs() async {
-    await _methods.invokeMethod<bool>('logs.clear');
+    await __methods.invokeMethod<bool>('logs.clear');
   }
 
   Future<SbrTrafficSnapshot> getTrafficSnapshot(String period) async {
