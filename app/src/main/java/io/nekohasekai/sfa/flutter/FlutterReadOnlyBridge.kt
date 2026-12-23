@@ -48,6 +48,8 @@ internal class FlutterReadOnlyBridge(
     private var groupsJob: Job? = null
     private var connectionsJob: Job? = null
     private var logsJob: Job? = null
+    private var connectionsVisible = false
+    private var logsVisible = false
 
     init {
         methods.setMethodCallHandler(::handleMethodCall)
@@ -76,6 +78,12 @@ internal class FlutterReadOnlyBridge(
                 groupsJob?.cancel()
                 statusJob = null
                 groupsJob = null
+                connectionsJob?.cancel()
+                logsJob?.cancel()
+                connectionsJob = null
+                logsJob = null
+                if (connectionsVisible) { connectionsVisible = false; connectionsViewModel.setVisible(false) }
+                if (logsVisible) { logsVisible = false; logViewModel.setVisible(false) }
             }
         })
     }
@@ -128,7 +136,7 @@ internal class FlutterReadOnlyBridge(
             }
             "connections.start" -> {
                 connectionsViewModel.updateServiceStatus(host.serviceStatus.value)
-                connectionsViewModel.setVisible(true)
+                if (!connectionsVisible) { connectionsVisible = true; connectionsViewModel.setVisible(true) }
                 connectionsJob?.cancel()
                 connectionsJob = scope.launch {
                     connectionsViewModel.uiState.collect { state ->
@@ -140,7 +148,7 @@ internal class FlutterReadOnlyBridge(
             "connections.stop" -> {
                 connectionsJob?.cancel()
                 connectionsJob = null
-                connectionsViewModel.setVisible(false)
+                if (connectionsVisible) { connectionsVisible = false; connectionsViewModel.setVisible(false) }
                 result.success(true)
             }
             "connections.snapshot" -> result.success(connectionsToWire(
@@ -149,7 +157,7 @@ internal class FlutterReadOnlyBridge(
             ))
             "logs.start" -> {
                 logViewModel.updateServiceStatus(host.serviceStatus.value)
-                logViewModel.setVisible(true)
+                if (!logsVisible) { logsVisible = true; logViewModel.setVisible(true) }
                 logsJob?.cancel()
                 logsJob = scope.launch {
                     logViewModel.uiState.collect { state ->
@@ -161,7 +169,7 @@ internal class FlutterReadOnlyBridge(
             "logs.stop" -> {
                 logsJob?.cancel()
                 logsJob = null
-                logViewModel.setVisible(false)
+                if (logsVisible) { logsVisible = false; logViewModel.setVisible(false) }
                 result.success(true)
             }
             "logs.snapshot" -> result.success(logsToWire(
@@ -225,8 +233,8 @@ internal class FlutterReadOnlyBridge(
         logsJob?.cancel()
         connectionsJob = null
         logsJob = null
-        connectionsViewModel.setVisible(false)
-        logViewModel.setVisible(false)
+        if (connectionsVisible) { connectionsVisible = false; connectionsViewModel.setVisible(false) }
+        if (logsVisible) { logsVisible = false; logViewModel.setVisible(false) }
         methods.setMethodCallHandler(null)
         events.setStreamHandler(null)
     }

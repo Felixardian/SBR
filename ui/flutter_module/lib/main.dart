@@ -1,7 +1,6 @@
 import 'dart:async';
 
 import 'package:flutter/widgets.dart';
-import 'package:flutter/material.dart' show TextField, InputDecoration;
 import 'package:prism_ui/prism_ui.dart';
 import 'package:sbr_flutter_ui/bridge/sbr_bridge.dart';
 
@@ -163,13 +162,6 @@ class _SbrHomePreviewState extends State<SbrHomePreview> {
           break;
         case 'profile.selection':
           unawaited(_refreshProfiles());
-          break;
-        case 'connections.snapshot':
-          setState(() => _connections = SbrConnectionsSnapshot.fromWire(event.payload));
-          break;
-        case 'logs.snapshot':
-          final logs = SbrLogsSnapshot.fromWire(event.payload);
-          setState(() { _logs = logs; if (!_logsPaused) _visibleLogs = logs.logs; });
           break;
         case 'connections.snapshot':
           setState(() => _connections = SbrConnectionsSnapshot.fromWire(event.payload));

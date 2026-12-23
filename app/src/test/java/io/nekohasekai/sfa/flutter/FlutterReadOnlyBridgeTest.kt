@@ -61,7 +61,7 @@ class FlutterReadOnlyBridgeTest {
         // assertion next to the native wire projection tests so future
         // write methods require an explicit contract/test change.
         assertEquals(
-            listOf("home.snapshot", "profiles.snapshot", "traffic.snapshot"),
+            listOf("home.snapshot", "profiles.snapshot", "traffic.snapshot", "connections.snapshot", "logs.snapshot"),
             FlutterReadOnlyBridge.READ_CAPABILITIES,
         )
         assertTrue(FlutterReadOnlyBridge.WRITE_CAPABILITIES.isEmpty())
