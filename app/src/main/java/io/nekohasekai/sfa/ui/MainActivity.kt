@@ -16,6 +16,7 @@ import androidx.lifecycle.lifecycleScope
 import io.flutter.embedding.android.FlutterFragment
 import io.flutter.embedding.android.FlutterFragmentActivity
 import io.nekohasekai.sfa.flutter.BoxHost
+import io.nekohasekai.sfa.flutter.FlutterRootEngine
 import io.nekohasekai.sfa.flutter.ThemeState
 import io.nekohasekai.sfa.utils.friendlyError
 import kotlinx.coroutines.CompletableDeferred

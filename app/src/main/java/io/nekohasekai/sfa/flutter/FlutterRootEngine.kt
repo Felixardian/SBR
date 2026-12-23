@@ -10,6 +10,7 @@ import io.nekohasekai.sfa.backend.dashboard.groups.GroupsViewModel
 import io.nekohasekai.sfa.backend.log.LogViewModel
 import io.nekohasekai.sfa.backend.tools.STUNTestViewModel
 import io.nekohasekai.sfa.backend.tools.TailscaleStatusViewModel
+import io.nekohasekai.sfa.utils.CommandTarget
 import io.nekohasekai.sfa.ui.MainActivity
 
 /**
@@ -30,7 +31,6 @@ internal class FlutterRootEngine(
     private val pendingExternalImports = mutableListOf<Map<String, String?>>()
 
     fun enqueueExternalImport(text: String, nameHint: String?) {
-        if (text.isBlank()) return
         val payload = mapOf("text" to text, "nameHint" to nameHint)
         val activeBridge = bridge
         if (activeBridge != null) {
