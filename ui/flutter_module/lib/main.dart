@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/widgets.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
 // Prism UI 0.1.3 still targets the in-SDK Material widget types.
 // Keep the alias isolated until Prism publishes its material_ui migration.
 // ignore: deprecated_member_use
@@ -92,7 +93,8 @@ class SbrPreviewApp extends StatelessWidget {
       title: 'Singbox R',
       theme: theme,
       darkTheme: theme,
-      localizationsDelegates: const [SbrUiLocalizations.delegate],
+      // ignore: deprecated_member_use
+      localizationsDelegates: const [GlobalMaterialLocalizations.delegate, GlobalWidgetsLocalizations.delegate, GlobalCupertinoLocalizations.delegate, SbrUiLocalizations.delegate],
       supportedLocales: const [Locale('zh', 'CN'), Locale('en', 'US')],
       debugShowCheckedModeBanner: false,
       builder: (context, child) {
@@ -132,7 +134,10 @@ class _SbrHomePreviewState extends State<SbrHomePreview> {
   SbrConnectionsSnapshot? _connections;
   SbrLogsSnapshot? _logs;
   String _connectionQuery = '';
+  String _connectionNetwork = 'all';
   String _logQuery = '';
+  String _logLevel = 'all';
+  int _trafficRankTab = 0;
   bool _logsPaused = false;
   bool _profileActionBusy = false;
   String? _selectingNode;
@@ -1378,23 +1383,21 @@ class _SbrHomePreviewState extends State<SbrHomePreview> {
                                   Expanded(
                                     child: _trafficMetric(
                                       '代理流量',
-                                      _formatBytes(_traffic!.proxyUp +
-                                          _traffic!.proxyDown),
-                                      colors.primary,
-                                      colors,
+                                      _formatBytes(_traffic!.proxyUp + _traffic!.proxyDown),
+                                      colors.primary, colors,
                                     ),
                                   ),
                                   Expanded(
                                     child: _trafficMetric(
                                       '直连流量',
-                                      _formatBytes(_traffic!.directUp +
-                                          _traffic!.directDown),
-                                      colors.onSurfaceVariant,
-                                      colors,
+                                      _formatBytes(_traffic!.directUp + _traffic!.directDown),
+                                      colors.onSurfaceVariant, colors,
                                     ),
                                   ),
                                 ],
                               ),
+                              const SizedBox(height: 22),
+                              _trafficDetails(colors),
                             ],
                           ),
           ),
@@ -1451,6 +1454,114 @@ class _SbrHomePreviewState extends State<SbrHomePreview> {
         Text(value,
             style: const TextStyle(
                 fontSize: 17, fontWeight: FontWeight.w600)),
+      ],
+    );
+  }
+
+  Widget _trafficDetails(dynamic colors) {
+    final traffic = _traffic!;
+    final buckets = traffic.buckets;
+    final maxBucket = buckets.fold<int>(1, (maximum, item) {
+      final value = item.proxy + item.direct;
+      return value > maximum ? value : maximum;
+    });
+    const categories = ['APP', 'HOST', 'POLICY'];
+    final rows = traffic.ranking(categories[_trafficRankTab]).take(8).toList();
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        if (buckets.isNotEmpty) ...[
+          Text(_trafficPeriod == 'today' ? '今日时段流量' : (_trafficPeriod == 'week' ? '近 7 天' : '本月每日'),
+            style: TextStyle(fontSize: 13, color: colors.onSurfaceVariant, fontWeight: FontWeight.w600)),
+          const SizedBox(height: 12),
+          SizedBox(
+            height: 112,
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                for (final bucket in buckets)
+                  Expanded(
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 2),
+                      child: Column(
+                        children: [
+                          Expanded(
+                            child: Align(
+                              alignment: Alignment.bottomCenter,
+                              child: FractionallySizedBox(
+                                heightFactor: ((bucket.proxy + bucket.direct) / maxBucket).clamp(0.0, 1.0),
+                                child: Column(
+                                  mainAxisAlignment: MainAxisAlignment.end,
+                                  children: [
+                                    if (bucket.proxy > 0)
+                                      Expanded(flex: bucket.proxy, child: Container(color: colors.primary, width: double.infinity)),
+                                    if (bucket.direct > 0)
+                                      Expanded(flex: bucket.direct, child: Container(color: colors.tertiary, width: double.infinity)),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(height: 5),
+                          Text(bucket.label, maxLines: 1, overflow: TextOverflow.clip,
+                            style: TextStyle(fontSize: 9, color: colors.onSurfaceVariant)),
+                        ],
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ],
+        const SizedBox(height: 14),
+        Text('流量排行', style: TextStyle(fontSize: 13, color: colors.onSurfaceVariant, fontWeight: FontWeight.w600)),
+        const SizedBox(height: 8),
+        Row(
+          children: [
+            for (var i = 0; i < categories.length; i++)
+              Expanded(
+                child: GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: () => setState(() => _trafficRankTab = i),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 8),
+                    child: Center(child: Text(['应用', '域名', '节点'][i],
+                      style: TextStyle(fontSize: 12,
+                        color: _trafficRankTab == i ? colors.primary : colors.onSurfaceVariant,
+                        fontWeight: _trafficRankTab == i ? FontWeight.w700 : FontWeight.normal))),
+                  ),
+                ),
+              ),
+          ],
+        ),
+        if (rows.isEmpty)
+          Text('暂无排行数据', style: TextStyle(fontSize: 12, color: colors.onSurfaceVariant))
+        else
+          for (var i = 0; i < rows.length; i++)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 6),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(children: [
+                    Expanded(child: Text(rows[i].name, maxLines: 1, overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontSize: 12))),
+                    Text(_formatBytes(rows[i].up + rows[i].down),
+                      style: TextStyle(fontSize: 11, color: colors.onSurfaceVariant)),
+                  ]),
+                  const SizedBox(height: 4),
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(4),
+                    child: LinearProgressIndicator(
+                      value: (rows[i].up + rows[i].down) /
+                        (rows.first.up + rows.first.down).clamp(1, 0x7fffffffffffffff),
+                      minHeight: 4,
+                      backgroundColor: colors.surfaceContainerHighest,
+                    ),
+                  ),
+                ],
+              ),
+            ),
       ],
     );
   }
@@ -1748,45 +1859,108 @@ class _SbrHomePreviewState extends State<SbrHomePreview> {
     }
     if (_moreRoute == 'connections') {
       final items = _connections?.connections ?? const <SbrConnectionSummary>[];
-      final filtered = items.where((item) =>
-        item.displayDestination.toLowerCase().contains(_connectionQuery.toLowerCase()) ||
-        item.outbound.toLowerCase().contains(_connectionQuery.toLowerCase())).toList();
+      final filtered = items.where((item) {
+        final query = _connectionQuery.trim().toLowerCase();
+        final matches = query.isEmpty ||
+          item.displayDestination.toLowerCase().contains(query) ||
+          item.destination.toLowerCase().contains(query) ||
+          item.outbound.toLowerCase().contains(query) ||
+          item.rule.toLowerCase().contains(query) ||
+          item.packageName.toLowerCase().contains(query) ||
+          item.chain.any((part) => part.toLowerCase().contains(query));
+        return matches && (_connectionNetwork == 'all' || item.network.toLowerCase() == _connectionNetwork);
+      }).toList()..sort((a, b) => b.createdAt.compareTo(a.createdAt));
+      final networks = items.map((item) => item.network.toLowerCase()).toSet().toList()..sort();
       return ListView(
         padding: const EdgeInsets.all(20),
         children: [
           GestureDetector(onTap: () { unawaited(_stopMoreRoute('connections')); setState(() => _moreRoute = null); }, child: const Text('‹ 更多功能')),
-          TextField(onChanged: (value) => setState(() => _connectionQuery = value), decoration: const InputDecoration(hintText: '搜索主机 / 出站')),
-          Text('活动连接（' + filtered.length.toString() + '）'),
-          if (_connections == null) const Text('正在读取连接…'),
-          if (_connections != null && filtered.isEmpty) const Text('暂无活动连接'),
+          TextField(onChanged: (value) => setState(() => _connectionQuery = value), decoration: const InputDecoration(hintText: '搜索主机、出站、规则或应用')),
+          const SizedBox(height: 8),
+          material.Material(
+            color: colors.surface,
+            child: material.DropdownButton<String>(
+              value: _connectionNetwork == 'all' || networks.contains(_connectionNetwork) ? _connectionNetwork : 'all',
+              isExpanded: true,
+              items: [
+                const material.DropdownMenuItem(value: 'all', child: Text('全部网络')),
+                for (final network in networks) material.DropdownMenuItem(value: network, child: Text(network.toUpperCase())),
+              ],
+              onChanged: (value) => setState(() => _connectionNetwork = value ?? 'all'),
+            ),
+          ),
+          Text('活动连接（${filtered.length} / ${items.length}）'),
+          if (_connections?.isLoading == true) const Text('正在更新连接…'),
+          if (_connections != null && filtered.isEmpty) const Text('暂无匹配连接'),
           for (final item in filtered)
-            ListRow(
-              title: Text(item.displayDestination.isEmpty ? item.destination : item.displayDestination),
-              subtitle: Text(item.network + ' · ' + (item.chain.isEmpty ? item.outbound : item.chain.join(' → ')) + ' · ' + item.rule),
-              trailing: Text(_formatBytes(item.uploadTotal + item.downloadTotal)),
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 5),
+              child: ListRow(
+                title: Text(item.displayDestination.isEmpty ? item.destination : item.displayDestination),
+                subtitle: Text([
+                  item.network.toUpperCase(),
+                  item.chain.isEmpty ? item.outbound : item.chain.join(' → '),
+                  item.rule,
+                  if (item.packageName.isNotEmpty) item.packageName,
+                  '↑ ${_formatBytes(item.uploadTotal)} · ↓ ${_formatBytes(item.downloadTotal)}',
+                ].join(' · ')),
+                trailing: Text(_formatBytes(item.uploadTotal + item.downloadTotal)),
+              ),
             ),
         ],
       );
     }
     if (_moreRoute == 'logs') {
-      final filtered = _visibleLogs.where((item) => item.message.toLowerCase().contains(_logQuery.toLowerCase())).toList().reversed.toList();
+      final query = _logQuery.trim().toLowerCase();
+      final filtered = _visibleLogs.where((item) {
+        final matches = query.isEmpty || item.message.toLowerCase().contains(query) || item.level.toLowerCase().contains(query);
+        return matches && (_logLevel == 'all' || item.level.toLowerCase() == _logLevel);
+      }).toList().reversed.toList();
       return ListView(
         padding: const EdgeInsets.all(20),
         children: [
           GestureDetector(onTap: () { unawaited(_stopMoreRoute('logs')); setState(() => _moreRoute = null); }, child: const Text('‹ 更多功能')),
+          TextField(onChanged: (value) => setState(() => _logQuery = value), decoration: const InputDecoration(hintText: '搜索日志内容或级别')),
           Row(children: [
-            Expanded(child: TextField(onChanged: (value) => setState(() => _logQuery = value), decoration: const InputDecoration(hintText: '搜索日志'))),
+            Expanded(child: material.Material(
+              color: colors.surface,
+              child: material.DropdownButton<String>(
+                value: _logLevel, isExpanded: true,
+                items: const [
+                  material.DropdownMenuItem(value: 'all', child: Text('全部级别')),
+                  material.DropdownMenuItem(value: 'trace', child: Text('Trace')),
+                  material.DropdownMenuItem(value: 'debug', child: Text('Debug')),
+                  material.DropdownMenuItem(value: 'info', child: Text('Info')),
+                  material.DropdownMenuItem(value: 'warning', child: Text('Warning')),
+                  material.DropdownMenuItem(value: 'error', child: Text('Error')),
+                ],
+                onChanged: (value) => setState(() => _logLevel = value ?? 'all'),
+              ),
+            )),
             GestureDetector(
               onTap: () => setState(() { _logsPaused = !_logsPaused; if (!_logsPaused) _visibleLogs = _logs?.logs ?? const []; }),
               child: Padding(padding: const EdgeInsets.all(12), child: Text(_logsPaused ? '继续' : '暂停')),
             ),
+            GestureDetector(
+              onTap: () async {
+                try {
+                  await _bridge.clearLogs();
+                  if (mounted) setState(() { _visibleLogs = const []; _logs = null; });
+                  final fresh = await _bridge.getLogsSnapshot();
+                  if (mounted) setState(() { _logs = fresh; _visibleLogs = fresh.logs; });
+                } catch (error) {
+                  if (mounted) setState(() => _error = error);
+                }
+              },
+              child: const Padding(padding: EdgeInsets.all(12), child: Text('清空')),
+            ),
           ]),
-          Text('日志（' + filtered.length.toString() + '）'),
+          Text('日志（${filtered.length}）${_logs?.defaultLevel == null ? '' : ' · 配置级别 ${_logs!.defaultLevel}'}'),
           if (_logs == null) const Text('正在读取日志…'),
-          if (_logs != null && filtered.isEmpty) const Text('暂无日志'),
+          if (_logs != null && filtered.isEmpty) const Text('暂无匹配日志'),
           for (final item in filtered)
             ListRow(
-              title: Text(item.level + ' · ' + DateTime.fromMillisecondsSinceEpoch(item.receivedAt).toLocal().toIso8601String().substring(11, 19)),
+              title: Text('${item.level} · ${DateTime.fromMillisecondsSinceEpoch(item.receivedAt).toLocal().toIso8601String().substring(11, 19)}'),
               subtitle: Text(item.message),
             ),
         ],

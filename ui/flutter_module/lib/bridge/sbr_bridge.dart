@@ -292,6 +292,23 @@ class SbrTrafficSnapshot {
   int get directUp => _trafficInteger(stats?['directUp'], 'directUp');
   int get directDown => _trafficInteger(stats?['directDown'], 'directDown');
 
+  List<SbrTrafficBucket> get buckets {
+    final raw = stats?['buckets'];
+    if (raw == null) return const [];
+    if (raw is! List) throw const FormatException('Invalid traffic buckets');
+    return List.unmodifiable(raw.map(SbrTrafficBucket.fromWire));
+  }
+
+  List<SbrTrafficRankRow> ranking(String category) {
+    final raw = stats?['rankings'];
+    if (raw == null) return const [];
+    if (raw is! Map) throw const FormatException('Invalid traffic rankings');
+    final rows = raw[category];
+    if (rows == null) return const [];
+    if (rows is! List) throw FormatException('Invalid traffic ranking: $category');
+    return List.unmodifiable(rows.map(SbrTrafficRankRow.fromWire));
+  }
+
   factory SbrTrafficSnapshot.fromWire(Object? value, String expectedPeriod) {
     final map = _wireMap(value, 'traffic snapshot');
     _checkSchema(map);
@@ -314,6 +331,38 @@ class SbrTrafficSnapshot {
       period: period,
       available: available,
       stats: available ? Map<String, Object?>.unmodifiable(_wireMap(rawStats, 'traffic.stats')) : null,
+    );
+  }
+}
+
+class SbrTrafficBucket {
+  const SbrTrafficBucket({required this.label, required this.proxy, required this.direct});
+  final String label;
+  final int proxy;
+  final int direct;
+  factory SbrTrafficBucket.fromWire(Object? value) {
+    final map = _wireMap(value, 'traffic bucket');
+    return SbrTrafficBucket(
+      label: _string(map['label'], 'traffic.bucket.label'),
+      proxy: _trafficInteger(map['proxy'], 'bucket.proxy'),
+      direct: _trafficInteger(map['direct'], 'bucket.direct'),
+    );
+  }
+}
+
+class SbrTrafficRankRow {
+  const SbrTrafficRankRow({required this.name, required this.up, required this.down, required this.requests});
+  final String name;
+  final int up;
+  final int down;
+  final int requests;
+  factory SbrTrafficRankRow.fromWire(Object? value) {
+    final map = _wireMap(value, 'traffic ranking');
+    return SbrTrafficRankRow(
+      name: _string(map['name'], 'traffic.ranking.name'),
+      up: _trafficInteger(map['up'], 'ranking.up'),
+      down: _trafficInteger(map['down'], 'ranking.down'),
+      requests: _trafficInteger(map['requests'], 'ranking.requests'),
     );
   }
 }
@@ -769,6 +818,10 @@ class SbrBridgeClient {
     return SbrLogsSnapshot.fromWire(
       await _methods.invokeMapMethod<String, Object?>('logs.snapshot'),
     );
+  }
+
+  Future<void> clearLogs() async {
+    await _methods.invokeMethod<bool>('logs.clear');
   }
 
   Future<SbrTrafficSnapshot> getTrafficSnapshot(String period) async {

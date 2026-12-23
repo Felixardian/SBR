@@ -214,6 +214,15 @@ void main() {
           'proxyDown': 1024,
           'directUp': 512,
           'directDown': 1024,
+          'buckets': [
+            {'label': '00', 'proxy': 100, 'direct': 50},
+            {'label': '01', 'proxy': 200, 'direct': 75},
+          ],
+          'rankings': {
+            'APP': [{'name': 'com.example.app', 'up': 10, 'down': 20, 'requests': 2}],
+            'HOST': [{'name': 'example.com', 'up': 30, 'down': 40, 'requests': 3}],
+            'POLICY': [{'name': 'proxy-a', 'up': 50, 'down': 60, 'requests': 4}],
+          },
         },
       }, 'today');
 
@@ -222,6 +231,11 @@ void main() {
       expect(snapshot.totalDown, 2048);
       expect(snapshot.proxyUp + snapshot.proxyDown, 1536);
       expect(snapshot.directUp + snapshot.directDown, 1536);
+      expect(snapshot.buckets.length, 2);
+      expect(snapshot.buckets.first.proxy, 100);
+      expect(snapshot.ranking('APP').single.name, 'com.example.app');
+      expect(snapshot.ranking('HOST').single.requests, 3);
+      expect(snapshot.ranking('POLICY').single.down, 60);
     });
 
     test('represents a missing traffic database without fabricated totals', () {
@@ -417,6 +431,23 @@ void main() {
       });
       expect(calls[2].arguments, {'profileId': 4, 'tag': 'remote-a'});
       expect(calls[3].arguments['tag'], 'geoip');
+    } finally {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, null);
+    }
+  });
+
+  test('logs clear uses the explicit host action', () async {
+    const channel = MethodChannel(sbrMethodChannelName);
+    final calls = <MethodCall>[];
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(channel, (call) async {
+      calls.add(call);
+      return true;
+    });
+    try {
+      await SbrBridgeClient(methods: channel).clearLogs();
+      expect(calls.map((call) => call.method), ['logs.clear']);
     } finally {
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
           .setMockMethodCallHandler(channel, null);
