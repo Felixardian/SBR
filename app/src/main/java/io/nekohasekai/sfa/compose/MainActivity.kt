@@ -69,6 +69,10 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import io.nekohasekai.sfa.database.Settings
 import io.nekohasekai.sfa.flutter.BoxHost
+import io.nekohasekai.sfa.flutter.FlutterReadOnlyBridge
+import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.embedding.engine.dart.DartExecutor
+import androidx.lifecycle.lifecycleScope
 import io.nekohasekai.sfa.flutter.BoxNodeSubscriptions
 import io.nekohasekai.sfa.flutter.BoxProfiles
 import io.nekohasekai.sfa.flutter.BoxRuleSets
@@ -136,6 +140,38 @@ import java.util.Locale
 
 class MainActivity : ComponentActivity() {
     internal lateinit var host: BoxHost
+    private var prismPreviewEngine: FlutterEngine? = null
+    private var prismPreviewBridge: FlutterReadOnlyBridge? = null
+
+    /** Create the preview engine lazily; it exists only while its Compose route is present. */
+    internal fun obtainPrismPreviewEngine(groupsViewModel: GroupsViewModel): FlutterEngine {
+        prismPreviewEngine?.let { return it }
+        check(::host.isInitialized) { "BoxHost must be initialized before opening Prism preview" }
+        val engine = FlutterEngine(this)
+        val bridge = FlutterReadOnlyBridge(
+            messenger = engine.dartExecutor.binaryMessenger,
+            host = host,
+            groupsViewModel = groupsViewModel,
+            profiles = BoxProfiles(applySelected = { host.applyProfile() }),
+            scope = lifecycleScope,
+        )
+        prismPreviewEngine = engine
+        prismPreviewBridge = bridge
+        engine.dartExecutor.executeDartEntrypoint(DartExecutor.DartEntrypoint.createDefault())
+        if (lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) {
+            engine.lifecycleChannel.appIsResumed()
+        }
+        return engine
+    }
+
+    internal fun releasePrismPreviewEngine(engine: FlutterEngine) {
+        if (prismPreviewEngine !== engine) return
+        prismPreviewBridge?.close()
+        prismPreviewBridge = null
+        engine.lifecycleChannel.appIsDetached()
+        engine.destroy()
+        prismPreviewEngine = null
+    }
 
     /** External entry points (share sheet, file open, sing-box:// deep
      *  link) land here; App collects and really imports them. A flow (not
@@ -337,8 +373,34 @@ class MainActivity : ComponentActivity() {
         // after rotation/process death must not re-import the same share.
         if (savedInstanceState == null) handleExternalIntent(intent)
     }
-    override fun onResume() { super.onResume(); if (::host.isInitialized) host.updateForeground(true) }
-    override fun onPause() { super.onPause(); if (::host.isInitialized) host.updateForeground(false) }
+    override fun onResume() {
+        super.onResume()
+        if (::host.isInitialized) host.updateForeground(true)
+        prismPreviewEngine?.lifecycleChannel?.appIsResumed()
+    }
+
+    override fun onPause() {
+        prismPreviewEngine?.lifecycleChannel?.appIsInactive()
+        super.onPause()
+        if (::host.isInitialized) host.updateForeground(false)
+    }
+
+    override fun onStop() {
+        prismPreviewEngine?.lifecycleChannel?.appIsPaused()
+        super.onStop()
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        prismPreviewEngine?.lifecycleChannel?.let { channel ->
+            if (hasFocus) channel.aWindowIsFocused() else channel.noWindowsAreFocused()
+        }
+    }
+
+    override fun onDestroy() {
+        prismPreviewEngine?.let(::releasePrismPreviewEngine)
+        super.onDestroy()
+    }
 }
 
 class ShareActivity : ComponentActivity() {
@@ -819,6 +881,7 @@ private sealed interface Dest {
     data object Traffic : Dest
     data object Connections : Dest
     data object Logs : Dest
+    data object PrismPreview : Dest
     data class Form(val kind: String, val index: Int?) : Dest
     data class ProfileInput(val kind: String) : Dest
     data class NodeImport(val initial: String = "") : Dest
@@ -1222,7 +1285,8 @@ private fun App(host: BoxHost, externalIntents: MutableStateFlow<Intent?>) {
             if (dest != null) {
                 Box(Modifier.fillMaxSize().pageBackground()) {
                     DestinationPage(
-                        dest = dest, config = config, profiles = profiles, selectedId = selectedId,
+                        dest = dest, host = host, groupsViewModel = groupsVm,
+                        config = config, profiles = profiles, selectedId = selectedId,
                         status = status, providerInfo = providerInfo, profilesApi = profilesApi,
                         onBack = ::pop, onPush = ::push,
                         onSaveRoot = { root, popAfter -> saveRoot(root, popAfter) },
@@ -1320,7 +1384,8 @@ private fun RowScope.BottomBarItems(tab: Int, onSelect: (Int) -> Unit) {
 
 @Composable
 private fun DestinationPage(
-    dest: Dest, config: ConfigInfo, profiles: List<Profile>, selectedId: Long,
+    dest: Dest, host: BoxHost, groupsViewModel: GroupsViewModel,
+    config: ConfigInfo, profiles: List<Profile>, selectedId: Long,
     status: Status, providerInfo: Map<String, ProviderInfo>, profilesApi: BoxProfiles,
     onBack: () -> Unit, onPush: (Dest) -> Unit,
     onSaveRoot: (JSONObject, Boolean) -> Unit, onSaveRootQuiet: (JSONObject) -> Unit,
@@ -1395,6 +1460,7 @@ private fun DestinationPage(
         Dest.Traffic -> TrafficPage(onBack = onBack)
         Dest.Connections -> ConnectionsPage(status, onBack = onBack)
         Dest.Logs -> LogsPage(status, onBack = onBack)
+        Dest.PrismPreview -> FlutterPreviewPage(host, groupsViewModel, onBack)
         Dest.JsonEditor -> {
             val current = profiles.firstOrNull { it.id == selectedId }
             // Read off the main thread; a failed read is shown as such,
@@ -2415,6 +2481,10 @@ private fun ToolsPage(onOpenPage: (Dest) -> Unit) {
             IconRow(MiuixIcons.Settings, StashColors.secondary, "设置") { onOpenPage(Dest.Tool("settings")) }
             Hairline(58)
             IconRow(MiuixIcons.Info, StashColors.blue, "关于", com.sbr.box.BuildConfig.VERSION_NAME) { onOpenPage(Dest.Tool("about")) }
+            Hairline(58)
+            IconRow(MiuixIcons.Info, StashColors.blue, "Prism UI 预览", "只读实验页面") {
+                onOpenPage(Dest.PrismPreview)
+            }
         }
     }
 }
