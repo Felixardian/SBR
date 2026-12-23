@@ -4,7 +4,7 @@ import 'dart:convert';
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart' as material;
 import 'package:flutter/widgets.dart';
-import 'package:sbr_flutter_ui/bridge/sbr_bridge.dart';
+import 'package:prism_ui/prism_ui.dart';
 
 class DnsRulesEditor extends StatefulWidget {
   const DnsRulesEditor({
@@ -65,9 +65,11 @@ class _DnsRulesEditorState extends State<DnsRulesEditor> {
     final condition = conditionKeys.isEmpty
         ? '无条件'
         : conditionKeys.take(3).join(' · ');
-    return [if (action != null && action.isNotEmpty) action,
+    return [
+      if (action != null && action.isNotEmpty) action,
       if (target != null && target.toString().isNotEmpty) target.toString(),
-      condition].join('  ·  ');
+      condition,
+    ].join('  ·  ');
   }
 
   Future<String?> _editRule(String title, String initial) async {
@@ -152,7 +154,7 @@ class _DnsRulesEditorState extends State<DnsRulesEditor> {
       context: context,
       builder: (dialogContext) => material.AlertDialog(
         title: const Text('删除 DNS 规则'),
-        content: const Text('删除后可通过原生 DNS 规则页面的撤销入口恢复。'),
+        content: const Text('Prism 页面暂不提供撤销。需要使用撤销功能时，请在原生 DNS 规则页面执行删除。'),
         actions: [
           material.TextButton(
             onPressed: () => Navigator.pop(dialogContext, false),
@@ -211,9 +213,12 @@ class _DnsRulesEditorState extends State<DnsRulesEditor> {
                 color: material.Theme.of(context).colorScheme.surfaceContainer,
                 child: material.ListTile(
                   title: Text('规则 ${entry.key + 1}'),
-                  subtitle: Text(_summary(entry.value),
-                    maxLines: 2, overflow: TextOverflow.ellipsis),
-                  trailing: Wrap(mainAxisSize: MainAxisSize.min, children: [
+                  subtitle: Text(
+                    _summary(entry.value),
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  trailing: Wrap(children: [
                     material.IconButton(
                       tooltip: '编辑 JSON',
                       onPressed: widget.saving
