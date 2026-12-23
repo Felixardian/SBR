@@ -53,6 +53,7 @@ class _SbrHomePreviewState extends State<SbrHomePreview> {
   Object? _error;
   bool _loading = true;
   bool _showProfiles = false;
+  final Set<String> _expandedGroups = <String>{};
 
   @override
   void initState() {
@@ -276,15 +277,46 @@ class _SbrHomePreviewState extends State<SbrHomePreview> {
                       )
                     : Column(
                         children: [
-                          for (final group in snapshot.groups.groups)
-                            ListRow(
-                              title: Text(group.tag),
-                              subtitle: Text(_groupSummary(group)),
-                              trailing: Text(
-                                group.selected.isEmpty ? '—' : group.selected,
-                                style: TextStyle(color: colors.onSurfaceVariant),
+                          for (final group in snapshot.groups.groups) ...[
+                            GestureDetector(
+                              behavior: HitTestBehavior.opaque,
+                              onTap: () => setState(() {
+                                if (!_expandedGroups.add(group.tag)) {
+                                  _expandedGroups.remove(group.tag);
+                                }
+                              }),
+                              child: ListRow(
+                                title: Text(group.tag),
+                                subtitle: Text(_groupSummary(group)),
+                                trailing: Text(
+                                  _expandedGroups.contains(group.tag) ? '⌃' : '⌄',
+                                  style: TextStyle(color: colors.onSurfaceVariant),
+                                ),
                               ),
                             ),
+                            if (_expandedGroups.contains(group.tag))
+                              for (final item in group.items)
+                                Padding(
+                                  padding: const EdgeInsets.only(left: 18),
+                                  child: ListRow(
+                                    title: Text(item.tag),
+                                    subtitle: Text(item.displayType),
+                                    trailing: Text(
+                                      item.tag == group.selected
+                                          ? '当前'
+                                          : item.urlTestDelay > 0
+                                              ? '${item.urlTestDelay} ms'
+                                              : '—',
+                                      style: TextStyle(
+                                        color: item.tag == group.selected
+                                            ? colors.primary
+                                            : colors.onSurfaceVariant,
+                                        fontSize: 12,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                          ],
                         ],
                       ),
               ),
