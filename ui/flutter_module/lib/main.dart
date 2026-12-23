@@ -1288,18 +1288,19 @@ class _GeneralConfigEditorState extends State<GeneralConfigEditor> {
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Text(label, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
         const SizedBox(height: 6),
-        DropdownButtonFormField<String>(
-          value: current,
+        material.DropdownButtonFormField<String>(
+          key: ValueKey(key + current),
+          initialValue: current,
           isExpanded: true,
           items: [
-            const DropdownMenuItem(value: '', child: Text('未设置')),
+            const material.DropdownMenuItem(value: '', child: Text('未设置')),
             for (final item in values.where((item) => item.isNotEmpty))
-              DropdownMenuItem(value: item, child: Text(item, overflow: TextOverflow.ellipsis)),
+              material.DropdownMenuItem(value: item, child: Text(item, overflow: TextOverflow.ellipsis)),
           ],
           onChanged: widget.saving ? null : (value) {
             if (value != null) setState(() => changes[key] = value);
           },
-          decoration: const InputDecoration(isDense: true, border: OutlineInputBorder()),
+          decoration: const material.InputDecoration(isDense: true, border: material.OutlineInputBorder()),
         ),
       ]),
     );
@@ -1307,7 +1308,7 @@ class _GeneralConfigEditorState extends State<GeneralConfigEditor> {
 
   Widget boolField(String label, String key) {
     final value = changes[key] as bool? ?? (readPath(key) == true);
-    return SwitchListTile(
+    return material.SwitchListTile(
       contentPadding: const EdgeInsets.symmetric(horizontal: 16),
       title: Text(label, style: const TextStyle(fontSize: 15)),
       value: value,
@@ -1330,7 +1331,7 @@ class _GeneralConfigEditorState extends State<GeneralConfigEditor> {
         const SizedBox(height: 8),
         Surface(color: colors.surfaceContainer, child: Column(children: [
           enumField('日志级别', 'log.level', const ['panic', 'fatal', 'error', 'warn', 'info', 'debug', 'trace']),
-          const Divider(height: 1),
+          const material.Divider(height: 1),
           boolField('日志时间戳', 'log.timestamp'),
         ])),
         const SizedBox(height: 18),
