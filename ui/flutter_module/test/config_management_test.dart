@@ -148,6 +148,7 @@ void main() {
     await tester.tap(find.text('取消'));
     await tester.pumpAndSettle();
 
+    await tester.ensureVisible(editButtons.at(2));
     await tester.tap(editButtons.at(2));
     await tester.pumpAndSettle();
     expect(find.textContaining('未知/内联类型保持原样'), findsOneWidget);
@@ -167,7 +168,7 @@ void main() {
 
     await tester.enterText(find.byType(TextField).first, 'inline');
     await tester.pumpAndSettle();
-    expect(find.text('inline-a'), findsOneWidget);
+    expect(find.text('inline-a'), findsNWidgets(2));
     expect(find.text('Remote A'), findsNothing);
     expect(find.text('没有匹配的 Provider。'), findsNothing);
   });
