@@ -1801,10 +1801,12 @@ private fun HomePage(
                 }
                 .getOrNull()
         }
-        val domestic = kotlinx.coroutines.async { query(domesticGroup?.tag) }
-        val foreign = kotlinx.coroutines.async { query(foreignGroup?.tag) }
-        domesticExit = domestic.await()
-        foreignExit = foreign.await()
+        kotlinx.coroutines.coroutineScope {
+            val domestic = kotlinx.coroutines.async { query(domesticGroup?.tag) }
+            val foreign = kotlinx.coroutines.async { query(foreignGroup?.tag) }
+            domesticExit = domestic.await()
+            foreignExit = foreign.await()
+        }
         exitLoading = false
         exitFailed = domesticExit == null && foreignExit == null &&
             (domesticGroup != null || foreignGroup != null)
