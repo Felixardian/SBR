@@ -37,6 +37,10 @@ class SbrProfileSummary {
 
   int get id => _integer(fields['id'], 'profile.id');
   String get name => _string(fields['name'], 'profile.name');
+  bool get isRemote => fields['remote'] == true;
+  bool get isDefault => fields['default'] == true;
+  bool get autoUpdate => fields['autoUpdate'] == true;
+  int get updateInterval => _integer(fields['interval'], 'profile.interval');
 }
 
 class SbrGroupItem {
