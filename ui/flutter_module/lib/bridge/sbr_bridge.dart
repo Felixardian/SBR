@@ -200,6 +200,59 @@ class SbrHomeSnapshot {
   }
 }
 
+class SbrTrafficSnapshot {
+  const SbrTrafficSnapshot({
+    required this.period,
+    required this.available,
+    required this.stats,
+  });
+
+  final String period;
+  final bool available;
+  final WireMap? stats;
+
+  int get totalUp => _trafficInteger(stats?['totalUp'], 'totalUp');
+  int get totalDown => _trafficInteger(stats?['totalDown'], 'totalDown');
+  int get proxyUp => _trafficInteger(stats?['proxyUp'], 'proxyUp');
+  int get proxyDown => _trafficInteger(stats?['proxyDown'], 'proxyDown');
+  int get directUp => _trafficInteger(stats?['directUp'], 'directUp');
+  int get directDown => _trafficInteger(stats?['directDown'], 'directDown');
+
+  factory SbrTrafficSnapshot.fromWire(Object? value, String expectedPeriod) {
+    final map = _wireMap(value, 'traffic snapshot');
+    _checkSchema(map);
+    final period = _string(map['period'], 'traffic.period');
+    if (period != expectedPeriod) {
+      throw FormatException('Unexpected traffic period: $period');
+    }
+    if (map['available'] is! bool) {
+      throw const FormatException('Invalid traffic availability');
+    }
+    final available = map['available'] as bool;
+    final rawStats = map['stats'];
+    if (available && rawStats is! Map) {
+      throw const FormatException('Expected traffic stats when available');
+    }
+    if (!available && rawStats != null) {
+      throw const FormatException('Unavailable traffic snapshot must not contain stats');
+    }
+    return SbrTrafficSnapshot(
+      period: period,
+      available: available,
+      stats: available ? Map.unmodifiable(_wireMap(rawStats, 'traffic.stats')) : null,
+    );
+  }
+}
+
+int _trafficInteger(Object? value, String field) {
+  if (value is int) return value;
+  if (value is num && value >= 0 && value <= 0x7fffffffffffffff) {
+    return value.toInt();
+  }
+  if (value == null) return 0;
+  throw FormatException('Expected non-negative integer for traffic.$field');
+}
+
 class SbrBridgeEvent {
   const SbrBridgeEvent({
     required this.sequence,
@@ -290,6 +343,17 @@ class SbrBridgeClient {
     final map = _wireMap(result, 'profiles response');
     _checkSchema(map);
     return SbrProfilesSnapshot.fromWire(map['profiles']);
+  }
+
+  Future<SbrTrafficSnapshot> getTrafficSnapshot(String period) async {
+    if (!const {'today', 'week', 'month'}.contains(period)) {
+      throw ArgumentError.value(period, 'period');
+    }
+    final result = await _methods.invokeMapMethod<String, Object?>(
+      'traffic.snapshot',
+      {'period': period},
+    );
+    return SbrTrafficSnapshot.fromWire(result, period);
   }
 
   Stream<SbrBridgeEvent> events() => _events
