@@ -1,5 +1,9 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
 import 'package:flutter/widgets.dart';
 import 'package:prism_ui/prism_ui.dart';
+import 'package:sbr_flutter_ui/bridge/sbr_bridge.dart';
 
 void main() => runApp(const SbrPreviewApp());
 
@@ -43,19 +47,117 @@ class SbrHomePreview extends StatefulWidget {
 }
 
 class _SbrHomePreviewState extends State<SbrHomePreview> {
-  bool _running = false;
+  final SbrBridgeClient _bridge = SbrBridgeClient();
+  final SbrSequenceGate _sequenceGate = SbrSequenceGate();
+  StreamSubscription<SbrBridgeEvent>? _events;
+  SbrHomeSnapshot? _snapshot;
+  Object? _error;
+  bool _loading = true;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_connect());
+  }
+
+  Future<void> _connect() async {
+    if (mounted) {
+      setState(() {
+        _loading = true;
+        _error = null;
+      });
+    }
+    await _events?.cancel();
+    try {
+      // The native StateFlows replay their latest values to a new listener.
+      // Fetching the snapshot first and subscribing second therefore closes
+      // the gap without allowing an older snapshot to overwrite newer events.
+      final snapshot = await _bridge.getHomeSnapshot();
+      if (!mounted) return;
+      _sequenceGate.reset(snapshot.sequence);
+      setState(() {
+        _snapshot = snapshot;
+        _loading = false;
+      });
+      _events = _bridge.events().listen(
+        _applyEvent,
+        onError: (Object error, StackTrace stack) {
+          if (!mounted) return;
+          setState(() => _error = error);
+        },
+      );
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _loading = false;
+        _error = error;
+      });
+    }
+  }
+
+  void _applyEvent(SbrBridgeEvent event) {
+    if (!_sequenceGate.accept(event) || !mounted) return;
+    final current = _snapshot;
+    if (current == null) return;
+    try {
+      switch (event.name) {
+        case 'runtime.status':
+          final status = event.payload['status'];
+          if (status is! String ||
+              !const {'Stopped', 'Starting', 'Started', 'Stopping'}
+                  .contains(status)) {
+            throw FormatException('Invalid runtime.status event payload');
+          }
+          setState(() => _snapshot = current.copyWith(runtimeStatus: status));
+        case 'groups.snapshot':
+          final groups = SbrGroupsSnapshot.fromWire(event.payload);
+          setState(() => _snapshot = current.copyWith(groups: groups));
+        case 'profile.selection':
+          unawaited(_refreshProfiles());
+      }
+    } catch (error) {
+      setState(() => _error = error);
+    }
+  }
+
+  Future<void> _refreshProfiles() async {
+    try {
+      final profiles = await _bridge.getProfilesSnapshot();
+      if (!mounted || _snapshot == null) return;
+      setState(() => _snapshot = _snapshot!.copyWith(profiles: profiles));
+    } catch (error) {
+      if (mounted) setState(() => _error = error);
+    }
+  }
+
+  @override
+  void dispose() {
+    unawaited(_events?.cancel());
+    super.dispose();
+  }
+
+  String _statusLabel(String status) => switch (status) {
+        'Started' => '运行中',
+        'Starting' => '正在启动',
+        'Stopping' => '正在停止',
+        _ => '未运行',
+      };
 
   @override
   Widget build(BuildContext context) {
     final colors = context.colorScheme;
+    final snapshot = _snapshot;
+    final selectedProfile = snapshot?.profiles.profiles
+        .where((profile) => profile.id == snapshot.profiles.selectedProfileId)
+        .firstOrNull;
 
     return Surface(
       color: colors.surface,
       child: SafeArea(
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.fromLTRB(20, 18, 20, 32),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+        child: RefreshIndicator(
+          onRefresh: _connect,
+          child: ListView(
+            padding: const EdgeInsets.fromLTRB(20, 18, 20, 32),
             children: [
               const Text(
                 'Singbox R',
@@ -67,80 +169,96 @@ class _SbrHomePreviewState extends State<SbrHomePreview> {
                 style: TextStyle(color: colors.onSurfaceVariant, fontSize: 14),
               ),
               const SizedBox(height: 28),
-              Text(
-                '服务',
-                style: TextStyle(
-                  color: colors.onSurfaceVariant,
-                  fontSize: 13,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
+              _sectionLabel('服务', colors),
               const SizedBox(height: 10),
               Surface(
                 color: colors.surfaceContainer,
                 child: ListRow(
                   title: const Text('运行状态'),
-                  subtitle: Text(_running ? '运行中' : '未运行'),
-                  trailing: Switch(
-                    value: _running,
-                    onChanged: (value) => setState(() => _running = value),
+                  subtitle: Text(
+                    snapshot == null ? (_loading ? '正在连接宿主…' : '状态不可用') :
+                        _statusLabel(snapshot.runtimeStatus),
+                  ),
+                  trailing: snapshot == null && _loading
+                      ? const SizedBox(
+                          width: 18,
+                          height: 18,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : Icon(
+                          snapshot?.runtimeStatus == 'Started'
+                              ? Icons.check_circle
+                              : Icons.circle_outlined,
+                          color: snapshot?.runtimeStatus == 'Started'
+                              ? colors.primary
+                              : colors.onSurfaceVariant,
+                        ),
+                ),
+              ),
+              const SizedBox(height: 24),
+              _sectionLabel('配置', colors),
+              const SizedBox(height: 10),
+              Surface(
+                color: colors.surfaceContainer,
+                child: ListRow(
+                  title: const Text('当前配置'),
+                  subtitle: Text(selectedProfile?.name ??
+                      (snapshot?.profiles.selectionState == 'missing'
+                          ? '所选配置不存在'
+                          : '未选择配置')),
+                  trailing: Text(
+                    selectedProfile == null ? '—' : '已选择',
+                    style: TextStyle(color: colors.onSurfaceVariant),
                   ),
                 ),
               ),
               const SizedBox(height: 24),
-              Text(
-                '配置',
-                style: TextStyle(
-                  color: colors.onSurfaceVariant,
-                  fontSize: 13,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
+              _sectionLabel('代理组', colors),
               const SizedBox(height: 10),
               Surface(
                 color: colors.surfaceContainer,
-                child: const ListRow(
-                  title: Text('当前配置'),
-                  subtitle: Text('默认配置'),
-                  trailing: Text('已选择'),
-                ),
+                child: snapshot == null || snapshot.groups.groups.isEmpty
+                    ? Padding(
+                        padding: const EdgeInsets.all(16),
+                        child: Text(
+                          snapshot?.groups.isLoading == true
+                              ? '正在读取代理组…'
+                              : '暂无代理组',
+                          style: TextStyle(color: colors.onSurfaceVariant),
+                        ),
+                      )
+                    : Column(
+                        children: [
+                          for (final group in snapshot.groups.groups)
+                            ListRow(
+                              title: Text(group.tag),
+                              subtitle: Text(group.displayType),
+                              trailing: Text(
+                                group.selected.isEmpty ? '—' : group.selected,
+                                style: TextStyle(color: colors.onSurfaceVariant),
+                              ),
+                            ),
+                        ],
+                      ),
               ),
-              const SizedBox(height: 24),
-              Text(
-                '运行概览',
-                style: TextStyle(
-                  color: colors.onSurfaceVariant,
-                  fontSize: 13,
-                  fontWeight: FontWeight.w600,
+              if (_error != null) ...[
+                const SizedBox(height: 18),
+                Text(
+                  '宿主连接或数据读取失败：$_error',
+                  style: TextStyle(color: colors.error, fontSize: 12),
                 ),
-              ),
-              const SizedBox(height: 10),
-              Surface(
-                color: colors.surfaceContainer,
-                child: const Column(
-                  children: [
-                    ListRow(
-                      title: Text('活动连接'),
-                      trailing: Text('0'),
-                    ),
-                    ListRow(
-                      title: Text('上行流量'),
-                      trailing: Text('0 B'),
-                    ),
-                    ListRow(
-                      title: Text('下行流量'),
-                      trailing: Text('0 B'),
-                    ),
-                  ],
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: TextButton(
+                    onPressed: _connect,
+                    child: const Text('重新连接'),
+                  ),
                 ),
-              ),
+              ],
               const SizedBox(height: 18),
               Text(
-                '界面预览：数据为本地演示状态，尚未连接 SBR 的 BoxHost 或 Rust Hub。',
-                style: TextStyle(
-                  color: colors.onSurfaceVariant,
-                  fontSize: 12,
-                ),
+                '只读界面：服务控制、配置切换和代理组选择仍由原生 Compose 页面负责。',
+                style: TextStyle(color: colors.onSurfaceVariant, fontSize: 12),
               ),
             ],
           ),
@@ -148,6 +266,15 @@ class _SbrHomePreviewState extends State<SbrHomePreview> {
       ),
     );
   }
+
+  Widget _sectionLabel(String label, dynamic colors) => Text(
+        label,
+        style: TextStyle(
+          color: colors.onSurfaceVariant,
+          fontSize: 13,
+          fontWeight: FontWeight.w600,
+        ),
+      );
 }
 
 class SbrUiLocalizations extends UiLocalizations {
