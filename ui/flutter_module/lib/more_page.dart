@@ -114,7 +114,7 @@ extension _SbrMorePage on _SbrHomePageState {
             .where((profile) => profile.id == profileId)
             .map((profile) => profile.name)
             .firstOrNull ?? '配置';
-        return LegacyToolPage(
+        return ToolDetailPage(
           key: ValueKey('tool-$_moreRoute-$profileId'),
           route: _moreRoute!,
           bridge: _bridge,

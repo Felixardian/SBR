@@ -20,7 +20,7 @@ import 'package:sbr_flutter_ui/rulesets_page.dart';
 import 'package:sbr_flutter_ui/nodes_page.dart';
 import 'package:sbr_flutter_ui/groups_page.dart';
 import 'package:sbr_flutter_ui/system_settings_page.dart';
-import 'package:sbr_flutter_ui/legacy_tools_page.dart';
+import 'package:sbr_flutter_ui/tool_detail_page.dart';
 
 part 'app_shell.dart';
 part 'profile_domain.dart';

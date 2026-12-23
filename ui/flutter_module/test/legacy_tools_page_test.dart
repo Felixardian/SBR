@@ -3,7 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sbr_flutter_ui/bridge/sbr_bridge.dart';
-import 'package:sbr_flutter_ui/legacy_tools_page.dart';
+import 'package:sbr_flutter_ui/tool_detail_page.dart';
 
 const _profileResponse = <String, Object?>{
   'schemaVersion': 1,
@@ -51,7 +51,7 @@ void main() {
     });
 
     await tester.pumpWidget(MaterialApp(
-      home: LegacyToolPage(
+      home: ToolDetailPage(
         route: route,
         bridge: SbrBridgeClient(methods: channel),
         onBack: () {},
