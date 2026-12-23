@@ -17,6 +17,7 @@ import 'package:sbr_flutter_ui/inbounds_editor.dart';
 import 'package:sbr_flutter_ui/route_rules_editor.dart';
 import 'package:sbr_flutter_ui/providers_page.dart';
 import 'package:sbr_flutter_ui/rulesets_page.dart';
+import 'package:sbr_flutter_ui/nodes_page.dart';
 
 class _QrScannerPage extends material.StatefulWidget {
   const _QrScannerPage();
@@ -1981,13 +1982,21 @@ class _SbrHomePreviewState extends State<SbrHomePreview> {
 
   Widget _buildMore(dynamic colors) {
     if (_moreRoute == 'theme') return _buildThemeSettings();
-    if (_moreRoute == 'providers' || _moreRoute == 'rulesets') {
+    if (_moreRoute == 'providers' || _moreRoute == 'rulesets' || _moreRoute == 'nodes') {
       final profileId = _snapshot?.profiles.selectedProfileId ?? -1;
       if (profileId <= 0) {
         return ListView(padding: const EdgeInsets.all(20), children: [
           GestureDetector(onTap: () => setState(() => _moreRoute = null), child: const Text('‹ 更多功能')),
           _emptyPanel('请先创建并选择一个配置。', colors),
         ]);
+      }
+      if (_moreRoute == 'nodes') {
+        return NodeManagementPage(
+          key: ValueKey('nodes-$profileId'),
+          bridge: _bridge,
+          profileId: profileId,
+          onBack: () => setState(() => _moreRoute = null),
+        );
       }
       if (_moreRoute == 'providers') {
         return ProviderManagementPage(
@@ -2129,6 +2138,8 @@ class _SbrHomePreviewState extends State<SbrHomePreview> {
             GestureDetector(behavior: HitTestBehavior.opaque, onTap: () => unawaited(_openMoreRoute('logs')),
               child: const ListRow(title: Text('运行日志'), subtitle: Text('实时日志、搜索与暂停查看'), trailing: Text('查看'))),
 
+            GestureDetector(behavior: HitTestBehavior.opaque, onTap: () => unawaited(_openMoreRoute('nodes')),
+              child: const ListRow(title: Text('本地节点'), subtitle: Text('节点列表、JSON 编辑、排序与删除'), trailing: Text('管理'))),
             GestureDetector(behavior: HitTestBehavior.opaque, onTap: () => unawaited(_openMoreRoute('providers')),
               child: const ListRow(title: Text('节点订阅 / Providers'), subtitle: Text('订阅导入、编辑、分组、更新与节点状态'), trailing: Text('管理'))),
             GestureDetector(behavior: HitTestBehavior.opaque, onTap: () => unawaited(_openMoreRoute('rulesets')),
