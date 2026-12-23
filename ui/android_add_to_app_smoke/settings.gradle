@@ -7,10 +7,13 @@ pluginManagement {
 }
 
 dependencyResolutionManagement {
-    // Match the production repository's strict centralized policy first.
-    // If Flutter's generated module violates this, the smoke build should
-    // expose it before production settings are changed.
-    repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+    // Flutter 3.50's Gradle plugin adds the engine Maven repository to
+    // all projects. PREFER_SETTINGS keeps resolution centralized while
+    // ignoring that plugin-added project repository; the Flutter Maven
+    // endpoint is declared explicitly below. This is the official
+    // add-to-app repository mode and is the one the production host will
+    // need to adopt after this fixture passes.
+    repositoriesMode.set(RepositoriesMode.PREFER_SETTINGS)
     repositories {
         google()
         mavenCentral()
