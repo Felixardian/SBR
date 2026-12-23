@@ -30,7 +30,11 @@ on:
       - "app/src/test/java/io/nekohasekai/sfa/flutter/**"
       - "app/src/main/java/io/nekohasekai/sfa/flutter/**"
       - "app/src/main/java/io/nekohasekai/sfa/compose/**"
+      - "app/src/main/java/io/nekohasekai/sfa/backend/log/**"
+      - "app/src/main/java/io/nekohasekai/sfa/backend/connections/**"
       - "app/src/test/java/io/nekohasekai/sfa/compose/**"
+      - "app/src/test/java/io/nekohasekai/sfa/backend/log/**"
+      - "app/src/test/java/io/nekohasekai/sfa/backend/connections/**"
       - "gradle.properties"
       - ".github/workflows/prism-ui.yml"
   workflow_dispatch:
@@ -43,9 +47,10 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  flutter-module:
+  flutter-validation:
+    name: Flutter analyze and tests
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v5
         with:
@@ -69,6 +74,25 @@ jobs:
         working-directory: ui/flutter_module
         run: flutter test --reporter expanded
 
+  android-validation:
+    name: Android host builds and tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: "3.50.1"
+          channel: stable
+          cache: true
+
+      - name: Resolve Flutter dependencies for add-to-app
+        working-directory: ui/flutter_module
+        run: flutter pub get
+
       - uses: actions/setup-java@v5
         with:
           distribution: temurin
@@ -91,18 +115,18 @@ jobs:
 
       - name: Configure Flutter SDK for isolated add-to-app host
         run: |
-          printf 'flutter.sdk=%s\n' "$FLUTTER_ROOT" > ui/android_add_to_app_smoke/local.properties
+          printf 'flutter.sdk=%s\\n' "$FLUTTER_ROOT" > ui/android_add_to_app_smoke/local.properties
 
       - name: Build isolated Kotlin host with embedded Flutter module
         run: |
-          ./gradlew -p ui/android_add_to_app_smoke :app:assembleDebug \
-            --no-daemon --console=plain --max-workers=2 \
+          ./gradlew -p ui/android_add_to_app_smoke :app:assembleDebug \\
+            --build-cache --no-daemon --console=plain --max-workers=2 \\
             '-Dorg.gradle.jvmargs=-Xmx4g -Dfile.encoding=UTF-8'
 
       - name: Compile SBR host and run unit tests with Flutter module
         run: |
           export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/28.0.13004108"
-          ./gradlew --build-cache :app:compileOtherDebugKotlin :app:testOtherDebugUnitTest \
-            -Parm64Only=true --no-daemon --console=plain --max-workers=2 \
-            '-Dorg.gradle.jvmargs=-Xmx4g -Dfile.encoding=UTF-8' \
+          ./gradlew --build-cache :app:compileOtherDebugKotlin :app:testOtherDebugUnitTest \\
+            -Parm64Only=true --no-daemon --console=plain --max-workers=2 \\
+            '-Dorg.gradle.jvmargs=-Xmx4g -Dfile.encoding=UTF-8' \\
             -Pkotlin.compiler.execution.strategy=in-process
