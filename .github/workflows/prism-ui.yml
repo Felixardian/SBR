@@ -9,6 +9,8 @@ on:
       - "gradle/wrapper/gradle-wrapper.properties"
       - "settings.gradle.kts"
       - "app/build.gradle.kts"
+      - "app/src/test/java/io/nekohasekai/sfa/flutter/**"
+      - "app/src/main/java/io/nekohasekai/sfa/flutter/**"
       - "gradle.properties"
       - ".github/workflows/prism-ui.yml"
   pull_request:
