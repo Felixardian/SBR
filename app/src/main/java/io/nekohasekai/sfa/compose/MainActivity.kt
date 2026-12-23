@@ -8,6 +8,9 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import io.flutter.embedding.android.FlutterFragment
+import io.flutter.embedding.android.FlutterFragmentActivity
+import io.flutter.embedding.engine.FlutterEngineCache
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -144,7 +147,8 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-class MainActivity : ComponentActivity() {
+class MainActivity : FlutterFragmentActivity() {
+    companion object { private const val FLUTTER_ENGINE_ID = "sbr-root-engine" }
     internal lateinit var host: BoxHost
     private var prismPreviewEngine: FlutterEngine? = null
     private var prismPreviewBridge: FlutterReadOnlyBridge? = null
@@ -244,6 +248,7 @@ class MainActivity : ComponentActivity() {
         )
         prismPreviewEngine = engine
         prismPreviewBridge = bridge
+        FlutterEngineCache.getInstance().put(FLUTTER_ENGINE_ID, engine)
         engine.dartExecutor.executeDartEntrypoint(DartExecutor.DartEntrypoint.createDefault())
         if (lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) {
             engine.lifecycleChannel.appIsResumed()
@@ -255,7 +260,7 @@ class MainActivity : ComponentActivity() {
         if (prismPreviewEngine !== engine) return
         prismPreviewBridge?.close()
         prismPreviewBridge = null
-        engine.lifecycleChannel.appIsDetached()
+        FlutterEngineCache.getInstance().remove(FLUTTER_ENGINE_ID)
         engine.destroy()
         prismPreviewEngine = null
     }
@@ -272,9 +277,22 @@ class MainActivity : ComponentActivity() {
         if (action == Intent.ACTION_SEND || action == Intent.ACTION_SEND_MULTIPLE ||
             (action == Intent.ACTION_VIEW && scheme in setOf("sing-box", "file", "content"))
         ) {
-            externalIntents.value = Intent(intent)
-            // Consume so a config-change recreation does not import twice.
+            val incoming = Intent(intent)
             setIntent(Intent(Intent.ACTION_MAIN))
+            lifecycleScope.launch {
+                handleExternalImport(
+                    this@MainActivity,
+                    incoming,
+                    onSharedContent = ::queueFlutterImport,
+                    onError = { error ->
+                        android.widget.Toast.makeText(
+                            this@MainActivity,
+                            friendlyError(error, "导入失败"),
+                            android.widget.Toast.LENGTH_LONG,
+                        ).show()
+                    },
+                )
+            }
         }
     }
 
@@ -399,63 +417,13 @@ class MainActivity : ComponentActivity() {
         host.reportError = { message -> Snack.show(friendlyError(IllegalStateException(message), "启动失败")) }
         host.updateForeground(true)
         ThemeState.load(applicationContext)
-        setContent {
-            // ThemeController drives the whole colorScheme: Monet modes read
-            // the system palette (keyColor = null), plain modes use the
-            // Stash light/dark schemes tinted by the accent preset.
-            val controller = remember(
-                ThemeState.mode, ThemeState.monet, ThemeState.accentIndex, ThemeState.pureBlack,
-            ) {
-                ThemeController(
-                    colorSchemeMode = when {
-                        ThemeState.monet && ThemeState.mode == "light" -> ColorSchemeMode.MonetLight
-                        ThemeState.monet && ThemeState.mode == "dark" -> ColorSchemeMode.MonetDark
-                        ThemeState.monet -> ColorSchemeMode.MonetSystem
-                        ThemeState.mode == "light" -> ColorSchemeMode.Light
-                        ThemeState.mode == "dark" -> ColorSchemeMode.Dark
-                        else -> ColorSchemeMode.System
-                    },
-                    lightColors = lightColorScheme(
-                        primary = ThemeState.accent, primaryVariant = ThemeState.accent,
-                        background = Color(0xFFF0F7FA), surface = Color(0xFFF0F7FA),
-                        surfaceVariant = Color.White, surfaceContainer = Color.White,
-                        surfaceContainerHigh = Color.White,
-                        onSurface = Color.Black, onSurfaceVariantSummary = IosTokens.lightSecondary,
-                        dividerLine = IosTokens.lightSeparator,
-                    ),
-                    darkColors = darkColorScheme(
-                        primary = ThemeState.accent, primaryVariant = ThemeState.accent,
-                        background = Color.Black,
-                        surface = if (ThemeState.pureBlack) Color.Black else Color(0xFF242424),
-                        surfaceVariant = Color(0xFF242424),
-                        surfaceContainer = if (ThemeState.pureBlack) Color(0xFF1C1C1E) else Color(0xFF2C2C2E),
-                        surfaceContainerHigh = Color(0xFF2C2C2E),
-                        onSurface = Color.White, onSurfaceVariantSummary = IosTokens.darkSecondary,
-                        dividerLine = IosTokens.darkSeparator,
-                    ),
-                    keyColor = null,
-                )
-            }
-            MiuixTheme(
-                controller = controller,
-                textStyles = defaultTextStyles(
-                    main = TextStyle(fontSize = 16.sp),
-                    paragraph = TextStyle(fontSize = 16.sp, lineHeight = 1.25f.em),
-                    body1 = TextStyle(fontSize = 16.sp),
-                    body2 = TextStyle(fontSize = 14.sp),
-                    button = TextStyle(fontSize = 15.sp, fontWeight = FontWeight.SemiBold),
-                    footnote1 = TextStyle(fontSize = 13.sp),
-                    footnote2 = TextStyle(fontSize = 11.sp),
-                    headline1 = TextStyle(fontSize = 17.sp, fontWeight = FontWeight.SemiBold),
-                    headline2 = TextStyle(fontSize = 16.sp, fontWeight = FontWeight.Medium),
-                    subtitle = TextStyle(fontSize = 13.sp, fontWeight = FontWeight.Medium),
-                    title1 = TextStyle(fontSize = IosTokens.largeTitle, fontWeight = FontWeight.Bold, letterSpacing = (-0.02f).em),
-                    title2 = TextStyle(fontSize = 28.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.02f).em),
-                    title3 = TextStyle(fontSize = IosTokens.cardTitle, fontWeight = FontWeight.SemiBold),
-                    title4 = TextStyle(fontSize = 17.sp, fontWeight = FontWeight.SemiBold),
-                ),
-            ) { App(host, externalIntents) }
-        }
+        obtainPrismPreviewEngine(host)
+        val flutterRoot = FlutterFragment.withCachedEngine(FLUTTER_ENGINE_ID)
+            .destroyEngineWithFragment(false)
+            .build()
+        supportFragmentManager.beginTransaction()
+            .replace(android.R.id.content, flutterRoot, "sbr_flutter_root")
+            .commit()
         // Only a fresh create handles the launching intent; recreation
         // after rotation/process death must not re-import the same share.
         if (savedInstanceState == null) handleExternalIntent(intent)
@@ -463,30 +431,24 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         if (::host.isInitialized) host.updateForeground(true)
-        prismPreviewEngine?.lifecycleChannel?.appIsResumed()
     }
 
     override fun onPause() {
-        prismPreviewEngine?.lifecycleChannel?.appIsInactive()
         super.onPause()
         if (::host.isInitialized) host.updateForeground(false)
     }
 
     override fun onStop() {
-        prismPreviewEngine?.lifecycleChannel?.appIsPaused()
         super.onStop()
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
-        prismPreviewEngine?.lifecycleChannel?.let { channel ->
-            if (hasFocus) channel.aWindowIsFocused() else channel.noWindowsAreFocused()
-        }
     }
 
     override fun onDestroy() {
-        prismPreviewEngine?.let(::releasePrismPreviewEngine)
         super.onDestroy()
+        prismPreviewEngine?.let(::releasePrismPreviewEngine)
     }
 }
 
