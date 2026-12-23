@@ -123,7 +123,7 @@ internal class FlutterReadOnlyBridge(
                     "writeCapabilities" to WRITE_CAPABILITIES,
                 ),
             )
-            "home.snapshot" -> if (!dashboardBridge.handleHomeSnapshot(sequence.get(), result)) result.notImplemented()
+            "home.snapshot" -> dashboardBridge.handleHomeSnapshot(sequence::get, result)
             "theme.snapshot" -> result.success(themeToWire())
             "settings.snapshot" -> scope.launch {
                 runCatching { withContext(Dispatchers.IO) { settingsToWire() } }
@@ -195,7 +195,7 @@ internal class FlutterReadOnlyBridge(
                 runtimeSubscriptions.clearLogs()
                 result.success(true)
             }
-            "traffic.snapshot" -> if (!dashboardBridge.handleTrafficSnapshot(call, result)) result.notImplemented()
+            "traffic.snapshot" -> dashboardBridge.handleTrafficSnapshot(call, result)
             "stun.snapshot" -> result.success(diagnosticsBridge.snapshot())
             "stun.update" -> result.success(
                 diagnosticsBridge.update(
@@ -300,7 +300,6 @@ internal class FlutterReadOnlyBridge(
     override fun close() {
         eventSink = null
         runtimeSubscriptions.close()
-        dashboardBridge.close()
         remoteBridge.close()
         diagnosticsBridge.close()
         tailscaleBridge.close()

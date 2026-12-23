@@ -19,14 +19,14 @@ internal class FlutterDashboardBridge(
     private val profiles: BoxProfiles,
     private val scope: CoroutineScope,
 ) {
-    fun handleHomeSnapshot(sequence: Long, result: MethodChannel.Result): Boolean {
+    fun handleHomeSnapshot(sequence: () -> Long, result: MethodChannel.Result) {
         scope.launch {
             runCatching {
                 val profileSnapshot = profiles.snapshot()
                 val groupState = groupsViewModel.uiState.value
                 mapOf(
                     "schemaVersion" to FlutterReadOnlyBridge.SCHEMA_VERSION,
-                    "sequence" to sequence,
+                    "sequence" to sequence(),
                     "runtimeStatus" to host.serviceStatus.value.name,
                     "groups" to FlutterWireFormat.groupsToWire(groupState.groups, groupState.isLoading),
                     "profiles" to profileSnapshot.toWire(),
@@ -39,10 +39,9 @@ internal class FlutterDashboardBridge(
                 }
             }
         }
-        return true
     }
 
-    fun handleTrafficSnapshot(call: MethodCall, result: MethodChannel.Result): Boolean {
+    fun handleTrafficSnapshot(call: MethodCall, result: MethodChannel.Result) {
         scope.launch {
             val period = runCatching { FlutterWireFormat.trafficPeriodFromWire(call.argument("period")) }
             period.onFailure { error ->
@@ -76,8 +75,5 @@ internal class FlutterDashboardBridge(
                 }
             }
         }
-        return true
     }
-
-    fun close() = Unit
 }
