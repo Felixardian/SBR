@@ -134,6 +134,40 @@ internal class FlutterReadOnlyBridge(
                     }
                 }
             }
+            "profiles.select" -> profileMutation(result) {
+                val id = requireNotNull(call.argument<Number>("id")) { "Profile ID is required" }.toLong()
+                profiles.select(id) { host.serviceStatus.value }
+            }
+            "profiles.rename" -> profileMutation(result) {
+                val id = requireNotNull(call.argument<Number>("id")) { "Profile ID is required" }.toLong()
+                val name = requireNotNull(call.argument<String>("name")) { "Profile name is required" }
+                profiles.rename(id, name)
+            }
+            "profiles.delete" -> profileMutation(result) {
+                val id = requireNotNull(call.argument<Number>("id")) { "Profile ID is required" }.toLong()
+                profiles.delete(id)
+            }
+            "profiles.update" -> profileMutation(result) {
+                val id = requireNotNull(call.argument<Number>("id")) { "Profile ID is required" }.toLong()
+                profiles.update(id)
+            }
+            "profiles.create" -> profileMutation(result) {
+                val name = requireNotNull(call.argument<String>("name")) { "Profile name is required" }
+                profiles.save(mapOf("name" to name))
+            }
+            "profiles.importUrl" -> profileMutation(result) {
+                val name = requireNotNull(call.argument<String>("name")) { "Profile name is required" }
+                val url = requireNotNull(call.argument<String>("url")) { "Profile URL is required" }
+                val interval = call.argument<Number>("interval")?.toInt() ?: 360
+                val autoUpdate = call.argument<Boolean>("autoUpdate") ?: false
+                profiles.save(mapOf("name" to name, "url" to url, "interval" to interval, "autoUpdate" to autoUpdate))
+            }
+            "profiles.copy" -> profileMutation(result) {
+                val id = requireNotNull(call.argument<Number>("id")) { "Profile ID is required" }.toLong()
+                val name = requireNotNull(call.argument<String>("name")) { "Profile name is required" }
+                val content = profiles.read(id)
+                profiles.save(mapOf("name" to name, "content" to content))
+            }
             "connections.start" -> {
                 connectionsViewModel.updateServiceStatus(host.serviceStatus.value)
                 if (!connectionsVisible) { connectionsVisible = true; connectionsViewModel.setVisible(true) }
@@ -213,6 +247,23 @@ internal class FlutterReadOnlyBridge(
         }
     }
 
+    private fun profileMutation(result: MethodChannel.Result, action: suspend () -> Unit) {
+        scope.launch {
+            runCatching {
+                withContext(Dispatchers.IO) {
+                    action()
+                    profiles.snapshot().toWire()
+                }
+            }.onSuccess { payload ->
+                withContext(Dispatchers.Main.immediate) { result.success(payload) }
+            }.onFailure { error ->
+                withContext(Dispatchers.Main.immediate) {
+                    result.error("profile_operation_failed", error.message ?: "Profile operation failed", null)
+                }
+            }
+        }
+    }
+
     private fun emitEvent(name: String, payload: Map<String, Any?>) {
         val envelope = mapOf(
             "schemaVersion" to SCHEMA_VERSION,
@@ -245,7 +296,7 @@ internal class FlutterReadOnlyBridge(
         const val EVENT_CHANNEL = "sbr/events.v1"
         const val TRAFFIC_DATABASE_NAME = "traffic.db"
         val READ_CAPABILITIES = listOf("home.snapshot", "profiles.snapshot", "traffic.snapshot", "connections.snapshot", "logs.snapshot")
-        val WRITE_CAPABILITIES = emptyList<String>()
+        val WRITE_CAPABILITIES = listOf("profiles.select", "profiles.rename", "profiles.delete", "profiles.update", "profiles.create", "profiles.importUrl", "profiles.copy")
 
         internal fun connectionsToWire(connections: Map<String, Connection>, isLoading: Boolean): Map<String, Any?> =
             mapOf(
