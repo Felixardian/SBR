@@ -102,12 +102,12 @@ jobs:
           settings = settings.replace(strict_mode, "RepositoriesMode.PREFER_SETTINGS", 1)
           settings = settings.replace(
               flutter_repo_marker,
-              flutter_repo_marker + '\\n        maven { url = uri("https://storage.googleapis.com/download.flutter.io") }',
+              flutter_repo_marker + '\n        maven { url = uri("https://storage.googleapis.com/download.flutter.io") }',
               1,
           )
           settings = settings.replace(
               include_marker,
-              include_marker + '\\napply(from = File(settingsDir, "ui/flutter_module/.android/include_flutter.groovy"))',
+              include_marker + '\napply(from = File(settingsDir, "ui/flutter_module/.android/include_flutter.groovy"))',
               1,
           )
           settings_path.write_text(settings)
@@ -120,15 +120,15 @@ jobs:
               raise SystemExit("App dependencies block was not found")
           app = app.replace(
               "dependencies {",
-              'dependencies {\\n    implementation(project(":flutter"))',
+              'dependencies {\n    implementation(project(":flutter"))',
               1,
           )
           app_path.write_text(app)
           PY
           export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/28.0.13004108"
-          ./gradlew --build-cache :app:compileOtherDebugKotlin :app:testOtherDebugUnitTest \\
-            -Parm64Only=true --no-daemon --console=plain --max-workers=2 \\
-            '-Dorg.gradle.jvmargs=-Xmx4g -Dfile.encoding=UTF-8' \\
+          ./gradlew --build-cache :app:compileOtherDebugKotlin :app:testOtherDebugUnitTest \
+            -Parm64Only=true --no-daemon --console=plain --max-workers=2 \
+            '-Dorg.gradle.jvmargs=-Xmx4g -Dfile.encoding=UTF-8' \
             -Pkotlin.compiler.execution.strategy=in-process
 
       - name: Restore production Gradle files after temporary probe
