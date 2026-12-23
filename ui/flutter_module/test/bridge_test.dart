@@ -38,7 +38,10 @@ void main() {
               'id': 8,
               'name': 'Remote',
               'remote': true,
+              'default': false,
               'url': 'https://example.com/profile',
+              'autoUpdate': true,
+              'interval': 180,
               'subscriptions': [],
             }
           ],
@@ -50,6 +53,10 @@ void main() {
       expect(snapshot.groups.groups.single.items.single.urlTestDelay, 87);
       expect(snapshot.profiles.selectedProfileId, 8);
       expect(snapshot.profiles.profiles.single.name, 'Remote');
+      expect(snapshot.profiles.profiles.single.isRemote, isTrue);
+      expect(snapshot.profiles.profiles.single.isDefault, isFalse);
+      expect(snapshot.profiles.profiles.single.autoUpdate, isTrue);
+      expect(snapshot.profiles.profiles.single.updateInterval, 180);
       expect(snapshot.profiles.profiles.single.fields['subscriptions'], isEmpty);
     });
 
