@@ -19,12 +19,20 @@ class DnsConfigEditor extends StatefulWidget {
 class _DnsConfigEditorState extends State<DnsConfigEditor> {
   late final Map<String, dynamic> root;
   final WireMap changes = <String, Object?>{};
+  late final material.TextEditingController subnetController;
   @override
   void initState() {
     super.initState();
     final decoded = jsonDecode(widget.content);
     if (decoded is! Map<String, dynamic>) throw const FormatException('配置根节点必须是 JSON 对象');
     root = decoded;
+    subnetController = material.TextEditingController(text: textValue(readPath(root, 'dns.client_subnet')));
+  }
+
+  @override
+  void dispose() {
+    subnetController.dispose();
+    super.dispose();
   }
 
   Object? readPath(Object? source, String path) {
@@ -36,7 +44,7 @@ class _DnsConfigEditorState extends State<DnsConfigEditor> {
     return value;
   }
 
-  String textValue(Object? value) => value == null ? '' : value is String ? value : value.toString();
+  String textValue(Object? value) => value == null ? '' : value is String ? value : value is Map || value is List ? jsonEncode(value) : value.toString();
 
   List<Map<String, dynamic>> get servers {
     final value = readPath(root, 'dns.servers');
@@ -88,7 +96,7 @@ class _DnsConfigEditorState extends State<DnsConfigEditor> {
             field('tag', '名称（必填）'),
             if (!const {'local', 'dhcp', 'mdns', 'fakeip'}.contains(type)) ...[
               field('server', '服务器地址'),
-              if (!const {'udp', 'tcp'}.contains(type)) field('server_port', '端口'),
+              field('server_port', '端口'),
               if (const {'https', 'h3'}.contains(type)) field('path', '路径'),
               field('tls.server_name', 'TLS SNI'),
               material.SwitchListTile(contentPadding: EdgeInsets.zero, title: const material.Text('跳过证书验证'),
@@ -189,7 +197,7 @@ class _DnsConfigEditorState extends State<DnsConfigEditor> {
         optionBool('反向映射', 'reverse_mapping'),
         material.ListTile(title: const material.Text('客户端子网'),
           subtitle: material.TextField(
-            controller: material.TextEditingController(text: changes['dns.client_subnet'] as String? ?? textValue(readPath(root, 'dns.client_subnet'))),
+            controller: subnetController,
             onChanged: (value) => changes['dns.client_subnet'] = value,
             decoration: const material.InputDecoration(hintText: '可选'))),
       ])),
