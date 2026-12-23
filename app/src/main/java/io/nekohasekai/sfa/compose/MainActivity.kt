@@ -1782,10 +1782,13 @@ private fun HomePage(
         // exit while stopped (reference screenshot shows the direct
         // exit IP under 未运行). Re-queries on every status change.
         exitLoading = true; exitFailed = false
-        // Real query through the current outbound path (system stack,
-        // so it follows TUN routing unless this app is excluded).
+        // NOTE: this app is excluded from its own VPN
+        // (addDisallowedApplication), so this query always
+        // measures the direct exit, even while running.
         // Failure is shown as failure; nothing is fabricated.
-        val info = runCatching { fetchExitInfo() }.getOrNull()
+        val info = runCatching { fetchExitInfo() }
+            .onFailure { android.util.Log.w("ExitInfo", "exit query failed: ${it.javaClass.simpleName}: ${it.message}") }
+            .getOrNull()
         exitLoading = false
         if (info == null) exitFailed = true else exitInfo = info
     }
