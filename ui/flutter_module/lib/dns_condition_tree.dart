@@ -1,4 +1,5 @@
 import 'dart:convert';
+// ignore: deprecated_member_use
 import 'package:flutter/material.dart' as m;
 import 'package:flutter/widgets.dart';
 
@@ -62,7 +63,7 @@ class _DnsConditionTreeDialogState extends State<DnsConditionTreeDialog> {
 }
 
 class _ConditionNode extends StatefulWidget {
-  const _ConditionNode({required this.node,required this.depth,required this.onChanged,this.onRemove});
+  const _ConditionNode({super.key,required this.node,required this.depth,required this.onChanged,this.onRemove});
   final Map<String,dynamic> node; final int depth;
   final ValueChanged<Map<String,dynamic>> onChanged; final VoidCallback? onRemove;
   @override State<_ConditionNode> createState()=>_ConditionNodeState();
@@ -99,7 +100,7 @@ class _ConditionNodeState extends State<_ConditionNode>{
           if(logical)...[
             Row(children:[const Expanded(child:Text('逻辑组合')),SizedBox(width:150,
               child:m.DropdownButtonFormField<String>(
-                value:n['mode']=='or'?'or':'and',
+                initialValue:n['mode']=='or'?'or':'and',
                 decoration:const m.InputDecoration(labelText:'匹配模式',isDense:true),
                 items:const [m.DropdownMenuItem(value:'and',child:Text('全部满足 AND')),
                   m.DropdownMenuItem(value:'or',child:Text('任一满足 OR'))],
@@ -111,12 +112,12 @@ class _ConditionNodeState extends State<_ConditionNode>{
                 _ConditionNode(key:ValueKey('child-'+i.toString()),
                   node:Map<String,dynamic>.from(children[i] as Map),depth:widget.depth+1,
                   onChanged:(v)=>childChanged(i,v),onRemove:()=>childRemoved(i))
-              else ListTile(dense:true,title:Text('保留的非对象条件 #'+(i+1).toString()),
+              else m.ListTile(dense:true,title:Text('保留的非对象条件 #'+(i+1).toString()),
                 subtitle:Text(jsonEncode(children[i]),maxLines:2,overflow:TextOverflow.ellipsis)),
             _AddCondition(onAdd:add),
           ]else...[
             if(keys.isEmpty)const Text('无可识别条件字段；添加条件不会删除未知字段。'),
-            for(final key in keys)_ConditionValue(keyName:key,value:n[key],
+            for(final key in keys)_ConditionValue(key:ValueKey(key),keyName:key,value:n[key],
               onKey:(next){final v=n.remove(key);n[next]=v;commit();},
               onValue:(v){n[key]=v;commit();},
               onRemove:(){n.remove(key);commit();}),
@@ -134,7 +135,7 @@ class _AddCondition extends StatefulWidget{
 class _AddConditionState extends State<_AddCondition>{
   String selected='domain_suffix';
   @override Widget build(BuildContext context)=>Row(children:[
-    Expanded(child:m.DropdownButtonFormField<String>(value:selected,isExpanded:true,
+    Expanded(child:m.DropdownButtonFormField<String>(initialValue:selected,isExpanded:true,
       decoration:const m.InputDecoration(labelText:'条件类型',isDense:true),
       items:[for(final key in dnsConditionTypes)
         m.DropdownMenuItem(value:key,child:Text(_labels[key]??key))],
@@ -154,7 +155,7 @@ class _ConditionValue extends StatelessWidget{
     return Padding(padding:const EdgeInsets.only(bottom:8),child:Column(
       crossAxisAlignment:CrossAxisAlignment.start,children:[
         Row(children:[Expanded(child:m.DropdownButtonFormField<String>(
-          value:keyName,isExpanded:true,
+          initialValue:keyName,isExpanded:true,
           decoration:const m.InputDecoration(labelText:'条件字段',isDense:true),
           items:[for(final key in dnsConditionTypes.where((v)=>v!='logical'))
             m.DropdownMenuItem(value:key,child:Text(_labels[key]??key))],
