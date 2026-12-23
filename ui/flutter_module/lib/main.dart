@@ -298,6 +298,14 @@ class _SbrHomePreviewState extends State<SbrHomePreview> {
         case 'tailscale.snapshot':
           setState(() => _tailscaleRuntime = event.payload);
           break;
+        case 'external.import':
+          final text = event.payload['text'];
+          final nameHint = event.payload['nameHint'];
+          if (text is! String || (nameHint != null && nameHint is! String)) {
+            throw const FormatException('Invalid external import payload');
+          }
+          unawaited(_handleSharedText(text, nameHint: nameHint as String?));
+          break;
       }
     } catch (error) {
       setState(() => _error = error);
@@ -376,9 +384,14 @@ class _SbrHomePreviewState extends State<SbrHomePreview> {
       material.MaterialPageRoute<String>(builder: (_) => const _QrScannerPage()),
     );
     if (text == null || text.trim().isEmpty || !mounted) return;
+    await _handleSharedText(text);
+  }
+
+  Future<void> _handleSharedText(String text, {String? nameHint}) async {
+    if (_profileActionBusy || text.trim().isEmpty) return;
     setState(() => _profileActionBusy = true);
     try {
-      final imported = await _bridge.importSharedText(text);
+      final imported = await _bridge.importSharedText(text, nameHint: nameHint);
       if (!mounted) return;
       if (imported['kind'] == 'profiles') {
         final profiles = SbrProfilesSnapshot.fromWire(imported['profiles']);
