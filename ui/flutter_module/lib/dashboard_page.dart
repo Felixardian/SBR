@@ -13,7 +13,6 @@ extension _SbrDashboardPage on _SbrHomePageState {
       const blue = Color(0xFF6CA9FF);
       const mint = Color(0xFF54D6C5);
       const panel = Color(0xFF141E2E);
-      const panelRaised = Color(0xFF1B2940);
 
       return ListView(
         key: const PageStorageKey('home'),

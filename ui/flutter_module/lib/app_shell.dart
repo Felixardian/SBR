@@ -76,7 +76,6 @@ class SbrApp extends StatelessWidget {
       colorScheme: ColorScheme.fromSeed(
         seedColor: const Color(0xFF6CA9FF),
         brightness: Brightness.dark,
-        surface: const Color(0xFF090D16),
         style: ColorStyle.soft,
       ),
     );
