@@ -245,3 +245,27 @@ Flutter's official add-to-app path supports embedding a Flutter module increment
 The current Gradle wrapper (9.7.0) is newer than the Gradle 9.3.1 version explicitly listed in the current Flutter 3.50.1 Android build-tool compatibility guidance. Do not assume compatibility merely because both versions are 9.x. The first integration change must pin a Flutter SDK and prove the complete host build in CI before the Flutter module becomes a required app dependency.
 
 For this repository, source-module add-to-app is likely the better development workflow once CI provisions the pinned Flutter SDK. Keep the existing Android Activity as host and use an embedded FlutterEngine/view for incremental route migration. Avoid converting the launcher Activity wholesale to FlutterActivity during the first integration.
+
+
+## 13. Exact prism_ui 0.1.3 source and license review
+
+The isolated module pins `prism_ui: 0.1.3` exactly (not a caret range). The corresponding upstream release commit was identified from the upstream Git history:
+
+- Repository: `chen08209/prism_ui`
+- Release commit: `7831ade349ede896aedb8a5757dc9c3fe88081d5`
+- Commit message/date: `chore: release 0.1.3`, 2026-11-19
+- The upstream repository currently advances beyond this release; its current main branch reports 0.2.0. Do not use current main as a substitute for the pinned 0.1.3 source.
+
+The exact release commit's `pubspec.yaml` declares Dart `>=3.10.0 <4.0.0` and Flutter `>=3.47.0`. Its runtime dependencies are Flutter, collection, freezed_annotation and path_parsing. It bundles two shader sources (`liquid_glass.frag` and `ink_sparkle.frag`) and declares no Flutter platform plugin/native implementation. The pinned Flutter 3.50.1 CI SDK satisfies the declared minimums.
+
+License and attribution findings from the exact release commit:
+
+- The package declares GPL-3.0 and includes the GPL license text.
+- `NOTICE` identifies adapted third-party code: material_color_utilities (Apache-2.0), material_new_shapes (MIT), super_sliver_list (MIT), navigator_resizable (MIT), and Flutter's ink_sparkle shader (BSD-3-Clause).
+- Preserve the package's LICENSE, NOTICE, file-level third-party headers and applicable attribution in any redistributed source/binary package.
+- GPL-3.0 distribution obligations, including corresponding-source and appropriate legal-notice requirements for a conveyed combined application, must be reflected in the eventual release packaging. This is a compliance checklist, not a legal opinion; confirm the complete app's license notices and source-offer/distribution process before shipping.
+- pub.dev identifies the uploader as unverified. This is a provenance/maintenance risk, not proof of malicious code. The exact upstream release commit is independently identifiable, but the pub.dev archive's cryptographic digest has not yet been recorded in this repository.
+
+Reproducibility gap: `ui/flutter_module/pubspec.yaml` is committed, but `ui/flutter_module/pubspec.lock` is not currently present in the branch. Exact direct-version pinning does not lock transitive dependency resolution. Generate and commit the lockfile from the pinned Flutter/Dart toolchain before treating this module as a reproducible build input.
+
+Decision: keep `prism_ui 0.1.3` pinned for the isolated proof of concept; do not upgrade to 0.2.0 or float the dependency during the host-integration gate. The package review does not authorize changing the Android host or replacing any Compose route.
