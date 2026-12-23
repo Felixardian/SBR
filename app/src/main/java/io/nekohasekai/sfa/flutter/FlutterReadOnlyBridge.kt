@@ -20,11 +20,14 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.Dispatchers
 import java.io.Closeable
+import org.json.JSONArray
+import org.json.JSONObject
 import java.util.concurrent.atomic.AtomicLong
 
 /**
- * Read-only v1 bridge. It deliberately exposes no service controls, profile
- * writes, group selection, permission prompts or arbitrary activity launches.
+ * Narrow UI bridge. Profile edits are revision-checked and delegated to the
+ * existing BoxProfiles API; service controls and Android-owned actions remain
+ * outside Flutter.
  *
  * The Activity owns this bridge and supplies the existing BoxHost and
  * GroupsViewModel instances; the bridge never creates a service binding or
@@ -120,6 +123,33 @@ internal class FlutterReadOnlyBridge(
                     }
                 }
             }
+            "profiles.detail" -> scope.launch {
+                runCatching {
+                    val id = requireNotNull(call.argument<Number>("id")) { "Profile ID is required" }.toLong()
+                    mapOf("schemaVersion" to SCHEMA_VERSION, "document" to profiles.config(id))
+                }.onSuccess { payload ->
+                    withContext(Dispatchers.Main.immediate) { result.success(payload) }
+                }.onFailure { error ->
+                    withContext(Dispatchers.Main.immediate) {
+                        result.error("profile_detail_failed", error.message ?: "Unable to read profile", null)
+                    }
+                }
+            }
+            "profiles.saveContent" -> profileMutation(result) {
+                val id = requireNotNull(call.argument<Number>("id")) { "Profile ID is required" }.toLong()
+                val content = requireNotNull(call.argument<String>("content")) { "Profile content is required" }
+                val revision = requireNotNull(call.argument<String>("revision")) { "Profile revision is required" }
+                val profile = profiles.get(id)
+                profiles.save(mapOf(
+                    "id" to id,
+                    "name" to profile.name,
+                    "url" to profile.typed.remoteURL,
+                    "autoUpdate" to profile.typed.autoUpdate,
+                    "interval" to profile.typed.autoUpdateInterval,
+                    "content" to content,
+                    "revision" to revision,
+                ))
+            }
             "profiles.snapshot" -> scope.launch {
                 runCatching {
                     mapOf(
@@ -160,8 +190,15 @@ internal class FlutterReadOnlyBridge(
                 val url = requireNotNull(call.argument<String>("url")) { "Profile URL is required" }
                 val interval = call.argument<Number>("interval")?.toInt() ?: 360
                 val autoUpdate = call.argument<Boolean>("autoUpdate") ?: false
-                val id = profiles.save(mapOf("name" to name, "url" to url, "interval" to interval, "autoUpdate" to autoUpdate))
-                profiles.update(id)
+                require(url.startsWith("https://") || url.startsWith("http://")) { "Profile URL must use HTTP(S)" }
+                val root = JSONObject(BoxProfiles.RUST_TEST_SEED_CONFIG)
+                val providers = root.optJSONArray("providers") ?: JSONArray().also { root.put("providers", it) }
+                providers.put(JSONObject()
+                    .put("type", "remote")
+                    .put("tag", name)
+                    .put("url", url)
+                    .put("update_interval", "${interval}m"))
+                profiles.save(mapOf("name" to name, "content" to root.toString(2)))
             }
             "profiles.copy" -> profileMutation(result) {
                 val id = requireNotNull(call.argument<Number>("id")) { "Profile ID is required" }.toLong()
@@ -296,8 +333,8 @@ internal class FlutterReadOnlyBridge(
         const val METHOD_CHANNEL = "sbr/host.v1"
         const val EVENT_CHANNEL = "sbr/events.v1"
         const val TRAFFIC_DATABASE_NAME = "traffic.db"
-        val READ_CAPABILITIES = listOf("home.snapshot", "profiles.snapshot", "traffic.snapshot", "connections.snapshot", "logs.snapshot")
-        val WRITE_CAPABILITIES = listOf("profiles.select", "profiles.rename", "profiles.delete", "profiles.update", "profiles.create", "profiles.importUrl", "profiles.copy")
+        val READ_CAPABILITIES = listOf("home.snapshot", "profiles.snapshot", "profiles.detail", "traffic.snapshot", "connections.snapshot", "logs.snapshot")
+        val WRITE_CAPABILITIES = listOf("profiles.select", "profiles.rename", "profiles.delete", "profiles.update", "profiles.create", "profiles.importUrl", "profiles.copy", "profiles.saveContent")
 
         internal fun connectionsToWire(connections: Map<String, Connection>, isLoading: Boolean): Map<String, Any?> =
             mapOf(
