@@ -126,7 +126,8 @@ internal class FlutterReadOnlyBridge(
             "profiles.detail" -> scope.launch {
                 runCatching {
                     val id = requireNotNull(call.argument<Number>("id")) { "Profile ID is required" }.toLong()
-                    mapOf("schemaVersion" to SCHEMA_VERSION, "document" to profiles.config(id))
+                    val document = withContext(Dispatchers.IO) { profiles.config(id) }
+                    mapOf("schemaVersion" to SCHEMA_VERSION, "document" to document)
                 }.onSuccess { payload ->
                     withContext(Dispatchers.Main.immediate) { result.success(payload) }
                 }.onFailure { error ->
