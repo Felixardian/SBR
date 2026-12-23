@@ -34,7 +34,7 @@ void main() {
     final allResponses = <String, Object?>{
       'remote.stop': null,
       'tailscale.stop': null,
-      'stun.cancel': null,
+      'stun.cancel': {'schemaVersion': 1},
       ...responses,
     };
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
