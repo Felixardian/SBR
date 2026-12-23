@@ -5,6 +5,7 @@ import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
+import io.nekohasekai.libbox.Libbox
 import io.nekohasekai.sfa.backend.dashboard.groups.GroupsViewModel
 import io.nekohasekai.sfa.backend.connections.ConnectionsViewModel
 import io.nekohasekai.sfa.backend.log.LogViewModel
@@ -246,6 +247,80 @@ internal class FlutterReadOnlyBridge(
                     }
                 }
             }
+            "profiles.importSharedText" -> scope.launch {
+                runCatching {
+                    val text = requireNotNull(call.argument<String>("text")) { "Shared content is required" }.trim()
+                    require(text.isNotEmpty()) { "分享内容为空，未导入" }
+                    withContext(Dispatchers.IO) {
+                        when {
+                            text.startsWith("{") -> {
+                                org.json.JSONObject(text)
+                                profiles.save(mapOf("name" to "导入配置", "content" to text))
+                            }
+                            (text.startsWith("http://") || text.startsWith("https://")) &&
+                                !text.contains('\n') && !text.contains(' ') -> {
+                                val body = HTTPClient.getString(text)
+                                if (runCatching { org.json.JSONObject(body) }.isSuccess) {
+                                    val name = runCatching { java.net.URL(text).host }.getOrNull()?.ifBlank { null } ?: "远程配置"
+                                    profiles.save(mapOf("name" to name, "url" to text, "content" to body, "autoUpdate" to true))
+                                } else {
+                                    val name = runCatching { java.net.URL(text).host }.getOrNull()?.ifBlank { null } ?: "订阅"
+                                    val root = org.json.JSONObject(BoxProfiles.RUST_TEST_SEED_CONFIG)
+                                    val providers = root.optJSONArray("providers") ?: org.json.JSONArray().also { root.put("providers", it) }
+                                    providers.put(org.json.JSONObject().put("type", "remote").put("tag", name)
+                                        .put("url", text).put("update_interval", "6h"))
+                                    profiles.save(mapOf("name" to name, "content" to root.toString(2)))
+                                }
+                            }
+                            else -> {
+                                val parsed = org.json.JSONObject(Libbox.parseUINodes(text).value)
+                                val nodes = parsed.optJSONArray("nodes") ?: org.json.JSONArray()
+                                require(nodes.length() > 0) { "没有解析到节点" }
+                                return@withContext mapOf(
+                                    "kind" to "nodes", "text" to text,
+                                    "nodes" to (0 until nodes.length()).mapNotNull { index ->
+                                        nodes.optJSONObject(index)?.let { node ->
+                                            mapOf("tag" to node.optString("tag"), "type" to node.optString("type"))
+                                        }
+                                    },
+                                    "skipped" to (parsed.optJSONArray("skipped")?.length() ?: 0),
+                                )
+                            }
+                        }
+                        mapOf("kind" to "profiles", "profiles" to profiles.snapshot().toWire())
+                    }
+                }.onSuccess { payload ->
+                    withContext(Dispatchers.Main.immediate) { result.success(payload) }
+                }.onFailure { error ->
+                    withContext(Dispatchers.Main.immediate) {
+                        result.error("shared_import_failed", error.message ?: "Unable to import shared content", null)
+                    }
+                }
+            }
+            "profiles.importNodeLinks" -> scope.launch {
+                runCatching {
+                    val id = requireNotNull(call.argument<Number>("profileId")) { "Profile ID is required" }.toLong()
+                    val revision = requireNotNull(call.argument<String>("revision")) { "Profile revision is required" }
+                    val text = requireNotNull(call.argument<String>("text")) { "Node links are required" }
+                    withContext(Dispatchers.IO) {
+                        val document = profiles.config(id)
+                        val content = requireNotNull(document["content"] as? String)
+                        require(document["revision"] == revision) { "Configuration changed; reload it before saving" }
+                        val parsed = org.json.JSONObject(Libbox.parseUINodes(text).value)
+                        val nodes = parsed.optJSONArray("nodes") ?: org.json.JSONArray()
+                        require(nodes.length() > 0) { "没有解析到节点" }
+                        val merged = Libbox.addUIConfigNodes(content, nodes.toString(), false).config
+                        profiles.writeContent(id, merged, revision)
+                        mapOf("schemaVersion" to SCHEMA_VERSION, "profiles" to profiles.snapshot().toWire())
+                    }
+                }.onSuccess { payload ->
+                    withContext(Dispatchers.Main.immediate) { result.success(payload) }
+                }.onFailure { error ->
+                    withContext(Dispatchers.Main.immediate) {
+                        result.error("node_import_failed", error.message ?: "Unable to import nodes", null)
+                    }
+                }
+            }
             "profiles.detail" -> scope.launch {
                 runCatching {
                     val id = requireNotNull(call.argument<Number>("id")) { "Profile ID is required" }.toLong()
@@ -484,7 +559,7 @@ internal class FlutterReadOnlyBridge(
         const val EVENT_CHANNEL = "sbr/events.v1"
         const val TRAFFIC_DATABASE_NAME = "traffic.db"
         val READ_CAPABILITIES = listOf("home.snapshot", "profiles.snapshot", "profiles.detail", "providers.snapshot", "traffic.snapshot", "connections.snapshot", "logs.snapshot")
-        val WRITE_CAPABILITIES = listOf("groups.select", "profiles.select", "profiles.rename", "profiles.delete", "profiles.update", "profiles.create", "profiles.importUrl", "profiles.copy", "profiles.saveContent", "profiles.saveGeneral", "profiles.importFile", "providers.save", "providers.import", "providers.delete", "providers.update", "rulesets.update", "dns.saveOptions", "dns.saveServer", "dns.deleteServer")
+        val WRITE_CAPABILITIES = listOf("groups.select", "profiles.select", "profiles.rename", "profiles.delete", "profiles.update", "profiles.create", "profiles.importUrl", "profiles.copy", "profiles.saveContent", "profiles.saveGeneral", "profiles.importFile", "profiles.importSharedText", "profiles.importNodeLinks", "providers.save", "providers.import", "providers.delete", "providers.update", "rulesets.update", "dns.saveOptions", "dns.saveServer", "dns.deleteServer")
 
         internal fun connectionsToWire(connections: Map<String, Connection>, isLoading: Boolean): Map<String, Any?> =
             mapOf(

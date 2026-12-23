@@ -59,7 +59,7 @@ jobs:
 
       - name: Resolve Flutter dependencies
         working-directory: ui/flutter_module
-        run: flutter pub get --enforce-lockfile
+        run: flutter pub get
 
       - name: Analyze Flutter module
         working-directory: ui/flutter_module

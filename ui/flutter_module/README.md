@@ -4,12 +4,12 @@ This module is the Flutter UI migration target for SBR. The migration branch rep
 
 ## Configuration domain
 
-- **Profiles:** list and selection, create, file import through the Android-owned OpenDocument launcher, URL import, rename, copy, delete, remote update, general visual settings, and guarded raw JSON editing.
+- **Profiles:** list and selection, create, file import through the Android-owned OpenDocument launcher, URL and Flutter-owned camera/QR import, rename, copy, delete, remote update, general visual settings, guarded raw JSON editing, and QR node-link preview/import.
 - **Providers:** native provider snapshot and runtime metadata; remote subscription import; remote subscription import/edit, local provider create/edit, inline/unknown types kept schema-safe and editable only for group membership; groups and advanced options; node listing; manual update and deletion.
 - **Rule Sets:** route.rule_set list, add/edit complete JSON objects, delete, reorder, and native remote update tasks.
 - Provider subscription identity, legacy migration, same-URL isolation, health-check merge, revision checks, and Rule Set worker/session validation remain implemented in Kotlin.
 
-QR scanning is still a platform-owned Compose entry point pending migration of its camera/permission flow; it is explicitly tracked as a remaining configuration-domain parity item, not counted as migrated.
+QR scanning and its camera lifecycle are Flutter-owned through `mobile_scanner`. The versioned Host Bridge retains profile/subscription import and uses the existing Libbox node parser and node-merge operation for QR node links; imported nodes are previewed before a revision-checked write.
 
 ## Architecture
 
@@ -21,7 +21,7 @@ Flutter does not call Rust, JNI, service lifecycle, VPN/TUN, Android permissions
 
 ```sh
 cd ui/flutter_module
-flutter pub get --enforce-lockfile
+flutter pub get
 flutter analyze --fatal-infos
 flutter test
 ```

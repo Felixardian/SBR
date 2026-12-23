@@ -7,6 +7,7 @@ import 'package:flutter/widgets.dart';
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart' as material;
 import 'package:prism_ui/prism_ui.dart';
+import 'package:mobile_scanner/mobile_scanner.dart';
 import 'package:sbr_flutter_ui/bridge/sbr_bridge.dart';
 import 'package:sbr_flutter_ui/dns_editor.dart';
 import 'package:sbr_flutter_ui/dns_rules_editor.dart';
@@ -14,6 +15,64 @@ import 'package:sbr_flutter_ui/inbounds_editor.dart';
 import 'package:sbr_flutter_ui/route_rules_editor.dart';
 import 'package:sbr_flutter_ui/providers_page.dart';
 import 'package:sbr_flutter_ui/rulesets_page.dart';
+
+class _QrScannerPage extends material.StatefulWidget {
+  const _QrScannerPage();
+  @override
+  material.State<_QrScannerPage> createState() => _QrScannerPageState();
+}
+
+class _QrScannerPageState extends material.State<_QrScannerPage> {
+  late final MobileScannerController _controller = MobileScannerController(
+    detectionSpeed: DetectionSpeed.noDuplicates,
+    formats: const [BarcodeFormat.qrCode],
+  );
+  bool _delivered = false;
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  void _onDetect(BarcodeCapture capture) {
+    if (_delivered) return;
+    final value = capture.barcodes.map((item) => item.rawValue)
+        .whereType<String>().map((item) => item.trim())
+        .firstWhere((item) => item.isNotEmpty, orElse: () => '');
+    if (value.isEmpty) return;
+    _delivered = true;
+    material.Navigator.of(context).pop(value);
+  }
+
+  @override
+  material.Widget build(material.BuildContext context) => material.Scaffold(
+    appBar: material.AppBar(
+      title: const Text('扫码导入'),
+      leading: material.IconButton(
+        tooltip: '取消', icon: const Icon(material.Icons.close),
+        onPressed: () => material.Navigator.of(context).pop(),
+      ),
+    ),
+    body: Stack(fit: StackFit.expand, children: [
+      MobileScanner(controller: _controller, onDetect: _onDetect),
+      IgnorePointer(child: Center(child: Container(
+        width: 260, height: 260,
+        decoration: BoxDecoration(
+          border: Border.all(color: material.Colors.white, width: 3),
+          borderRadius: BorderRadius.circular(24),
+        ),
+      ))),
+      const Positioned(left: 24, right: 24, bottom: 32, child: SafeArea(
+        child: Text('将二维码放入取景框内，识别后会自动处理配置或节点链接。',
+          textAlign: TextAlign.center,
+          style: TextStyle(color: material.Colors.white, fontSize: 14,
+            shadows: [Shadow(blurRadius: 8, color: material.Colors.black)]),
+        ),
+      )),
+    ]),
+  );
+}
 
 void main() => runApp(const SbrPreviewApp());
 
@@ -254,6 +313,73 @@ class _SbrHomePreviewState extends State<SbrHomePreview> {
   Future<void> _importProfileFile() async {
     await _runProfileAction(() => _bridge.importProfileFile());
   }
+
+  Future<void> _scanAndImportProfile() async {
+    if (_profileActionBusy) return;
+    final text = await material.Navigator.of(context).push<String>(
+      material.MaterialPageRoute<String>(builder: (_) => const _QrScannerPage()),
+    );
+    if (text == null || text.trim().isEmpty || !mounted) return;
+    setState(() => _profileActionBusy = true);
+    try {
+      final imported = await _bridge.importSharedText(text);
+      if (!mounted) return;
+      if (imported['kind'] == 'profiles') {
+        final profiles = SbrProfilesSnapshot.fromWire(imported['profiles']);
+        setState(() => _snapshot = _snapshot?.copyWith(profiles: profiles));
+        return;
+      }
+      if (imported['kind'] != 'nodes') throw const FormatException('未知的扫码导入结果');
+      final nodes = (imported['nodes'] as List? ?? const [])
+          .whereType<Map>().map((node) => Map<String, Object?>.from(node)).toList();
+      final confirmed = await material.showDialog<bool>(
+        context: context,
+        builder: (dialogContext) => material.AlertDialog(
+          title: Text('识别到 ${nodes.length} 个节点'),
+          content: SizedBox(
+            width: double.maxFinite, height: 280,
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              if ((imported['skipped'] as int? ?? 0) > 0)
+                Text('另有 ${imported['skipped']} 项无法识别，将跳过。'),
+              const SizedBox(height: 8),
+              Expanded(child: ListView.builder(
+                itemCount: nodes.length,
+                itemBuilder: (_, index) => material.ListTile(
+                  dense: true,
+                  title: Text(nodes[index]['tag']?.toString() ?? '未命名节点'),
+                  subtitle: Text(nodes[index]['type']?.toString() ?? '未知类型'),
+                ),
+              )),
+            ]),
+          ),
+          actions: [
+            material.TextButton(
+              onPressed: () => material.Navigator.pop(dialogContext, false),
+              child: const Text('取消'),
+            ),
+            material.FilledButton(
+              onPressed: () => material.Navigator.pop(dialogContext, true),
+              child: const Text('导入到当前配置'),
+            ),
+          ],
+        ),
+      );
+      if (confirmed != true || !mounted) return;
+      final id = _snapshot?.profiles.selectedProfileId;
+      if (id == null || id < 0) throw StateError('请先创建或选择一个配置');
+      final document = await _bridge.getProfileDocument(id);
+      final profiles = await _bridge.importNodeLinks(
+        profileId: id, revision: document.revision, text: text,
+      );
+      if (mounted && _snapshot != null) setState(() => _snapshot = _snapshot!.copyWith(profiles: profiles));
+    } catch (error) {
+      if (mounted) setState(() => _error = error);
+    } finally {
+      if (mounted) setState(() => _profileActionBusy = false);
+    }
+  }
+
+
 
   Future<void> _importProfileUrl() async {
     final url = await _askProfileText('导入远程配置 URL', 'https://');
@@ -1238,7 +1364,7 @@ class _SbrHomePreviewState extends State<SbrHomePreview> {
       children: [
         _sectionLabel('配置管理', colors),
         const SizedBox(height: 6),
-        Text('配置切换、创建、文件/URL 导入、改名、删除、远程更新、通用可视化设置和 JSON 编辑已接入宿主。二维码扫描仍保留原生入口。',
+        Text('配置切换、创建、文件/URL/二维码导入、改名、删除、远程更新、通用可视化设置和 JSON 编辑已接入宿主。',
             style: TextStyle(color: colors.onSurfaceVariant, fontSize: 13)),
         const SizedBox(height: 14),
         Row(
@@ -1265,6 +1391,12 @@ class _SbrHomePreviewState extends State<SbrHomePreview> {
               const SizedBox(width: 18, height: 18, child: material.CircularProgressIndicator(strokeWidth: 2)),
           ],
         ),
+        const SizedBox(height: 10),
+        Align(alignment: Alignment.centerLeft, child: material.OutlinedButton.icon(
+          onPressed: _profileActionBusy ? null : _scanAndImportProfile,
+          icon: const Icon(material.Icons.qr_code_scanner, size: 18),
+          label: const Text('扫码导入'),
+        )),
         const SizedBox(height: 16),
         if (snapshot == null)
           _emptyPanel(_loading ? '正在读取配置…' : '配置数据不可用', colors)

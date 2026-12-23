@@ -23,6 +23,42 @@ void main() {
           .setMockMethodCallHandler(channel, null);
     }
   });
+  test('shared QR and node imports are delegated through versioned host methods', () async {
+    const channel = MethodChannel(sbrMethodChannelName);
+    final calls = <MethodCall>[];
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(
+      channel, (call) async {
+        calls.add(call);
+        if (call.method == 'profiles.importSharedText') {
+          return {'kind': 'nodes', 'text': 'vless://example',
+            'nodes': [{'tag': 'node-a', 'type': 'vless'}], 'skipped': 0};
+        }
+        return {'schemaVersion': 1, 'profiles': {
+          'selectedProfileId': 4, 'selectionState': 'valid',
+          'profiles': [{'id': 4, 'name': 'Default', 'remote': false,
+            'default': true, 'autoUpdate': false, 'interval': 360}],
+        }};
+      },
+    );
+    try {
+      final bridge = SbrBridgeClient(methods: channel);
+      final parsed = await bridge.importSharedText('vless://example');
+      expect(parsed['kind'], 'nodes');
+      final profiles = await bridge.importNodeLinks(
+        profileId: 4, revision: 'rev-1', text: 'vless://example',
+      );
+      expect(profiles.selectedProfileId, 4);
+      expect(calls.map((call) => call.method),
+        ['profiles.importSharedText', 'profiles.importNodeLinks']);
+      expect(calls.last.arguments, {
+        'profileId': 4, 'revision': 'rev-1', 'text': 'vless://example',
+      });
+    } finally {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, null);
+    }
+  });
+
   group('SbrHomeSnapshot', () {
     test('parses the native v1 wire shape without losing profile/group data', () {
       final snapshot = SbrHomeSnapshot.fromWire({

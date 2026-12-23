@@ -82,7 +82,7 @@ class FlutterReadOnlyBridgeTest {
             FlutterReadOnlyBridge.READ_CAPABILITIES,
         )
         assertEquals(
-            listOf("groups.select", "profiles.select", "profiles.rename", "profiles.delete", "profiles.update", "profiles.create", "profiles.importUrl", "profiles.copy", "profiles.saveContent", "profiles.saveGeneral", "profiles.importFile", "providers.save", "providers.import", "providers.delete", "providers.update", "rulesets.update", "dns.saveOptions", "dns.saveServer", "dns.deleteServer"),
+            listOf("groups.select", "profiles.select", "profiles.rename", "profiles.delete", "profiles.update", "profiles.create", "profiles.importUrl", "profiles.copy", "profiles.saveContent", "profiles.saveGeneral", "profiles.importFile", "profiles.importSharedText", "profiles.importNodeLinks", "providers.save", "providers.import", "providers.delete", "providers.update", "rulesets.update", "dns.saveOptions", "dns.saveServer", "dns.deleteServer"),
             FlutterReadOnlyBridge.WRITE_CAPABILITIES,
         )
         assertFalse(FlutterReadOnlyBridge.WRITE_CAPABILITIES.contains("profiles.save"))

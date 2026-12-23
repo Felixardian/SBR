@@ -654,6 +654,21 @@ class SbrBridgeClient {
   Future<SbrProfilesSnapshot> importProfileFile() =>
       _profileAction('profiles.importFile');
 
+  Future<Map<String, Object?>> importSharedText(String text) async {
+    final result = await _methods.invokeMapMethod<String, Object?>(
+      'profiles.importSharedText', {'text': text},
+    );
+    return _wireMap(result, 'shared import response');
+  }
+
+  Future<SbrProfilesSnapshot> importNodeLinks({
+    required int profileId,
+    required String revision,
+    required String text,
+  }) => _profileAction('profiles.importNodeLinks', {
+    'profileId': profileId, 'revision': revision, 'text': text,
+  });
+
   Future<SbrProfilesSnapshot> createProfile(String name) =>
       _profileAction('profiles.create', {'name': name});
 
