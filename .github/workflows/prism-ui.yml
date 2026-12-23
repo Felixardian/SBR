@@ -12,7 +12,11 @@ on:
       - "app/src/test/java/io/nekohasekai/sfa/flutter/**"
       - "app/src/main/java/io/nekohasekai/sfa/flutter/**"
       - "app/src/main/java/io/nekohasekai/sfa/compose/**"
+      - "app/src/main/java/io/nekohasekai/sfa/backend/log/**"
+      - "app/src/main/java/io/nekohasekai/sfa/backend/connections/**"
       - "app/src/test/java/io/nekohasekai/sfa/compose/**"
+      - "app/src/test/java/io/nekohasekai/sfa/backend/log/**"
+      - "app/src/test/java/io/nekohasekai/sfa/backend/connections/**"
       - "gradle.properties"
       - ".github/workflows/prism-ui.yml"
   pull_request:
