@@ -434,7 +434,7 @@ class _SbrHomePreviewState extends State<SbrHomePreview> {
     if (document == null) return _emptyPanel('无法读取配置文件', colors);
     return GeneralConfigEditor(
       key: ValueKey('general-' + (_editingProfile?.id.toString() ?? '')),
-      content: document.content,
+      content: document.formatted,
       saving: _profileDocumentSaving,
       onSave: _saveGeneralOptions,
     );
@@ -1338,7 +1338,7 @@ class _GeneralConfigEditorState extends State<GeneralConfigEditor> {
         Text('路由', style: TextStyle(color: colors.onSurfaceVariant, fontSize: 12)),
         const SizedBox(height: 8),
         Surface(color: colors.surfaceContainer, child: Column(children: [
-          enumField('最终出站', 'route.final', [...tags('outbounds'), 'direct', 'block']),
+          enumField('最终出站', 'route.final', [...tags('outbounds'), ...tags('endpoints'), 'direct', 'block']),
           const Divider(height: 1),
           boolField('自动检测网络接口', 'route.auto_detect_interface'),
           const Divider(height: 1),
