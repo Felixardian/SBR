@@ -164,6 +164,55 @@ void main() {
     });
   });
 
+  group('SbrConnectionsSnapshot', () {
+    test('parses active connection details and rejects malformed data', () {
+      final snapshot = SbrConnectionsSnapshot.fromWire({
+        'isLoading': false,
+        'connections': [{
+          'id': 'conn-1',
+          'displayDestination': 'example.com:443',
+          'destination': '203.0.113.1:443',
+          'network': 'tcp',
+          'outbound': 'proxy',
+          'rule': 'domain_suffix(example.com)',
+          'chain': ['proxy', 'node-a'],
+          'createdAt': 123,
+          'uploadTotal': 1024,
+          'downloadTotal': 2048,
+          'packageName': 'com.example.app',
+        }],
+      });
+      expect(snapshot.connections.single.displayDestination, 'example.com:443');
+      expect(snapshot.connections.single.chain, ['proxy', 'node-a']);
+      expect(snapshot.connections.single.downloadTotal, 2048);
+      expect(
+        () => SbrConnectionsSnapshot.fromWire({'isLoading': false, 'connections': [{}]}),
+        throwsFormatException,
+      );
+    });
+  });
+
+  group('SbrLogsSnapshot', () {
+    test('parses bounded log records and optional configured level', () {
+      final snapshot = SbrLogsSnapshot.fromWire({
+        'defaultLevel': 'Info',
+        'logs': [{
+          'id': 7,
+          'level': 'Warning',
+          'message': 'upstream timeout',
+          'receivedAt': 456,
+        }],
+      });
+      expect(snapshot.defaultLevel, 'Info');
+      expect(snapshot.logs.single.message, 'upstream timeout');
+      expect(snapshot.logs.single.receivedAt, 456);
+      expect(
+        () => SbrLogsSnapshot.fromWire({'defaultLevel': 3, 'logs': []}),
+        throwsFormatException,
+      );
+    });
+  });
+
   group('SbrSequenceGate', () {
     test('discards duplicate and stale events after snapshot', () {
       final gate = SbrSequenceGate()..reset(10);
