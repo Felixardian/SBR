@@ -147,9 +147,11 @@ class _SbrHomePreviewState extends State<SbrHomePreview> {
   Widget build(BuildContext context) {
     final colors = context.colorScheme;
     final snapshot = _snapshot;
-    final selectedProfile = snapshot?.profiles.profiles
-        .where((profile) => profile.id == snapshot.profiles.selectedProfileId)
-        .firstOrNull;
+    final selectedProfile = snapshot == null
+        ? null
+        : snapshot.profiles.profiles
+            .where((profile) => profile.id == snapshot.profiles.selectedProfileId)
+            .firstOrNull;
 
     return Surface(
       color: colors.surface,
@@ -178,11 +180,7 @@ class _SbrHomePreviewState extends State<SbrHomePreview> {
                         _statusLabel(snapshot.runtimeStatus),
                   ),
                   trailing: snapshot == null && _loading
-                      ? const SizedBox(
-                          width: 18,
-                          height: 18,
-                          child: CircularProgressIndicator(strokeWidth: 2),
-                        )
+                      ? const Text('…')
                       : Text(
                           snapshot?.runtimeStatus == 'Started' ? '●' : '○',
                           style: TextStyle(
