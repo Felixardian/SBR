@@ -12,6 +12,8 @@ on:
     branches: [ui/prism-ui-migration]
     paths:
       - "ui/flutter_module/**"
+      - "ui/android_add_to_app_smoke/**"
+      - "gradle/wrapper/gradle-wrapper.properties"
       - ".github/workflows/prism-ui.yml"
   workflow_dispatch:
 
