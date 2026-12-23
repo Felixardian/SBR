@@ -60,13 +60,13 @@ class FlutterReadOnlyBridgeTest {
         // The bridge v1 contract is intentionally read-only. Keep this
         // assertion next to the native wire projection tests so future
         // write methods require an explicit contract/test change.
-        val readCapabilities = setOf("home.snapshot", "profiles.snapshot")
-        val writeCapabilities = emptySet<String>()
-
-        assertTrue(readCapabilities.contains("home.snapshot"))
-        assertTrue(readCapabilities.contains("profiles.snapshot"))
-        assertFalse(writeCapabilities.contains("profiles.save"))
-        assertFalse(writeCapabilities.contains("groups.select"))
-        assertFalse(writeCapabilities.contains("service.start"))
+        assertEquals(
+            listOf("home.snapshot", "profiles.snapshot"),
+            FlutterReadOnlyBridge.READ_CAPABILITIES,
+        )
+        assertTrue(FlutterReadOnlyBridge.WRITE_CAPABILITIES.isEmpty())
+        assertFalse(FlutterReadOnlyBridge.WRITE_CAPABILITIES.contains("profiles.save"))
+        assertFalse(FlutterReadOnlyBridge.WRITE_CAPABILITIES.contains("groups.select"))
+        assertFalse(FlutterReadOnlyBridge.WRITE_CAPABILITIES.contains("service.start"))
     }
 }
