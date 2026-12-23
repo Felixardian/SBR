@@ -70,11 +70,13 @@ internal class FlutterReadOnlyBridge(
     private val stunTestViewModel: STUNTestViewModel,
     private val tailscaleStatusViewModel: TailscaleStatusViewModel,
     private val scope: CoroutineScope,
+    private val pendingExternalImports: () -> List<Map<String, String?>> = { emptyList() },
 ) : Closeable {
     private val methods = MethodChannel(messenger, METHOD_CHANNEL)
     private val events = EventChannel(messenger, EVENT_CHANNEL)
     private val sequence = AtomicLong(0)
     @Volatile private var eventSink: EventChannel.EventSink? = null
+    private val pendingExternalEvents = mutableListOf<Map<String, String?>>()
     private var statusJob: Job? = null
     private var groupsJob: Job? = null
     private var connectionsJob: Job? = null
@@ -93,6 +95,9 @@ internal class FlutterReadOnlyBridge(
         events.setStreamHandler(object : EventChannel.StreamHandler {
             override fun onListen(arguments: Any?, sink: EventChannel.EventSink) {
                 eventSink = sink
+                (pendingExternalImports() + synchronized(pendingExternalEvents) {
+                    pendingExternalEvents.toList().also { pendingExternalEvents.clear() }
+                }).forEach(::enqueueExternalImport)
                 statusJob?.cancel()
                 groupsJob?.cancel()
                 statusJob = scope.launch {
@@ -123,6 +128,15 @@ internal class FlutterReadOnlyBridge(
                 if (logsVisible) { logsVisible = false; logViewModel.setVisible(false) }
             }
         })
+    }
+
+    fun enqueueExternalImport(payload: Map<String, String?>) {
+        val text = payload["text"]?.takeIf { it.isNotBlank() } ?: return
+        if (eventSink == null) {
+            synchronized(pendingExternalEvents) { pendingExternalEvents.add(payload) }
+            return
+        }
+        emitEvent("external.import", mapOf("text" to text, "nameHint" to payload["nameHint"]))
     }
 
     private fun handleMethodCall(call: MethodCall, result: MethodChannel.Result) {
@@ -342,16 +356,19 @@ internal class FlutterReadOnlyBridge(
                         when {
                             text.startsWith("{") -> {
                                 org.json.JSONObject(text)
-                                profiles.save(mapOf("name" to "导入配置", "content" to text))
+                                val name = call.argument<String>("nameHint")?.takeIf { it.isNotBlank() } ?: "导入配置"
+                                profiles.save(mapOf("name" to name, "content" to text))
                             }
                             (text.startsWith("http://") || text.startsWith("https://")) &&
                                 !text.contains('\n') && !text.contains(' ') -> {
                                 val body = HTTPClient.getString(text)
                                 if (runCatching { org.json.JSONObject(body) }.isSuccess) {
-                                    val name = runCatching { java.net.URL(text).host }.getOrNull()?.ifBlank { null } ?: "远程配置"
+                                    val name = call.argument<String>("nameHint")?.takeIf { it.isNotBlank() }
+                                        ?: runCatching { java.net.URL(text).host }.getOrNull()?.ifBlank { null } ?: "远程配置"
                                     profiles.save(mapOf("name" to name, "url" to text, "content" to body, "autoUpdate" to true))
                                 } else {
-                                    val name = runCatching { java.net.URL(text).host }.getOrNull()?.ifBlank { null } ?: "订阅"
+                                    val name = call.argument<String>("nameHint")?.takeIf { it.isNotBlank() }
+                                        ?: runCatching { java.net.URL(text).host }.getOrNull()?.ifBlank { null } ?: "订阅"
                                     val root = org.json.JSONObject(BoxProfiles.RUST_TEST_SEED_CONFIG)
                                     val providers = root.optJSONArray("providers") ?: org.json.JSONArray().also { root.put("providers", it) }
                                     providers.put(org.json.JSONObject().put("type", "remote").put("tag", name)
