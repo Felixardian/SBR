@@ -13,6 +13,7 @@ import io.nekohasekai.sfa.backend.model.Group
 import io.nekohasekai.sfa.bg.TrafficGroup
 import io.nekohasekai.sfa.bg.TrafficPeriod
 import io.nekohasekai.sfa.bg.TrafficStore
+import io.nekohasekai.sfa.utils.CommandTarget
 import io.nekohasekai.sfa.utils.HTTPClient
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -119,6 +120,22 @@ internal class FlutterReadOnlyBridge(
                 }.onFailure { error ->
                     withContext(Dispatchers.Main.immediate) {
                         result.error("snapshot_failed", error.message ?: "Unable to read Home snapshot", null)
+                    }
+                }
+            }
+            "groups.select" -> scope.launch {
+                runCatching {
+                    val group = requireNotNull(call.argument<String>("group")) { "Proxy group is required" }
+                    val outbound = requireNotNull(call.argument<String>("outbound")) { "Outbound is required" }
+                    validateGroupSelection(groupsViewModel.uiState.value.groups, group, outbound)
+                    withContext(Dispatchers.IO) {
+                        CommandTarget.standaloneClient().selectOutbound(group, outbound)
+                    }
+                }.onSuccess {
+                    withContext(Dispatchers.Main.immediate) { result.success(true) }
+                }.onFailure { error ->
+                    withContext(Dispatchers.Main.immediate) {
+                        result.error("group_select_failed", error.message ?: "Unable to select outbound", null)
                     }
                 }
             }
@@ -359,7 +376,7 @@ internal class FlutterReadOnlyBridge(
         const val EVENT_CHANNEL = "sbr/events.v1"
         const val TRAFFIC_DATABASE_NAME = "traffic.db"
         val READ_CAPABILITIES = listOf("home.snapshot", "profiles.snapshot", "profiles.detail", "traffic.snapshot", "connections.snapshot", "logs.snapshot")
-        val WRITE_CAPABILITIES = listOf("profiles.select", "profiles.rename", "profiles.delete", "profiles.update", "profiles.create", "profiles.importUrl", "profiles.copy", "profiles.saveContent", "profiles.saveGeneral", "dns.saveOptions", "dns.saveServer", "dns.deleteServer")
+        val WRITE_CAPABILITIES = listOf("groups.select", "profiles.select", "profiles.rename", "profiles.delete", "profiles.update", "profiles.create", "profiles.importUrl", "profiles.copy", "profiles.saveContent", "profiles.saveGeneral", "dns.saveOptions", "dns.saveServer", "dns.deleteServer")
 
         internal fun connectionsToWire(connections: Map<String, Connection>, isLoading: Boolean): Map<String, Any?> =
             mapOf(
@@ -402,6 +419,16 @@ internal class FlutterReadOnlyBridge(
             else -> error("Unsupported traffic period: $value")
         }
 
+        internal fun validateGroupSelection(groups: List<Group>, groupTag: String, outboundTag: String) {
+            require(groupTag.isNotBlank()) { "Proxy group is required" }
+            require(outboundTag.isNotBlank()) { "Outbound is required" }
+            val group = groups.firstOrNull { it.tag == groupTag }
+                ?: error("Proxy group no longer exists; refresh and retry")
+            require(group.selectable) { "This proxy group does not support selection" }
+            require(group.items.any { it.tag == outboundTag }) {
+                "Outbound is not a member of the selected proxy group"
+            }
+        }
         internal fun groupsToWire(groups: List<Group>, isLoading: Boolean): Map<String, Any> =
             mapOf(
                 "isLoading" to isLoading,
