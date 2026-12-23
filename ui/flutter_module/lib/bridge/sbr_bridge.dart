@@ -158,6 +158,31 @@ class SbrProfilesSnapshot {
   }
 }
 
+class SbrProfileDocument {
+  const SbrProfileDocument({
+    required this.content,
+    required this.formatted,
+    required this.revision,
+    required this.stats,
+  });
+
+  final String content;
+  final String formatted;
+  final String revision;
+  final WireMap stats;
+
+  factory SbrProfileDocument.fromWire(Object? value) {
+    final map = _wireMap(value, 'profile document');
+    final stats = _wireMap(map['stats'], 'profile stats');
+    return SbrProfileDocument(
+      content: _string(map['content'], 'profile.content'),
+      formatted: _string(map['formatted'], 'profile.formatted'),
+      revision: _string(map['revision'], 'profile.revision'),
+      stats: Map.unmodifiable(stats),
+    );
+  }
+}
+
 class SbrHomeSnapshot {
   const SbrHomeSnapshot({
     required this.sequence,
@@ -451,11 +476,33 @@ class SbrBridgeClient {
   Future<SbrProfilesSnapshot> getProfilesSnapshot() async {
     final result = await _methods.invokeMapMethod<String, Object?>(
       'profiles.snapshot',
+      'profiles.detail',
     );
     final map = _wireMap(result, 'profiles response');
     _checkSchema(map);
     return SbrProfilesSnapshot.fromWire(map['profiles']);
   }
+
+  Future<SbrProfileDocument> getProfileDocument(int id) async {
+    final result = await _methods.invokeMapMethod<String, Object?>(
+      'profiles.detail',
+      {'id': id},
+    );
+    final map = _wireMap(result, 'profile detail response');
+    _checkSchema(map);
+    return SbrProfileDocument.fromWire(map['document']);
+  }
+
+  Future<SbrProfilesSnapshot> saveProfileContent({
+    required int id,
+    required String content,
+    required String revision,
+  }) =>
+      _profileAction('profiles.saveContent', {
+        'id': id,
+        'content': content,
+        'revision': revision,
+      });
 
   Future<SbrProfilesSnapshot> _profileAction(
     String method, [
