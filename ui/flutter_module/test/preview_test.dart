@@ -43,7 +43,7 @@ void main() {
       },
     );
 
-    await tester.pumpWidget(const SbrPreviewApp());
+    await tester.pumpWidget(const SbrApp());
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 1));
 
