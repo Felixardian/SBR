@@ -116,7 +116,7 @@ class _ConditionNodeState extends State<_ConditionNode>{
             _AddCondition(onAdd:add),
           ]else...[
             if(keys.isEmpty)const Text('无可识别条件字段；添加条件不会删除未知字段。'),
-            for(final key in keys)_ConditionValue(key:key,value:n[key],
+            for(final key in keys)_ConditionValue(keyName:key,value:n[key],
               onKey:(next){final v=n.remove(key);n[next]=v;commit();},
               onValue:(v){n[key]=v;commit();},
               onRemove:(){n.remove(key);commit();}),
@@ -145,7 +145,7 @@ class _AddConditionState extends State<_AddCondition>{
   ]);
 }
 class _ConditionValue extends StatelessWidget{
-  const _ConditionValue({required this.keyName,required this.value,
+  const _ConditionValue({super.key,required this.keyName,required this.value,
     required this.onKey,required this.onValue,required this.onRemove});
   final String keyName;final dynamic value;final ValueChanged<String> onKey;
   final ValueChanged<dynamic> onValue;final VoidCallback onRemove;
