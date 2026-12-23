@@ -56,6 +56,25 @@ class FlutterReadOnlyBridgeTest {
     }
 
     @Test
+    fun groupSelectionRequiresAnExistingSelectableGroupMember() {
+        val group = Group(
+            tag = "proxy",
+            type = "selector",
+            displayType = "Selector",
+            selectable = true,
+            selected = "node-a",
+            isExpand = true,
+            items = listOf(
+                GroupItem(tag = "node-a", type = "ss", displayType = "Shadowsocks", urlTestTime = 0L, urlTestDelay = 0),
+                GroupItem(tag = "node-b", type = "trojan", displayType = "Trojan", urlTestTime = 0L, urlTestDelay = 0),
+            ),
+        )
+        FlutterReadOnlyBridge.validateGroupSelection(listOf(group), "proxy", "node-b")
+        assertTrue(runCatching { FlutterReadOnlyBridge.validateGroupSelection(listOf(group), "missing", "node-b") }.isFailure)
+        assertTrue(runCatching { FlutterReadOnlyBridge.validateGroupSelection(listOf(group), "proxy", "not-a-member") }.isFailure)
+        assertTrue(runCatching { FlutterReadOnlyBridge.validateGroupSelection(listOf(group.copy(selectable = false)), "proxy", "node-b") }.isFailure)
+    }
+    @Test
     fun bridgeAdvertisesOnlyNarrowProfileWrites() {
         // Profile writes delegate to existing BoxProfiles operations only.
         assertEquals(
@@ -63,11 +82,11 @@ class FlutterReadOnlyBridgeTest {
             FlutterReadOnlyBridge.READ_CAPABILITIES,
         )
         assertEquals(
-            listOf("profiles.select", "profiles.rename", "profiles.delete", "profiles.update", "profiles.create", "profiles.importUrl", "profiles.copy", "profiles.saveContent", "profiles.saveGeneral", "dns.saveOptions", "dns.saveServer", "dns.deleteServer"),
+            listOf("groups.select", "profiles.select", "profiles.rename", "profiles.delete", "profiles.update", "profiles.create", "profiles.importUrl", "profiles.copy", "profiles.saveContent", "profiles.saveGeneral", "dns.saveOptions", "dns.saveServer", "dns.deleteServer"),
             FlutterReadOnlyBridge.WRITE_CAPABILITIES,
         )
         assertFalse(FlutterReadOnlyBridge.WRITE_CAPABILITIES.contains("profiles.save"))
-        assertFalse(FlutterReadOnlyBridge.WRITE_CAPABILITIES.contains("groups.select"))
+        assertTrue(FlutterReadOnlyBridge.WRITE_CAPABILITIES.contains("groups.select"))
         assertFalse(FlutterReadOnlyBridge.WRITE_CAPABILITIES.contains("service.start"))
     }
     @Test
