@@ -473,7 +473,7 @@ class _SbrHomePageState extends State<SbrHomePage> {
                 },
                 items: [
                   for (var i = 0; i < destinations.length; i++)
-                    BottomNavigationBarItem(
+                    material.BottomNavigationBarItem(
                       icon: Icon(destinations[i].$2, size: 22),
                       label: destinations[i].$1,
                     ),
