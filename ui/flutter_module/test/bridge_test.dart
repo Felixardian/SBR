@@ -105,6 +105,65 @@ void main() {
     });
   });
 
+  group('SbrTrafficSnapshot', () {
+    test('parses an available traffic overview', () {
+      final snapshot = SbrTrafficSnapshot.fromWire({
+        'schemaVersion': 1,
+        'period': 'today',
+        'available': true,
+        'stats': {
+          'totalUp': 1024,
+          'totalDown': 2048,
+          'proxyUp': 512,
+          'proxyDown': 1024,
+          'directUp': 512,
+          'directDown': 1024,
+        },
+      }, 'today');
+
+      expect(snapshot.available, isTrue);
+      expect(snapshot.totalUp, 1024);
+      expect(snapshot.totalDown, 2048);
+      expect(snapshot.proxyUp + snapshot.proxyDown, 1536);
+      expect(snapshot.directUp + snapshot.directDown, 1536);
+    });
+
+    test('represents a missing traffic database without fabricated totals', () {
+      final snapshot = SbrTrafficSnapshot.fromWire({
+        'schemaVersion': 1,
+        'period': 'week',
+        'available': false,
+        'stats': null,
+      }, 'week');
+
+      expect(snapshot.available, isFalse);
+      expect(snapshot.stats, isNull);
+      expect(snapshot.totalUp, 0);
+      expect(snapshot.totalDown, 0);
+    });
+
+    test('rejects mismatched periods and malformed availability', () {
+      expect(
+        () => SbrTrafficSnapshot.fromWire({
+          'schemaVersion': 1,
+          'period': 'month',
+          'available': false,
+          'stats': null,
+        }, 'today'),
+        throwsFormatException,
+      );
+      expect(
+        () => SbrTrafficSnapshot.fromWire({
+          'schemaVersion': 1,
+          'period': 'today',
+          'available': true,
+          'stats': null,
+        }, 'today'),
+        throwsFormatException,
+      );
+    });
+  });
+
   group('SbrSequenceGate', () {
     test('discards duplicate and stale events after snapshot', () {
       final gate = SbrSequenceGate()..reset(10);
