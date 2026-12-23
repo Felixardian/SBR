@@ -20,6 +20,11 @@ void main() {
     await tester.pump(const Duration(milliseconds: 1));
 
     expect(find.text('网络代理控制面板'), findsOneWidget);
+    await tester.scrollUntilVisible(
+      find.text('只读界面：服务控制、配置切换和代理组选择仍由原生 Compose 页面负责。'),
+      300,
+      scrollable: find.byType(Scrollable).first,
+    );
     expect(find.text('只读界面：服务控制、配置切换和代理组选择仍由原生 Compose 页面负责。'), findsOneWidget);
     expect(find.text('未运行'), findsNothing);
     expect(find.text('运行中'), findsNothing);
