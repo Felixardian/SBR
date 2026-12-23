@@ -36,6 +36,7 @@ class RouteConditionTreeDialog extends StatefulWidget {
   @override State<RouteConditionTreeDialog> createState()=>_RouteConditionTreeDialogState();
 }
 class _RouteConditionTreeDialogState extends State<RouteConditionTreeDialog>{
+  final _form=m.GlobalKey<m.FormState>();
   late Map<String,dynamic> _rule;
   late Map<String,dynamic> _condition;
   @override void initState(){
@@ -46,6 +47,8 @@ class _RouteConditionTreeDialogState extends State<RouteConditionTreeDialog>{
         e.key:_copy(e.value)};
   }
   void _save(){
+    if(!(_form.currentState?.validate()??false)) return;
+    _form.currentState?.save();
     final result=Map<String,dynamic>.from(_rule);
     for(final key in routeConditionTypes){result.remove(key);}
     for(final key in const ['type','mode','rules','invert']){result.remove(key);}
@@ -54,7 +57,7 @@ class _RouteConditionTreeDialogState extends State<RouteConditionTreeDialog>{
   }
   @override Widget build(BuildContext context)=>m.AlertDialog(
     title:const Text('可视化编辑路由条件'),
-    content:SizedBox(width:720,child:SingleChildScrollView(
+    content:SizedBox(width:720,child:m.Form(key:_form,child:SingleChildScrollView(
       child:_RouteConditionNode(node:_condition,depth:0,
         onChanged:(v)=>setState(()=>_condition=Map<String,dynamic>.from(_copy(v) as Map))))),
     actions:[m.TextButton(onPressed:()=>Navigator.pop(context),child:const Text('取消')),
