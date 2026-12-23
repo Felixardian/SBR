@@ -10,27 +10,24 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
 import io.flutter.embedding.android.FlutterView
 import io.flutter.plugin.common.MethodChannel
-import io.nekohasekai.sfa.backend.dashboard.groups.GroupsViewModel
 import io.nekohasekai.sfa.flutter.BoxHost
 
 /**
- * Embedded Prism UI route. The existing Activity remains the host:
- * BoxHost, permission launchers, service lifecycle and Compose destinations
- * stay owned by MainActivity. Leaving this route detaches and destroys the
- * Flutter engine and its bridge channels.
+ * Transitional Flutter host view. The Activity owns the engine and bridge;
+ * this composable only attaches/detaches the view while the root cutover is
+ * completed. It does not own application state or ViewModels.
  */
 @Composable
 internal fun FlutterPreviewPage(
     host: BoxHost,
-    groupsViewModel: GroupsViewModel,
     onBack: () -> Unit,
 ) {
     val activity = LocalContext.current as? MainActivity
         ?: error("Prism preview requires MainActivity")
 
     val currentOnBack = androidx.compose.runtime.rememberUpdatedState(onBack)
-    val engine = remember(activity, groupsViewModel) {
-        activity.obtainPrismPreviewEngine(host, groupsViewModel)
+    val engine = remember(activity, host) {
+        activity.obtainPrismPreviewEngine(host)
     }
     DisposableEffect(activity, engine) {
         val channel = MethodChannel(engine.dartExecutor.binaryMessenger, "sbr/navigation")
