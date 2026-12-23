@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/widgets.dart';
+import 'package:flutter/cupertino.dart' as cupertino;
 import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 // Prism UI 0.1.3 still targets the in-SDK Material widget types.
@@ -252,11 +253,11 @@ class _SbrHomePageState extends State<SbrHomePage> {
         : snapshot.profiles.profiles
             .where((profile) => profile.id == snapshot.profiles.selectedProfileId)
             .firstOrNull;
-    const destinations = [
-      ('首页', '⌂'),
-      ('配置', '▤'),
-      ('代理', '⇄'),
-      ('更多', '•••'),
+    final destinations = [
+      ('首页', cupertino.CupertinoIcons.house_fill),
+      ('配置', cupertino.CupertinoIcons.square_stack_3d_up_fill),
+      ('代理', cupertino.CupertinoIcons.arrow_left_right),
+      ('更多', cupertino.CupertinoIcons.ellipsis),
     ];
 
     return PopScope<Object?>(
@@ -416,4 +417,66 @@ class _SbrHomePageState extends State<SbrHomePage> {
     // Flutter is the launcher root now; leave the Android task at its root.
     SystemNavigator.pop();
   }
-}
+}            Padding(
+              padding: const EdgeInsets.fromLTRB(22, 10, 18, 12),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          (_routeRulesEditorMode ? '路由规则' : (_dnsRulesEditorMode ? 'DNS 规则' : (_dnsEditorMode ? 'DNS' : (_generalEditorMode ? '通用设置' : _editingProfile?.name)))) ??
+                              (_selectedTab == 3 && _moreRoute != null
+                                  ? (_moreRoute == 'connections' ? '连接管理' : (_moreRoute == 'logs' ? '运行日志' : (_moreRoute == 'providers' ? '节点订阅' : '规则集')))
+                                  : destinations[_selectedTab].$1),
+                          style: const TextStyle(
+                            fontSize: 34,
+                            fontWeight: FontWeight.w800,
+                            letterSpacing: -1.15,
+                            height: 1.08,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  if (_editingProfile != null)
+                    cupertino.CupertinoButton(
+                      padding: const EdgeInsets.all(8),
+                      onPressed: _profileDocumentSaving ? null : _SbrProfileDomain(this)._closeProfileEditor,
+                      child: const Icon(cupertino.CupertinoIcons.back, size: 23),
+                    )
+                  else if (_selectedTab == 0)
+                    cupertino.CupertinoButton(
+                      padding: const EdgeInsets.all(8),
+                      onPressed: _connect,
+                      child: const Icon(cupertino.CupertinoIcons.refresh, size: 22),
+                    ),
+                ],
+              ),
+            ),
+            if (_editingProfile == null)
+              cupertino.CupertinoTabBar(
+                currentIndex: _selectedTab,
+                backgroundColor: colors.surface,
+                activeColor: colors.primary,
+                inactiveColor: colors.onSurfaceVariant,
+                border: Border(top: BorderSide(
+                  color: colors.outlineVariant.withValues(alpha: .45), width: .5)),
+                onTap: (index) {
+                  if (index != 3 && _moreRoute != null) {
+                    unawaited(_SbrMorePage(this)._stopMoreRoute(_moreRoute!));
+                    _moreRoute = null;
+                  }
+                  setState(() => _selectedTab = index);
+                },
+                items: [
+                  for (var i = 0; i < destinations.length; i++)
+                    BottomNavigationBarItem(
+                      icon: Icon(destinations[i].$2, size: 22),
+                      label: destinations[i].$1,
+                    ),
+                ],
+              ),
+

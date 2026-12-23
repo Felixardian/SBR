@@ -99,13 +99,19 @@ extension _SbrDashboardPage on _SbrHomePageState {
           const SizedBox(height: 26),
           Row(crossAxisAlignment: CrossAxisAlignment.center, children: [
             const Expanded(child: Text('流量分析', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800, letterSpacing: -.3))),
-            material.SegmentedButton<String>(
-              showSelectedIcon: false,
-              style: material.ButtonStyle(
-                visualDensity: material.VisualDensity.compact,
-                textStyle: material.WidgetStateProperty.all(const TextStyle(fontSize: 11, fontWeight: FontWeight.w700)),
-                padding: material.WidgetStateProperty.all(const EdgeInsets.symmetric(horizontal: 10, vertical: 7)),
-              ),
+            cupertino.CupertinoSlidingSegmentedControl<String>(
+              groupValue: _trafficPeriod,
+              children: const {
+                'today': Padding(padding: EdgeInsets.symmetric(horizontal: 8), child: Text('日')),
+                'week': Padding(padding: EdgeInsets.symmetric(horizontal: 8), child: Text('周')),
+                'month': Padding(padding: EdgeInsets.symmetric(horizontal: 8), child: Text('月')),
+              },
+              onValueChanged: (period) {
+                if (period == null || _trafficPeriod == period) return;
+                setState(() => _trafficPeriod = period);
+                unawaited(_loadTraffic(period));
+              },
+            ),
               segments: const [
                 material.ButtonSegment(value: 'today', label: Text('日')),
                 material.ButtonSegment(value: 'week', label: Text('周')),

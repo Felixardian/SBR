@@ -72,7 +72,7 @@ class SbrApp extends StatelessWidget {
         seedColor: const Color(0xFF2867D8),
         brightness: Brightness.light,
       ),
-      scaffoldBackgroundColor: const Color(0xFFF5F7FB),
+      scaffoldBackgroundColor: const Color(0xFFF2F2F7),
       cardTheme: CardThemeData(
         elevation: 0,
         margin: EdgeInsets.zero,
