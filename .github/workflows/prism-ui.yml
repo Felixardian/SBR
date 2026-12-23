@@ -70,10 +70,10 @@ jobs:
 
       - name: Configure Flutter SDK for isolated add-to-app host
         run: |
-          printf 'flutter.sdk=%s\\n' "$FLUTTER_ROOT" > ui/android_add_to_app_smoke/local.properties
+          printf 'flutter.sdk=%s\n' "$FLUTTER_ROOT" > ui/android_add_to_app_smoke/local.properties
 
       - name: Build isolated Kotlin host with embedded Flutter module
         run: |
-          ./gradlew -p ui/android_add_to_app_smoke :app:assembleDebug \\
-            --no-daemon --console=plain --max-workers=2 \\
+          ./gradlew -p ui/android_add_to_app_smoke :app:assembleDebug \
+            --no-daemon --console=plain --max-workers=2 \
             '-Dorg.gradle.jvmargs=-Xmx4g -Dfile.encoding=UTF-8'
