@@ -1,0 +1,120 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:sbr_flutter_ui/bridge/sbr_bridge.dart';
+
+void main() {
+  group('SbrHomeSnapshot', () {
+    test('parses the native v1 wire shape without losing profile/group data', () {
+      final snapshot = SbrHomeSnapshot.fromWire({
+        'schemaVersion': 1,
+        'sequence': 12,
+        'runtimeStatus': 'Started',
+        'groups': {
+          'isLoading': false,
+          'groups': [
+            {
+              'tag': 'proxy',
+              'type': 'selector',
+              'displayType': 'Selector',
+              'selectable': true,
+              'selected': 'node-a',
+              'isExpand': true,
+              'items': [
+                {
+                  'tag': 'node-a',
+                  'type': 'shadowsocks',
+                  'displayType': 'Shadowsocks',
+                  'urlTestTime': 1234,
+                  'urlTestDelay': 87,
+                }
+              ],
+            }
+          ],
+        },
+        'profiles': {
+          'selectedProfileId': 8,
+          'selectionState': 'valid',
+          'profiles': [
+            {
+              'id': 8,
+              'name': 'Remote',
+              'remote': true,
+              'url': 'https://example.com/profile',
+              'subscriptions': [],
+            }
+          ],
+        },
+      });
+
+      expect(snapshot.sequence, 12);
+      expect(snapshot.runtimeStatus, 'Started');
+      expect(snapshot.groups.groups.single.items.single.urlTestDelay, 87);
+      expect(snapshot.profiles.selectedProfileId, 8);
+      expect(snapshot.profiles.profiles.single.name, 'Remote');
+      expect(snapshot.profiles.profiles.single.fields['subscriptions'], isEmpty);
+    });
+
+    test('rejects an unknown schema version instead of guessing', () {
+      expect(
+        () => SbrHomeSnapshot.fromWire({
+          'schemaVersion': 2,
+          'sequence': 1,
+          'runtimeStatus': 'Started',
+          'groups': {'isLoading': false, 'groups': []},
+          'profiles': {
+            'selectedProfileId': -1,
+            'selectionState': 'none',
+            'profiles': [],
+          },
+        }),
+        throwsFormatException,
+      );
+    });
+
+    test('rejects unknown runtime states', () {
+      expect(
+        () => SbrHomeSnapshot.fromWire({
+          'schemaVersion': 1,
+          'sequence': 1,
+          'runtimeStatus': 'RunningMaybe',
+          'groups': {'isLoading': false, 'groups': []},
+          'profiles': {
+            'selectedProfileId': -1,
+            'selectionState': 'none',
+            'profiles': [],
+          },
+        }),
+        throwsFormatException,
+      );
+    });
+  });
+
+  group('SbrSequenceGate', () {
+    test('discards duplicate and stale events after snapshot', () {
+      final gate = SbrSequenceGate()..reset(10);
+      final event = SbrBridgeEvent(
+        sequence: 10,
+        name: 'runtime.status',
+        payload: const {},
+      );
+
+      expect(gate.accept(event), isFalse);
+      expect(
+        gate.accept(SbrBridgeEvent(
+          sequence: 11,
+          name: 'runtime.status',
+          payload: const {},
+        )),
+        isTrue,
+      );
+      expect(
+        gate.accept(SbrBridgeEvent(
+          sequence: 9,
+          name: 'groups.snapshot',
+          payload: const {},
+        )),
+        isFalse,
+      );
+      expect(gate.lastSequence, 11);
+    });
+  });
+}
