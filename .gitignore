@@ -4,6 +4,7 @@ app/build/
 app/libs/*.aar
 app/release.keystore
 local.properties
+**/.android/
 *.iml
 
 # Rust test package: kernel checkout + built .so come from CI
