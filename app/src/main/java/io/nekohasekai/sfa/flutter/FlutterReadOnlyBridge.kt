@@ -17,10 +17,7 @@ import io.nekohasekai.sfa.backend.tools.STUNTestState
 import io.nekohasekai.sfa.backend.tools.TailscaleStatusState
 import io.nekohasekai.sfa.bg.BoxService
 import io.nekohasekai.sfa.constant.Status
-import io.nekohasekai.sfa.database.RemoteServer
-import io.nekohasekai.sfa.database.RemoteServerManager
 import io.nekohasekai.sfa.database.Settings
-import io.nekohasekai.sfa.utils.RemoteControlManager
 import io.nekohasekai.sfa.backend.model.Connection
 import io.nekohasekai.sfa.backend.model.Group
 import io.nekohasekai.sfa.bg.TrafficGroup
@@ -31,7 +28,6 @@ import io.nekohasekai.sfa.utils.HTTPClient
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.collect
-import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.Dispatchers
@@ -76,12 +72,12 @@ internal class FlutterReadOnlyBridge(
     private var connectionsJob: Job? = null
     private var logsJob: Job? = null
     private var remoteJob: Job? = null
-    @Volatile private var deletedRemoteUndo: Pair<String, RemoteServer>? = null
     private var stunJob: Job? = null
     private var tailscaleJob: Job? = null
     private val warpProfiles = BoxWarpProfiles(applySelected = { recover -> host.applyProfile(recover = recover) })
     private val warp = BoxWarp(prepare = warpProfiles::prepare, commit = warpProfiles::commit)
     private val ruleMetadata = FlutterRuleMetadata(context, profiles)
+    private val remoteControl = FlutterRemoteControl()
     private var connectionsVisible = false
     private var logsVisible = false
 
@@ -676,7 +672,7 @@ internal class FlutterReadOnlyBridge(
                 }
             }
             "remote.snapshot" -> scope.launch {
-                runCatching { withContext(Dispatchers.IO) { remoteSnapshot() } }
+                runCatching { withContext(Dispatchers.IO) { remoteControl.snapshot() } }
                     .onSuccess { payload -> withContext(Dispatchers.Main.immediate) { result.success(payload) } }
                     .onFailure { error -> withContext(Dispatchers.Main.immediate) {
                         result.error("remote_snapshot_failed", error.message ?: "Unable to read remote servers", null)
@@ -684,33 +680,20 @@ internal class FlutterReadOnlyBridge(
             }
             "remote.start" -> {
                 remoteJob?.cancel()
-                remoteJob = scope.launch {
-                    combine(RemoteControlManager.remoteServer, RemoteControlManager.isConnected) { _, _ -> Unit }
-                        .collect { runCatching { remoteSnapshot() }.onSuccess { emitEvent("remote.snapshot", it) } }
-                }
+                remoteJob = remoteControl.observe(scope) { payload -> emitEvent("remote.snapshot", payload) }
                 result.success(true)
             }
             "remote.stop" -> { remoteJob?.cancel(); remoteJob = null; result.success(true) }
             "remote.save" -> scope.launch {
                 runCatching {
                     withContext(Dispatchers.IO) {
-                        Settings.dataStore.initialize()
-                        val id = call.argument<Number>("id")?.toLong() ?: 0L
-                        val name = call.argument<String>("name")?.trim().orEmpty()
-                        val url = call.argument<String>("url")?.trim().orEmpty()
-                        require(name.length <= 128 && !name.any { it.isISOControl() }) { "Invalid server name" }
-                        require(url.isNotEmpty()) { "Server address is required" }
-                        val normalized = RemoteServer.validateURL(url) ?: error("Server address must be a valid HTTP(S) host and port")
-                        val server = if (id > 0) RemoteServerManager.get(id) ?: error("Remote server no longer exists") else RemoteServer()
-                        server.name = name
-                        server.url = normalized
-                        val secret = call.argument<String>("secret")
-                        if (secret != null && secret.isNotEmpty()) server.secret = secret
-                        if (call.argument<Boolean>("clearSecret") == true) server.secret = ""
-                        require(server.secret.length <= 4096) { "Server secret is too long" }
-                        if (id > 0) check(RemoteServerManager.update(server) == 1) { "Remote server no longer exists" }
-                        else RemoteServerManager.create(server)
-                        remoteSnapshot()
+                        remoteControl.save(
+                            id = call.argument<Number>("id")?.toLong() ?: 0L,
+                            name = call.argument<String>("name")?.trim().orEmpty(),
+                            url = call.argument<String>("url")?.trim().orEmpty(),
+                            secret = call.argument<String>("secret"),
+                            clearSecret = call.argument<Boolean>("clearSecret") == true,
+                        )
                     }
                 }.onSuccess { payload -> withContext(Dispatchers.Main.immediate) { result.success(payload) } }
                     .onFailure { error -> withContext(Dispatchers.Main.immediate) {
@@ -720,13 +703,9 @@ internal class FlutterReadOnlyBridge(
             "remote.delete" -> scope.launch {
                 runCatching {
                     withContext(Dispatchers.IO) {
-                        val id = requireNotNull(call.argument<Number>("id")) { "Remote server ID is required" }.toLong()
-                        require(RemoteControlManager.remoteServer.value?.id != id) { "Disconnect the active remote server before deleting it" }
-                        val server = RemoteServerManager.get(id) ?: error("Remote server no longer exists")
-                        check(RemoteServerManager.delete(server) == 1) { "Remote server could not be deleted" }
-                        val token = UUID.randomUUID().toString()
-                        deletedRemoteUndo = token to server
-                        remoteSnapshot() + mapOf("undoToken" to token)
+                        remoteControl.delete(
+                            requireNotNull(call.argument<Number>("id")) { "Remote server ID is required" }.toLong(),
+                        )
                     }
                 }.onSuccess { payload -> withContext(Dispatchers.Main.immediate) { result.success(payload) } }
                     .onFailure { error -> withContext(Dispatchers.Main.immediate) {
@@ -736,9 +715,7 @@ internal class FlutterReadOnlyBridge(
             "remote.connect" -> scope.launch {
                 runCatching {
                     val id = requireNotNull(call.argument<Number>("id")) { "Remote server ID is required" }.toLong()
-                    val server = withContext(Dispatchers.IO) { RemoteServerManager.get(id) } ?: error("Remote server no longer exists")
-                    RemoteControlManager.enterRemoteControl(server)
-                    remoteSnapshot()
+                    remoteControl.connect(id)
                 }.onSuccess { payload -> withContext(Dispatchers.Main.immediate) { result.success(payload) } }
                     .onFailure { error -> withContext(Dispatchers.Main.immediate) {
                         result.error("remote_connect_failed", error.message ?: "Unable to connect to remote server", null)
@@ -747,26 +724,16 @@ internal class FlutterReadOnlyBridge(
             "remote.restore" -> scope.launch {
                 runCatching {
                     val token = requireNotNull(call.argument<String>("undoToken")) { "Undo token is required" }
-                    withContext(Dispatchers.IO) {
-                        val pending = deletedRemoteUndo
-                        require(pending != null && pending.first == token) { "The delete action can no longer be undone" }
-                        RemoteServerManager.create(RemoteServer().apply {
-                            name = pending.second.name
-                            url = pending.second.url
-                            secret = pending.second.secret
-                        })
-                        deletedRemoteUndo = null
-                        remoteSnapshot()
-                    }
+                    withContext(Dispatchers.IO) { remoteControl.restore(token) }
                 }.onSuccess { payload -> withContext(Dispatchers.Main.immediate) { result.success(payload) } }
                     .onFailure { error -> withContext(Dispatchers.Main.immediate) {
                         result.error("remote_restore_failed", error.message ?: "Unable to restore remote server", null)
                     } }
             }
             "remote.disconnect" -> {
-                RemoteControlManager.exitRemoteControl()
+                remoteControl.disconnect()
                 scope.launch {
-                    runCatching { remoteSnapshot() }
+                    runCatching { remoteControl.snapshot() }
                         .onSuccess { payload -> withContext(Dispatchers.Main.immediate) { result.success(payload) } }
                         .onFailure { error -> withContext(Dispatchers.Main.immediate) {
                             result.error("remote_disconnect_failed", error.message ?: "Unable to disconnect", null)
@@ -893,21 +860,6 @@ internal class FlutterReadOnlyBridge(
         }
     }
 
-    private suspend fun remoteSnapshot(): Map<String, Any?> {
-        Settings.dataStore.initialize()
-        val active = RemoteControlManager.remoteServer.value
-        return mapOf(
-            "schemaVersion" to SCHEMA_VERSION,
-            "servers" to RemoteServerManager.list().map { server ->
-                mapOf("id" to server.id, "name" to server.name, "displayName" to server.displayName,
-                    "url" to server.url, "hasSecret" to server.secret.isNotEmpty(), "isActive" to (active?.id == server.id))
-            },
-            "activeId" to (active?.id ?: 0L),
-            "connected" to RemoteControlManager.isConnected.value,
-            "startedAt" to (RemoteControlManager.startedAt.value ?: 0L),
-        )
-    }
-
     private fun stunToWire(state: STUNTestState): Map<String, Any?> =
         FlutterWireFormat.stunToWire(state)
 
@@ -1012,7 +964,7 @@ internal class FlutterReadOnlyBridge(
         connectionsJob = null
         logsJob = null
         remoteJob?.cancel(); remoteJob = null
-        deletedRemoteUndo = null
+        remoteControl.close()
         stunJob?.cancel(); stunJob = null
         tailscaleJob?.cancel(); tailscaleJob = null
         stunTestViewModel.cancelTest()
