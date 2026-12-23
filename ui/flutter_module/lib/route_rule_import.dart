@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 class RouteRuleImportResult {
   const RouteRuleImportResult({required this.rules, required this.errors});
   final List<Map<String, dynamic>> rules;
