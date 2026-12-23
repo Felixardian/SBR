@@ -36,3 +36,8 @@ The engine and bridge collectors are released when the preview route leaves comp
 ## Frozen boundaries
 
 No Flutter code calls the Rust Core, FFI Hub or service-control APIs directly. No write channel is registered. VPN/TUN behavior, Android service startup/shutdown, permission handling, profile editing and every existing Compose route remain owned by the native application. Do not migrate write-capable pages until their read/write parity and failure semantics have dedicated tests.
+
+
+### Inbound editor
+
+The Prism preview includes an inbound list editor with add, edit, and delete operations. It edits each inbound as a complete JSON object so protocol-specific and unknown nested fields remain intact. Saves use the existing profile revision check and reload the document after mutation. The native Compose inbound form remains available for type-specific field guidance and advanced editing until field-level parity is complete.
