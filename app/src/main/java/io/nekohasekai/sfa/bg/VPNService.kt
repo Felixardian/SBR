@@ -63,8 +63,14 @@ class VPNService :
         // callback fails that start, which is already being torn
         // down. (Reload's serviceStop callback does not set
         // stopRequested, so normal reload re-entry is unaffected.)
-        if (service.isStopRequested) error("android: service is stopping")
-        if (prepare(this) != null) error("android: missing vpn permission")
+        if (service.isStopRequested) {
+            Log.w(TAG, "openTun refused: service is stopping")
+            error("android: service is stopping")
+        }
+        if (prepare(this) != null) {
+            Log.w(TAG, "openTun refused: missing vpn permission")
+            error("android: missing vpn permission")
+        }
 
         val builder =
             Builder()
@@ -220,8 +226,24 @@ class VPNService :
             // interface establishes, egress is not captured.
             RustCore.reportVpnLifecycle(RustCore.VpnLifecycle.STARTING, true)
         }
-        val pfd =
-            builder.establish() ?: error("android: the application is not prepared or is revoked")
+        // establish() returns null transiently while the
+        // previous generation's interface is still being
+        // released (stop-during-start then immediate
+        // restart). Retry briefly instead of failing the
+        // whole start with an opaque open_tun code 1; a
+        // stop landing during the retry still refuses.
+        var pfd = builder.establish()
+        var establishAttempt = 0
+        while (pfd == null && establishAttempt < 10 && !service.isStopRequested) {
+            establishAttempt++
+            Log.w(TAG, "openTun establish returned null, retry $establishAttempt")
+            Thread.sleep(200)
+            pfd = builder.establish()
+        }
+        if (pfd == null) {
+            Log.e(TAG, "openTun establish failed after $establishAttempt retries")
+            error("android: the application is not prepared or is revoked")
+        }
         service.adoptVpnFd(pfd)
         // Routes now capture egress: every kernel socket must
         // protect() successfully before connect/send, or the
