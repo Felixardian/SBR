@@ -57,7 +57,20 @@ class VPNService :
     var systemProxyEnabled = false
 
     override fun openTun(options: TunOptions): Int {
-        if (prepare(this) != null) error("android: missing vpn permission")
+        // A start/reload racing a stop must not establish a fresh
+        // VPN interface behind teardown: nobody would close that
+        // fd and the VPN icon would outlive the stop. Failing the
+        // callback fails that start, which is already being torn
+        // down. (Reload's serviceStop callback does not set
+        // stopRequested, so normal reload re-entry is unaffected.)
+        if (service.isStopRequested) {
+            Log.w(TAG, "openTun refused: service is stopping")
+            error("android: service is stopping")
+        }
+        if (prepare(this) != null) {
+            Log.w(TAG, "openTun refused: missing vpn permission")
+            error("android: missing vpn permission")
+        }
 
         val builder =
             Builder()
@@ -142,19 +155,24 @@ class VPNService :
                 }
             }
 
-            // Rust test package: always keep this app itself out of
-            // the VPN. The Rust kernel has no LocalDNSTransport
-            // platform callback yet, so its `dns local` resolver
-            // (getaddrinfo in-process) would query through the TUN
-            // and hijack itself into a loop; bypassing the VPN lets
-            // it resolve on the underlying network. Kernel dials
-            // still protect() every socket. Remove once the kernel
-            // gains a local-DNS host callback.
+            // Two channels, kept separate:
+            //  - Business traffic from this app (exit-IP query,
+            //    profile/subscription downloads) enters the TUN
+            //    like any other app, so it follows routing rules
+            //    and shows up in kernel logs. This app is NOT
+            //    excluded from its own VPN (config exclude_package
+            //    naming it is still honoured below).
+            //  - Kernel upstream sockets never enter the TUN:
+            //    every egress socket is protect()ed before
+            //    connect/send (R5 fail-closed: a failed protect
+            //    blocks the dial), and `dns local` resolves via
+            //    the LocalDNSTransport host callback on the
+            //    underlying NOT_VPN default network, so neither
+            //    can loop back into the TUN.
             val includePackage = options.includePackage
             if (includePackage.hasNext()) {
                 while (includePackage.hasNext()) {
                     val nextPackage = includePackage.next()
-                    if (nextPackage == packageName) continue
                     try {
                         builder.addAllowedApplication(nextPackage)
                         Log.d("VPNService", "addAllowedApplication: $nextPackage")
@@ -163,7 +181,7 @@ class VPNService :
                     }
                 }
             } else {
-                val excluded = mutableSetOf(packageName)
+                val excluded = mutableSetOf<String>()
                 val excludePackage = options.excludePackage
                 while (excludePackage.hasNext()) {
                     excluded.add(excludePackage.next())
@@ -203,17 +221,30 @@ class VPNService :
         // it open leaks one fd per reload and can make establish()
         // return null ("not prepared or revoked") while the old
         // interface is still the active VPN.
-        service.fileDescriptor?.let { previous ->
-            service.fileDescriptor = null
-            runCatching { previous.close() }
-                .onFailure { Log.w(TAG, "Unable to close previous VPN fd", it) }
+        if (service.closeVpnFd()) {
             // Previous routes withdrawn; until the new
             // interface establishes, egress is not captured.
             RustCore.reportVpnLifecycle(RustCore.VpnLifecycle.STARTING, true)
         }
-        val pfd =
-            builder.establish() ?: error("android: the application is not prepared or is revoked")
-        service.fileDescriptor = pfd
+        // establish() returns null transiently while the
+        // previous generation's interface is still being
+        // released (stop-during-start then immediate
+        // restart). Retry briefly instead of failing the
+        // whole start with an opaque open_tun code 1; a
+        // stop landing during the retry still refuses.
+        var pfd = builder.establish()
+        var establishAttempt = 0
+        while (pfd == null && establishAttempt < 10 && !service.isStopRequested) {
+            establishAttempt++
+            Log.w(TAG, "openTun establish returned null, retry $establishAttempt")
+            Thread.sleep(200)
+            pfd = builder.establish()
+        }
+        if (pfd == null) {
+            Log.e(TAG, "openTun establish failed after $establishAttempt retries")
+            error("android: the application is not prepared or is revoked")
+        }
+        service.adoptVpnFd(pfd)
         // Routes now capture egress: every kernel socket must
         // protect() successfully before connect/send, or the
         // dial is blocked (R5 fail-closed). Reported here,
