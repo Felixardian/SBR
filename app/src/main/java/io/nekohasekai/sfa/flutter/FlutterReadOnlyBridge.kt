@@ -135,6 +135,12 @@ internal class FlutterReadOnlyBridge(
                     }
                 }
             }
+            "profiles.saveGeneral" -> profileMutation(result) {
+                val id = requireNotNull(call.argument<Number>("id")) { "Profile ID is required" }.toLong()
+                val revision = requireNotNull(call.argument<String>("revision")) { "Profile revision is required" }
+                val fields = requireNotNull(call.argument<Map<String, Any?>>("fields")) { "General fields are required" }
+                profiles.saveGeneralOptions(id, revision, fields)
+            }
             "profiles.saveContent" -> profileMutation(result) {
                 val id = requireNotNull(call.argument<Number>("id")) { "Profile ID is required" }.toLong()
                 val content = requireNotNull(call.argument<String>("content")) { "Profile content is required" }
