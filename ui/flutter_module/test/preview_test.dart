@@ -26,7 +26,7 @@ void main() {
     await tester.tap(find.text('配置'));
     await tester.pumpAndSettle();
     expect(find.text('配置管理'), findsOneWidget);
-    expect(find.text('暂无配置'), findsOneWidget);
+    expect(find.text('配置数据不可用'), findsOneWidget);
 
     await tester.tap(find.text('代理'));
     await tester.pumpAndSettle();
