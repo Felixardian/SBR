@@ -176,6 +176,89 @@ internal class BoxProfiles(
         writeContentLocked(id, root.toString(), expectedRevision, normalizeTemplateAuto = true)
     }
 
+
+    suspend fun saveDnsOptions(id: Long, expectedRevision: String, fields: Map<String, Any?>): Map<String, Any?> = mutex.withLock {
+        val file = File(get(id).typed.path)
+        val previous = file.readText()
+        require(revision(previous) == expectedRevision) { "Configuration changed; reload it before saving" }
+        val root = JSONObject(previous)
+        val allowed = setOf("dns.final", "dns.strategy", "dns.disable_cache", "dns.disable_expire",
+            "dns.independent_cache", "dns.reverse_mapping", "dns.client_subnet")
+        fields.forEach { (path, value) ->
+            require(path in allowed) { "Unsupported DNS option: $path" }
+            when (value) {
+                is Boolean -> if (value) putGeneralPath(root, path, true) else {
+                    val parent = getGeneralPath(root, "dns") as? JSONObject
+                    if (getGeneralPath(root, path) != null || (parent != null && parent.length() > 0)) putGeneralPath(root, path, false)
+                    else removeGeneralPath(root, path)
+                }
+                is String -> if (value.isBlank()) removeGeneralPath(root, path) else putGeneralPath(root, path, value)
+                else -> error("Invalid DNS option value: $path")
+            }
+        }
+        writeContentLocked(id, root.toString(), expectedRevision, normalizeTemplateAuto = true)
+    }
+
+    suspend fun saveDnsServer(
+        id: Long, expectedRevision: String, filteredIndex: Int?, type: String, fields: Map<String, Any?>,
+    ): Map<String, Any?> = mutex.withLock {
+        require(type in setOf("local", "udp", "tcp", "tls", "https", "quic", "h3", "dhcp", "mdns", "fakeip")) {
+            "Unsupported DNS server type"
+        }
+        val allowed = setOf("tag", "server", "server_port", "path", "tls.server_name", "tls.insecure",
+            "detour", "domain_resolver", "strategy", "client_subnet")
+        fields.forEach { (path, value) ->
+            require(path in allowed) { "Unsupported DNS server field: $path" }
+            require(value == null || value is String || value is Boolean) { "Invalid DNS server field: $path" }
+        }
+        val tag = (fields["tag"] as? String).orEmpty().trim()
+        require(tag.isNotEmpty()) { "DNS server name is required" }
+        val file = File(get(id).typed.path)
+        val previous = file.readText()
+        require(revision(previous) == expectedRevision) { "Configuration changed; reload it before saving" }
+        val root = JSONObject(previous)
+        val dns = root.optJSONObject("dns") ?: JSONObject().also { root.put("dns", it) }
+        val servers = dns.optJSONArray("servers") ?: JSONArray().also { dns.put("servers", it) }
+        val rawIndex = if (filteredIndex == null) null else {
+            require(filteredIndex >= 0) { "DNS server index is invalid" }
+            var visible = -1
+            (0 until servers.length()).firstOrNull { raw ->
+                if (servers.optJSONObject(raw) != null) visible++
+                visible == filteredIndex
+            } ?: throw IllegalStateException("DNS server list changed; reload and retry")
+        }
+        val server = rawIndex?.let { servers.optJSONObject(it)?.let { obj -> JSONObject(obj.toString()) } } ?: JSONObject()
+        server.put("type", type)
+        fields.forEach { (path, value) ->
+            if (path == "tag") server.put("tag", tag)
+            else when (value) {
+                null -> removeGeneralPath(server, path)
+                is String -> if (value.isBlank()) removeGeneralPath(server, path) else putGeneralPath(server, path, value)
+                is Boolean -> putGeneralPath(server, path, value)
+            }
+        }
+        if (type in setOf("local", "dhcp", "mdns", "fakeip")) {
+            listOf("server", "server_port", "path", "tls").forEach { server.remove(it) }
+        }
+        if (rawIndex == null) servers.put(server) else servers.put(rawIndex, server)
+        writeContentLocked(id, root.toString(), expectedRevision, normalizeTemplateAuto = true)
+    }
+
+    suspend fun deleteDnsServer(id: Long, expectedRevision: String, filteredIndex: Int): Map<String, Any?> = mutex.withLock {
+        val file = File(get(id).typed.path)
+        val previous = file.readText()
+        require(revision(previous) == expectedRevision) { "Configuration changed; reload it before saving" }
+        val root = JSONObject(previous)
+        val servers = root.optJSONObject("dns")?.optJSONArray("servers") ?: error("DNS server list is empty")
+        var visible = -1
+        val rawIndex = (0 until servers.length()).firstOrNull { raw ->
+            if (servers.optJSONObject(raw) != null) visible++
+            visible == filteredIndex
+        } ?: error("DNS server list changed; reload and retry")
+        servers.remove(rawIndex)
+        writeContentLocked(id, root.toString(), expectedRevision, normalizeTemplateAuto = true)
+    }
+
     private fun getGeneralPath(root: JSONObject, path: String): Any? {
         var current: Any? = root
         for (part in path.split(".")) current = (current as? JSONObject)?.opt(part)
