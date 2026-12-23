@@ -228,3 +228,20 @@ Before adding the dependency:
 - evaluate API churn and maintenance risk because the package is early-stage and publisher verification is absent.
 
 This is a dependency-adoption gate, not a finding that GPL-3.0 is inherently incompatible with this repository's GPL-3.0 license.
+
+
+## 12. Android add-to-app build feasibility
+
+Further build-file inspection confirms:
+
+- Host app uses Java 17 bytecode compatibility (CI runs JDK 21).
+- Root wrapper is Gradle 9.7.0; Android Gradle Plugin is 9.3.1; Kotlin Gradle Plugin is 2.4.10.
+- Existing CI installs Java/Android SDK/NDK and runs Gradle, but does not install Flutter or Dart.
+- Existing CI workflow is scoped to pushes on `rust-core`; it will not automatically validate this migration branch.
+- ABI splits currently target armeabi-v7a, arm64-v8a and x86_64, matching the architectures documented by Flutter add-to-app.
+
+Flutter's official add-to-app path supports embedding a Flutter module incrementally into an existing Kotlin Android app, either as a source Gradle subproject (requires Flutter SDK in developer and CI environments) or as prebuilt AARs (requires a separately managed Flutter build and artifact publication). The official guide also requires Java 17 or later, which the host already satisfies.
+
+The current Gradle wrapper (9.7.0) is newer than the Gradle 9.3.1 version explicitly listed in the current Flutter 3.50.1 Android build-tool compatibility guidance. Do not assume compatibility merely because both versions are 9.x. The first integration change must pin a Flutter SDK and prove the complete host build in CI before the Flutter module becomes a required app dependency.
+
+For this repository, source-module add-to-app is likely the better development workflow once CI provisions the pinned Flutter SDK. Keep the existing Android Activity as host and use an embedded FlutterEngine/view for incremental route migration. Avoid converting the launcher Activity wholesale to FlutterActivity during the first integration.
