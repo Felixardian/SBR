@@ -34,7 +34,6 @@ jobs:
           flutter-version: "3.50.1"
           channel: stable
           cache: true
-          cache-dependency-path: ui/flutter_module/pubspec.yaml
 
       - name: Resolve Flutter dependencies
         working-directory: ui/flutter_module
