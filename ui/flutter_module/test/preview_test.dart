@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:prism_ui/prism_ui.dart' show Switch;
 import 'package:sbr_flutter_ui/main.dart';
 
 void main() {
