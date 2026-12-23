@@ -115,18 +115,18 @@ jobs:
 
       - name: Configure Flutter SDK for isolated add-to-app host
         run: |
-          printf 'flutter.sdk=%s\\n' "$FLUTTER_ROOT" > ui/android_add_to_app_smoke/local.properties
+          printf 'flutter.sdk=%s\n' "$FLUTTER_ROOT" > ui/android_add_to_app_smoke/local.properties
 
       - name: Build isolated Kotlin host with embedded Flutter module
         run: |
-          ./gradlew -p ui/android_add_to_app_smoke :app:assembleDebug \\
-            --build-cache --no-daemon --console=plain --max-workers=2 \\
+          ./gradlew -p ui/android_add_to_app_smoke :app:assembleDebug \
+            --build-cache --no-daemon --console=plain --max-workers=2 \
             '-Dorg.gradle.jvmargs=-Xmx4g -Dfile.encoding=UTF-8'
 
       - name: Compile SBR host and run unit tests with Flutter module
         run: |
           export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/28.0.13004108"
-          ./gradlew --build-cache :app:compileOtherDebugKotlin :app:testOtherDebugUnitTest \\
-            -Parm64Only=true --no-daemon --console=plain --max-workers=2 \\
-            '-Dorg.gradle.jvmargs=-Xmx4g -Dfile.encoding=UTF-8' \\
+          ./gradlew --build-cache :app:compileOtherDebugKotlin :app:testOtherDebugUnitTest \
+            -Parm64Only=true --no-daemon --console=plain --max-workers=2 \
+            '-Dorg.gradle.jvmargs=-Xmx4g -Dfile.encoding=UTF-8' \
             -Pkotlin.compiler.execution.strategy=in-process
