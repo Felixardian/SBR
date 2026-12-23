@@ -5,6 +5,7 @@ import 'dart:convert';
 import 'package:flutter/material.dart' as material;
 import 'package:flutter/widgets.dart';
 import 'package:prism_ui/prism_ui.dart';
+import 'package:sbr_flutter_ui/dns_condition_tree.dart';
 
 class DnsRulesEditor extends StatefulWidget {
   const DnsRulesEditor({
@@ -72,58 +73,9 @@ class _DnsRulesEditorState extends State<DnsRulesEditor> {
     ].join('  ·  ');
   }
 
-  Future<String?> _editRule(String title, String initial) async {
-    final controller = material.TextEditingController(text: initial);
-    try {
-      return await material.showDialog<String>(
-        context: context,
-        builder: (dialogContext) => material.AlertDialog(
-          title: Text(title),
-          content: SizedBox(
-            width: 620,
-            child: material.TextField(
-              controller: controller,
-              autofocus: true,
-              minLines: 12,
-              maxLines: 20,
-              keyboardType: TextInputType.multiline,
-              autocorrect: false,
-              enableSuggestions: false,
-              style: const TextStyle(fontFamily: 'monospace', fontSize: 12),
-              decoration: const material.InputDecoration(
-                border: material.OutlineInputBorder(),
-                hintText: 'DNS rule JSON object',
-              ),
-            ),
-          ),
-          actions: [
-            material.TextButton(
-              onPressed: () => Navigator.pop(dialogContext),
-              child: const Text('取消'),
-            ),
-            material.FilledButton(
-              onPressed: () {
-                try {
-                  final parsed = jsonDecode(controller.text);
-                  if (parsed is! Map<String, dynamic>) {
-                    throw const FormatException('规则必须是 JSON 对象');
-                  }
-                  Navigator.pop(dialogContext, jsonEncode(parsed));
-                } catch (error) {
-                  material.ScaffoldMessenger.of(dialogContext).showSnackBar(
-                    material.SnackBar(content: Text('JSON 无效：$error')),
-                  );
-                }
-              },
-              child: const Text('确定'),
-            ),
-          ],
-        ),
-      );
-    } finally {
-      controller.dispose();
-    }
-  }
+  Future<Map<String, dynamic>?> _editRule(
+    Map<String, dynamic> initial,
+  ) => DnsConditionTreeDialog.show(context, initial);
 
   Future<void> _mutateRule(int? rawIndex) async {
     if (widget.saving) return;
@@ -133,12 +85,8 @@ class _DnsRulesEditorState extends State<DnsRulesEditor> {
       'rules': <dynamic>[],
       'action': 'route',
     } : Map<String, dynamic>.from(rules[rawIndex] as Map);
-    final result = await _editRule(
-      rawIndex == null ? '添加 DNS 规则' : '编辑 DNS 规则',
-      const JsonEncoder.withIndent('  ').convert(current),
-    );
-    if (result == null || !mounted) return;
-    final parsed = jsonDecode(result) as Map<String, dynamic>;
+    final parsed = await _editRule(current);
+    if (parsed == null || !mounted) return;
     final next = List<dynamic>.from(rules);
     if (rawIndex == null) {
       next.add(parsed);
@@ -220,7 +168,7 @@ class _DnsRulesEditorState extends State<DnsRulesEditor> {
                   ),
                   trailing: Wrap(children: [
                     material.IconButton(
-                      tooltip: '编辑 JSON',
+                      tooltip: '可视化编辑条件',
                       onPressed: widget.saving
                           ? null : () => _mutateRule(entry.key),
                       icon: const Icon(material.Icons.edit_outlined),
@@ -238,8 +186,8 @@ class _DnsRulesEditorState extends State<DnsRulesEditor> {
             ),
         const SizedBox(height: 12),
         Text(
-          '当前阶段支持规则列表、新增、编辑和删除。规则对象及嵌套条件以 JSON 编辑，'
-          '未知字段和数组中的非对象项会保留；禁用规则、备注、条件树可视化编辑和撤销仍由原生页面负责。',
+          '当前支持规则列表、新增、编辑和删除；条件树支持嵌套逻辑组合、并列条件及反转，'
+          '未知字段、JSON 值类型及数组中的非对象项会保留；禁用规则、备注和撤销仍由原生页面负责。',
           style: TextStyle(
             color: material.Theme.of(context).colorScheme.onSurfaceVariant,
             fontSize: 12,
