@@ -219,7 +219,7 @@ class _SbrHomePreviewState extends State<SbrHomePreview> {
                           destinations[_selectedTab].$1,
                           style: const TextStyle(
                             fontSize: 30,
-                            fontWeight: FontWeight.w750,
+                            fontWeight: FontWeight.w700,
                             letterSpacing: -0.8,
                           ),
                         ),
@@ -519,7 +519,7 @@ class _SbrHomePreviewState extends State<SbrHomePreview> {
         const SizedBox(height: 4),
         Text(value,
             style: const TextStyle(
-                fontSize: 17, fontWeight: FontWeight.w650)),
+                fontSize: 17, fontWeight: FontWeight.w600)),
       ],
     );
   }
