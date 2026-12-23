@@ -85,6 +85,7 @@ internal class FlutterReadOnlyBridge(
     )
     private val remoteBridge = FlutterRemoteMethodBridge(FlutterRemoteControl(), scope, ::emitEvent)
     private val dashboardBridge = FlutterDashboardBridge(context, host, groupsViewModel, profiles, scope)
+    private val runtimeMethodBridge = FlutterRuntimeMethodBridge(host, groupsViewModel, runtimeSubscriptions, scope)
     private val tailscaleBridge = FlutterTailscaleBridge(context, host, profiles, tailscaleStatusViewModel, scope)
 
     init {
@@ -148,52 +149,6 @@ internal class FlutterReadOnlyBridge(
                     themeToWire()
                 }.onSuccess { result.success(it) }
                     .onFailure { result.error("theme_update_failed", it.message ?: "Unable to update theme", null) }
-            }
-            "service.start" -> {
-                host.startService()
-                result.success(true)
-            }
-            "service.stop" -> {
-                host.stopService()
-                result.success(true)
-            }
-            "groups.select" -> scope.launch {
-                runCatching {
-                    val group = requireNotNull(call.argument<String>("group")) { "Proxy group is required" }
-                    val outbound = requireNotNull(call.argument<String>("outbound")) { "Outbound is required" }
-                    validateGroupSelection(groupsViewModel.uiState.value.groups, group, outbound)
-                    withContext(Dispatchers.IO) {
-                        CommandTarget.standaloneClient().selectOutbound(group, outbound)
-                    }
-                }.onSuccess {
-                    withContext(Dispatchers.Main.immediate) { result.success(true) }
-                }.onFailure { error ->
-                    withContext(Dispatchers.Main.immediate) {
-                        result.error("group_select_failed", error.message ?: "Unable to select outbound", null)
-                    }
-                }
-            }
-            "connections.start" -> {
-                runtimeSubscriptions.startConnections()
-                result.success(true)
-            }
-            "connections.stop" -> {
-                runtimeSubscriptions.stopConnections()
-                result.success(true)
-            }
-            "connections.snapshot" -> result.success(runtimeSubscriptions.connectionsSnapshot())
-            "logs.start" -> {
-                runtimeSubscriptions.startLogs()
-                result.success(true)
-            }
-            "logs.stop" -> {
-                runtimeSubscriptions.stopLogs()
-                result.success(true)
-            }
-            "logs.snapshot" -> result.success(runtimeSubscriptions.logsSnapshot())
-            "logs.clear" -> {
-                runtimeSubscriptions.clearLogs()
-                result.success(true)
             }
             "traffic.snapshot" -> dashboardBridge.handleTrafficSnapshot(call, result)
             "stun.snapshot" -> result.success(diagnosticsBridge.snapshot())
@@ -283,7 +238,7 @@ internal class FlutterReadOnlyBridge(
                 "coreVersion" to Libbox.version(), "ui" to "Flutter + Prism UI",
                 "repository" to "https://github.com/Felixardian/SBR",
             ))
-            else -> if (!configurationBridge.handleMethodCall(call, result) && !remoteBridge.handleMethodCall(call, result)) result.notImplemented()
+            else -> if (!runtimeMethodBridge.handleMethodCall(call, result) && !configurationBridge.handleMethodCall(call, result) && !remoteBridge.handleMethodCall(call, result)) result.notImplemented()
         }
     }
 
