@@ -424,7 +424,7 @@ class MainActivity : FlutterFragmentActivity() {
         host.updateForeground(true)
         ThemeState.load(applicationContext)
         obtainPrismPreviewEngine(host)
-        val flutterRoot = FlutterFragment.withCachedEngine(FLUTTER_ENGINE_ID)
+        val flutterRoot: FlutterFragment = FlutterFragment.withCachedEngine(FLUTTER_ENGINE_ID)
             .destroyEngineWithFragment(false)
             .build()
         supportFragmentManager.beginTransaction()
