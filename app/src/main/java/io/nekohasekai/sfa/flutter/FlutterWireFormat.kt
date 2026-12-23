@@ -66,7 +66,7 @@ internal object FlutterWireFormat {
                     },
             )
     
-        internal fun logsToWire(logs: List<io.nekohasekai.sfa.backend.log.ProcessedLogEntry>, defaultLevel: String?): Map<String, Any?> =
+        internal fun logsToWire(logs: List<ProcessedLogEntry>, defaultLevel: String?): Map<String, Any?> =
             mapOf(
                 "defaultLevel" to defaultLevel,
                 "logs" to logs.takeLast(500).map { log ->

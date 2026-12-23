@@ -118,7 +118,7 @@ internal class AndroidPermissionGateway(
             true
         }
         "activity.start" -> {
-            (arg as? Intent)?.let(activity::startActivity)
+            (arg as? Intent)?.let { activity.startActivity(it) }
             true
         }
         else -> false
