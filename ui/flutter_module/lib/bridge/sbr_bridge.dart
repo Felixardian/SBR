@@ -514,7 +514,7 @@ class SbrBridgeClient {
     );
     final map = _wireMap(result, 'profile operation response');
     _checkSchema(map);
-    return SbrProfilesSnapshot.fromWire(map);
+    return SbrProfilesSnapshot.fromWire(map['profiles']);
   }
 
   Future<SbrProfilesSnapshot> selectProfile(int id) =>
