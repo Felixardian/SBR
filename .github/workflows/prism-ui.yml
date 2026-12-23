@@ -22,6 +22,7 @@ on:
       - "app/src/test/java/io/nekohasekai/sfa/backend/connections/**"
       - "gradle.properties"
       - ".github/workflows/prism-ui.yml"
+      - ".github/actions/build-rust-core/**"
   pull_request:
     branches: [ui/prism-ui-migration]
     paths:
@@ -79,6 +80,22 @@ jobs:
       - name: Test Prism UI preview
         working-directory: ui/flutter_module
         run: flutter test --reporter expanded
+
+  rust-kernel-validation:
+    name: Build latest Rust kernel (arm64)
+    # The private read-only token is intentionally used only on branch pushes,
+    # never on pull_request events.
+    if: github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Build pinned netlab-core for Android arm64
+        uses: ./.github/actions/build-rust-core
+        with:
+          token: ${{ secrets.SING_BOX_RUST_TOKEN }}
 
   android-validation:
     name: Android host builds and tests
