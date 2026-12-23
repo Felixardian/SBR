@@ -7,10 +7,13 @@ void main() {
     tester,
   ) async {
     await tester.pumpWidget(const SbrPreviewApp());
+    // PrismApp uses a Navigator-backed initial route. Let its first route
+    // transition complete before asserting page contents.
+    await tester.pumpAndSettle();
 
-    // PrismApp.title is window metadata, not a rendered Text widget.
     expect(find.text('网络代理控制面板'), findsOneWidget);
     expect(find.text('未运行'), findsOneWidget);
+    expect(find.byType(Switch), findsOneWidget);
 
     await tester.tap(find.byType(Switch));
     await tester.pumpAndSettle();
@@ -22,6 +25,7 @@ void main() {
     tester,
   ) async {
     await tester.pumpWidget(const SbrPreviewApp());
+    await tester.pumpAndSettle();
 
     expect(find.textContaining('界面预览：数据为本地演示状态'), findsOneWidget);
   });
