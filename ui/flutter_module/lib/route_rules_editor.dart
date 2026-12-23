@@ -4,6 +4,7 @@ import 'package:flutter/material.dart' as material;
 import 'package:flutter/widgets.dart';
 import 'package:prism_ui/prism_ui.dart';
 import 'package:sbr_flutter_ui/route_condition_tree.dart';
+import 'package:sbr_flutter_ui/route_rule_import.dart';
 
 class RouteRulesEditor extends StatefulWidget {
   const RouteRulesEditor({super.key, required this.content, required this.saving, required this.metadata, required this.onSave, required this.onToggleEnabled, required this.onSaveRemark, required this.onDeleteDisabled});
@@ -140,6 +141,84 @@ class _RouteRulesEditorState extends State<RouteRulesEditor> {
     await _save(next);
     await saveRemark(ruleJson,localRemark);
   }
+
+  Future<void> _importRules() async {
+    if (widget.saving) return;
+    final controller = material.TextEditingController();
+    final input = await material.showDialog<String>(
+      context: context,
+      builder: (dialogContext) => material.AlertDialog(
+        title: const Text('批量导入路由规则'),
+        content: SizedBox(
+          width: 560,
+          child: material.TextField(
+            controller: controller,
+            minLines: 10,
+            maxLines: 18,
+            style: const TextStyle(fontFamily: 'monospace', fontSize: 12),
+            decoration: const material.InputDecoration(
+              border: material.OutlineInputBorder(),
+              hintText: '每行一条：DOMAIN-SUFFIX,example.com,proxy',
+              helperText: '支持 JSON、Clash 规则和 条件=值,目标；以 # 开头的行为注释。',
+            ),
+          ),
+        ),
+        actions: [
+          material.TextButton(
+            onPressed: () => Navigator.pop(dialogContext),
+            child: const Text('取消'),
+          ),
+          material.FilledButton(
+            onPressed: () => Navigator.pop(dialogContext, controller.text),
+            child: const Text('解析'),
+          ),
+        ],
+      ),
+    );
+    if (input == null || !mounted) return;
+    final parsed = parseRouteRuleLines(input);
+    if (parsed.rules.isEmpty) {
+      await material.showDialog<void>(
+        context: context,
+        builder: (dialogContext) => material.AlertDialog(
+          title: const Text('没有可导入的规则'),
+          content: Text(parsed.errors.isEmpty ? '没有识别到规则。' : parsed.errors.join('\\n')),
+          actions: [material.TextButton(
+            onPressed: () => Navigator.pop(dialogContext),
+            child: const Text('确定'),
+          )],
+        ),
+      );
+      return;
+    }
+    if (parsed.errors.isNotEmpty) {
+      final accepted = await material.showDialog<bool>(
+        context: context,
+        builder: (dialogContext) => material.AlertDialog(
+          title: Text('识别到 ${parsed.rules.length} 条规则'),
+          content: SizedBox(
+            width: 560,
+            child: SingleChildScrollView(
+              child: Text('以下行无法识别，将跳过：\\n${parsed.errors.join('\\n')}'),
+            ),
+          ),
+          actions: [
+            material.TextButton(
+              onPressed: () => Navigator.pop(dialogContext, false),
+              child: const Text('取消'),
+            ),
+            material.FilledButton(
+              onPressed: () => Navigator.pop(dialogContext, true),
+              child: const Text('导入可识别项'),
+            ),
+          ],
+        ),
+      );
+      if (accepted != true || !mounted) return;
+    }
+    await _save([..._rules, ...parsed.rules]);
+  }
+
   Future<void> _delete(int index) async {
     if (widget.saving) return;
     final accepted = await material.showDialog<bool>(context: context, builder: (dialogContext) => material.AlertDialog(
@@ -172,6 +251,7 @@ class _RouteRulesEditorState extends State<RouteRulesEditor> {
     return ListView(padding: const EdgeInsets.fromLTRB(18, 4, 18, 28), children: [
       Row(children: [
         Expanded(child: Text('$objectCount 条对象规则 · 原始数组 ${_rules.length} 项', style: const TextStyle(fontSize: 12))),
+        material.TextButton.icon(onPressed: widget.saving ? null : _importRules, icon: const Icon(material.Icons.playlist_add, size: 18), label: const Text('批量导入')),
         material.FilledButton.tonalIcon(onPressed: widget.saving ? null : () => _mutate(null), icon: const Icon(material.Icons.add, size: 18), label: const Text('添加')),
       ]),
       const SizedBox(height: 10),
