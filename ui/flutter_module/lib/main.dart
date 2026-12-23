@@ -9,6 +9,7 @@ import 'package:flutter/material.dart' as material;
 import 'package:prism_ui/prism_ui.dart';
 import 'package:sbr_flutter_ui/bridge/sbr_bridge.dart';
 import 'package:sbr_flutter_ui/dns_editor.dart';
+import 'package:sbr_flutter_ui/dns_rules_editor.dart';
 
 void main() => runApp(const SbrPreviewApp());
 
@@ -74,6 +75,7 @@ class _SbrHomePreviewState extends State<SbrHomePreview> {
   SbrProfileSummary? _editingProfile;
   bool _generalEditorMode = false;
   bool _dnsEditorMode = false;
+  bool _dnsRulesEditorMode = false;
   SbrProfileDocument? _profileDocument;
   TextEditingController? _profileEditorController;
   bool _profileDocumentLoading = false;
@@ -368,6 +370,81 @@ class _SbrHomePreviewState extends State<SbrHomePreview> {
     await _reloadDnsDocument(profile);
   }
 
+
+  Future<void> _openDnsRulesEditor() async {
+    final snapshot = _snapshot;
+    final profiles = snapshot?.profiles.profiles ?? const <SbrProfileSummary>[];
+    final profile = profiles.where((item) => item.id == snapshot?.profiles.selectedProfileId).firstOrNull;
+    if (profile == null) {
+      setState(() => _error = StateError('请先选择一个配置'));
+      return;
+    }
+    _profileEditorController?.dispose();
+    setState(() {
+      _editingProfile = profile;
+      _generalEditorMode = false;
+      _dnsEditorMode = false;
+      _dnsRulesEditorMode = true;
+      _profileDocument = null;
+      _profileEditorController = null;
+      _profileDocumentLoading = true;
+      _profileDocumentSaving = false;
+      _profileDocumentError = null;
+    });
+    try {
+      final document = await _bridge.getProfileDocument(profile.id);
+      if (!mounted || _editingProfile?.id != profile.id || !_dnsRulesEditorMode) return;
+      setState(() {
+        _profileDocument = document;
+        _profileDocumentLoading = false;
+      });
+    } catch (error) {
+      if (!mounted || _editingProfile?.id != profile.id) return;
+      setState(() {
+        _profileDocumentError = error;
+        _profileDocumentLoading = false;
+      });
+    }
+  }
+
+  Future<void> _saveDnsRulesContent(String content) async {
+    final profile = _editingProfile;
+    final document = _profileDocument;
+    if (profile == null || document == null || _profileDocumentSaving) return;
+    try {
+      final decoded = jsonDecode(content);
+      if (decoded is! Map<String, dynamic>) throw const FormatException('配置根节点必须是 JSON 对象');
+      final dns = decoded['dns'];
+      if (dns is! Map || dns['rules'] is! List) throw const FormatException('DNS rules 必须是数组');
+    } catch (error) {
+      setState(() => _profileDocumentError = error);
+      return;
+    }
+    setState(() {
+      _profileDocumentSaving = true;
+      _profileDocumentError = null;
+    });
+    try {
+      final profiles = await _bridge.saveProfileContent(
+        id: profile.id, content: content, revision: document.revision,
+      );
+      if (!mounted) return;
+      if (_snapshot != null) setState(() => _snapshot = _snapshot!.copyWith(profiles: profiles));
+      final refreshed = await _bridge.getProfileDocument(profile.id);
+      if (!mounted || _editingProfile?.id != profile.id || !_dnsRulesEditorMode) return;
+      setState(() {
+        _profileDocument = refreshed;
+        _profileDocumentSaving = false;
+      });
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _profileDocumentError = error;
+        _profileDocumentSaving = false;
+      });
+    }
+  }
+
   Future<void> _reloadDnsDocument(SbrProfileSummary profile) async {
     try {
       final document = await _bridge.getProfileDocument(profile.id);
@@ -466,6 +543,7 @@ class _SbrHomePreviewState extends State<SbrHomePreview> {
       _editingProfile = null;
       _generalEditorMode = false;
       _dnsEditorMode = false;
+      _dnsRulesEditorMode = false;
       _profileDocument = null;
       _profileEditorController = null;
       _profileDocumentError = null;
@@ -527,6 +605,19 @@ class _SbrHomePreviewState extends State<SbrHomePreview> {
       content: document.formatted,
       saving: _profileDocumentSaving,
       onSave: _saveGeneralOptions,
+    );
+  }
+
+
+  Widget _buildDnsRulesEditor(dynamic colors) {
+    final document = _profileDocument;
+    if (_profileDocumentLoading) return _emptyPanel('正在读取 DNS 规则…', colors);
+    if (document == null) return _emptyPanel('无法读取配置文件', colors);
+    return DnsRulesEditor(
+      key: ValueKey('dns-rules-' + (_editingProfile?.id.toString() ?? '') + '-' + document.revision),
+      content: document.formatted,
+      saving: _profileDocumentSaving,
+      onSave: _saveDnsRulesContent,
     );
   }
 
@@ -681,7 +772,7 @@ class _SbrHomePreviewState extends State<SbrHomePreview> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          (_dnsEditorMode ? 'DNS' : (_generalEditorMode ? '通用设置' : _editingProfile?.name)) ??
+                          (_dnsRulesEditorMode ? 'DNS 规则' : (_dnsEditorMode ? 'DNS' : (_generalEditorMode ? '通用设置' : _editingProfile?.name))) ??
                               (_selectedTab == 3 && _moreRoute != null
                                   ? (_moreRoute == 'connections' ? '连接管理' : '运行日志')
                                   : destinations[_selectedTab].$1),
@@ -726,7 +817,7 @@ class _SbrHomePreviewState extends State<SbrHomePreview> {
                 child: KeyedSubtree(
                   key: ValueKey('$_selectedTab:$_moreRoute'),
                   child: _editingProfile != null
-                      ? (_dnsEditorMode ? _buildDnsEditor(colors) : (_generalEditorMode ? _buildGeneralEditor(colors) : _buildProfileEditor(colors)))
+                      ? (_dnsRulesEditorMode ? _buildDnsRulesEditor(colors) : (_dnsEditorMode ? _buildDnsEditor(colors) : (_generalEditorMode ? _buildGeneralEditor(colors) : _buildProfileEditor(colors))))
                       : _selectedTab == 0
                           ? _buildHome(colors, snapshot, selectedProfile)
                       : _selectedTab == 1
@@ -1291,8 +1382,11 @@ class _SbrHomePreviewState extends State<SbrHomePreview> {
               child: const ListRow(title: Text('连接管理'), subtitle: Text('实时活动连接、流量与出站信息'), trailing: Text('查看'))),
             GestureDetector(behavior: HitTestBehavior.opaque, onTap: () => unawaited(_openMoreRoute('logs')),
               child: const ListRow(title: Text('运行日志'), subtitle: Text('实时日志、搜索与暂停查看'), trailing: Text('查看'))),
+
             GestureDetector(behavior: HitTestBehavior.opaque, onTap: _openDnsEditor,
               child: const ListRow(title: Text('DNS 设置'), subtitle: Text('服务器增删改与 DNS 选项'), trailing: Text('编辑'))),
+            GestureDetector(behavior: HitTestBehavior.opaque, onTap: _openDnsRulesEditor,
+              child: const ListRow(title: Text('DNS 规则'), subtitle: Text('规则列表、新增、JSON 编辑与删除'), trailing: Text('编辑'))),
             const ListRow(title: Text('规则与入站'), subtitle: Text('配置可视化读写仍由原生页面负责'), trailing: Text('原生')),
           ]),
         ),
