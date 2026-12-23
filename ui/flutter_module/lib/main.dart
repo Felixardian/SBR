@@ -54,11 +54,16 @@ class _SbrHomePreviewState extends State<SbrHomePreview> {
   bool _loading = true;
   bool _showProfiles = false;
   final Set<String> _expandedGroups = <String>{};
+  String _trafficPeriod = 'today';
+  SbrTrafficSnapshot? _traffic;
+  Object? _trafficError;
+  bool _trafficLoading = true;
 
   @override
   void initState() {
     super.initState();
     unawaited(_connect());
+    unawaited(_loadTraffic(_trafficPeriod));
   }
 
   Future<void> _connect() async {
@@ -94,6 +99,39 @@ class _SbrHomePreviewState extends State<SbrHomePreview> {
         _error = error;
       });
     }
+  }
+
+  Future<void> _loadTraffic(String period) async {
+    setState(() {
+      _trafficLoading = true;
+      _trafficError = null;
+    });
+    try {
+      final snapshot = await _bridge.getTrafficSnapshot(period);
+      if (!mounted || _trafficPeriod != period) return;
+      setState(() {
+        _traffic = snapshot;
+        _trafficLoading = false;
+      });
+    } catch (error) {
+      if (!mounted || _trafficPeriod != period) return;
+      setState(() {
+        _trafficError = error;
+        _trafficLoading = false;
+      });
+    }
+  }
+
+  String _formatBytes(int bytes) {
+    const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+    var value = bytes.toDouble();
+    var unit = 0;
+    while (value >= 1024 && unit < units.length - 1) {
+      value /= 1024;
+      unit++;
+    }
+    return unit == 0 ? '${value.toStringAsFixed(0)} ${units[unit]}'
+        : '${value.toStringAsFixed(1)} ${units[unit]}';
   }
 
   void _applyEvent(SbrBridgeEvent event) {
@@ -193,6 +231,98 @@ class _SbrHomePreviewState extends State<SbrHomePreview> {
                                 : colors.onSurfaceVariant,
                           ),
                         ),
+                ),
+              ),
+              const SizedBox(height: 24),
+              _sectionLabel('流量统计', colors),
+              const SizedBox(height: 10),
+              Row(
+                children: [
+                  for (final entry in const [
+                    ('today', '日'),
+                    ('week', '周'),
+                    ('month', '月'),
+                  ])
+                    Expanded(
+                      child: GestureDetector(
+                        behavior: HitTestBehavior.opaque,
+                        onTap: () {
+                          if (_trafficPeriod == entry.$1) return;
+                          setState(() => _trafficPeriod = entry.$1);
+                          unawaited(_loadTraffic(entry.$1));
+                        },
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 10),
+                          child: Center(
+                            child: Text(
+                              entry.$2,
+                              style: TextStyle(
+                                color: _trafficPeriod == entry.$1
+                                    ? colors.primary
+                                    : colors.onSurfaceVariant,
+                                fontWeight: _trafficPeriod == entry.$1
+                                    ? FontWeight.w700
+                                    : FontWeight.normal,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+              Surface(
+                color: colors.surfaceContainer,
+                child: Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: _trafficLoading
+                      ? const Text('正在读取流量统计…')
+                      : _trafficError != null
+                          ? Text('流量统计暂时不可用：$_trafficError',
+                              style: TextStyle(color: colors.error))
+                          : _traffic?.available != true
+                              ? Text('暂无记账数据，运行服务后开始统计',
+                                  style: TextStyle(color: colors.onSurfaceVariant))
+                              : Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      _formatBytes(_traffic!.totalUp + _traffic!.totalDown),
+                                      style: const TextStyle(
+                                        fontSize: 25,
+                                        fontWeight: FontWeight.w700,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 4),
+                                    Text('↑ ${_formatBytes(_traffic!.totalUp)}  ·  ↓ ${_formatBytes(_traffic!.totalDown)}',
+                                        style: TextStyle(color: colors.onSurfaceVariant)),
+                                    const SizedBox(height: 12),
+                                    Row(
+                                      children: [
+                                        Expanded(
+                                          child: Column(
+                                            crossAxisAlignment: CrossAxisAlignment.start,
+                                            children: [
+                                              Text('代理', style: TextStyle(color: colors.primary)),
+                                              Text(_formatBytes(_traffic!.proxyUp + _traffic!.proxyDown),
+                                                  style: const TextStyle(fontWeight: FontWeight.w600)),
+                                            ],
+                                          ),
+                                        ),
+                                        Expanded(
+                                          child: Column(
+                                            crossAxisAlignment: CrossAxisAlignment.start,
+                                            children: [
+                                              Text('直连', style: TextStyle(color: colors.onSurfaceVariant)),
+                                              Text(_formatBytes(_traffic!.directUp + _traffic!.directDown),
+                                                  style: const TextStyle(fontWeight: FontWeight.w600)),
+                                            ],
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ],
+                                ),
                 ),
               ),
               const SizedBox(height: 24),
