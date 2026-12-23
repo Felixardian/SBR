@@ -119,6 +119,7 @@ android {
 }
 
 dependencies {
+    implementation(project(":flutter"))
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.5")
     // Rust test package: libbox.aar (Go) replaced by the Kotlin shim in
     // io.nekohasekai.libbox + libsingbox_ffi.so in jniLibs (built by CI
