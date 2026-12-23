@@ -1,11 +1,15 @@
 package io.nekohasekai.sfa.flutter
 
+import android.content.Context
 import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import io.nekohasekai.sfa.backend.dashboard.groups.GroupsViewModel
 import io.nekohasekai.sfa.backend.model.Group
+import io.nekohasekai.sfa.bg.TrafficGroup
+import io.nekohasekai.sfa.bg.TrafficPeriod
+import io.nekohasekai.sfa.bg.TrafficStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.collect
@@ -25,6 +29,7 @@ import java.util.concurrent.atomic.AtomicLong
  */
 internal class FlutterReadOnlyBridge(
     messenger: BinaryMessenger,
+    private val context: Context,
     private val host: BoxHost,
     private val groupsViewModel: GroupsViewModel,
     private val profiles: BoxProfiles,
@@ -112,6 +117,39 @@ internal class FlutterReadOnlyBridge(
                     }
                 }
             }
+            "traffic.snapshot" -> scope.launch {
+                val period = runCatching { trafficPeriodFromWire(call.argument("period")) }
+                period.onFailure { error ->
+                    withContext(Dispatchers.Main.immediate) {
+                        result.error("invalid_period", error.message ?: "Invalid traffic period", null)
+                    }
+                }.onSuccess { selectedPeriod ->
+                    runCatching {
+                        withContext(Dispatchers.IO) {
+                            val database = context.getDatabasePath(TRAFFIC_DATABASE_NAME)
+                            if (!database.isFile) null
+                            else TrafficStore(context).use { store ->
+                                store.stats(selectedPeriod, TrafficGroup.HOST, System.currentTimeMillis())
+                            }
+                        }
+                    }.onSuccess { stats ->
+                        withContext(Dispatchers.Main.immediate) {
+                            result.success(
+                                mapOf(
+                                    "schemaVersion" to SCHEMA_VERSION,
+                                    "period" to selectedPeriod.name.lowercase(),
+                                    "available" to (stats != null),
+                                    "stats" to stats,
+                                ),
+                            )
+                        }
+                    }.onFailure { error ->
+                        withContext(Dispatchers.Main.immediate) {
+                            result.error("traffic_snapshot_failed", error.message ?: "Unable to read traffic snapshot", null)
+                        }
+                    }
+                }
+            }
             else -> result.notImplemented()
         }
     }
@@ -140,8 +178,16 @@ internal class FlutterReadOnlyBridge(
         const val SCHEMA_VERSION = 1
         const val METHOD_CHANNEL = "sbr/host.v1"
         const val EVENT_CHANNEL = "sbr/events.v1"
-        val READ_CAPABILITIES = listOf("home.snapshot", "profiles.snapshot")
+        const val TRAFFIC_DATABASE_NAME = "traffic.db"
+        val READ_CAPABILITIES = listOf("home.snapshot", "profiles.snapshot", "traffic.snapshot")
         val WRITE_CAPABILITIES = emptyList<String>()
+
+        internal fun trafficPeriodFromWire(value: String?): TrafficPeriod = when (value) {
+            "today" -> TrafficPeriod.TODAY
+            "week" -> TrafficPeriod.WEEK
+            "month" -> TrafficPeriod.MONTH
+            else -> error("Unsupported traffic period: $value")
+        }
 
         internal fun groupsToWire(groups: List<Group>, isLoading: Boolean): Map<String, Any> =
             mapOf(
