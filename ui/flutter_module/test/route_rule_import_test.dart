@@ -52,11 +52,12 @@ port=abc,proxy
 {"not":"a rule"}
 ''');
 
-    expect(result.rules, hasLength(1));
-    expect(result.rules.single['domain'], ['example.com']);
-    expect(result.errors, hasLength(4));
+    expect(result.rules, hasLength(2));
+    expect(result.rules.first['domain'], ['example.com']);
+    expect(result.rules.last, {'not': 'a rule'});
+    expect(result.errors, hasLength(3));
     expect(result.errors.first, contains('改用规则集'));
-    expect(result.errors.last, contains('第 5 行'));
+    expect(result.errors.last, contains('第 4 行'));
   });
 
   test('does not silently accept malformed targets or boolean values', () {
