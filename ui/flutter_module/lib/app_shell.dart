@@ -92,45 +92,6 @@ class SbrApp extends StatelessWidget {
     // translucent white glass cards, light blue/mint inner blocks,
     // deep blue text. Dark stays pure black + deep-grey cards.
     // Explicit schemes so seeded colours cannot drift surfaces.
-    final lightTheme = ThemeData(colorScheme: const ColorScheme(
-      brightness: Brightness.light,
-      primary: Color(0xFF0066CC), onPrimary: Color(0xFFFFFFFF),
-      primaryContainer: Color(0xFFD6EEF7), onPrimaryContainer: Color(0xFF0B4A7A),
-      secondary: Color(0xFF3F5D70), onSecondary: Color(0xFFFFFFFF),
-      tertiary: Color(0xFFB25E00), onTertiary: Color(0xFFFFFFFF),
-      error: Color(0xFFD70015), onError: Color(0xFFFFFFFF),
-      surface: Color(0xFFF2F2F7), onSurface: Color(0xFF12365E),
-      // Prism Card fills from surfaceBright in light mode; translucent
-      // white so the gradient/glow shows through as glass.
-      surfaceBright: Color(0xFFFFFFFF), surfaceDim: Color(0xFFE5E5EA),
-      surfaceContainerLowest: Color(0xFFFFFFFF),
-      surfaceContainerLow: Color(0xFFFFFFFF),
-      // Prism block level (mode capsules, segmented track inset):
-      // light blue / mint inner blocks.
-      surfaceContainer: Color(0xFFE9E9EE),
-      surfaceContainerHigh: Color(0xFFDEDEE3),
-      surfaceContainerHighest: Color(0xFFD1D1D6),
-      onSurfaceVariant: Color(0xFF3F5D70),
-      outline: Color(0xFF8E8E93), outlineVariant: Color(0xFFC7C7CC),
-    ));
-    final darkTheme = ThemeData(colorScheme: const ColorScheme(
-      brightness: Brightness.dark,
-      primary: Color(0xFF0066CC), onPrimary: Color(0xFFFFFFFF),
-      primaryContainer: Color(0xFF12365C), onPrimaryContainer: Color(0xFFB9D8FF),
-      secondary: Color(0xFF98989F), onSecondary: Color(0xFF000000),
-      tertiary: Color(0xFFFF9F0A), onTertiary: Color(0xFF000000),
-      error: Color(0xFFFF453A), onError: Color(0xFFFFFFFF),
-      surface: Color(0xFF000000), onSurface: Color(0xFFFFFFFF),
-      surfaceBright: Color(0xFF1C1C1E), surfaceDim: Color(0xFF000000),
-      surfaceContainerLowest: Color(0xFF1C1C1E),
-      surfaceContainerLow: Color(0xFF1C1C1E),
-      surfaceContainer: Color(0xFF1C1C1E),
-      surfaceContainerHigh: Color(0xFF2C2C2E),
-      surfaceContainerHighest: Color(0xFF3A3A3C),
-      onSurfaceVariant: Color(0xFF98989F),
-      outline: Color(0xFF48484A), outlineVariant: Color(0xFF2C2C2E),
-    ));
-
     return ValueListenableBuilder<String>(
       valueListenable: sbrColorStyle,
       builder: (context, styleName, _) => ValueListenableBuilder<int>(
