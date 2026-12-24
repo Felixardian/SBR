@@ -559,6 +559,10 @@ class _SbrHomePageState extends State<SbrHomePage> {
   void _handleSystemBack() {
     // Sole back entry point (system gesture/button via PopScope):
     // unwind exactly one level; exit only at the home root.
+    debugPrint(
+      'SbrBack popRoute tab=$_selectedTab more=$_moreRoute '
+      'editing=${_editingProfile != null}',
+    );
     if (_profileDocumentSaving) return;
     if (_editingProfile != null) {
       _SbrProfileDomain(this)._closeProfileEditor();

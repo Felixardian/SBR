@@ -3,11 +3,10 @@ package io.nekohasekai.sfa.ui
 import android.content.ClipData
 import android.content.Intent
 import android.net.Uri
-import android.os.Build
 import android.os.Bundle
-import android.window.OnBackInvokedCallback
-import android.window.OnBackInvokedDispatcher
+import android.util.Log
 import androidx.activity.ComponentActivity
+import androidx.activity.OnBackPressedCallback
 import androidx.core.content.IntentCompat
 import androidx.lifecycle.lifecycleScope
 import io.flutter.embedding.android.FlutterFragment
@@ -20,27 +19,48 @@ import io.nekohasekai.sfa.utils.friendlyError
 import kotlinx.coroutines.launch
 
 class MainActivity : FlutterFragmentActivity() {
+    private companion object {
+        const val TAG = "SbrBack"
+    }
+
     internal lateinit var host: BoxHost
     private val flutterRootEngine = FlutterRootEngine(this)
-    // Any: OnBackInvokedCallback is API 33+, minSdk is 24.
-    private var backCallback: Any? = null
 
     // Back (edge gesture or button) is forwarded to Flutter as a
     // single popRoute and never finishes the activity here: Dart
     // pops one level (pushed editor route, or the root PopScope
     // state machine) and only calls SystemNavigator.pop at the
-    // home root. The predictive-back callback and the legacy
-    // onBackPressed both funnel into this one path; the system
-    // dispatcher invokes only the topmost callback, so a swipe
-    // cannot unwind two levels or exit from a secondary page.
-    private fun forwardBackToFlutter() {
-        FlutterEngineCache.getInstance().get(FlutterRootEngine.ENGINE_ID)
-            ?.navigationChannel?.popRoute()
+    // home root.
+    //
+    // This MUST go through OnBackPressedDispatcher, not a plain
+    // android.window.OnBackInvokedCallback (.38 bug): AndroidX's
+    // dispatcher owns a system OnBackAnimationCallback at
+    // PRIORITY_DEFAULT and re-registers it whenever its callback
+    // set changes, so it ends up topmost at that priority and
+    // shadows any plain callback we register ourselves. With no
+    // enabled dispatcher callback it fell back to
+    // ComponentActivity.super.onBackPressed(), moving the task to
+    // the launcher from secondary pages; Dart never saw popRoute
+    // (reopening showed the same page, state intact). An always-
+    // enabled dispatcher callback is invoked instead of the
+    // fallback on every API level, predictive gesture included.
+    private val backCallback = object : OnBackPressedCallback(true) {
+        override fun handleOnBackPressed() {
+            forwardBackToFlutter()
+        }
     }
 
-    @Deprecated("Legacy back path; predictive back uses the callback below")
-    override fun onBackPressed() {
-        forwardBackToFlutter()
+    private fun forwardBackToFlutter() {
+        val engine = FlutterEngineCache.getInstance().get(FlutterRootEngine.ENGINE_ID)
+        Log.d(TAG, "back -> popRoute (engine=${engine != null})")
+        engine?.navigationChannel?.popRoute()
+    }
+
+    // Dispatcher callbacks run LIFO; re-adding on resume keeps ours
+    // ahead of FragmentManager's callback whatever registered later.
+    private fun installBackCallback() {
+        backCallback.remove()
+        onBackPressedDispatcher.addCallback(this, backCallback)
     }
 
     internal fun queueFlutterImport(text: String, nameHint: String?) =
@@ -107,18 +127,14 @@ class MainActivity : FlutterFragmentActivity() {
         supportFragmentManager.beginTransaction()
             .replace(android.R.id.content, flutterRoot, "sbr_flutter_root")
             .commit()
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            val callback = OnBackInvokedCallback { forwardBackToFlutter() }
-            backCallback = callback
-            onBackInvokedDispatcher.registerOnBackInvokedCallback(
-                OnBackInvokedDispatcher.PRIORITY_DEFAULT, callback)
-        }
+        installBackCallback()
         // Only a fresh create handles the launching intent; recreation
         // after rotation/process death must not re-import the same share.
         if (savedInstanceState == null) handleExternalIntent(intent)
     }
     override fun onResume() {
         super.onResume()
+        installBackCallback()
         if (::host.isInitialized) host.updateForeground(true)
     }
 
@@ -129,12 +145,7 @@ class MainActivity : FlutterFragmentActivity() {
 
 
     override fun onDestroy() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            (backCallback as? OnBackInvokedCallback)?.let {
-                onBackInvokedDispatcher.unregisterOnBackInvokedCallback(it)
-            }
-            backCallback = null
-        }
+        backCallback.remove()
         super.onDestroy()
         flutterRootEngine.release()
     }
