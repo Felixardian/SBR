@@ -23,6 +23,9 @@ String? _configDocumentContent;
 // 1s ticker so the uptime row counts while the service runs.
 Timer? _uptimeTimer;
 int? _uptimeStartedAt;
+// Pressed state for the liquid-glass glow on the top corners.
+bool _capsulePressed = false;
+bool _switchPressed = false;
 
 extension _SbrDashboardPage on _SbrHomePageState {
   /// Signature of everything that can change the routed exit: the
@@ -458,28 +461,43 @@ extension _SbrDashboardPage on _SbrHomePageState {
       key: const PageStorageKey('home'),
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 28),
       children: [
-        // Top row: profile capsule left, big power switch right.
+        // Top row: profile capsule left, big power switch right,
+        // both on prism liquid glass (pill style, press glow).
         Row(
           children: [
             Flexible(
               child: Align(
                 alignment: Alignment.centerLeft,
                 child: ElasticPress(
-                  child: Card(
-                    onPressed: () => setState(() => _selectedTab = 1),
-                    radius: 999,
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 14,
-                      vertical: 8,
-                    ),
-                    child: Text(
-                      selectedProfile?.name ?? '尚未选择配置',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        color: colors.onSurface,
-                        fontSize: 15,
-                        fontWeight: FontWeight.w600,
+                  child: Listener(
+                    onPointerDown: (_) =>
+                        setState(() => _capsulePressed = true),
+                    onPointerUp: (_) =>
+                        setState(() => _capsulePressed = false),
+                    onPointerCancel: (_) =>
+                        setState(() => _capsulePressed = false),
+                    child: LiquidGlass(
+                      style: LiquidGlassStyle.pill(colors),
+                      pressed: _capsulePressed,
+                      child: GestureDetector(
+                        behavior: HitTestBehavior.opaque,
+                        onTap: () => setState(() => _selectedTab = 1),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 16,
+                            vertical: 10,
+                          ),
+                          child: Text(
+                            selectedProfile?.name ?? '尚未选择配置',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              color: colors.onSurface,
+                              fontSize: 15,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ),
                       ),
                     ),
                   ),
@@ -487,12 +505,28 @@ extension _SbrDashboardPage on _SbrHomePageState {
               ),
             ),
             const SizedBox(width: 12),
-            Switch(
-              value: running,
-              semanticLabel: running ? '停止代理服务' : '启动代理服务',
-              onChanged: busy || snapshot == null
-                  ? null
-                  : (_) => unawaited(_toggleService()),
+            Listener(
+              onPointerDown: (_) => setState(() => _switchPressed = true),
+              onPointerUp: (_) => setState(() => _switchPressed = false),
+              onPointerCancel: (_) =>
+                  setState(() => _switchPressed = false),
+              child: LiquidGlass(
+                style: LiquidGlassStyle.pill(colors),
+                pressed: _switchPressed,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 4,
+                    vertical: 2,
+                  ),
+                  child: Switch(
+                    value: running,
+                    semanticLabel: running ? '停止代理服务' : '启动代理服务',
+                    onChanged: busy || snapshot == null
+                        ? null
+                        : (_) => unawaited(_toggleService()),
+                  ),
+                ),
+              ),
             ),
           ],
         ),
