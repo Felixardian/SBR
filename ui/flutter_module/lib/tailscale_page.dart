@@ -4,7 +4,9 @@ import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart' as material;
+import 'package:prism_ui/prism_ui.dart' as prism;
 import 'package:sbr_flutter_ui/bridge/sbr_bridge.dart';
+import 'package:sbr_flutter_ui/prism_editor_kit.dart';
 import 'package:sbr_flutter_ui/tool_shared.dart';
 
 class TailscalePage extends StatefulWidget {
@@ -139,24 +141,26 @@ class _TailscalePageState extends State<TailscalePage> {
     }
   }
 
-  Widget _textEditor(String key, String label, {bool secret = false}) => Padding(
-        padding: const EdgeInsets.fromLTRB(16, 6, 16, 6),
-        child: Row(children: [
-          Expanded(child: material.TextField(
-            controller: _fields[key],
+  Widget _textEditor(String key, String label, {bool secret = false}) => Row(
+        crossAxisAlignment: CrossAxisAlignment.end,
+        children: [
+          Expanded(child: EditorTextRow(
+            label: label,
+            controller: _fields[key]!,
             obscureText: secret,
             enabled: !_busy && (_data?['enabled'] == true),
-            decoration: material.InputDecoration(labelText: label),
           )),
-          const SizedBox(width: 8),
-          material.IconButton(
-            tooltip: '保存',
-            onPressed: _busy || _data?['enabled'] != true
-                ? null
-                : () => _update(field: key, value: _fields[key]!.text.trim()),
-            icon: const material.Icon(material.Icons.save_outlined),
+          Padding(
+            padding: const EdgeInsets.only(right: 8, bottom: 6),
+            child: prism.IconButton(
+              tooltip: '保存',
+              onPressed: _busy || _data?['enabled'] != true
+                  ? null
+                  : () => _update(field: key, value: _fields[key]!.text.trim()),
+              icon: const Icon(material.Icons.save_outlined),
+            ),
           ),
-        ]),
+        ],
       );
 
   Widget _tailscaleBody() {
@@ -166,13 +170,13 @@ class _TailscalePageState extends State<TailscalePage> {
     final peers = runtimeEndpoints.expand((item) => (item['peers'] as List? ?? const []).whereType<Map>()).toList();
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       ToolSection(title: '配置', children: [
-        material.SwitchListTile(
+        EditorSwitchRow(
           value: data['enabled'] == true,
           onChanged: _busy ? null : (value) => _update(enabled: value),
-          title: const Text('启用 Tailscale'),
-          subtitle: const Text('修改当前配置的 Tailscale endpoint；重启服务后生效。'),
+          title: '启用 Tailscale',
+          subtitle: '修改当前配置的 Tailscale endpoint；重启服务后生效。',
         ),
-        material.ListTile(title: const Text('前置代理'), subtitle: Text((endpoint['detour'] ?? '直连').toString())),
+        EditorRow(title: '前置代理', subtitle: (endpoint['detour'] ?? '直连').toString()),
         for (final entry in [('hostname', '设备名称'), ('control_url', '控制服务器')])
           _textEditor(entry.$1, entry.$2),
         for (final entry in [
@@ -181,12 +185,12 @@ class _TailscalePageState extends State<TailscalePage> {
           ('exit_node_allow_lan_access', '出口节点允许访问局域网'),
           ('advertise_exit_node', '宣告为出口节点'),
         ])
-          material.SwitchListTile(
+          EditorSwitchRow(
             value: endpoint[entry.$1] == true,
             onChanged: _busy || data['enabled'] != true
                 ? null
                 : (value) => _update(field: entry.$1, value: value),
-            title: Text(entry.$2),
+            title: entry.$2,
           ),
         _textEditor('detour', '前置代理（tag）'),
         _textEditor(
@@ -202,44 +206,51 @@ class _TailscalePageState extends State<TailscalePage> {
       ]),
       ToolSection(title: '运行状态', children: [
         if (runtimeEndpoints.isEmpty)
-          const material.ListTile(
-            title: Text('暂无运行时状态'),
-            subtitle: Text('服务停止、未启用或正在等待内核状态。'),
+          const EditorRow(
+            title: '暂无运行时状态',
+            subtitle: '服务停止、未启用或正在等待内核状态。',
           ),
         for (final runtime in runtimeEndpoints) ...[
-          material.ListTile(
-            title: Text((runtime['endpointTag'] ?? 'tailscale').toString()),
-            subtitle: Text([
+          EditorRow(
+            title: (runtime['endpointTag'] ?? 'tailscale').toString(),
+            subtitle: [
               (runtime['stateText'] ?? runtime['backendState'] ?? '').toString(),
               (runtime['networkName'] ?? '').toString(),
               (runtime['magicDNSSuffix'] ?? '').toString(),
-            ].where((item) => item.isNotEmpty).join(' · ')),
+            ].where((item) => item.isNotEmpty).join(' · '),
           ),
           if (runtime['selfPeer'] is Map)
-            material.ListTile(title: const Text('本机'), subtitle: Text(_peerText(runtime['selfPeer'] as Map))),
+            EditorRow(title: '本机', subtitle: _peerText(runtime['selfPeer'] as Map)),
           if ((runtime['authURL'] as String? ?? '').isNotEmpty)
-            material.ListTile(
-              title: const Text('浏览器授权链接'),
-              subtitle: material.SelectableText(runtime['authURL'] as String),
-              trailing: Row(mainAxisSize: MainAxisSize.min, children: [
-                material.TextButton(
-                  onPressed: () => _openAuth(runtime['authURL'] as String),
-                  child: const Text('打开'),
-                ),
-                material.IconButton(
-                  tooltip: '复制链接',
-                  icon: const material.Icon(material.Icons.copy),
-                  onPressed: () => Clipboard.setData(ClipboardData(text: runtime['authURL'] as String)),
-                ),
-              ]),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 12, 8, 8),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text('浏览器授权链接', style: TextStyle(fontSize: 16)),
+                  const SizedBox(height: 4),
+                  prism.SelectableText(runtime['authURL'] as String),
+                  Row(mainAxisAlignment: MainAxisAlignment.end, children: [
+                    prism.TextButton(
+                      onPressed: () => _openAuth(runtime['authURL'] as String),
+                      child: const Text('打开'),
+                    ),
+                    prism.IconButton(
+                      tooltip: '复制链接',
+                      icon: const Icon(material.Icons.copy_rounded),
+                      onPressed: () => Clipboard.setData(ClipboardData(text: runtime['authURL'] as String)),
+                    ),
+                  ]),
+                ],
+              ),
             ),
         ],
-        if (peers.isNotEmpty) const material.ListTile(title: Text('网络设备')),
+        if (peers.isNotEmpty) const EditorRow(title: '网络设备'),
         for (final peer in peers)
-          material.ListTile(
-            title: Text((peer['dnsName'] ?? peer['hostName'] ?? 'Peer').toString()),
-            subtitle: Text(_peerText(peer)),
-            trailing: Text(peer['online'] == true ? '在线' : '离线'),
+          EditorRow(
+            title: (peer['dnsName'] ?? peer['hostName'] ?? 'Peer').toString(),
+            subtitle: _peerText(peer),
+            value: peer['online'] == true ? '在线' : '离线',
           ),
       ]),
     ]);

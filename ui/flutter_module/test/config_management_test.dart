@@ -1,9 +1,12 @@
+// ignore_for_file: deprecated_member_use
 import 'dart:convert';
-// ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:prism_ui/prism_ui.dart' as prism;
 import 'package:sbr_flutter_ui/bridge/sbr_bridge.dart';
+import 'package:sbr_flutter_ui/main.dart' show SbrUiLocalizations;
 import 'package:sbr_flutter_ui/providers_page.dart';
 import 'package:sbr_flutter_ui/rulesets_page.dart';
 
@@ -104,6 +107,8 @@ void main() {
 
   testWidgets('provider management renders native provider state', (tester) async {
     await tester.pumpWidget(MaterialApp(
+      localizationsDelegates: const [GlobalMaterialLocalizations.delegate, GlobalWidgetsLocalizations.delegate, GlobalCupertinoLocalizations.delegate, SbrUiLocalizations.delegate],
+      supportedLocales: const [Locale('zh', 'CN')],
       home: ProviderManagementPage(
         bridge: SbrBridgeClient(methods: channel),
         profileId: 7,
@@ -113,11 +118,14 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Remote A'), findsOneWidget);
     expect(find.text('remote-a'), findsOneWidget);
-    expect(find.text('策略组：proxy'), findsNWidgets(2));
+    expect(find.text('策略组'), findsWidgets);
+    expect(find.text('proxy'), findsWidgets);
   });
 
   testWidgets('rule-set management renders config-backed rule sets', (tester) async {
     await tester.pumpWidget(MaterialApp(
+      localizationsDelegates: const [GlobalMaterialLocalizations.delegate, GlobalWidgetsLocalizations.delegate, GlobalCupertinoLocalizations.delegate, SbrUiLocalizations.delegate],
+      supportedLocales: const [Locale('zh', 'CN')],
       home: RuleSetsManagementPage(
         bridge: SbrBridgeClient(methods: channel),
         profileId: 7,
@@ -131,6 +139,8 @@ void main() {
 
   testWidgets('provider editor keeps local and inline types schema-safe', (tester) async {
     await tester.pumpWidget(MaterialApp(
+      localizationsDelegates: const [GlobalMaterialLocalizations.delegate, GlobalWidgetsLocalizations.delegate, GlobalCupertinoLocalizations.delegate, SbrUiLocalizations.delegate],
+      supportedLocales: const [Locale('zh', 'CN')],
       home: ProviderManagementPage(
         bridge: SbrBridgeClient(methods: channel),
         profileId: 7,
@@ -140,7 +150,8 @@ void main() {
     await tester.pumpAndSettle();
 
     final editButtons = find.text('编辑');
-    expect(editButtons, findsNWidgets(3));
+    // Third provider card is below the fold in the lazy list.
+    expect(editButtons, findsAtLeastNWidgets(2));
     await tester.tap(editButtons.at(1));
     await tester.pumpAndSettle();
     expect(find.text('本地文件路径'), findsOneWidget);
@@ -148,9 +159,9 @@ void main() {
     await tester.tap(find.text('取消'));
     await tester.pumpAndSettle();
 
-    await tester.drag(find.byType(ListView), const Offset(0, -320));
+    await tester.drag(find.byType(ListView), const Offset(0, -640));
     await tester.pumpAndSettle();
-    await tester.tap(editButtons.at(2));
+    await tester.tap(find.text('编辑').last);
     await tester.pumpAndSettle();
     expect(find.textContaining('未知/内联类型保持原样'), findsOneWidget);
     expect(find.textContaining('高级选项 JSON'), findsNothing);
@@ -159,6 +170,8 @@ void main() {
 
   testWidgets('provider list search filters by provider metadata', (tester) async {
     await tester.pumpWidget(MaterialApp(
+      localizationsDelegates: const [GlobalMaterialLocalizations.delegate, GlobalWidgetsLocalizations.delegate, GlobalCupertinoLocalizations.delegate, SbrUiLocalizations.delegate],
+      supportedLocales: const [Locale('zh', 'CN')],
       home: ProviderManagementPage(
         bridge: SbrBridgeClient(methods: channel),
         profileId: 7,
@@ -167,7 +180,7 @@ void main() {
     ));
     await tester.pumpAndSettle();
 
-    await tester.enterText(find.byType(TextField).first, 'inline');
+    await tester.enterText(find.byType(prism.TextField).first, 'inline');
     await tester.pumpAndSettle();
     expect(find.text('inline-a'), findsNWidgets(2));
     expect(find.text('Remote A'), findsNothing);
@@ -176,6 +189,8 @@ void main() {
 
   testWidgets('rule-set deletion requires confirmation and persists the change', (tester) async {
     await tester.pumpWidget(MaterialApp(
+      localizationsDelegates: const [GlobalMaterialLocalizations.delegate, GlobalWidgetsLocalizations.delegate, GlobalCupertinoLocalizations.delegate, SbrUiLocalizations.delegate],
+      supportedLocales: const [Locale('zh', 'CN')],
       home: RuleSetsManagementPage(
         bridge: SbrBridgeClient(methods: channel),
         profileId: 7,
@@ -184,7 +199,7 @@ void main() {
     ));
     await tester.pumpAndSettle();
 
-    await tester.tap(find.byType(PopupMenuButton<String>));
+    await tester.tap(find.byType(prism.PopupAnchor));
     await tester.pumpAndSettle();
     await tester.tap(find.text('删除'));
     await tester.pumpAndSettle();

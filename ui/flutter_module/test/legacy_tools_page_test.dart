@@ -1,8 +1,11 @@
-// ignore: deprecated_member_use
+// ignore_for_file: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:prism_ui/prism_ui.dart' as prism;
 import 'package:sbr_flutter_ui/bridge/sbr_bridge.dart';
+import 'package:sbr_flutter_ui/main.dart' show SbrUiLocalizations;
 import 'package:sbr_flutter_ui/tool_detail_page.dart';
 
 const _profileResponse = <String, Object?>{
@@ -51,6 +54,8 @@ void main() {
     });
 
     await tester.pumpWidget(MaterialApp(
+      localizationsDelegates: const [GlobalMaterialLocalizations.delegate, GlobalWidgetsLocalizations.delegate, GlobalCupertinoLocalizations.delegate, SbrUiLocalizations.delegate],
+      supportedLocales: const [Locale('zh', 'CN')],
       home: ToolDetailPage(
         route: route,
         bridge: SbrBridgeClient(methods: channel),
@@ -212,9 +217,9 @@ void main() {
       },
     });
 
-    await tester.enterText(find.byType(TextField).at(0), 'Home');
-    await tester.enterText(find.byType(TextField).at(1), 'https://remote.example');
-    await tester.enterText(find.byType(TextField).at(2), 'secret-value');
+    await tester.enterText(find.byType(prism.TextField).at(0), 'Home');
+    await tester.enterText(find.byType(prism.TextField).at(1), 'https://remote.example');
+    await tester.enterText(find.byType(prism.TextField).at(2), 'secret-value');
     await tester.tap(find.text('保存服务器'));
     await tester.pumpAndSettle();
 
@@ -283,7 +288,7 @@ void main() {
       'diagnostics.execute': 'matched by test rule',
     });
 
-    await tester.enterText(find.byType(TextField).at(2), 'example.com');
+    await tester.enterText(find.byType(prism.TextField).at(2), 'example.com');
     await tester.ensureVisible(find.text('路由匹配'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('路由匹配'));
@@ -323,7 +328,7 @@ void main() {
       },
     });
 
-    await tester.tap(find.byType(SwitchListTile).first);
+    await tester.tap(find.byType(prism.Switch).first);
     await tester.pumpAndSettle();
 
     final args = calls['tailscale.update'] as Map;
@@ -344,7 +349,7 @@ void main() {
       'warp.register': {'schemaVersion': 1, 'registration': 'registration-test'},
     });
 
-    await tester.enterText(find.byType(TextField).first, 'Test WARP');
+    await tester.enterText(find.byType(prism.TextField).first, 'Test WARP');
     await tester.tap(find.text('注册并添加到当前配置'));
     await tester.pumpAndSettle();
 

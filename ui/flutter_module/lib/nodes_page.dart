@@ -1,8 +1,14 @@
 import 'dart:async';
 import 'dart:convert';
+
+import 'package:flutter/widgets.dart';
+// Prism UI 0.1.3 still targets the in-SDK Material widget types; the
+// material import stays only for Icons.
 // ignore: deprecated_member_use
-import 'package:flutter/material.dart';
+import 'package:flutter/material.dart' as material;
+import 'package:prism_ui/prism_ui.dart' as prism;
 import 'package:sbr_flutter_ui/bridge/sbr_bridge.dart';
+import 'package:sbr_flutter_ui/prism_editor_kit.dart';
 
 class NodeManagementPage extends StatefulWidget {
   const NodeManagementPage({
@@ -56,7 +62,9 @@ class _NodeManagementPageState extends State<NodeManagementPage> {
         final value = raw[i];
         if (value is! Map) continue;
         final type = value['type'];
-        if (type is String && !_groupTypes.contains(type) && !_nonNodeTypes.contains(type)) {
+        if (type is String &&
+            !_groupTypes.contains(type) &&
+            !_nonNodeTypes.contains(type)) {
           nodeIndices.add(i);
         }
       }
@@ -67,10 +75,11 @@ class _NodeManagementPageState extends State<NodeManagementPage> {
         loading = false;
       });
     } catch (e) {
-      if (mounted) setState(() {
-        error = e;
-        loading = false;
-      });
+      if (mounted)
+        setState(() {
+          error = e;
+          loading = false;
+        });
     }
   }
 
@@ -79,20 +88,30 @@ class _NodeManagementPageState extends State<NodeManagementPage> {
     if (doc == null) return null;
     final root = jsonDecode(doc.content) as Map<String, dynamic>;
     final raw = root['outbounds'] as List;
-    if (rawIndex < 0 || rawIndex >= raw.length || raw[rawIndex] is! Map) return null;
+    if (rawIndex < 0 || rawIndex >= raw.length || raw[rawIndex] is! Map)
+      return null;
     return Map<String, dynamic>.from(raw[rawIndex] as Map);
   }
 
   List<Map<String, dynamic>> get _visibleNodes {
     final normalized = query.trim().toLowerCase();
-    return nodeRawIndices.map(_nodeAt).whereType<Map<String, dynamic>>()
+    return nodeRawIndices
+        .map(_nodeAt)
+        .whereType<Map<String, dynamic>>()
         .where((node) {
           if (normalized.isEmpty) return true;
           return [
-            node['tag'], node['type'], node['server'], node['server_name'],
-            node['server_port'], node['username'],
-          ].whereType<Object>().any((value) => value.toString().toLowerCase().contains(normalized));
-        }).toList(growable: false);
+            node['tag'],
+            node['type'],
+            node['server'],
+            node['server_name'],
+            node['server_port'],
+            node['username'],
+          ].whereType<Object>().any(
+            (value) => value.toString().toLowerCase().contains(normalized),
+          );
+        })
+        .toList(growable: false);
   }
 
   Future<void> _saveOutbounds(List<dynamic> next) async {
@@ -120,57 +139,90 @@ class _NodeManagementPageState extends State<NodeManagementPage> {
 
   Future<void> edit({int? rawIndex}) async {
     final current = rawIndex == null
-        ? <String, dynamic>{'type': 'socks', 'tag': '', 'server': '', 'server_port': 1080}
+        ? <String, dynamic>{
+            'type': 'socks',
+            'tag': '',
+            'server': '',
+            'server_port': 1080,
+          }
         : _nodeAt(rawIndex);
     if (current == null) return;
     final controller = TextEditingController(
       text: const JsonEncoder.withIndent('  ').convert(current),
     );
-    final result = await showDialog<Map<String, dynamic>>(
+    String? dialogError;
+    final result = await prism.showFloatingDialog<Map<String, dynamic>>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text(rawIndex == null ? '添加本地节点' : '编辑 ${current['tag']}'),
-        content: SizedBox(
-          width: 560,
-          child: TextField(
-            controller: controller,
-            minLines: 12,
-            maxLines: 20,
-            style: const TextStyle(fontFamily: 'monospace', fontSize: 12),
-            decoration: const InputDecoration(
-              border: OutlineInputBorder(),
-              helperText: '完整 JSON 对象；未知字段会原样保留。',
+      child: StatefulBuilder(
+        builder: (ctx, update) => prism.AlertDialog(
+          title: rawIndex == null ? '添加本地节点' : '编辑 ${current['tag']}',
+          hasFields: true,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxHeight: 520, minWidth: 300),
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  prism.TextField(
+                    controller: controller,
+                    minLines: 12,
+                    maxLines: 20,
+                    style: const TextStyle(
+                      fontFamily: 'monospace',
+                      fontSize: 12,
+                    ),
+                    decoration: const prism.InputDecoration(
+                      helperText: '完整 JSON 对象；未知字段会原样保留。',
+                    ),
+                  ),
+                  if (dialogError != null)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 10),
+                      child: Text(
+                        dialogError!,
+                        style: TextStyle(
+                          color: prism.Theme.of(ctx).colorScheme.error,
+                          fontSize: 13,
+                        ),
+                      ),
+                    ),
+                ],
+              ),
             ),
           ),
+          actions: [
+            prism.TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('取消'),
+            ),
+            prism.FilledButton(
+              onPressed: () {
+                try {
+                  final value = jsonDecode(controller.text);
+                  if (value is! Map<String, dynamic>) {
+                    throw const FormatException('必须是 JSON 对象');
+                  }
+                  final tag = value['tag'];
+                  final type = value['type'];
+                  if (tag is! String || tag.trim().isEmpty) {
+                    throw const FormatException('tag 不能为空');
+                  }
+                  if (type is! String ||
+                      type.trim().isEmpty ||
+                      _groupTypes.contains(type) ||
+                      _nonNodeTypes.contains(type)) {
+                    throw const FormatException('必须填写有效的节点出站 type');
+                  }
+                  Navigator.pop(ctx, value);
+                } catch (e) {
+                  update(() => dialogError = '输入无效：$e');
+                }
+              },
+              child: const Text('保存'),
+            ),
+          ],
         ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('取消')),
-          FilledButton(
-            onPressed: () {
-              try {
-                final value = jsonDecode(controller.text);
-                if (value is! Map<String, dynamic>) {
-                  throw const FormatException('必须是 JSON 对象');
-                }
-                final tag = value['tag'];
-                final type = value['type'];
-                if (tag is! String || tag.trim().isEmpty) {
-                  throw const FormatException('tag 不能为空');
-                }
-                if (type is! String || type.trim().isEmpty ||
-                    _groupTypes.contains(type) || _nonNodeTypes.contains(type)) {
-                  throw const FormatException('必须填写有效的节点出站 type');
-                }
-                Navigator.pop(ctx, value);
-              } catch (e) {
-                ScaffoldMessenger.of(ctx).showSnackBar(
-                  SnackBar(content: Text('输入无效：$e')),
-                );
-              }
-            },
-            child: const Text('保存'),
-          ),
-        ],
       ),
     );
     if (result == null || !mounted) return;
@@ -200,18 +252,14 @@ class _NodeManagementPageState extends State<NodeManagementPage> {
     final node = _nodeAt(rawIndex);
     if (node == null || saving || loading) return;
     final tag = node['tag']?.toString() ?? '未命名节点';
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('删除节点'),
-        content: Text('确定删除「$tag」？引用该节点的策略组可能需要同步调整。'),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('取消')),
-          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('删除')),
-        ],
-      ),
+    final confirmed = await showEditorConfirm(
+      context,
+      title: '删除节点',
+      message: '确定删除「$tag」？引用该节点的策略组可能需要同步调整。',
+      confirmLabel: '删除',
+      destructive: true,
     );
-    if (confirmed != true || !mounted) return;
+    if (!confirmed || !mounted) return;
     final doc = document;
     if (doc == null) return;
     final root = jsonDecode(doc.content) as Map<String, dynamic>;
@@ -225,7 +273,10 @@ class _NodeManagementPageState extends State<NodeManagementPage> {
     if (saving || loading) return;
     final position = nodeRawIndices.indexOf(rawIndex);
     final targetPosition = position + direction;
-    if (position < 0 || targetPosition < 0 || targetPosition >= nodeRawIndices.length) return;
+    if (position < 0 ||
+        targetPosition < 0 ||
+        targetPosition >= nodeRawIndices.length)
+      return;
     final doc = document;
     if (doc == null) return;
     final root = jsonDecode(doc.content) as Map<String, dynamic>;
@@ -240,82 +291,141 @@ class _NodeManagementPageState extends State<NodeManagementPage> {
   @override
   Widget build(BuildContext context) {
     final visible = _visibleNodes;
-    return ListView(
-      padding: const EdgeInsets.all(18),
-      children: [
-        Row(children: [
-          TextButton.icon(onPressed: widget.onBack, icon: const Icon(Icons.arrow_back), label: const Text('更多')),
-          const Spacer(),
-          IconButton(onPressed: loading || saving ? null : load, icon: const Icon(Icons.refresh)),
-          FilledButton.icon(
-            onPressed: loading || saving ? null : () => edit(),
-            icon: const Icon(Icons.add),
-            label: const Text('添加'),
-          ),
-        ]),
-        if (loading || saving) const LinearProgressIndicator(),
-        if (nodeRawIndices.isNotEmpty)
-          Material(
-            color: Theme.of(context).colorScheme.surface,
-            child: TextField(
-              onChanged: (value) => setState(() => query = value),
-              decoration: InputDecoration(
-                prefixIcon: const Icon(Icons.search),
-                hintText: '搜索 Tag、类型、服务器或用户名',
-                suffixIcon: query.isEmpty ? null : IconButton(
-                  tooltip: '清除搜索',
-                  icon: const Icon(Icons.clear),
-                  onPressed: () => setState(() => query = ''),
+    final colors = prism.Theme.of(context).colorScheme;
+    return EdgeSwipeBack(
+      onBack: widget.onBack,
+      child: Column(
+        children: [
+          PrismPageHeader(
+            title: '本地节点',
+            onBack: widget.onBack,
+            trailing: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                prism.IconButton(
+                  tooltip: '刷新',
+                  onPressed: loading || saving ? null : load,
+                  icon: Icon(
+                    material.Icons.refresh_rounded,
+                    color: colors.onSurface,
+                  ),
                 ),
-              ),
+                const SizedBox(width: 8),
+                prism.FilledButton.icon(
+                  onPressed: loading || saving ? null : () => edit(),
+                  icon: const Icon(material.Icons.add_rounded),
+                  label: const Text('添加'),
+                ),
+              ],
             ),
           ),
-        if (error != null)
-          Text('操作失败：$error', style: TextStyle(color: Theme.of(context).colorScheme.error)),
-        if (!loading && nodeRawIndices.isEmpty)
-          const Padding(padding: EdgeInsets.all(20), child: Text('当前配置没有本地节点。')),
-        if (!loading && nodeRawIndices.isNotEmpty && visible.isEmpty)
-          const Padding(padding: EdgeInsets.all(20), child: Text('没有匹配的节点。')),
-        for (var i = 0; i < visible.length; i++)
-          Card(
-            child: ListTile(
-              title: Text(visible[i]['tag']?.toString() ?? '未命名节点'),
-              subtitle: Text([
-                visible[i]['type']?.toString() ?? '未知类型',
-                if (visible[i]['server'] != null) visible[i]['server'].toString(),
-                if (visible[i]['server_port'] != null) visible[i]['server_port'].toString(),
-              ].join(' · ')),
-              trailing: PopupMenuButton<String>(
-                enabled: !saving && !loading,
-                onSelected: (action) {
-                  final rawIndex = nodeRawIndices.firstWhere((index) =>
-                    _nodeAt(index)?['tag'] == visible[i]['tag']);
-                  if (action == 'edit') unawaited(edit(rawIndex: rawIndex));
-                  if (action == 'delete') unawaited(_delete(rawIndex));
-                  if (action == 'up') unawaited(_move(rawIndex, -1));
-                  if (action == 'down') unawaited(_move(rawIndex, 1));
-                },
-                itemBuilder: (ctx) {
-                  final rawIndex = nodeRawIndices.firstWhere((index) =>
-                    _nodeAt(index)?['tag'] == visible[i]['tag']);
-                  final position = nodeRawIndices.indexOf(rawIndex);
-                  return [
-                    const PopupMenuItem(value: 'edit', child: Text('编辑 JSON')),
-                    if (position > 0) const PopupMenuItem(value: 'up', child: Text('上移')),
-                    if (position < nodeRawIndices.length - 1)
-                      const PopupMenuItem(value: 'down', child: Text('下移')),
-                    const PopupMenuItem(value: 'delete', child: Text('删除')),
-                  ];
-                },
-              ),
+          Expanded(
+            child: ListView(
+              padding: const EdgeInsets.fromLTRB(16, 4, 16, 28),
+              children: [
+                if (loading || saving) ...[
+                  const prism.LinearProgressIndicator(),
+                  const SizedBox(height: 12),
+                ],
+                if (nodeRawIndices.isNotEmpty) ...[
+                  prism.SearchField(
+                    onChanged: (value) => setState(() => query = value),
+                    hintText: '搜索 Tag、类型、服务器或用户名',
+                  ),
+                  const SizedBox(height: 16),
+                ],
+                if (error != null)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 12),
+                    child: Text(
+                      '操作失败：$error',
+                      style: TextStyle(color: colors.error),
+                    ),
+                  ),
+                if (!loading && nodeRawIndices.isEmpty)
+                  const EditorGroup(
+                    rows: [EditorEmptyRow(message: '当前配置没有本地节点。')],
+                  ),
+                if (!loading && nodeRawIndices.isNotEmpty && visible.isEmpty)
+                  const EditorGroup(
+                    rows: [EditorEmptyRow(message: '没有匹配的节点。')],
+                  ),
+                if (visible.isNotEmpty)
+                  EditorGroup(
+                    rows: [
+                      for (var i = 0; i < visible.length; i++)
+                        EditorRow(
+                          title: visible[i]['tag']?.toString() ?? '未命名节点',
+                          subtitle: [
+                            visible[i]['type']?.toString() ?? '未知类型',
+                            if (visible[i]['server'] != null)
+                              visible[i]['server'].toString(),
+                            if (visible[i]['server_port'] != null)
+                              visible[i]['server_port'].toString(),
+                          ].join(' · '),
+                          trailing: prism.PopupAnchor(
+                            targetBuilder: (open) => prism.IconButton(
+                              tooltip: '操作',
+                              onPressed: saving || loading ? null : open,
+                              icon: Icon(
+                                material.Icons.more_vert_rounded,
+                                color: colors.onSurfaceVariant,
+                              ),
+                            ),
+                            popupBuilder: (ctx) {
+                              final rawIndex = nodeRawIndices.firstWhere(
+                                (index) =>
+                                    _nodeAt(index)?['tag'] == visible[i]['tag'],
+                              );
+                              final position = nodeRawIndices.indexOf(rawIndex);
+                              return prism.PopupMenu(
+                                items: [
+                                  prism.PopupMenuItem(
+                                    label: '编辑 JSON',
+                                    onPressed: () =>
+                                        unawaited(edit(rawIndex: rawIndex)),
+                                  ),
+                                  if (position > 0)
+                                    prism.PopupMenuItem(
+                                      label: '上移',
+                                      onPressed: () =>
+                                          unawaited(_move(rawIndex, -1)),
+                                    ),
+                                  if (position < nodeRawIndices.length - 1)
+                                    prism.PopupMenuItem(
+                                      label: '下移',
+                                      onPressed: () =>
+                                          unawaited(_move(rawIndex, 1)),
+                                    ),
+                                  prism.PopupMenuItem(
+                                    label: '删除',
+                                    danger: true,
+                                    onPressed: () =>
+                                        unawaited(_delete(rawIndex)),
+                                  ),
+                                ],
+                              );
+                            },
+                          ),
+                        ),
+                    ],
+                  ),
+                if (document != null)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 16),
+                    child: Text(
+                      '写入使用配置 revision ${document!.revision.substring(0, document!.revision.length > 12 ? 12 : document!.revision.length)}；非节点出站与其他配置字段不会被重建。',
+                      style: TextStyle(
+                        color: colors.onSurfaceVariant,
+                        fontSize: 12,
+                      ),
+                    ),
+                  ),
+              ],
             ),
           ),
-        if (document != null)
-          Text(
-            '写入使用配置 revision ${document!.revision.substring(0, document!.revision.length > 12 ? 12 : document!.revision.length)}；非节点出站与其他配置字段不会被重建。',
-            style: Theme.of(context).textTheme.bodySmall,
-          ),
-      ],
+        ],
+      ),
     );
   }
 }

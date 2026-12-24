@@ -1,7 +1,9 @@
 import 'dart:convert';
 // ignore: deprecated_member_use
-import 'package:flutter/material.dart' as m;
+import 'package:flutter/material.dart' as material;
 import 'package:flutter/widgets.dart';
+import 'package:prism_ui/prism_ui.dart' as prism;
+import 'package:sbr_flutter_ui/prism_editor_kit.dart';
 
 const routeConditionTypes = <String>[
   'domain','domain_suffix','domain_keyword','domain_regex','geosite',
@@ -31,12 +33,12 @@ class RouteConditionTreeDialog extends StatefulWidget {
   const RouteConditionTreeDialog({super.key,required this.rule});
   final Map<String,dynamic> rule;
   static Future<Map<String,dynamic>?> show(BuildContext context,Map<String,dynamic> rule)=>
-    m.showDialog<Map<String,dynamic>>(context:context,barrierDismissible:false,
-      builder:(_)=>RouteConditionTreeDialog(rule:rule));
+    prism.showFloatingDialog<Map<String,dynamic>>(context:context,dismissible:false,
+      child:RouteConditionTreeDialog(rule:rule));
   @override State<RouteConditionTreeDialog> createState()=>_RouteConditionTreeDialogState();
 }
 class _RouteConditionTreeDialogState extends State<RouteConditionTreeDialog>{
-  final _form=m.GlobalKey<m.FormState>();
+  final _form=GlobalKey<FormState>();
   late Map<String,dynamic> _rule;
   late Map<String,dynamic> _condition;
   @override void initState(){
@@ -55,13 +57,16 @@ class _RouteConditionTreeDialogState extends State<RouteConditionTreeDialog>{
     result.addAll(_condition);
     Navigator.of(context).pop(result);
   }
-  @override Widget build(BuildContext context)=>m.AlertDialog(
-    title:const Text('可视化编辑路由条件'),
-    content:SizedBox(width:720,child:m.Form(key:_form,child:SingleChildScrollView(
-      child:_RouteConditionNode(node:_condition,depth:0,
-        onChanged:(v)=>setState(()=>_condition=Map<String,dynamic>.from(_copy(v) as Map))))),),
-    actions:[m.TextButton(onPressed:()=>Navigator.pop(context),child:const Text('取消')),
-      m.FilledButton(onPressed:_save,child:const Text('应用条件'))],
+  @override Widget build(BuildContext context)=>prism.AlertDialog(
+    title:'可视化编辑路由条件',
+    hasFields:true,
+    child:ConstrainedBox(
+      constraints:const BoxConstraints(maxHeight:520,minWidth:300),
+      child:Form(key:_form,child:SingleChildScrollView(
+        child:_RouteConditionNode(node:_condition,depth:0,
+          onChanged:(v)=>setState(()=>_condition=Map<String,dynamic>.from(_copy(v) as Map)))))),
+    actions:[prism.TextButton(onPressed:()=>Navigator.pop(context),child:const Text('取消')),
+      prism.FilledButton(onPressed:_save,child:const Text('应用条件'))],
   );
 }
 class _RouteConditionNode extends StatefulWidget{
@@ -95,38 +100,41 @@ class _RouteConditionNodeState extends State<_RouteConditionNode>{
   @override Widget build(BuildContext context){
     final keys=n.keys.where(routeConditionTypes.contains).toList();
     final children=n['rules'] is List?List<dynamic>.from(n['rules'] as List):<dynamic>[];
-    return m.Card(margin:EdgeInsets.only(left:widget.depth==0?0:12,bottom:10),
-      child:Padding(padding:const EdgeInsets.all(12),child:Column(
-        crossAxisAlignment:CrossAxisAlignment.start,children:[
-          if(widget.onRemove!=null)Align(alignment:Alignment.centerRight,
-            child:m.IconButton(onPressed:widget.onRemove,icon:const Icon(m.Icons.close))),
+    return Padding(
+      padding:EdgeInsets.only(left:widget.depth==0?0:12,bottom:10),
+      child:Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
+        if(widget.onRemove!=null)Align(alignment:Alignment.centerRight,
+          child:prism.IconButton(onPressed:widget.onRemove,icon:const Icon(material.Icons.close))),
+        EditorGroup(rows:[
           if(logical)...[
-            Row(children:[const Expanded(child:Text('逻辑组合')),SizedBox(width:150,
-              child:m.DropdownButtonFormField<String>(
-                initialValue:n['mode']=='or'?'or':'and',
-                decoration:const m.InputDecoration(labelText:'匹配模式',isDense:true),
-                items:const [m.DropdownMenuItem(value:'and',child:Text('全部满足 AND')),
-                  m.DropdownMenuItem(value:'or',child:Text('任一满足 OR'))],
-                onChanged:(v){if(v!=null){n['mode']=v;commit();}}))]),
-            m.SwitchListTile(contentPadding:EdgeInsets.zero,title:const Text('反转此逻辑组'),
+            const EditorRow(title:'逻辑组合'),
+            EditorSelectRow(
+              title:'匹配模式',
+              value:n['mode']=='or'?'任一满足 OR':'全部满足 AND',
+              options:const ['全部满足 AND','任一满足 OR'],
+              onChanged:(v){n['mode']=v=='任一满足 OR'?'or':'and';commit();}),
+            EditorSwitchRow(title:'反转此逻辑组',
               value:n['invert']==true,onChanged:(v){if(v){n['invert']=true;}else{n.remove('invert');}commit();}),
             for(var i=0;i<children.length;i++)
-              if(children[i] is Map)_RouteConditionNode(key:ValueKey('route-child-$i'),
-                node:Map<String,dynamic>.from(children[i] as Map),depth:widget.depth+1,
-                onChanged:(v)=>childChanged(i,v),onRemove:()=>childRemoved(i))
-              else m.ListTile(dense:true,title:Text('保留的非对象条件 #${i+1}'),
-                subtitle:Text(jsonEncode(children[i]),maxLines:2,overflow:TextOverflow.ellipsis)),
+              if(children[i] is Map)
+                Padding(padding:const EdgeInsets.fromLTRB(12,8,12,0),
+                  child:_RouteConditionNode(key:ValueKey('route-child-$i'),
+                    node:Map<String,dynamic>.from(children[i] as Map),depth:widget.depth+1,
+                    onChanged:(v)=>childChanged(i,v),onRemove:()=>childRemoved(i)))
+              else EditorRow(title:'保留的非对象条件 #${i+1}',
+                subtitle:jsonEncode(children[i])),
             _AddRouteCondition(onAdd:add),
           ]else...[
-            if(keys.isEmpty)const Text('无可识别条件字段；未知字段会原样保留。'),
+            if(keys.isEmpty)const EditorEmptyRow(message:'无可识别条件字段；未知字段会原样保留。'),
             for(final key in keys)_RouteConditionValue(key:ValueKey(key),keyName:key,value:n[key],
               onKey:(next){final v=n.remove(key);n[next]=v;commit();},
               onValue:(v){n[key]=v;commit();},onRemove:(){n.remove(key);commit();}),
-            m.SwitchListTile(contentPadding:EdgeInsets.zero,title:const Text('反转此条件'),
+            EditorSwitchRow(title:'反转此条件',
               value:n['invert']==true,onChanged:(v){if(v){n['invert']=true;}else{n.remove('invert');}commit();}),
             _AddRouteCondition(onAdd:add),
           ],
-        ])));
+        ]),
+      ]));
   }
 }
 class _AddRouteCondition extends StatefulWidget{
@@ -135,16 +143,21 @@ class _AddRouteCondition extends StatefulWidget{
 }
 class _AddRouteConditionState extends State<_AddRouteCondition>{
   String selected='domain_suffix';
-  @override Widget build(BuildContext context)=>Row(children:[
-    Expanded(child:m.DropdownButtonFormField<String>(initialValue:selected,isExpanded:true,
-      decoration:const m.InputDecoration(labelText:'条件类型',isDense:true),
-      items:[for(final key in routeConditionTypes)
-        m.DropdownMenuItem(value:key,child:Text(_routeLabels[key]??key))],
-      onChanged:(v){if(v!=null)setState(()=>selected=v);})),
-    const SizedBox(width:8),
-    m.OutlinedButton.icon(onPressed:()=>widget.onAdd(selected),
-      icon:const Icon(m.Icons.add,size:18),label:const Text('添加')),
-  ]);
+  @override Widget build(BuildContext context)=>Padding(
+    padding:const EdgeInsets.only(right:12),
+    child:Row(children:[
+      Expanded(child:EditorSelectRow(
+        title:'条件类型',
+        value:_routeLabels[selected]??selected,
+        options:[for(final key in routeConditionTypes)_routeLabels[key]??key],
+        onChanged:(v){
+          final key=_routeLabels.entries
+              .firstWhere((e)=>e.value==v,orElse:()=>MapEntry(v,v)).key;
+          setState(()=>selected=key);
+        })),
+      prism.OutlinedButton.icon(onPressed:()=>widget.onAdd(selected),
+        icon:const Icon(material.Icons.add,size:18),label:const Text('添加')),
+    ]));
 }
 class _RouteConditionValue extends StatelessWidget{
   const _RouteConditionValue({super.key,required this.keyName,required this.value,
@@ -153,27 +166,41 @@ class _RouteConditionValue extends StatelessWidget{
   final ValueChanged<dynamic> onValue;final VoidCallback onRemove;
   @override Widget build(BuildContext context){
     final isBool=_routeBoolKeys.contains(keyName);
-    return Padding(padding:const EdgeInsets.only(bottom:8),child:Column(
-      crossAxisAlignment:CrossAxisAlignment.start,children:[
-        Row(children:[Expanded(child:m.DropdownButtonFormField<String>(
-          initialValue:keyName,isExpanded:true,
-          decoration:const m.InputDecoration(labelText:'条件字段',isDense:true),
-          items:[for(final key in routeConditionTypes.where((v)=>v!='logical'))
-            m.DropdownMenuItem(value:key,child:Text(_routeLabels[key]??key))],
-          onChanged:(v){if(v!=null&&v!=keyName)onKey(v);})),
-          m.IconButton(onPressed:onRemove,icon:const Icon(m.Icons.delete_outline))]),
-        if(isBool)m.SwitchListTile(contentPadding:EdgeInsets.zero,title:const Text('匹配为真'),
+    final colors=prism.Theme.of(context).colorScheme;
+    return Column(
+      crossAxisAlignment:CrossAxisAlignment.stretch,children:[
+        Padding(padding:const EdgeInsets.only(right:4),
+          child:Row(children:[
+            Expanded(child:EditorSelectRow(
+              title:'条件字段',
+              value:_routeLabels[keyName]??keyName,
+              options:[for(final key in routeConditionTypes.where((v)=>v!='logical'))
+                _routeLabels[key]??key],
+              onChanged:(v){
+                final key=_routeLabels.entries
+                    .firstWhere((e)=>e.value==v,orElse:()=>MapEntry(v,v)).key;
+                if(key!=keyName)onKey(key);
+              })),
+            EditorDeleteButton(onPressed:onRemove),
+          ])),
+        if(isBool)EditorSwitchRow(title:'匹配为真',
           value:value==true,onChanged:onValue)
-        else m.TextFormField(
-          key:ValueKey('route-value-$keyName-${jsonEncode(value)}'),
-          initialValue:const JsonEncoder.withIndent('  ').convert(value),
-          minLines:1,maxLines:4,
-          decoration:const m.InputDecoration(labelText:'值（JSON 字面量）',
-            helperText:'字符串请带双引号；数组、数字和字符串按原 JSON 类型保存。',
-            border:m.OutlineInputBorder()),
-          validator:(v){try{jsonDecode(v??'');return null;}catch(_){return '请输入有效 JSON 值';}},
-          onSaved:(v){try{onValue(jsonDecode(v??'null'));}catch(_){}},
-        ),
-      ]));
+        else Padding(padding:const EdgeInsets.fromLTRB(16,4,16,12),
+          child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+            Text('值（JSON 字面量）',
+              style:TextStyle(color:colors.onSurfaceVariant,fontSize:13)),
+            const SizedBox(height:6),
+            prism.TextFormField(
+              key:ValueKey('route-value-$keyName-${jsonEncode(value)}'),
+              initialValue:const JsonEncoder.withIndent('  ').convert(value),
+              minLines:1,maxLines:4,
+              decoration:const prism.InputDecoration(
+                helperText:'字符串请带双引号；数组、数字和字符串按原 JSON 类型保存。',
+                isDense:true),
+              validator:(v){try{jsonDecode(v??'');return null;}catch(_){return '请输入有效 JSON 值';}},
+              onSaved:(v){try{onValue(jsonDecode(v??'null'));}catch(_){}},
+            ),
+          ])),
+      ]);
   }
 }

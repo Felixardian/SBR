@@ -1,8 +1,8 @@
 import 'dart:async';
 import 'package:flutter/widgets.dart';
-// ignore: deprecated_member_use
-import 'package:flutter/material.dart' as material;
+import 'package:prism_ui/prism_ui.dart' as prism;
 import 'package:sbr_flutter_ui/bridge/sbr_bridge.dart';
+import 'package:sbr_flutter_ui/prism_editor_kit.dart';
 import 'package:sbr_flutter_ui/tool_shared.dart';
 
 class DiagnosticsPage extends StatefulWidget {
@@ -107,58 +107,46 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
     final stun = _stun ?? const <String, Object?>{};
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       ToolSection(title: 'STUN / NAT', children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
-          child: material.TextField(controller: _stunServer, decoration: const material.InputDecoration(labelText: 'STUN 服务器')),
-        ),
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
-          child: material.TextField(controller: _stunOutbound, decoration: const material.InputDecoration(labelText: '指定出站（留空为自动）')),
-        ),
-        material.ListTile(title: const Text('外部地址'), trailing: Text((stun['externalAddr'] ?? '—').toString())),
-        material.ListTile(title: const Text('延迟'), trailing: Text((stun['latencyMs'] ?? 0).toString() + ' ms')),
-        material.ListTile(title: const Text('NAT 映射'), trailing: Text((stun['natMappingText'] ?? '—').toString())),
-        material.ListTile(title: const Text('NAT 过滤'), trailing: Text((stun['natFilteringText'] ?? '—').toString())),
+        EditorTextRow(label: 'STUN 服务器', controller: _stunServer),
+        EditorTextRow(label: '指定出站（留空为自动）', controller: _stunOutbound),
+        EditorRow(title: '外部地址', value: (stun['externalAddr'] ?? '—').toString()),
+        EditorRow(title: '延迟', value: (stun['latencyMs'] ?? 0).toString() + ' ms'),
+        EditorRow(title: 'NAT 映射', value: (stun['natMappingText'] ?? '—').toString()),
+        EditorRow(title: 'NAT 过滤', value: (stun['natFilteringText'] ?? '—').toString()),
         Padding(
           padding: const EdgeInsets.all(12),
-          child: material.FilledButton(
+          child: EditorActionButton(
+            label: stun['isRunning'] == true ? '停止 STUN 测试' : '开始 STUN 测试',
             onPressed: _busy ? null : _toggleStun,
-            child: Text(stun['isRunning'] == true ? '停止 STUN 测试' : '开始 STUN 测试'),
           ),
         ),
       ]),
       ToolSection(title: '路由匹配 / DNS 查询', children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
-          child: material.TextField(controller: _target, decoration: const material.InputDecoration(labelText: '目标（域名或 IP）')),
-        ),
+        EditorTextRow(label: '目标（域名或 IP）', controller: _target),
         Padding(
           padding: const EdgeInsets.fromLTRB(12, 4, 12, 4),
           child: Row(children: [
-            Expanded(child: material.OutlinedButton(
+            Expanded(child: prism.OutlinedButton(
               onPressed: _busy ? null : () => _runDiagnostic('routeMatch'),
               child: const Text('路由匹配'),
             )),
             const SizedBox(width: 8),
-            Expanded(child: material.OutlinedButton(
+            Expanded(child: prism.OutlinedButton(
               onPressed: _busy ? null : () => _runDiagnostic('endpointProbe'),
               child: const Text('端点探测'),
             )),
           ]),
         ),
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
-          child: material.TextField(controller: _domain, decoration: const material.InputDecoration(labelText: 'DNS 查询域名')),
-        ),
+        EditorTextRow(label: 'DNS 查询域名', controller: _domain),
         Padding(
           padding: const EdgeInsets.all(12),
           child: Row(children: [
-            Expanded(child: material.OutlinedButton(
+            Expanded(child: prism.OutlinedButton(
               onPressed: _busy ? null : () => _runDiagnostic('dnsQuery'),
               child: const Text('DNS 查询'),
             )),
             const SizedBox(width: 8),
-            Expanded(child: material.OutlinedButton(
+            Expanded(child: prism.OutlinedButton(
               onPressed: _busy ? null : () => _runDiagnostic('dnsClear'),
               child: const Text('清 DNS 缓存'),
             )),
@@ -169,7 +157,7 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
         ToolSection(title: '诊断输出', children: [
           Padding(
             padding: const EdgeInsets.all(14),
-            child: material.SelectableText(_output!, style: const TextStyle(fontFamily: 'monospace')),
+            child: prism.SelectableText(_output!, style: const TextStyle(fontFamily: 'monospace')),
           ),
         ]),
     ]);

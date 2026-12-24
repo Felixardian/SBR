@@ -4,7 +4,8 @@ import 'dart:convert';
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart' as material;
 import 'package:flutter/widgets.dart';
-import 'package:prism_ui/prism_ui.dart';
+import 'package:prism_ui/prism_ui.dart' as prism;
+import 'package:sbr_flutter_ui/prism_editor_kit.dart';
 
 const _inboundTypes = <String>[
   'direct','mixed','socks','http','shadowsocks','vmess','trojan','naive',
@@ -263,7 +264,7 @@ class _InboundsEditorState extends State<InboundsEditor> {
     final existing=original==null?null:Map<String,dynamic>.from(jsonDecode(jsonEncode(original)) as Map);
     var type=existing?['type']?.toString()??'mixed';
     final initialTag=existing?['tag']?.toString()??'$type-in';
-    final controllers=<String,material.TextEditingController>{};
+    final controllers=<String,TextEditingController>{};
     final bools=<String,bool>{};
     final allFields=<String,_InboundField>{
       for(final field in [..._listenFields,..._typeFields.values.expand((v)=>v),..._tlsFields,..._transportFields]) field.path:field,
@@ -277,147 +278,171 @@ class _InboundsEditorState extends State<InboundsEditor> {
     for(final field in [...activeFields,...visibleTlsFields,..._transportFields]) {
       final value=_pathValue(existing??{},field.path);
       if(field.kind=='bool') bools[field.path]=value==true;
-      else controllers[field.path]=material.TextEditingController(text:_inboundText(value));
+      else controllers[field.path]=TextEditingController(text:_inboundText(value));
     }
-    controllers['tag']=material.TextEditingController(text:initialTag);
-    controllers['detour']=material.TextEditingController(text:_inboundText(existing?['detour']));
+    controllers['tag']=TextEditingController(text:initialTag);
+    controllers['detour']=TextEditingController(text:_inboundText(existing?['detour']));
     if(existing!=null&&type!='tun'&&type!='cloudflared') {
-      controllers.putIfAbsent('listen',()=>material.TextEditingController(text:_inboundText(existing['listen'])));
-      controllers.putIfAbsent('listen_port',()=>material.TextEditingController(text:_inboundText(existing['listen_port'])));
+      controllers.putIfAbsent('listen',()=>TextEditingController(text:_inboundText(existing['listen'])));
+      controllers.putIfAbsent('listen_port',()=>TextEditingController(text:_inboundText(existing['listen_port'])));
     }
     if(existing==null&&!const {'tun','cloudflared'}.contains(type)) {
       controllers['listen']!.text=_defaultInboundListen(type);
       controllers['listen_port']!.text=_defaultInboundPort(type)?.toString()??'';
     }
-    final usersController=material.TextEditingController(text:existing==null?'':formatInboundUsersText(existing,type));
+    final usersController=TextEditingController(text:existing==null?'':formatInboundUsersText(existing,type));
     final existingTls=existing?['tls'];
     var tlsEnabled=existingTls is Map
       ? (existingTls['enabled'] is bool ? existingTls['enabled']==true : true)
       : const {'trojan','naive','hysteria','shadowtls','tuic','hysteria2','anytls'}.contains(type);
     var transportType=_pathValue(existing??{},'transport.type')?.toString()??'';
     String? error;
-    final result=await material.showDialog<Map<String,dynamic>>(
-      context:context,barrierDismissible:false,
-      builder:(dialogContext)=>material.StatefulBuilder(builder:(context,refresh){
+    final result=await prism.showFloatingDialog<Map<String,dynamic>>(
+      context:context,dismissible:false,
+      child:StatefulBuilder(builder:(context,refresh){
         Widget textField(_InboundField field) {
-          final controller=controllers.putIfAbsent(field.path,()=>material.TextEditingController(
+          final controller=controllers.putIfAbsent(field.path,()=>TextEditingController(
             text:_inboundText(_pathValue(existing??{},field.path))));
-          if(field.kind=='bool') return material.SwitchListTile(
-            contentPadding:EdgeInsets.zero,title:material.Text(field.label),
+          if(field.kind=='bool') return EditorSwitchRow(
+            title:field.label,
             value:bools[field.path]??false,
             onChanged:(v)=>refresh(()=>bools[field.path]=v));
           if(field.kind=='enum') {
             final current=controller.text;
             final options=<String>{...field.options,if(current.isNotEmpty)current}.toList();
-            return material.Padding(padding:const EdgeInsets.only(bottom:8),child:material.DropdownButtonFormField<String>(
-              initialValue:current.isEmpty?null:current,isExpanded:true,
-              decoration:material.InputDecoration(labelText:field.label,isDense:true),
-              items:[const material.DropdownMenuItem(value:'',child:material.Text('未设置')),
-                for(final option in options)material.DropdownMenuItem(value:option,child:material.Text(option))],
-              onChanged:(value){controller.text=value??'';},
-            ));
+            return EditorSelectRow(
+              title:field.label,
+              value:current,
+              options:['',...options],
+              onChanged:(value)=>refresh(()=>controller.text=value));
           }
-          return material.Padding(padding:const EdgeInsets.only(bottom:8),child:material.TextField(
+          if(field.kind=='list') {
+            final colors=prism.Theme.of(context).colorScheme;
+            return Padding(
+              padding:const EdgeInsets.fromLTRB(16,10,16,12),
+              child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+                Text(field.label,
+                  style:TextStyle(color:colors.onSurfaceVariant,fontSize:13)),
+                const SizedBox(height:6),
+                prism.TextField(
+                  controller:controller,
+                  keyboardType:TextInputType.text,
+                  decoration:const prism.InputDecoration(
+                    hintText:'逗号或换行分隔',
+                    helperText:'保存为 JSON 字符串数组',
+                    isDense:true)),
+              ]));
+          }
+          return EditorTextRow(
+            label:field.label,
             controller:controller,
-            keyboardType:field.kind=='number'?TextInputType.number:TextInputType.text,
-            decoration:material.InputDecoration(
-              labelText:field.label,
-              hintText:field.kind=='list'?'逗号或换行分隔':null,
-              helperText:field.kind=='list'?'保存为 JSON 字符串数组':null,
-              isDense:true),
-          ));
+            keyboardType:field.kind=='number'?TextInputType.number:TextInputType.text);
         }
-        Widget section(String title,List<_InboundField> fields) => material.Column(
-          crossAxisAlignment:CrossAxisAlignment.start,children:[
-            Align(alignment:Alignment.centerLeft,child:material.Padding(
-              padding:const EdgeInsets.only(top:12,bottom:8),
-              child:material.Text(title,style:const material.TextStyle(fontWeight:material.FontWeight.w600)))),
-            for(final field in fields) textField(field),
-          ]);
+        Widget section(String title,List<_InboundField> fields) => EditorGroup(
+          title:title,
+          rows:[for(final field in fields) textField(field)]);
         final currentFields=fieldsFor(type);
         final visibleTlsFieldsForUi=_tlsFields.where((f)=>type=='vless'||!f.path.startsWith('tls.reality.')).toList();
         final supported=_inboundTypes.contains(type);
         final typeChoices=<String>{..._inboundTypes,type}.toList();
-        return material.AlertDialog(
-          title:material.Text(existing==null?'新增入站':'编辑入站'),
-          content:SizedBox(width:720,child:material.SingleChildScrollView(child:material.Column(
-            mainAxisSize:material.MainAxisSize.min,crossAxisAlignment:material.CrossAxisAlignment.start,children:[
-              material.DropdownButtonFormField<String>(
-                initialValue:type,isExpanded:true,
-                decoration:const material.InputDecoration(labelText:'协议类型'),
-                items:[for(final value in typeChoices)
-                  material.DropdownMenuItem(value:value,child:material.Text(value))],
-                onChanged:(value){if(value==null)return;refresh((){
-                  final previousType=type;
-                  type=value;
-                  for(final field in [...fieldsFor(type),..._tlsFields,..._transportFields]) {
-                    if(field.kind=='bool') bools.putIfAbsent(field.path,()=>false);
-                    else controllers.putIfAbsent(field.path,()=>material.TextEditingController());
-                  }
-                  if(existing==null) {
-                    if(controllers['tag']!.text=='$previousType-in')controllers['tag']!.text='$type-in';
-                    if(!const {'tun','cloudflared'}.contains(type)) {
-                      final oldPort=_defaultInboundPort(previousType)?.toString();
-                      final nextPort=_defaultInboundPort(type)?.toString();
-                      if(nextPort!=null&&(controllers['listen_port']!.text.isEmpty||controllers['listen_port']!.text==oldPort))controllers['listen_port']!.text=nextPort;
-                      final oldListen=_defaultInboundListen(previousType);
-                      if(controllers['listen']!.text.isEmpty||controllers['listen']!.text==oldListen)controllers['listen']!.text=_defaultInboundListen(type);
+        final transportChoices=<({String value,String label})>[
+          (value:'',label:'不使用'),
+          if(transportType.isNotEmpty&&!const {'ws','grpc','http','httpupgrade','quic','xhttp'}.contains(transportType))
+            (value:transportType,label:'$transportType（未知，保留）'),
+          (value:'ws',label:'WebSocket'),
+          (value:'grpc',label:'gRPC'),
+          (value:'http',label:'HTTP'),
+          (value:'httpupgrade',label:'HTTP Upgrade'),
+          (value:'quic',label:'QUIC'),
+          (value:'xhttp',label:'XHTTP'),
+        ];
+        return prism.AlertDialog(
+          title:existing==null?'新增入站':'编辑入站',
+          hasFields:true,
+          child:ConstrainedBox(
+            constraints:const BoxConstraints(maxHeight:560,minWidth:300),
+            child:SingleChildScrollView(child:Column(
+            mainAxisSize:MainAxisSize.min,crossAxisAlignment:CrossAxisAlignment.stretch,children:[
+              EditorGroup(rows:[
+                EditorSelectRow(
+                  title:'协议类型',
+                  value:type,
+                  options:typeChoices,
+                  onChanged:(value){refresh((){
+                    final previousType=type;
+                    type=value;
+                    for(final field in [...fieldsFor(type),..._tlsFields,..._transportFields]) {
+                      if(field.kind=='bool') bools.putIfAbsent(field.path,()=>false);
+                      else controllers.putIfAbsent(field.path,()=>TextEditingController());
                     }
-                  }
-                  final tls=existing?['tls'];
-                  tlsEnabled=tls is Map ? (tls['enabled'] is bool ? tls['enabled']==true : true) : const {'trojan','naive','hysteria','shadowtls','tuic','hysteria2','anytls'}.contains(type);
-                  transportType='';
-                });},
-              ),
-              textField(const _InboundField('tag','名称')),
-              if(!supported) material.Text('未知协议：只允许修改名称与前置代理，其余字段原样保留。',
-                style:material.TextStyle(color:material.Theme.of(context).colorScheme.onSurfaceVariant)),
+                    if(existing==null) {
+                      if(controllers['tag']!.text=='$previousType-in')controllers['tag']!.text='$type-in';
+                      if(!const {'tun','cloudflared'}.contains(type)) {
+                        final oldPort=_defaultInboundPort(previousType)?.toString();
+                        final nextPort=_defaultInboundPort(type)?.toString();
+                        if(nextPort!=null&&(controllers['listen_port']!.text.isEmpty||controllers['listen_port']!.text==oldPort))controllers['listen_port']!.text=nextPort;
+                        final oldListen=_defaultInboundListen(previousType);
+                        if(controllers['listen']!.text.isEmpty||controllers['listen']!.text==oldListen)controllers['listen']!.text=_defaultInboundListen(type);
+                      }
+                    }
+                    final tls=existing?['tls'];
+                    tlsEnabled=tls is Map ? (tls['enabled'] is bool ? tls['enabled']==true : true) : const {'trojan','naive','hysteria','shadowtls','tuic','hysteria2','anytls'}.contains(type);
+                    transportType='';
+                  });}),
+                textField(const _InboundField('tag','名称')),
+              ]),
+              if(!supported) Padding(padding:const EdgeInsets.only(top:12),
+                child:Text('未知协议：只允许修改名称与前置代理，其余字段原样保留。',
+                  style:TextStyle(color:prism.Theme.of(context).colorScheme.onSurfaceVariant))),
               if(supported)...[
                 if(!const {'tun','cloudflared'}.contains(type)) section('监听',_listenFields),
                 if((_typeFields[type]??const []).isNotEmpty) section('协议选项',_typeFields[type]!),
-              textField(const _InboundField('detour','前置代理')),
-              textField(const _InboundField('detour','前置代理')),
-                if(_userTypes.contains(type))...[
-                  const SizedBox(height:8),
-                  material.TextField(controller:usersController,minLines:2,maxLines:5,
-                    decoration:const material.InputDecoration(
-                      labelText:'认证用户',hintText:'每行一个用户：名称:密码',
-                      helperText:'VMess/VLESS/TUIC 可使用第三段 AlterId、Flow 或密码。')),
-                ],
+                EditorGroup(rows:[
+                  textField(const _InboundField('detour','前置代理')),
+                  textField(const _InboundField('detour','前置代理')),
+                ]),
+                if(_userTypes.contains(type))
+                  EditorGroup(rows:[
+                    Padding(
+                      padding:const EdgeInsets.fromLTRB(16,10,16,12),
+                      child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+                        Text('认证用户',style:TextStyle(
+                          color:prism.Theme.of(context).colorScheme.onSurfaceVariant,fontSize:13)),
+                        const SizedBox(height:6),
+                        prism.TextField(controller:usersController,minLines:2,maxLines:5,
+                          decoration:const prism.InputDecoration(
+                            hintText:'每行一个用户：名称:密码',
+                            helperText:'VMess/VLESS/TUIC 可使用第三段 AlterId、Flow 或密码。',
+                            isDense:true)),
+                      ])),
+                  ]),
                 if(_tlsTypes.contains(type))...[
-                  material.SwitchListTile(contentPadding:EdgeInsets.zero,
-                    title:const material.Text('启用 TLS'),value:tlsEnabled,
-                    onChanged:(v)=>refresh(()=>tlsEnabled=v)),
+                  EditorGroup(rows:[
+                    EditorSwitchRow(title:'启用 TLS',value:tlsEnabled,
+                      onChanged:(v)=>refresh(()=>tlsEnabled=v)),
+                  ]),
                   if(tlsEnabled)section('TLS',visibleTlsFieldsForUi),
                 ],
                 if(_transportTypes.contains(type))...[
-                  const SizedBox(height:8),
-                  material.DropdownButtonFormField<String>(
-                    initialValue:transportType,
-                    decoration:const material.InputDecoration(labelText:'传输类型'),
-                    items:[
-                      const material.DropdownMenuItem(value:'',child:material.Text('不使用')),
-                      if(transportType.isNotEmpty&&!const {'ws','grpc','http','httpupgrade','quic','xhttp'}.contains(transportType))
-                        material.DropdownMenuItem(value:transportType,child:material.Text('$transportType（未知，保留）')),
-                      material.DropdownMenuItem(value:'ws',child:material.Text('WebSocket')),
-                      material.DropdownMenuItem(value:'grpc',child:material.Text('gRPC')),
-                      material.DropdownMenuItem(value:'http',child:material.Text('HTTP')),
-                      material.DropdownMenuItem(value:'httpupgrade',child:material.Text('HTTP Upgrade')),
-                      material.DropdownMenuItem(value:'quic',child:material.Text('QUIC')),
-                      material.DropdownMenuItem(value:'xhttp',child:material.Text('XHTTP')),
-                    ],
-                    onChanged:(v)=>refresh(()=>transportType=v??''),
-                  ),
+                  EditorGroup(rows:[
+                    EditorSelectRow(
+                      title:'传输类型',
+                      value:transportChoices
+                          .firstWhere((c)=>c.value==transportType).label,
+                      options:[for(final c in transportChoices)c.label],
+                      onChanged:(label)=>refresh(()=>transportType=
+                          transportChoices.firstWhere((c)=>c.label==label).value)),
+                  ]),
                   if(transportType.isNotEmpty)section('传输选项',_transportFields),
                 ],
               ],
-              if(error!=null)material.Padding(padding:const EdgeInsets.only(top:8),
-                child:material.Text(error!,style:material.TextStyle(color:material.Theme.of(context).colorScheme.error))),
+              if(error!=null)Padding(padding:const EdgeInsets.only(top:12),
+                child:Text(error!,style:TextStyle(color:prism.Theme.of(context).colorScheme.error))),
             ],
           ))),
           actions:[
-            material.TextButton(onPressed:()=>Navigator.pop(dialogContext),child:const material.Text('取消')),
-            material.FilledButton(onPressed:(){
+            prism.TextButton(onPressed:()=>Navigator.pop(context),child:const Text('取消')),
+            prism.FilledButton(onPressed:(){
               final tag=controllers['tag']!.text.trim();
               if(tag.isEmpty){refresh(()=>error='请填写入站名称');return;}
               final duplicate=inbounds.whereType<Map>().any((item)=>item['tag']==tag&&item['tag']!=existing?['tag']);
@@ -442,7 +467,7 @@ class _InboundsEditorState extends State<InboundsEditor> {
               if(!supported) {
                 final detour=controllers['detour']!.text.trim();
                 if(detour.isEmpty)next.remove('detour');else next['detour']=detour;
-                Navigator.pop(dialogContext,next);return;
+                Navigator.pop(context,next);return;
               }
               final visibleTlsFieldsForType=_tlsFields.where((f)=>type=='vless'||!f.path.startsWith('tls.reality.'));
               final fields=[...currentFields,...visibleTlsFieldsForType,..._transportFields];
@@ -509,8 +534,8 @@ class _InboundsEditorState extends State<InboundsEditor> {
                   next.putIfAbsent('stack',()=>'mixed');
                 }
               }
-              Navigator.pop(dialogContext,next);
-            },child:const material.Text('保存')),
+              Navigator.pop(context,next);
+            },child:const Text('保存')),
           ],
         );
       }),
@@ -564,7 +589,7 @@ class _InboundsEditorState extends State<InboundsEditor> {
     if(oldTag!=null&&newTag!=null&&oldTag!=newTag) {
       if(!_rewriteInboundReferences(updated,oldTag,newTag)&&mounted) {
         material.ScaffoldMessenger.of(context).showSnackBar(
-          const material.SnackBar(content:material.Text('存在同名入站，未自动修改规则引用。')));
+          const material.SnackBar(content:Text('存在同名入站，未自动修改规则引用。')));
       }
     }
     await widget.onSave(const JsonEncoder.withIndent('  ').convert(updated));
@@ -585,44 +610,44 @@ class _InboundsEditorState extends State<InboundsEditor> {
   }
   Future<void> _delete(int index) async {
     if(widget.saving)return;
-    final accepted=await material.showDialog<bool>(context:context,builder:(context)=>material.AlertDialog(
-      title:const material.Text('删除入站'),
-      content:const material.Text('此操作会从配置中移除该入站，保存后不可在此页面撤销。'),
-      actions:[
-        material.TextButton(onPressed:()=>Navigator.pop(context,false),child:const material.Text('取消')),
-        material.FilledButton(onPressed:()=>Navigator.pop(context,true),child:const material.Text('删除')),
-      ]));
+    final accepted=await showEditorConfirm(context,
+      title:'删除入站',
+      message:'此操作会从配置中移除该入站，保存后不可在此页面撤销。',
+      confirmLabel:'删除',destructive:true);
     if(accepted!=true||!mounted)return;
     final previousContent=const JsonEncoder.withIndent('  ').convert(root);
     final messenger=material.ScaffoldMessenger.of(context);
     final next=List<dynamic>.from(inbounds)..removeAt(index);
     await _save(next);
-    messenger.showSnackBar(material.SnackBar(content:const material.Text('已删除入站'),
+    messenger.showSnackBar(material.SnackBar(content:const Text('已删除入站'),
       action:material.SnackBarAction(label:'撤销',onPressed:()=>widget.onSave(previousContent))));
   }
   @override Widget build(BuildContext context) {
     final entries=[for(var i=0;i<inbounds.length;i++)if(inbounds[i] is Map)MapEntry(i,Map<String,dynamic>.from(inbounds[i] as Map))];
-    final colors=material.Theme.of(context).colorScheme;
+    final colors=prism.Theme.of(context).colorScheme;
     return ListView(padding:const EdgeInsets.fromLTRB(18,4,18,28),children:[
       Row(children:[
         Expanded(child:Text('${entries.length} 个入站 · 原始数组 ${inbounds.length} 项',style:const TextStyle(fontSize:12))),
-        material.FilledButton.tonalIcon(onPressed:widget.saving?null:_add,
+        prism.FilledButton.icon(onPressed:widget.saving?null:_add,
           icon:const Icon(material.Icons.add,size:18),label:const Text('添加')),
       ]),
       const SizedBox(height:10),
-      if(inbounds.isEmpty)const Text('暂无入站'),
-      for(final entry in entries)Padding(padding:const EdgeInsets.only(bottom:8),
-        child:Surface(color:colors.surfaceContainerLow,child:material.ListTile(
-          title:Text(_summary(entry.value)),
-          subtitle:Text('第 ${entry.key+1} 项 · 类型化字段编辑，未知字段保留'),
-          trailing:Wrap(children:[
-            material.IconButton(tooltip:'编辑',onPressed:widget.saving?null:()=>_editAt(entry.key),
-              icon:const Icon(material.Icons.edit_outlined)),
-            material.IconButton(tooltip:'删除',onPressed:widget.saving?null:()=>_delete(entry.key),
-              icon:const Icon(material.Icons.delete_outline)),
-          ]),
-          onTap:widget.saving?null:()=>_editAt(entry.key),
-        ))),
+      EditorGroup(rows:[
+        if(inbounds.isEmpty)
+          const EditorEmptyRow(message:'暂无入站')
+        else
+          for(final entry in entries)
+            EditorRow(
+              title:_summary(entry.value),
+              subtitle:'第 ${entry.key+1} 项 · 类型化字段编辑，未知字段保留',
+              trailing:Row(mainAxisSize:MainAxisSize.min,children:[
+                prism.IconButton(tooltip:'编辑',onPressed:widget.saving?null:()=>_editAt(entry.key),
+                  icon:const Icon(material.Icons.edit_outlined)),
+                EditorDeleteButton(onPressed:widget.saving?null:()=>_delete(entry.key)),
+              ]),
+              onTap:widget.saving?null:()=>_editAt(entry.key),
+            ),
+      ]),
       const SizedBox(height:12),
       Text('覆盖 sing-box 入站协议、监听、认证用户、TLS/Reality、传输与 TUN 字段；未识别字段和嵌套对象在编辑时保留。',
         style:TextStyle(color:colors.onSurfaceVariant,fontSize:12)),

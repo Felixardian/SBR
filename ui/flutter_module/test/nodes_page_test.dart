@@ -1,9 +1,12 @@
+// ignore_for_file: deprecated_member_use
 import 'dart:convert';
-// ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:prism_ui/prism_ui.dart' as prism;
 import 'package:sbr_flutter_ui/bridge/sbr_bridge.dart';
+import 'package:sbr_flutter_ui/main.dart' show SbrUiLocalizations;
 import 'package:sbr_flutter_ui/nodes_page.dart';
 
 void main() {
@@ -70,6 +73,8 @@ void main() {
 
   testWidgets('node list excludes groups and built-in outbounds', (tester) async {
     await tester.pumpWidget(MaterialApp(
+      localizationsDelegates: const [GlobalMaterialLocalizations.delegate, GlobalWidgetsLocalizations.delegate, GlobalCupertinoLocalizations.delegate, SbrUiLocalizations.delegate],
+      supportedLocales: const [Locale('zh', 'CN')],
       home: Scaffold(
         body: NodeManagementPage(
           bridge: SbrBridgeClient(methods: channel),
@@ -87,6 +92,8 @@ void main() {
 
   testWidgets('node add preserves groups, built-ins and unrelated config fields', (tester) async {
     await tester.pumpWidget(MaterialApp(
+      localizationsDelegates: const [GlobalMaterialLocalizations.delegate, GlobalWidgetsLocalizations.delegate, GlobalCupertinoLocalizations.delegate, SbrUiLocalizations.delegate],
+      supportedLocales: const [Locale('zh', 'CN')],
       home: Scaffold(
         body: NodeManagementPage(
           bridge: SbrBridgeClient(methods: channel),
@@ -100,7 +107,7 @@ void main() {
     await tester.tap(find.text('添加'));
     await tester.pumpAndSettle();
     await tester.enterText(
-      find.byType(TextField).last,
+      find.byType(prism.TextField).last,
       '{"type":"socks","tag":"node-b","server":"b.example","server_port":1080}',
     );
     await tester.tap(find.text('保存').last);
@@ -116,6 +123,8 @@ void main() {
 
   testWidgets('duplicate node tag is rejected before writing', (tester) async {
     await tester.pumpWidget(MaterialApp(
+      localizationsDelegates: const [GlobalMaterialLocalizations.delegate, GlobalWidgetsLocalizations.delegate, GlobalCupertinoLocalizations.delegate, SbrUiLocalizations.delegate],
+      supportedLocales: const [Locale('zh', 'CN')],
       home: Scaffold(
         body: NodeManagementPage(
           bridge: SbrBridgeClient(methods: channel),
@@ -129,7 +138,7 @@ void main() {
     await tester.tap(find.text('添加'));
     await tester.pumpAndSettle();
     await tester.enterText(
-      find.byType(TextField).last,
+      find.byType(prism.TextField).last,
       '{"type":"socks","tag":"node-a","server":"duplicate.example","server_port":1080}',
     );
     await tester.tap(find.text('保存').last);
@@ -141,6 +150,8 @@ void main() {
 
   testWidgets('node deletion is confirmed and keeps non-node outbounds', (tester) async {
     await tester.pumpWidget(MaterialApp(
+      localizationsDelegates: const [GlobalMaterialLocalizations.delegate, GlobalWidgetsLocalizations.delegate, GlobalCupertinoLocalizations.delegate, SbrUiLocalizations.delegate],
+      supportedLocales: const [Locale('zh', 'CN')],
       home: Scaffold(
         body: NodeManagementPage(
           bridge: SbrBridgeClient(methods: channel),
@@ -151,7 +162,7 @@ void main() {
     ));
     await tester.pumpAndSettle();
 
-    await tester.tap(find.byType(PopupMenuButton<String>).first);
+    await tester.tap(find.byType(prism.PopupAnchor).first);
     await tester.pumpAndSettle();
     await tester.tap(find.text('删除'));
     await tester.pumpAndSettle();

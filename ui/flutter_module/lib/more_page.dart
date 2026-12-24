@@ -159,31 +159,41 @@ extension _SbrMorePage on _SbrHomePageState {
     );
   }
 
-  Widget _backRow(dynamic colors, {VoidCallback? onTap}) => GestureDetector(
-    behavior: HitTestBehavior.opaque,
-    onTap:
-        onTap ??
-        () => setState(() {
-          _moreRoute = null;
-          _selectedTab = _moreReturnTab;
-          _moreReturnTab = 3;
-        }),
-    child: Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Icon(
-          material.Icons.chevron_left_rounded,
-          size: 20,
-          color: colors.onSurfaceVariant,
+  Widget _backRow(dynamic colors, {VoidCallback? onTap}) => Align(
+    alignment: Alignment.centerLeft,
+    child: LiquidGlass(
+      style: LiquidGlassStyle.pill(colors),
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap:
+            onTap ??
+            () => setState(() {
+              _moreRoute = null;
+              _selectedTab = _moreReturnTab;
+              _moreReturnTab = 3;
+            }),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                material.Icons.chevron_left_rounded,
+                size: 20,
+                color: colors.onSurface,
+              ),
+              Text(
+                _moreReturnTab == 0
+                    ? '首页'
+                    : _moreReturnTab == 1
+                    ? '配置列表'
+                    : '工具',
+                style: TextStyle(color: colors.onSurface, fontSize: 15),
+              ),
+            ],
+          ),
         ),
-        Text(
-          _moreReturnTab == 0
-              ? '首页'
-              : _moreReturnTab == 1
-              ? '配置列表'
-              : '工具',
-        ),
-      ],
+      ),
     ),
   );
 
@@ -194,24 +204,17 @@ extension _SbrMorePage on _SbrHomePageState {
     }
     Widget selectRow(String title, String key, Map<String, String> options) {
       final selected = settings[key] as String? ?? options.keys.first;
-      return ListRow(
-        title: Text(title),
-        trailing: material.DropdownButton<String>(
-          value: options.containsKey(selected) ? selected : options.keys.first,
-          items: options.entries
-              .map(
-                (e) => material.DropdownMenuItem(
-                  value: e.key,
-                  child: Text(e.value),
-                ),
-              )
-              .toList(),
-          onChanged: (value) {
-            if (value != null) {
-              unawaited(_SbrProxyPage(this)._updateThemeSetting(key, value));
-            }
-          },
-        ),
+      final current = options.containsKey(selected) ? selected : options.keys.first;
+      return EditorSelectRow(
+        title: title,
+        value: options[current]!,
+        options: options.values.toList(),
+        onChanged: (label) {
+          final value = options.entries
+              .firstWhere((e) => e.value == label)
+              .key;
+          unawaited(_SbrProxyPage(this)._updateThemeSetting(key, value));
+        },
       );
     }
 
@@ -294,23 +297,17 @@ extension _SbrMorePage on _SbrHomePageState {
               'normal': '普通',
               'liquid': '液态玻璃',
             }),
-            ListRow(
-              title: const Text('触觉反馈'),
-              trailing: material.DropdownButton<int>(
-                value: (settings['haptic'] as int? ?? 1).clamp(0, 2).toInt(),
-                items: const [
-                  material.DropdownMenuItem(value: 0, child: Text('关闭')),
-                  material.DropdownMenuItem(value: 1, child: Text('标准')),
-                  material.DropdownMenuItem(value: 2, child: Text('强')),
-                ],
-                onChanged: (value) {
-                  if (value != null) {
-                    unawaited(
-                      _SbrProxyPage(this)._updateThemeSetting('haptic', value),
-                    );
-                  }
-                },
-              ),
+            EditorSelectRow(
+              title: '触觉反馈',
+              value: const ['关闭', '标准', '强'][
+                  (settings['haptic'] as int? ?? 1).clamp(0, 2).toInt()],
+              options: const ['关闭', '标准', '强'],
+              onChanged: (label) {
+                final value = const ['关闭', '标准', '强'].indexOf(label);
+                unawaited(
+                  _SbrProxyPage(this)._updateThemeSetting('haptic', value),
+                );
+              },
             ),
           ],
         ),
@@ -554,30 +551,24 @@ extension _SbrMorePage on _SbrHomePageState {
             decoration: const InputDecoration(hintText: '搜索主机、出站、规则或应用'),
           ),
           const SizedBox(height: 8),
-          material.Material(
-            color: colors.surface,
-            child: material.DropdownButton<String>(
-              value:
-                  _connectionNetwork == 'all' ||
-                      networks.contains(_connectionNetwork)
-                  ? _connectionNetwork
-                  : 'all',
-              isExpanded: true,
-              items: [
-                const material.DropdownMenuItem(
-                  value: 'all',
-                  child: Text('全部网络'),
-                ),
-                for (final network in networks)
-                  material.DropdownMenuItem(
-                    value: network,
-                    child: Text(network.toUpperCase()),
-                  ),
+          EditorGroup(rows: [
+            EditorSelectRow(
+              title: '网络',
+              value: _connectionNetwork == 'all' ||
+                      !networks.contains(_connectionNetwork)
+                  ? '全部网络'
+                  : _connectionNetwork.toUpperCase(),
+              options: [
+                '全部网络',
+                for (final network in networks) network.toUpperCase(),
               ],
-              onChanged: (value) =>
-                  setState(() => _connectionNetwork = value ?? 'all'),
+              onChanged: (label) => setState(
+                () => _connectionNetwork =
+                    label == '全部网络' ? 'all' : label.toLowerCase(),
+              ),
             ),
-          ),
+          ]),
+          const SizedBox(height: 12),
           Text('活动连接（${filtered.length} / ${items.length}）'),
           if (_connections?.isLoading == true) const Text('正在更新连接…'),
           if (_connections != null && filtered.isEmpty) const Text('暂无匹配连接'),
@@ -642,41 +633,37 @@ extension _SbrMorePage on _SbrHomePageState {
           Row(
             children: [
               Expanded(
-                child: material.Material(
-                  color: colors.surface,
-                  child: material.DropdownButton<String>(
-                    value: _logLevel,
-                    isExpanded: true,
-                    items: const [
-                      material.DropdownMenuItem(
-                        value: 'all',
-                        child: Text('全部级别'),
-                      ),
-                      material.DropdownMenuItem(
-                        value: 'trace',
-                        child: Text('Trace'),
-                      ),
-                      material.DropdownMenuItem(
-                        value: 'debug',
-                        child: Text('Debug'),
-                      ),
-                      material.DropdownMenuItem(
-                        value: 'info',
-                        child: Text('Info'),
-                      ),
-                      material.DropdownMenuItem(
-                        value: 'warning',
-                        child: Text('Warning'),
-                      ),
-                      material.DropdownMenuItem(
-                        value: 'error',
-                        child: Text('Error'),
-                      ),
+                child: EditorGroup(rows: [
+                  EditorSelectRow(
+                    title: '级别',
+                    value: const {
+                      'all': '全部级别',
+                      'trace': 'Trace',
+                      'debug': 'Debug',
+                      'info': 'Info',
+                      'warning': 'Warning',
+                      'error': 'Error',
+                    }[_logLevel]!,
+                    options: const [
+                      '全部级别',
+                      'Trace',
+                      'Debug',
+                      'Info',
+                      'Warning',
+                      'Error',
                     ],
-                    onChanged: (value) =>
-                        setState(() => _logLevel = value ?? 'all'),
+                    onChanged: (label) => setState(
+                      () => _logLevel = const {
+                        '全部级别': 'all',
+                        'Trace': 'trace',
+                        'Debug': 'debug',
+                        'Info': 'info',
+                        'Warning': 'warning',
+                        'Error': 'error',
+                      }[label]!,
+                    ),
                   ),
-                ),
+                ]),
               ),
               GestureDetector(
                 onTap: () => setState(() {

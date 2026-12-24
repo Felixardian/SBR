@@ -4,8 +4,9 @@ import 'dart:convert';
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart' as material;
 import 'package:flutter/widgets.dart';
-import 'package:prism_ui/prism_ui.dart';
+import 'package:prism_ui/prism_ui.dart' as prism;
 import 'package:sbr_flutter_ui/dns_condition_tree.dart';
+import 'package:sbr_flutter_ui/prism_editor_kit.dart';
 
 class DnsRulesEditor extends StatefulWidget {
   const DnsRulesEditor({
@@ -109,54 +110,46 @@ class _DnsRulesEditorState extends State<DnsRulesEditor> {
     var ttl=(initial['rewrite_ttl']??'').toString();
     var subnet=(initial['client_subnet']??'').toString();
     var disableCache=initial['disable_cache']==true;
-    final serverController=material.TextEditingController(text:server);
-    final rcodeController=material.TextEditingController(text:rcode);
-    final ttlController=material.TextEditingController(text:ttl);
-    final subnetController=material.TextEditingController(text:subnet);
-    final remarkController=material.TextEditingController(text:initialRemark);
+    final serverController=TextEditingController(text:server);
+    final rcodeController=TextEditingController(text:rcode);
+    final ttlController=TextEditingController(text:ttl);
+    final subnetController=TextEditingController(text:subnet);
+    final remarkController=TextEditingController(text:initialRemark);
     String? error;
-    final accepted=await material.showDialog<Map<String,dynamic>>(
+    final accepted=await prism.showFloatingDialog<Map<String,dynamic>>(
       context:context,
-      builder:(dialogContext)=>material.StatefulBuilder(builder:(context,refresh)=>material.AlertDialog(
-        title:const Text('DNS 规则动作'),
-        content:SizedBox(width:520,child:SingleChildScrollView(child:Column(
-          mainAxisSize:MainAxisSize.min,children:[
-            material.DropdownButtonFormField<String>(
-              initialValue:action,decoration:const material.InputDecoration(labelText:'动作'),
-              items:[for(final item in actions)material.DropdownMenuItem(value:item,child:Text(item))],
-              onChanged:(value){if(value!=null)refresh(()=>action=value);},
-            ),
-            if(action=='route')...[
-              const SizedBox(height:10),
-              if(servers.isNotEmpty)material.DropdownButtonFormField<String>(
-                initialValue:servers.contains(server)?server:null,isExpanded:true,
-                decoration:const material.InputDecoration(labelText:'目标 DNS 服务器'),
-                items:[for(final item in servers)material.DropdownMenuItem(value:item,child:Text(item))],
-                onChanged:(value){if(value!=null)refresh(()=>server=value);},
-              ) else material.TextField(controller:serverController,
-                decoration:const material.InputDecoration(labelText:'目标 DNS 服务器'),
+      child:StatefulBuilder(builder:(context,refresh)=>prism.AlertDialog(
+        title:'DNS 规则动作',
+        hasFields:true,
+        child:ConstrainedBox(
+          constraints:const BoxConstraints(maxHeight:520,minWidth:300),
+          child:SingleChildScrollView(child:EditorGroup(rows:[
+            EditorSelectRow(
+              title:'动作',value:action,options:actions,
+              onChanged:(value)=>refresh(()=>action=value)),
+            if(action=='route')
+              if(servers.isNotEmpty)EditorSelectRow(
+                title:'目标 DNS 服务器',value:server,options:servers,
+                onChanged:(value)=>refresh(()=>server=value))
+              else EditorTextRow(label:'目标 DNS 服务器',controller:serverController,
                 onChanged:(value)=>server=value),
-            ],
-            if(action=='predefined')material.TextField(controller:rcodeController,
-              decoration:const material.InputDecoration(labelText:'响应码 rcode'),
-              onChanged:(value)=>rcode=value),
-            material.SwitchListTile(contentPadding:EdgeInsets.zero,
-              title:const Text('禁用缓存'),value:disableCache,
+            if(action=='predefined')EditorTextRow(label:'响应码 rcode',
+              controller:rcodeController,onChanged:(value)=>rcode=value),
+            EditorSwitchRow(title:'禁用缓存',value:disableCache,
               onChanged:(value)=>refresh(()=>disableCache=value)),
-            material.TextField(controller:ttlController,
-              decoration:const material.InputDecoration(labelText:'改写 TTL（秒）'),
+            EditorTextRow(label:'改写 TTL（秒）',controller:ttlController,
               keyboardType:TextInputType.number,onChanged:(value)=>ttl=value),
-            material.TextField(controller:subnetController,
-              decoration:const material.InputDecoration(labelText:'客户端子网'),
+            EditorTextRow(label:'客户端子网',controller:subnetController,
               onChanged:(value)=>subnet=value),
-            material.TextField(controller:remarkController,
-              decoration:const material.InputDecoration(labelText:'备注（仅保存在本机）')),
-            if(error!=null)Text(error!,style:TextStyle(color:material.Theme.of(context).colorScheme.error)),
-          ],
-        ))),
+            EditorTextRow(label:'备注（仅保存在本机）',controller:remarkController),
+            if(error!=null)Padding(
+              padding:const EdgeInsets.fromLTRB(16,10,16,12),
+              child:Text(error!,style:TextStyle(
+                color:prism.Theme.of(context).colorScheme.error))),
+          ]))),
         actions:[
-          material.TextButton(onPressed:()=>Navigator.pop(dialogContext),child:const Text('取消')),
-          material.FilledButton(onPressed:(){
+          prism.TextButton(onPressed:()=>Navigator.pop(context),child:const Text('取消')),
+          prism.FilledButton(onPressed:(){
             if(action=='route'&&server.trim().isEmpty){refresh(()=>error='请选择目标 DNS 服务器');return;}
             final parsedTtl=ttl.trim().isEmpty?null:int.tryParse(ttl.trim());
             if(ttl.trim().isNotEmpty&&parsedTtl==null){refresh(()=>error='TTL 必须是整数');return;}
@@ -169,7 +162,7 @@ class _DnsRulesEditorState extends State<DnsRulesEditor> {
             else if(initial.containsKey('disable_cache'))next['disable_cache']=false;
             else next.remove('disable_cache');
             next['_localRemark']=remarkController.text;
-            Navigator.pop(dialogContext,next);
+            Navigator.pop(context,next);
           },child:const Text('应用')),
         ],
       )),
@@ -205,22 +198,12 @@ class _DnsRulesEditorState extends State<DnsRulesEditor> {
 
   Future<void> _deleteRule(int rawIndex) async {
     if (widget.saving) return;
-    final accepted = await material.showDialog<bool>(
-      context: context,
-      builder: (dialogContext) => material.AlertDialog(
-        title: const Text('删除 DNS 规则'),
-        content: const Text('删除后会写入配置，并提供短暂的撤销操作。'),
-        actions: [
-          material.TextButton(
-            onPressed: () => Navigator.pop(dialogContext, false),
-            child: const Text('取消'),
-          ),
-          material.TextButton(
-            onPressed: () => Navigator.pop(dialogContext, true),
-            child: const Text('删除'),
-          ),
-        ],
-      ),
+    final accepted = await showEditorConfirm(
+      context,
+      title: '删除 DNS 规则',
+      message: '删除后会写入配置，并提供短暂的撤销操作。',
+      confirmLabel: '删除',
+      destructive: true,
     );
     if (accepted != true || !mounted) return;
     final previousContent=const JsonEncoder.withIndent('  ').convert(root);
@@ -254,64 +237,54 @@ class _DnsRulesEditorState extends State<DnsRulesEditor> {
               style: const TextStyle(fontSize: 12),
             ),
           ),
-          material.FilledButton.tonalIcon(
+          prism.FilledButton.icon(
             onPressed: widget.saving ? null : () => _mutateRule(null),
             icon: const Icon(material.Icons.add, size: 18),
             label: const Text('添加'),
           ),
         ]),
         const SizedBox(height: 10),
-        if (rules.isEmpty)
-          const Text('暂无 DNS 规则')
-        else
-          for (final entry in entries)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 8),
-              child: Surface(
-                color: material.Theme.of(context).colorScheme.surfaceContainerLow,
-                child: material.ListTile(
-                  title: Text('规则 ${entry.key + 1}'),
-                  subtitle: Text(
-                    _summary(entry.value),
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
+        EditorGroup(rows: [
+          if (rules.isEmpty)
+            const EditorEmptyRow(message: '暂无 DNS 规则')
+          else
+            for (final entry in entries)
+              EditorRow(
+                title: '规则 ${entry.key + 1}',
+                subtitle: _summary(entry.value),
+                trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+                  prism.Switch(value:true,onChanged:widget.saving?null:(value)=>widget.onToggleEnabled(entry.key,null,value,jsonEncode(entry.value),_remarkFor(entry.key))),
+                  prism.IconButton(
+                    tooltip: '可视化编辑条件',
+                    onPressed: widget.saving
+                        ? null : () => _mutateRule(entry.key),
+                    icon: const Icon(material.Icons.edit_outlined),
                   ),
-                  trailing: Wrap(children: [
-                    material.Switch(value:true,onChanged:widget.saving?null:(value)=>widget.onToggleEnabled(entry.key,null,value,jsonEncode(entry.value),_remarkFor(entry.key))),
-                    material.IconButton(
-                      tooltip: '可视化编辑条件',
-                      onPressed: widget.saving
-                          ? null : () => _mutateRule(entry.key),
-                      icon: const Icon(material.Icons.edit_outlined),
-                    ),
-                    material.IconButton(
-                      tooltip: '删除',
-                      onPressed: widget.saving
-                          ? null : () => _deleteRule(entry.key),
-                      icon: const Icon(material.Icons.delete_outline),
-                    ),
-                  ]),
-                  onTap: widget.saving ? null : () => _mutateRule(entry.key),
-                ),
+                  EditorDeleteButton(
+                    onPressed: widget.saving
+                        ? null : () => _deleteRule(entry.key),
+                  ),
+                ]),
+                onTap: widget.saving ? null : () => _mutateRule(entry.key),
               ),
-            ),
-        if(_disabledEntries.isNotEmpty)...[
-          const SizedBox(height:18),
-          const Text('已禁用（仅本机）',style:TextStyle(fontWeight:FontWeight.w600)),
-          for(final item in _disabledEntries)Padding(padding:const EdgeInsets.only(top:8),child:Surface(color:material.Theme.of(context).colorScheme.surfaceContainerLow,child:material.ListTile(
-            title:Text((jsonDecode(item['ruleJson']?.toString()??'{}') as Map)['action']?.toString()??'已禁用 DNS 规则'),
-            subtitle:Text(item['remark']?.toString()??'',maxLines:2,overflow:TextOverflow.ellipsis),
-            trailing:Wrap(children:[
-              material.IconButton(tooltip:'恢复启用',onPressed:widget.saving?null:()=>widget.onToggleEnabled(null,item['disabledIndex'] as int,true,item['ruleJson'].toString(),item['remark']?.toString()??''),icon:const Icon(material.Icons.restore)),
-              material.IconButton(tooltip:'永久删除',onPressed:widget.saving?null:()=>widget.onDeleteDisabled(item['disabledIndex'] as int,item['ruleJson'].toString()),icon:const Icon(material.Icons.delete_outline)),
-            ]),
-          ))),
-        ],
+        ]),
+        if(_disabledEntries.isNotEmpty)
+          EditorGroup(title:'已禁用（仅本机）',rows:[
+            for(final item in _disabledEntries)
+              EditorRow(
+                title:(jsonDecode(item['ruleJson']?.toString()??'{}') as Map)['action']?.toString()??'已禁用 DNS 规则',
+                subtitle:item['remark']?.toString()??'',
+                trailing:Row(mainAxisSize:MainAxisSize.min,children:[
+                  prism.IconButton(tooltip:'恢复启用',onPressed:widget.saving?null:()=>widget.onToggleEnabled(null,item['disabledIndex'] as int,true,item['ruleJson'].toString(),item['remark']?.toString()??''),icon:const Icon(material.Icons.restore)),
+                  EditorDeleteButton(tooltip:'永久删除',onPressed:widget.saving?null:()=>widget.onDeleteDisabled(item['disabledIndex'] as int,item['ruleJson'].toString())),
+                ]),
+              ),
+          ]),
         const SizedBox(height: 12),
         Text(
           '支持规则列表、动作/目标、条件树、启用/禁用、设备备注、删除撤销；未知字段、JSON 值类型及非对象数组项保留。',
           style: TextStyle(
-            color: material.Theme.of(context).colorScheme.onSurfaceVariant,
+            color: prism.Theme.of(context).colorScheme.onSurfaceVariant,
             fontSize: 12,
           ),
         ),

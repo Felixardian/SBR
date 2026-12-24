@@ -24,6 +24,7 @@ import 'package:sbr_flutter_ui/nodes_page.dart';
 import 'package:sbr_flutter_ui/groups_page.dart';
 import 'package:sbr_flutter_ui/system_settings_page.dart';
 import 'package:sbr_flutter_ui/tool_detail_page.dart';
+import 'package:sbr_flutter_ui/prism_editor_kit.dart';
 
 part 'app_shell.dart';
 part 'profile_domain.dart';
@@ -355,6 +356,15 @@ class _SbrHomePageState extends State<SbrHomePage> {
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.center,
                 children: [
+                  LiquidGlass(
+                    style: LiquidGlassStyle.pill(colors),
+                    child: IconButton(
+                      tooltip: '返回',
+                      onPressed: _profileDocumentSaving ? null : _SbrProfileDomain(this)._closeProfileEditor,
+                      icon: Icon(material.Icons.chevron_left_rounded, size: 22, color: colors.onSurface),
+                    ),
+                  ),
+                  const SizedBox(width: 12),
                   Expanded(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
@@ -390,17 +400,17 @@ class _SbrHomePageState extends State<SbrHomePage> {
                       ],
                     ),
                   ),
-                  if (_editingProfile != null)
-                    material.IconButton(
-                      tooltip: '返回配置列表',
-                      onPressed: _profileDocumentSaving ? null : _SbrProfileDomain(this)._closeProfileEditor,
-                      icon: const Icon(material.Icons.arrow_back),
-                    )
                 ],
               ),
             ),
             Expanded(
-              child: AnimatedSwitcher(
+              child: EdgeSwipeBack(
+                // Left-edge right-swipe returns one level, same as
+                // the back button / system back for this page.
+                onBack: (_editingProfile != null || _moreRoute != null)
+                    ? _handleSystemBack
+                    : null,
+                child: AnimatedSwitcher(
                 duration: const Duration(milliseconds: 220),
                 switchInCurve: Curves.easeInOut,
                 switchOutCurve: Curves.easeInOut,
@@ -416,6 +426,7 @@ class _SbrHomePageState extends State<SbrHomePage> {
                               ? _SbrProxyPage(this)._buildProxyGroups(colors, snapshot)
                               : _SbrMorePage(this)._buildMore(colors),
                 ),
+              ),
               ),
             ),
             if (_editingProfile == null)

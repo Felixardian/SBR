@@ -30,16 +30,16 @@ class _QrScannerPageState extends material.State<_QrScannerPage> {
   }
 
   @override
-  material.Widget build(material.BuildContext context) => material.Scaffold(
-    appBar: material.AppBar(
-      title: const Text('扫码导入'),
-      leading: material.IconButton(
-        tooltip: '取消', icon: const Icon(material.Icons.close),
-        onPressed: () => material.Navigator.of(context).pop(),
-      ),
-    ),
-    body: Stack(fit: StackFit.expand, children: [
+  material.Widget build(material.BuildContext context) => EdgeSwipeBack(
+    onBack: () => material.Navigator.of(context).pop(),
+    child: Stack(fit: StackFit.expand, children: [
       MobileScanner(controller: _controller, onDetect: _onDetect),
+      Positioned(top: 0, left: 0, right: 0, child: SafeArea(
+        child: PrismPageHeader(
+          title: '扫码导入',
+          onBack: () => material.Navigator.of(context).pop(),
+        ),
+      )),
       IgnorePointer(child: Center(child: Container(
         width: 260, height: 260,
         decoration: BoxDecoration(
@@ -142,9 +142,15 @@ class SbrApp extends StatelessWidget {
           // material pages (rule sets, groups, nodes, editors) need
           // both, otherwise they throw and render as a grey page.
           child: material.ScaffoldMessenger(
-            child: material.Material(
-              type: material.MaterialType.transparency,
-              child: child!,
+            // Transparent Scaffold so SnackBars (undo-delete etc.)
+            // still have a host now that pages are prism, not
+            // material Scaffolds.
+            child: material.Scaffold(
+              backgroundColor: const Color(0x00000000),
+              body: material.Material(
+                type: material.MaterialType.transparency,
+                child: child!,
+              ),
             ),
           ),
         );

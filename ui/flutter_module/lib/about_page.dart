@@ -1,8 +1,8 @@
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
-// ignore: deprecated_member_use
-import 'package:flutter/material.dart' as material;
+import 'package:prism_ui/prism_ui.dart' as prism;
 import 'package:sbr_flutter_ui/bridge/sbr_bridge.dart';
+import 'package:sbr_flutter_ui/prism_editor_kit.dart';
 import 'package:sbr_flutter_ui/tool_shared.dart';
 
 class AboutPage extends StatefulWidget {
@@ -46,21 +46,25 @@ class _AboutPageState extends State<AboutPage> {
       error: _error,
       children: [
         ToolSection(title: 'Singbox R', children: [
-          material.ListTile(title: const Text('应用版本'), trailing: Text((data['appVersion'] ?? '—').toString())),
-          const material.Divider(height: 1),
-          material.ListTile(title: const Text('内核'), subtitle: Text((data['coreVersion'] ?? '—').toString())),
-          const material.Divider(height: 1),
-          material.ListTile(title: const Text('界面'), trailing: Text((data['ui'] ?? 'Flutter + Prism UI').toString())),
-          const material.Divider(height: 1),
-          material.ListTile(
-            title: const Text('项目仓库'),
-            subtitle: Text((data['repository'] ?? 'https://github.com/Felixardian/SBR').toString()),
+          EditorRow(title: '应用版本', value: (data['appVersion'] ?? '—').toString()),
+          EditorRow(title: '内核', subtitle: (data['coreVersion'] ?? '—').toString()),
+          EditorRow(title: '界面', value: (data['ui'] ?? 'Flutter + Prism UI').toString()),
+          EditorRow(
+            title: '项目仓库',
+            subtitle: (data['repository'] ?? 'https://github.com/Felixardian/SBR').toString(),
+            chevron: true,
             onTap: () => Clipboard.setData(ClipboardData(text: (data['repository'] ?? '').toString())),
           ),
         ]),
-        const Text(
-          'sing-box 分支客户端，包含 providers、规则集、可视化配置及相关扩展功能。',
-          style: TextStyle(fontSize: 12),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(4, 12, 4, 0),
+          child: Text(
+            'sing-box 分支客户端，包含 providers、规则集、可视化配置及相关扩展功能。',
+            style: TextStyle(
+              fontSize: 12,
+              color: prism.Theme.of(context).colorScheme.onSurfaceVariant,
+            ),
+          ),
         ),
       ],
     );

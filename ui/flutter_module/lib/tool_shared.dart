@@ -1,7 +1,12 @@
 import 'package:flutter/widgets.dart';
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart' as material;
+import 'package:prism_ui/prism_ui.dart' as prism;
+import 'package:sbr_flutter_ui/prism_editor_kit.dart';
 
+/// Full-screen prism tool page: glass back button left, glass refresh
+/// button right, left-edge swipe back. The app shell paints the
+/// gradient backdrop and SafeArea behind this.
 class ToolPageScaffold extends StatelessWidget {
   const ToolPageScaffold({
     super.key,
@@ -23,32 +28,47 @@ class ToolPageScaffold extends StatelessWidget {
   final List<Widget> children;
 
   @override
-  Widget build(BuildContext context) => material.Scaffold(
-        appBar: material.AppBar(
-          title: Text(title),
-          leading: material.IconButton(
-            tooltip: '返回更多功能',
-            onPressed: onBack,
-            icon: const material.Icon(material.Icons.arrow_back),
-          ),
-          actions: [
-            material.IconButton(
-              tooltip: '刷新',
-              onPressed: loading || busy ? null : onRefresh,
-              icon: const material.Icon(material.Icons.refresh),
-            ),
-          ],
-        ),
-        body: loading
-            ? const Center(child: material.CircularProgressIndicator())
-            : material.ListView(
-                padding: const EdgeInsets.fromLTRB(16, 12, 16, 28),
-                children: [
-                  if (error != null) ToolErrorPanel(message: error!),
-                  ...children,
-                ],
+  Widget build(BuildContext context) {
+    final colors = prism.Theme.of(context).colorScheme;
+    final refreshEnabled = !loading && !busy;
+    return EdgeSwipeBack(
+      onBack: onBack,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          PrismPageHeader(
+            title: title,
+            onBack: onBack,
+            trailing: prism.LiquidGlass(
+              style: prism.LiquidGlassStyle.pill(colors),
+              child: prism.IconButton(
+                tooltip: '刷新',
+                onPressed: refreshEnabled ? onRefresh : null,
+                icon: Icon(
+                  material.Icons.refresh_rounded,
+                  size: 20,
+                  color: refreshEnabled
+                      ? colors.onSurface
+                      : colors.onSurfaceVariant,
+                ),
               ),
-      );
+            ),
+          ),
+          Expanded(
+            child: loading
+                ? const Center(child: prism.ActivityIndicator())
+                : ListView(
+                    padding: const EdgeInsets.fromLTRB(16, 4, 16, 28),
+                    children: [
+                      if (error != null) ToolErrorPanel(message: error!),
+                      ...children,
+                    ],
+                  ),
+          ),
+        ],
+      ),
+    );
+  }
 }
 
 class ToolErrorPanel extends StatelessWidget {
@@ -56,42 +76,35 @@ class ToolErrorPanel extends StatelessWidget {
   final String message;
 
   @override
-  Widget build(BuildContext context) => material.Card(
-        child: Padding(
+  Widget build(BuildContext context) {
+    final colors = prism.Theme.of(context).colorScheme;
+    return Padding(
+      padding: const EdgeInsets.only(top: 14),
+      child: EditorGroup(rows: [
+        Padding(
           padding: const EdgeInsets.all(14),
-          child: Text(
-            message,
-            style: TextStyle(color: material.Theme.of(context).colorScheme.error),
-          ),
+          child: Text(message, style: TextStyle(color: colors.error)),
         ),
-      );
+      ]),
+    );
+  }
 }
 
+/// Grouped glass card section (kit EditorGroup: squircle 28 outer
+/// corners, hairlines between rows, values right-aligned).
 class ToolSection extends StatelessWidget {
   const ToolSection({super.key, required this.title, required this.children});
   final String title;
   final List<Widget> children;
 
   @override
-  Widget build(BuildContext context) => Padding(
-        padding: const EdgeInsets.only(bottom: 16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Padding(
-              padding: const EdgeInsets.only(left: 4, bottom: 8),
-              child: Text(
-                title,
-                style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
-              ),
-            ),
-            material.Card(child: Column(children: children)),
-          ],
-        ),
-      );
+  Widget build(BuildContext context) =>
+      EditorGroup(title: title, rows: children);
 }
 
 void showToolMessage(BuildContext context, String message) {
+  // PrismApp has no banner host in the tree; the app shell provides a
+  // material ScaffoldMessenger ancestor for exactly this.
   material.ScaffoldMessenger.of(context).showSnackBar(
     material.SnackBar(content: Text(message)),
   );

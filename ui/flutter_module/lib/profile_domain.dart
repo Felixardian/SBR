@@ -5,27 +5,13 @@ extension _SbrProfileDomain on _SbrHomePageState {
     Future<String?> _askProfileText(String title, String initial) async {
       final controller = TextEditingController(text: initial);
       try {
-        return await material.showDialog<String>(
-          context: context,
-          builder: (dialogContext) => material.AlertDialog(
-            title: Text(title),
-            content: material.TextField(
-              controller: controller,
-              autofocus: true,
-              decoration: const material.InputDecoration(border: material.OutlineInputBorder()),
-            ),
-            actions: [
-              material.TextButton(
-                onPressed: () => Navigator.pop(dialogContext),
-                child: const Text('取消'),
-              ),
-              material.TextButton(
-                onPressed: () => Navigator.pop(dialogContext, controller.text.trim()),
-                child: const Text('确定'),
-              ),
-            ],
-          ),
+        final ok = await showEditorFormDialog(
+          context,
+          title: title,
+          confirmLabel: '确定',
+          builder: (_) => EditorTextRow(label: title, controller: controller),
         );
+        return ok ? controller.text.trim() : null;
       } finally {
         controller.dispose();
       }
@@ -91,37 +77,20 @@ extension _SbrProfileDomain on _SbrHomePageState {
         if (imported['kind'] != 'nodes') throw const FormatException('未知的扫码导入结果');
         final nodes = (imported['nodes'] as List? ?? const [])
             .whereType<Map>().map((node) => Map<String, Object?>.from(node)).toList();
-        final confirmed = await material.showDialog<bool>(
-          context: context,
-          builder: (dialogContext) => material.AlertDialog(
-            title: Text('识别到 ${nodes.length} 个节点'),
-            content: SizedBox(
-              width: double.maxFinite, height: 280,
-              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                if ((imported['skipped'] as int? ?? 0) > 0)
-                  Text('另有 ${imported['skipped']} 项无法识别，将跳过。'),
-                const SizedBox(height: 8),
-                Expanded(child: ListView.builder(
-                  itemCount: nodes.length,
-                  itemBuilder: (_, index) => material.ListTile(
-                    dense: true,
-                    title: Text(nodes[index]['tag']?.toString() ?? '未命名节点'),
-                    subtitle: Text(nodes[index]['type']?.toString() ?? '未知类型'),
-                  ),
-                )),
-              ]),
-            ),
-            actions: [
-              material.TextButton(
-                onPressed: () => material.Navigator.pop(dialogContext, false),
-                child: const Text('取消'),
+        final confirmed = await showEditorFormDialog(
+          context,
+          title: '识别到 ${nodes.length} 个节点',
+          confirmLabel: '导入到当前配置',
+          builder: (_) => Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            if ((imported['skipped'] as int? ?? 0) > 0)
+              Text('另有 ${imported['skipped']} 项无法识别，将跳过。'),
+            const SizedBox(height: 8),
+            for (final node in nodes)
+              EditorRow(
+                title: node['tag']?.toString() ?? '未命名节点',
+                subtitle: node['type']?.toString() ?? '未知类型',
               ),
-              material.FilledButton(
-                onPressed: () => material.Navigator.pop(dialogContext, true),
-                child: const Text('导入到当前配置'),
-              ),
-            ],
-          ),
+          ]),
         );
         if (confirmed != true || !mounted) return;
         final id = _snapshot?.profiles.selectedProfileId;
@@ -167,22 +136,12 @@ extension _SbrProfileDomain on _SbrHomePageState {
     }
   
     Future<void> _deleteProfile(SbrProfileSummary profile) async {
-      final confirmed = await material.showDialog<bool>(
-        context: context,
-        builder: (dialogContext) => material.AlertDialog(
-          title: const Text('删除配置'),
-          content: Text('确定删除“${profile.name}”？此操作不可撤销。'),
-          actions: [
-            material.TextButton(
-              onPressed: () => Navigator.pop(dialogContext, false),
-              child: const Text('取消'),
-            ),
-            material.TextButton(
-              onPressed: () => Navigator.pop(dialogContext, true),
-              child: const Text('删除'),
-            ),
-          ],
-        ),
+      final confirmed = await showEditorConfirm(
+        context,
+        title: '删除配置',
+        message: '确定删除“${profile.name}”？此操作不可撤销。',
+        confirmLabel: '删除',
+        destructive: true,
       );
       if (confirmed == true) {
         await _runProfileAction(() => _bridge.deleteProfile(profile.id));
@@ -770,14 +729,14 @@ extension _SbrProfileDomain on _SbrHomePageState {
                 child: Text(profile?.name ?? '配置编辑',
                     style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w600)),
               ),
-              material.TextButton(
+              TextButton(
                 onPressed: _profileDocumentLoading || _profileDocumentSaving
                     ? null
                     : _reloadProfileDocument,
                 child: const Text('重新载入'),
               ),
               const SizedBox(width: 4),
-              material.FilledButton(
+              FilledButton(
                 onPressed: document == null || _profileDocumentSaving
                     ? null
                     : _saveProfileDocument,
@@ -799,11 +758,13 @@ extension _SbrProfileDomain on _SbrHomePageState {
               style: TextStyle(color: colors.onSurfaceVariant, fontSize: 11),
             ),
             const SizedBox(height: 10),
-            Surface(
-              color: colors.surfaceContainerLow,
+            Card(
+              inert: true,
+              radius: 28,
+              padding: EdgeInsets.zero,
               child: Padding(
-                padding: const EdgeInsets.all(10),
-                child: material.TextField(
+                padding: const EdgeInsets.all(14),
+                child: TextField(
                   controller: controller,
                   minLines: 18,
                   maxLines: null,
@@ -815,8 +776,7 @@ extension _SbrProfileDomain on _SbrHomePageState {
                     fontSize: 12,
                     height: 1.45,
                   ),
-                  decoration: const material.InputDecoration(
-                    border: material.InputBorder.none,
+                  decoration: const InputDecoration(
                     hintText: '配置 JSON',
                     isDense: true,
                   ),

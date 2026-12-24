@@ -1,7 +1,9 @@
 import 'package:flutter/widgets.dart';
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart' as material;
+import 'package:prism_ui/prism_ui.dart' as prism;
 import 'package:sbr_flutter_ui/bridge/sbr_bridge.dart';
+import 'package:sbr_flutter_ui/prism_editor_kit.dart';
 import 'package:sbr_flutter_ui/tool_shared.dart';
 
 class BackupRestorePage extends StatefulWidget {
@@ -103,25 +105,31 @@ class _BackupRestorePageState extends State<BackupRestorePage> {
       error: _error,
       children: [
         ToolSection(title: '当前配置', children: [
-          material.ListTile(title: Text(widget.profileName), subtitle: Text(summary)),
-          const material.Divider(height: 1),
-          material.ListTile(
-            leading: const material.Icon(material.Icons.file_upload_outlined),
-            title: const Text('导出当前配置 JSON'),
-            subtitle: const Text('通过 Android 文件选择器选择保存位置'),
+          EditorRow(title: widget.profileName, subtitle: summary),
+          EditorRow(
+            leading: const Icon(material.Icons.file_upload_outlined),
+            title: '导出当前配置 JSON',
+            subtitle: '通过 Android 文件选择器选择保存位置',
+            chevron: true,
             onTap: _busy ? null : _exportBackup,
           ),
-          const material.Divider(height: 1),
-          material.ListTile(
-            leading: const material.Icon(material.Icons.file_download_outlined),
-            title: const Text('从文件恢复为新配置'),
-            subtitle: const Text('不会覆盖现有配置'),
+          EditorRow(
+            leading: const Icon(material.Icons.file_download_outlined),
+            title: '从文件恢复为新配置',
+            subtitle: '不会覆盖现有配置',
+            chevron: true,
             onTap: _busy ? null : _importBackup,
           ),
         ]),
-        const Text(
-          '导出的配置可能包含节点凭据，请妥善保管。恢复操作会新建配置。',
-          style: TextStyle(fontSize: 12),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(4, 12, 4, 0),
+          child: Text(
+            '导出的配置可能包含节点凭据，请妥善保管。恢复操作会新建配置。',
+            style: TextStyle(
+              fontSize: 12,
+              color: prism.Theme.of(context).colorScheme.onSurfaceVariant,
+            ),
+          ),
         ),
       ],
     );

@@ -1,7 +1,7 @@
 import 'package:flutter/widgets.dart';
-// ignore: deprecated_member_use
-import 'package:flutter/material.dart' as material;
+import 'package:prism_ui/prism_ui.dart' as prism;
 import 'package:sbr_flutter_ui/bridge/sbr_bridge.dart';
+import 'package:sbr_flutter_ui/prism_editor_kit.dart';
 import 'package:sbr_flutter_ui/tool_shared.dart';
 
 class WarpRegistrationPage extends StatefulWidget {
@@ -104,30 +104,26 @@ class _WarpRegistrationPageState extends State<WarpRegistrationPage> {
       error: _error,
       children: [
         ToolSection(title: '注册 WARP 节点', children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 10, 16, 4),
-            child: material.TextField(
-              controller: _name,
-              decoration: const material.InputDecoration(labelText: '节点名称'),
-            ),
-          ),
+          EditorTextRow(label: '节点名称', controller: _name),
           Padding(
             padding: const EdgeInsets.all(12),
-            child: material.SegmentedButton<String>(
+            child: prism.SegmentedControl<String>(
               segments: const [
-                material.ButtonSegment(value: 'wireguard', label: Text('WireGuard')),
-                material.ButtonSegment(value: 'http2', label: Text('HTTP/2')),
-                material.ButtonSegment(value: 'http3', label: Text('HTTP/3')),
+                ('wireguard', 'WireGuard'),
+                ('http2', 'HTTP/2'),
+                ('http3', 'HTTP/3'),
               ],
-              selected: {_transport},
-              onSelectionChanged: _busy ? null : (selection) => setState(() => _transport = selection.first),
+              value: _transport,
+              onChanged: (value) {
+                if (!_busy) setState(() => _transport = value);
+              },
             ),
           ),
           Padding(
             padding: const EdgeInsets.all(12),
-            child: material.FilledButton(
+            child: EditorActionButton(
+              label: _busy ? '注册中…' : '注册并添加到当前配置',
               onPressed: _busy ? null : _register,
-              child: Text(_busy ? '注册中…' : '注册并添加到当前配置'),
             ),
           ),
         ]),
@@ -136,9 +132,15 @@ class _WarpRegistrationPageState extends State<WarpRegistrationPage> {
             Padding(padding: const EdgeInsets.all(12), child: Text(pending.toString())),
           ]),
         if (_output != null) Padding(padding: const EdgeInsets.all(8), child: Text(_output!)),
-        const Text(
-          '向 Cloudflare 注册 WARP 账号。注册结果由原生端写入当前配置；本页不会显示私钥或注册凭据。',
-          style: TextStyle(fontSize: 12),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(4, 12, 4, 0),
+          child: Text(
+            '向 Cloudflare 注册 WARP 账号。注册结果由原生端写入当前配置；本页不会显示私钥或注册凭据。',
+            style: TextStyle(
+              fontSize: 12,
+              color: prism.Theme.of(context).colorScheme.onSurfaceVariant,
+            ),
+          ),
         ),
       ],
     );

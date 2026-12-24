@@ -482,11 +482,11 @@ extension _SbrDashboardPage on _SbrHomePageState {
                       child: GestureDetector(
                         behavior: HitTestBehavior.opaque,
                         onTap: () => setState(() => _selectedTab = 1),
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 16,
-                            vertical: 10,
-                          ),
+                        child: IntrinsicWidth(
+                          child: Container(
+                          height: 40,
+                          alignment: Alignment.centerLeft,
+                          padding: const EdgeInsets.symmetric(horizontal: 16),
                           child: Text(
                             selectedProfile?.name ?? '尚未选择配置',
                             maxLines: 1,
@@ -496,6 +496,7 @@ extension _SbrDashboardPage on _SbrHomePageState {
                               fontSize: 15,
                               fontWeight: FontWeight.w600,
                             ),
+                          ),
                           ),
                         ),
                       ),
@@ -513,17 +514,21 @@ extension _SbrDashboardPage on _SbrHomePageState {
               child: LiquidGlass(
                 style: LiquidGlassStyle.pill(colors),
                 pressed: _switchPressed,
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 4,
-                    vertical: 2,
-                  ),
-                  child: Switch(
-                    value: running,
-                    semanticLabel: running ? '停止代理服务' : '启动代理服务',
-                    onChanged: busy || snapshot == null
-                        ? null
-                        : (_) => unawaited(_toggleService()),
+                // Seat hugs the switch body (track 52x32): 64x40,
+                // same height as the profile capsule, no loose pad.
+                child: SizedBox(
+                  width: 64,
+                  height: 40,
+                  child: ClipRect(
+                    child: Center(
+                      child: Switch(
+                        value: running,
+                        semanticLabel: running ? '停止代理服务' : '启动代理服务',
+                        onChanged: busy || snapshot == null
+                            ? null
+                            : (_) => unawaited(_toggleService()),
+                      ),
+                    ),
                   ),
                 ),
               ),

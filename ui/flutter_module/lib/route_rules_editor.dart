@@ -2,7 +2,8 @@ import 'dart:convert';
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart' as material;
 import 'package:flutter/widgets.dart';
-import 'package:prism_ui/prism_ui.dart';
+import 'package:prism_ui/prism_ui.dart' as prism;
+import 'package:sbr_flutter_ui/prism_editor_kit.dart';
 import 'package:sbr_flutter_ui/route_condition_tree.dart';
 import 'package:sbr_flutter_ui/route_rule_import.dart';
 
@@ -72,43 +73,39 @@ class _RouteRulesEditorState extends State<RouteRulesEditor> {
     }.toList();
     var outbound=(initial['outbound']??'').toString();
     var timeout=(initial['timeout']??'').toString();
-    final outboundController=material.TextEditingController(text:outbound);
-    final timeoutController=material.TextEditingController(text:timeout);
-    final remarkController=material.TextEditingController(text:initialRemark);
+    final outboundController=TextEditingController(text:outbound);
+    final timeoutController=TextEditingController(text:timeout);
+    final remarkController=TextEditingController(text:initialRemark);
     String? error;
-    final accepted=await material.showDialog<Map<String,dynamic>>(
+    final accepted=await prism.showFloatingDialog<Map<String,dynamic>>(
       context:context,
-      builder:(dialogContext)=>material.StatefulBuilder(builder:(context,refresh)=>material.AlertDialog(
-        title:const Text('路由动作'),
-        content:SizedBox(width:520,child:SingleChildScrollView(child:Column(
-          mainAxisSize:MainAxisSize.min,children:[
-            material.DropdownButtonFormField<String>(
-              initialValue:action,decoration:const material.InputDecoration(labelText:'动作'),
-              items:[for(final item in actions)material.DropdownMenuItem(value:item,child:Text(item))],
-              onChanged:(value){if(value!=null)refresh(()=>action=value);},
-            ),
-            if(action=='route')...[
-              const SizedBox(height:12),
-              if(choices.isNotEmpty)material.DropdownButtonFormField<String>(
-                initialValue:choices.contains(outbound)?outbound:null,isExpanded:true,
-                decoration:const material.InputDecoration(labelText:'目标出站'),
-                items:[for(final item in choices)material.DropdownMenuItem(value:item,child:Text(item))],
-                onChanged:(value){if(value!=null)refresh(()=>outbound=value);},
-              ) else material.TextField(controller:outboundController,
-                decoration:const material.InputDecoration(labelText:'目标出站'),
+      child:StatefulBuilder(builder:(context,refresh)=>prism.AlertDialog(
+        title:'路由动作',
+        hasFields:true,
+        child:ConstrainedBox(
+          constraints:const BoxConstraints(maxHeight:520,minWidth:300),
+          child:SingleChildScrollView(child:EditorGroup(rows:[
+            EditorSelectRow(
+              title:'动作',value:action,options:actions,
+              onChanged:(value)=>refresh(()=>action=value)),
+            if(action=='route')
+              if(choices.isNotEmpty)EditorSelectRow(
+                title:'目标出站',value:outbound,options:choices,
+                onChanged:(value)=>refresh(()=>outbound=value))
+              else EditorTextRow(label:'目标出站',controller:outboundController,
                 onChanged:(value)=>outbound=value),
-            ],
-            if(action=='sniff'||action=='resolve')material.TextField(
-              controller:timeoutController,decoration:const material.InputDecoration(labelText:'超时',hintText:'如 1s'),
+            if(action=='sniff'||action=='resolve')EditorTextRow(
+              label:'超时',controller:timeoutController,hint:'如 1s',
               onChanged:(value)=>timeout=value),
-            material.TextField(controller:remarkController,
-              decoration:const material.InputDecoration(labelText:'备注（仅保存在本机）')),
-            if(error!=null)Text(error!,style:TextStyle(color:material.Theme.of(context).colorScheme.error)),
-          ],
-        ))),
+            EditorTextRow(label:'备注（仅保存在本机）',controller:remarkController),
+            if(error!=null)Padding(
+              padding:const EdgeInsets.fromLTRB(16,10,16,12),
+              child:Text(error!,style:TextStyle(
+                color:prism.Theme.of(context).colorScheme.error))),
+          ]))),
         actions:[
-          material.TextButton(onPressed:()=>Navigator.pop(dialogContext),child:const Text('取消')),
-          material.FilledButton(onPressed:(){
+          prism.TextButton(onPressed:()=>Navigator.pop(context),child:const Text('取消')),
+          prism.FilledButton(onPressed:(){
             if(action=='route'&&outbound.trim().isEmpty){refresh(()=>error='请选择目标出站');return;}
             final next=Map<String,dynamic>.from(conditioned)..['action']=action;
             if(action=='route')next['outbound']=outbound.trim();else next.remove('outbound');
@@ -118,7 +115,7 @@ class _RouteRulesEditorState extends State<RouteRulesEditor> {
             if(action!='reject'){next.remove('method');next.remove('no_drop');}
             if(action!='sniff')next.remove('sniffer');
             next['_localRemark']=remarkController.text;
-            Navigator.pop(dialogContext,next);
+            Navigator.pop(context,next);
           },child:const Text('应用')),
         ],
       )),
@@ -144,32 +141,32 @@ class _RouteRulesEditorState extends State<RouteRulesEditor> {
 
   Future<void> _importRules() async {
     if (widget.saving) return;
-    final controller = material.TextEditingController();
-    final input = await material.showDialog<String>(
+    final controller = TextEditingController();
+    final input = await prism.showFloatingDialog<String>(
       context: context,
-      builder: (dialogContext) => material.AlertDialog(
-        title: const Text('批量导入路由规则'),
-        content: SizedBox(
-          width: 560,
-          child: material.TextField(
+      child: prism.AlertDialog(
+        title: '批量导入路由规则',
+        hasFields: true,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxHeight: 520, minWidth: 300),
+          child: prism.TextField(
             controller: controller,
             minLines: 10,
             maxLines: 18,
             style: const TextStyle(fontFamily: 'monospace', fontSize: 12),
-            decoration: const material.InputDecoration(
-              border: material.OutlineInputBorder(),
+            decoration: const prism.InputDecoration(
               hintText: '每行一条：DOMAIN-SUFFIX,example.com,proxy',
               helperText: '支持 JSON、Clash 规则和 条件=值,目标；以 # 开头的行为注释。',
             ),
           ),
         ),
         actions: [
-          material.TextButton(
-            onPressed: () => Navigator.pop(dialogContext),
+          prism.TextButton(
+            onPressed: () => Navigator.pop(context),
             child: const Text('取消'),
           ),
-          material.FilledButton(
-            onPressed: () => Navigator.pop(dialogContext, controller.text),
+          prism.FilledButton(
+            onPressed: () => Navigator.pop(context, controller.text),
             child: const Text('解析'),
           ),
         ],
@@ -178,13 +175,13 @@ class _RouteRulesEditorState extends State<RouteRulesEditor> {
     if (input == null || !mounted) return;
     final parsed = parseRouteRuleLines(input);
     if (parsed.rules.isEmpty) {
-      await material.showDialog<void>(
+      await prism.showFloatingDialog<void>(
         context: context,
-        builder: (dialogContext) => material.AlertDialog(
-          title: const Text('没有可导入的规则'),
-          content: Text(parsed.errors.isEmpty ? '没有识别到规则。' : parsed.errors.join('\\n')),
-          actions: [material.TextButton(
-            onPressed: () => Navigator.pop(dialogContext),
+        child: prism.AlertDialog(
+          title: '没有可导入的规则',
+          child: Text(parsed.errors.isEmpty ? '没有识别到规则。' : parsed.errors.join('\\n')),
+          actions: [prism.TextButton(
+            onPressed: () => Navigator.pop(context),
             child: const Text('确定'),
           )],
         ),
@@ -192,27 +189,11 @@ class _RouteRulesEditorState extends State<RouteRulesEditor> {
       return;
     }
     if (parsed.errors.isNotEmpty) {
-      final accepted = await material.showDialog<bool>(
-        context: context,
-        builder: (dialogContext) => material.AlertDialog(
-          title: Text('识别到 ${parsed.rules.length} 条规则'),
-          content: SizedBox(
-            width: 560,
-            child: SingleChildScrollView(
-              child: Text('以下行无法识别，将跳过：\\n${parsed.errors.join('\\n')}'),
-            ),
-          ),
-          actions: [
-            material.TextButton(
-              onPressed: () => Navigator.pop(dialogContext, false),
-              child: const Text('取消'),
-            ),
-            material.FilledButton(
-              onPressed: () => Navigator.pop(dialogContext, true),
-              child: const Text('导入可识别项'),
-            ),
-          ],
-        ),
+      final accepted = await showEditorConfirm(
+        context,
+        title: '识别到 ${parsed.rules.length} 条规则',
+        message: '以下行无法识别，将跳过：\\n${parsed.errors.join('\\n')}',
+        confirmLabel: '导入可识别项',
       );
       if (accepted != true || !mounted) return;
     }
@@ -221,10 +202,10 @@ class _RouteRulesEditorState extends State<RouteRulesEditor> {
 
   Future<void> _delete(int index) async {
     if (widget.saving) return;
-    final accepted = await material.showDialog<bool>(context: context, builder: (dialogContext) => material.AlertDialog(
-      title: const Text('删除路由规则'), content: const Text('删除后会写入配置，并提供短暂的撤销操作。'),
-      actions: [material.TextButton(onPressed: () => Navigator.pop(dialogContext, false), child: const Text('取消')), material.TextButton(onPressed: () => Navigator.pop(dialogContext, true), child: const Text('删除'))],
-    ));
+    final accepted=await showEditorConfirm(context,
+      title:'删除路由规则',
+      message:'删除后会写入配置，并提供短暂的撤销操作。',
+      confirmLabel:'删除',destructive:true);
     if (accepted != true || !mounted) return;
     final previousContent=const JsonEncoder.withIndent('  ').convert(_root);
     final messenger=material.ScaffoldMessenger.of(context);
@@ -246,46 +227,51 @@ class _RouteRulesEditorState extends State<RouteRulesEditor> {
     await widget.onSave(const JsonEncoder.withIndent('  ').convert(nextRoot));
   }
   @override Widget build(BuildContext context) {
-    final colors = material.Theme.of(context).colorScheme;
+    final colors = prism.Theme.of(context).colorScheme;
     final objectCount = _rules.whereType<Map>().length;
     return ListView(padding: const EdgeInsets.fromLTRB(18, 4, 18, 28), children: [
       Row(children: [
         Expanded(child: Text('$objectCount 条对象规则 · 原始数组 ${_rules.length} 项', style: const TextStyle(fontSize: 12))),
-        material.TextButton.icon(onPressed: widget.saving ? null : _importRules, icon: const Icon(material.Icons.playlist_add, size: 18), label: const Text('批量导入')),
-        material.FilledButton.tonalIcon(onPressed: widget.saving ? null : () => _mutate(null), icon: const Icon(material.Icons.add, size: 18), label: const Text('添加')),
+        prism.TextButton.icon(onPressed: widget.saving ? null : _importRules, icon: const Icon(material.Icons.playlist_add, size: 18), label: const Text('批量导入')),
+        prism.FilledButton.icon(onPressed: widget.saving ? null : () => _mutate(null), icon: const Icon(material.Icons.add, size: 18), label: const Text('添加')),
       ]),
       const SizedBox(height: 10),
-      if (_rules.isEmpty) const Text('暂无路由规则')
-      else for (var index = 0; index < _rules.length; index++)
-        if (_rules[index] is Map)
-          Padding(padding: const EdgeInsets.only(bottom: 8), child: Surface(color: colors.surfaceContainerLow, child: material.ListTile(
-            title: Text('规则 ${index + 1}'),
-            subtitle: Text(_summary(Map<String, dynamic>.from(_rules[index] as Map)), maxLines: 2, overflow: TextOverflow.ellipsis),
-            trailing: Wrap(children: [
-              material.Switch(value:true,onChanged:widget.saving?null:(value)=>widget.onToggleEnabled(index,null,value,jsonEncode(_rules[index]),_remarkFor(index))),
-              material.IconButton(tooltip: '上移', onPressed: widget.saving || index == 0 ? null : () => _move(index, -1), icon: const Icon(material.Icons.arrow_upward, size: 18)),
-              material.IconButton(tooltip: '下移', onPressed: widget.saving || index == _rules.length - 1 ? null : () => _move(index, 1), icon: const Icon(material.Icons.arrow_downward, size: 18)),
-              material.IconButton(tooltip: '编辑 JSON', onPressed: widget.saving ? null : () => _mutate(index), icon: const Icon(material.Icons.edit_outlined)),
-              material.IconButton(tooltip: '删除', onPressed: widget.saving ? null : () => _delete(index), icon: const Icon(material.Icons.delete_outline)),
-            ]),
-            onTap: widget.saving ? null : () => _mutate(index),
-          )))
+      EditorGroup(rows: [
+        if (_rules.isEmpty)
+          const EditorEmptyRow(message: '暂无路由规则')
         else
-          Padding(padding: const EdgeInsets.only(bottom: 8), child: Surface(color: colors.surfaceContainerLow, child: ListRow(
-            title: Text('保留的非对象项 #${index + 1}'), subtitle: Text(jsonEncode(_rules[index]), maxLines: 2, overflow: TextOverflow.ellipsis),
-          ))),
-      if(_disabledEntries.isNotEmpty)...[
-        const SizedBox(height:18),
-        const Text('已禁用（仅本机）',style:TextStyle(fontWeight:FontWeight.w600)),
-        for(final item in _disabledEntries)Padding(padding:const EdgeInsets.only(top:8),child:Surface(color:colors.surfaceContainerLow,child:material.ListTile(
-          title:Text((jsonDecode(item['ruleJson']?.toString()??'{}') as Map)['action']?.toString()??'已禁用规则'),
-          subtitle:Text(item['remark']?.toString()??'',maxLines:2,overflow:TextOverflow.ellipsis),
-          trailing:Wrap(children:[
-            material.IconButton(tooltip:'恢复启用',onPressed:widget.saving?null:()=>widget.onToggleEnabled(null,item['disabledIndex'] as int,true,item['ruleJson'].toString(),item['remark']?.toString()??''),icon:const Icon(material.Icons.restore)),
-            material.IconButton(tooltip:'永久删除',onPressed:widget.saving?null:()=>widget.onDeleteDisabled(item['disabledIndex'] as int,item['ruleJson'].toString()),icon:const Icon(material.Icons.delete_outline)),
-          ]),
-        ))),
-      ],
+          for (var index = 0; index < _rules.length; index++)
+            if (_rules[index] is Map)
+              EditorRow(
+                title: '规则 ${index + 1}',
+                subtitle: _summary(Map<String, dynamic>.from(_rules[index] as Map)),
+                trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+                  prism.Switch(value:true,onChanged:widget.saving?null:(value)=>widget.onToggleEnabled(index,null,value,jsonEncode(_rules[index]),_remarkFor(index))),
+                  prism.IconButton(tooltip: '上移', onPressed: widget.saving || index == 0 ? null : () => _move(index, -1), icon: const Icon(material.Icons.arrow_upward, size: 18)),
+                  prism.IconButton(tooltip: '下移', onPressed: widget.saving || index == _rules.length - 1 ? null : () => _move(index, 1), icon: const Icon(material.Icons.arrow_downward, size: 18)),
+                  prism.IconButton(tooltip: '编辑 JSON', onPressed: widget.saving ? null : () => _mutate(index), icon: const Icon(material.Icons.edit_outlined)),
+                  EditorDeleteButton(onPressed: widget.saving ? null : () => _delete(index)),
+                ]),
+                onTap: widget.saving ? null : () => _mutate(index),
+              )
+            else
+              EditorRow(
+                title: '保留的非对象项 #${index + 1}',
+                subtitle: jsonEncode(_rules[index]),
+              ),
+      ]),
+      if(_disabledEntries.isNotEmpty)
+        EditorGroup(title:'已禁用（仅本机）',rows:[
+          for(final item in _disabledEntries)
+            EditorRow(
+              title:(jsonDecode(item['ruleJson']?.toString()??'{}') as Map)['action']?.toString()??'已禁用规则',
+              subtitle:item['remark']?.toString()??'',
+              trailing:Row(mainAxisSize:MainAxisSize.min,children:[
+                prism.IconButton(tooltip:'恢复启用',onPressed:widget.saving?null:()=>widget.onToggleEnabled(null,item['disabledIndex'] as int,true,item['ruleJson'].toString(),item['remark']?.toString()??''),icon:const Icon(material.Icons.restore)),
+                EditorDeleteButton(tooltip:'永久删除',onPressed:widget.saving?null:()=>widget.onDeleteDisabled(item['disabledIndex'] as int,item['ruleJson'].toString())),
+              ]),
+            ),
+        ]),
       const SizedBox(height: 12),
       Text('支持条件树、动作/目标、启用/禁用、备注、删除撤销和规则排序；未知字段与非对象数组项保留。', style: TextStyle(color: colors.onSurfaceVariant, fontSize: 12)),
     ]);
