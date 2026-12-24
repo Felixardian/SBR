@@ -719,82 +719,93 @@ extension _SbrProfileDomain on _SbrHomePageState {
       final profile = _editingProfile;
       final document = _profileDocument;
       final controller = _profileEditorController;
-      return ListView(
+      // Not a ListView around an expanding TextField: the field's
+      // selection drag recogniser wins the gesture arena over the
+      // outer scrollable, so vertical swipes on the JSON did
+      // nothing (.39). Fixed header + Expanded field with
+      // expands:true gives the field its own internal scrolling.
+      return Padding(
         key: const PageStorageKey('profile-json-editor'),
-        padding: const EdgeInsets.fromLTRB(18, 4, 18, 28),
-        children: [
-          Row(
-            children: [
-              Expanded(
-                child: Text(profile?.name ?? '配置编辑',
-                    style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w600)),
-              ),
-              TextButton(
-                onPressed: _profileDocumentLoading || _profileDocumentSaving
-                    ? null
-                    : _reloadProfileDocument,
-                child: const Text('重新载入'),
-              ),
-              const SizedBox(width: 4),
-              FilledButton(
-                onPressed: document == null || _profileDocumentSaving
-                    ? null
-                    : _saveProfileDocument,
-                child: _profileDocumentSaving
-                    ? const SizedBox(width: 16, height: 16,
-                        child: material.CircularProgressIndicator(strokeWidth: 2))
-                    : const Text('保存'),
-              ),
-            ],
-          ),
-          const SizedBox(height: 8),
-          if (_profileDocumentLoading)
-            _SbrMorePage(this)._emptyPanel('正在读取配置文件…', colors)
-          else if (controller == null || document == null)
-            _SbrMorePage(this)._emptyPanel('无法读取配置文件', colors)
-          else ...[
-            Text(
-              '原始 JSON · revision ${document.revision.substring(0, document.revision.length > 12 ? 12 : document.revision.length)}',
-              style: TextStyle(color: colors.onSurfaceVariant, fontSize: 11),
+        padding: const EdgeInsets.fromLTRB(18, 4, 18, 18),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: Text(profile?.name ?? '配置编辑',
+                      style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w600)),
+                ),
+                TextButton(
+                  onPressed: _profileDocumentLoading || _profileDocumentSaving
+                      ? null
+                      : _reloadProfileDocument,
+                  child: const Text('重新载入'),
+                ),
+                const SizedBox(width: 4),
+                FilledButton(
+                  onPressed: document == null || _profileDocumentSaving
+                      ? null
+                      : _saveProfileDocument,
+                  child: _profileDocumentSaving
+                      ? const SizedBox(width: 16, height: 16,
+                          child: material.CircularProgressIndicator(strokeWidth: 2))
+                      : const Text('保存'),
+                ),
+              ],
             ),
-            const SizedBox(height: 10),
-            Card(
-              inert: true,
-              radius: 28,
-              padding: EdgeInsets.zero,
-              child: Padding(
-                padding: const EdgeInsets.all(14),
-                child: TextField(
-                  controller: controller,
-                  minLines: 18,
-                  maxLines: null,
-                  keyboardType: TextInputType.multiline,
-                  autocorrect: false,
-                  enableSuggestions: false,
-                  style: const TextStyle(
-                    fontFamily: 'monospace',
-                    fontSize: 12,
-                    height: 1.45,
-                  ),
-                  decoration: const InputDecoration(
-                    hintText: '配置 JSON',
-                    isDense: true,
+            const SizedBox(height: 8),
+            if (_profileDocumentLoading)
+              _SbrMorePage(this)._emptyPanel('正在读取配置文件…', colors)
+            else if (controller == null || document == null)
+              _SbrMorePage(this)._emptyPanel('无法读取配置文件', colors)
+            else ...[
+              Text(
+                '原始 JSON · revision ${document.revision.substring(0, document.revision.length > 12 ? 12 : document.revision.length)}',
+                style: TextStyle(color: colors.onSurfaceVariant, fontSize: 11),
+              ),
+              const SizedBox(height: 10),
+              Expanded(
+                child: Card(
+                  inert: true,
+                  radius: 28,
+                  padding: EdgeInsets.zero,
+                  child: Padding(
+                    padding: const EdgeInsets.all(14),
+                    child: TextField(
+                      controller: controller,
+                      expands: true,
+                      maxLines: null,
+                      textAlignVertical: TextAlignVertical.top,
+                      keyboardType: TextInputType.multiline,
+                      autocorrect: false,
+                      enableSuggestions: false,
+                      style: const TextStyle(
+                        fontFamily: 'monospace',
+                        fontSize: 12,
+                        height: 1.45,
+                      ),
+                      decoration: const InputDecoration(
+                        hintText: '配置 JSON',
+                        isDense: true,
+                      ),
+                    ),
                   ),
                 ),
               ),
-            ),
-            const SizedBox(height: 12),
-            Text(
-              '保存会校验 JSON，并使用读取时的 revision 做并发保护；如果配置在编辑期间被其他操作修改，保存会被拒绝，不会覆盖新内容。',
-              style: TextStyle(color: colors.onSurfaceVariant, fontSize: 12),
-            ),
+              const SizedBox(height: 12),
+              Text(
+                '保存会校验 JSON，并使用读取时的 revision 做并发保护；如果配置在编辑期间被其他操作修改，保存会被拒绝，不会覆盖新内容。',
+                style: TextStyle(color: colors.onSurfaceVariant, fontSize: 12),
+              ),
+            ],
+            if (_profileDocumentError != null) ...[
+              const SizedBox(height: 12),
+              Text('配置操作失败：$_profileDocumentError',
+                  style: TextStyle(color: colors.error, fontSize: 12)),
+            ],
           ],
-          if (_profileDocumentError != null) ...[
-            const SizedBox(height: 12),
-            Text('配置操作失败：$_profileDocumentError',
-                style: TextStyle(color: colors.error, fontSize: 12)),
-          ],
-        ],
+        ),
       );
     }
   
