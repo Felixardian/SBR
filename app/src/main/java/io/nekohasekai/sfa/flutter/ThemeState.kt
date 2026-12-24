@@ -26,6 +26,8 @@ object ThemeState {
     var bottomBarStyle: String = "liquid"
         private set
     /** "normal" or "liquid". */
+    var colorStyle: String = "vivid"
+        private set
     var switchStyle: String = "liquid"
         private set
 
@@ -53,6 +55,7 @@ object ThemeState {
             ?.putString("top_bar_style", topBarStyle)
             ?.putString("bottom_bar_style", bottomBarStyle)
             ?.apply()
+        colorStyle = prefs?.getString("color_style", "vivid")?.takeIf { it in setOf("vivid","tinted","soft","monochrome") } ?: "vivid"
         switchStyle = when (prefs?.getString("switch_style", "liquid")) {
             "normal" -> "normal"
             else -> "liquid"
@@ -106,4 +109,10 @@ object ThemeState {
         switchStyle = if (value == "normal") "normal" else "liquid"
         prefs?.edit()?.putString("switch_style", switchStyle)?.apply()
     }
+    fun updateColorStyle(value: String) {
+        require(value in setOf("vivid", "tinted", "soft", "monochrome"))
+        colorStyle = value
+        prefs?.edit()?.putString("color_style", value)?.apply()
+    }
 }
+

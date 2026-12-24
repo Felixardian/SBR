@@ -96,6 +96,12 @@ class _SbrHomePageState extends State<SbrHomePage> {
   void initState() {
     super.initState();
     unawaited(_connect());
+    unawaited(_bridge.getThemeSettings().then((settings) {
+      final style = settings['colorStyle'] as String?;
+      if (style != null) sbrColorStyle.value = style;
+      final accent = settings['accentIndex'] as int?;
+      if (accent != null) sbrAccentIndex.value = accent;
+    }).catchError((_) {}));
     unawaited(_loadTraffic(_trafficPeriod));
   }
 

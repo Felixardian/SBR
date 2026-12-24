@@ -72,6 +72,16 @@ void main() {
   runApp(const SbrApp());
 }
 
+/// ColorStyle (vivid default) + accent seed, persisted host-side;
+/// theme page updates these and the app rebuilds seeded schemes.
+final sbrColorStyle = ValueNotifier<String>('vivid');
+final sbrAccentIndex = ValueNotifier<int>(0);
+const sbrAccentSeeds = [
+  Color(0xFF0066CC), Color(0xFF0066CC), Color(0xFF8E2FB8),
+  Color(0xFF1E7A34), Color(0xFFB25E00), Color(0xFFD70015),
+  Color(0xFF007A75),
+];
+
 class SbrApp extends StatelessWidget {
   const SbrApp({super.key});
 
@@ -121,10 +131,22 @@ class SbrApp extends StatelessWidget {
       outline: Color(0xFF48484A), outlineVariant: Color(0xFF2C2C2E),
     ));
 
-    return PrismApp(
+    return ValueListenableBuilder<String>(
+      valueListenable: sbrColorStyle,
+      builder: (context, styleName, _) => ValueListenableBuilder<int>(
+        valueListenable: sbrAccentIndex,
+        builder: (context, accent, _) {
+          final style = ColorStyle.values.firstWhere(
+            (e) => e.name == styleName,
+            orElse: () => ColorStyle.vivid,
+          );
+          final seed = sbrAccentSeeds[accent.clamp(0, 6)];
+          return PrismApp(
       title: 'Singbox R',
-      theme: lightTheme,
-      darkTheme: darkTheme,
+      theme: ThemeData(colorScheme: seededColorScheme(
+        seedColor: seed, brightness: Brightness.light, style: style)),
+      darkTheme: ThemeData(colorScheme: seededColorScheme(
+        seedColor: seed, brightness: Brightness.dark, style: style)),
       // Null would draw no glass at all; standard enables the
       // liquid-glass treatment (dock lens, switches) at the
       // cheaper quality tier.
@@ -174,6 +196,9 @@ class SbrApp extends StatelessWidget {
         );
       },
       home: const SbrHomePage(),
+          );
+        },
+      ),
     );
   }
 }

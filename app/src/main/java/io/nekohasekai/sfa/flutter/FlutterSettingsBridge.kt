@@ -46,6 +46,7 @@ internal object FlutterSettingsBridge {
             "topBarStyle" to ThemeState.topBarStyle,
             "bottomBarStyle" to ThemeState.bottomBarStyle,
             "switchStyle" to ThemeState.switchStyle,
+            "colorStyle" to ThemeState.colorStyle,
         )
     
         internal fun applyThemeUpdate(values: Map<String, Any?>) {
@@ -78,6 +79,11 @@ internal object FlutterSettingsBridge {
                         val style = value as? String ?: error("bottomBarStyle must be a string")
                         require(style in setOf("liquid", "floating", "edge")) { "Unsupported bottom bar style" }
                         ThemeState.updateBottomBarStyle(style)
+                    }
+                    "colorStyle" -> {
+                        val style = value as? String ?: error("colorStyle must be a string")
+                        require(style in setOf("vivid", "tinted", "soft", "monochrome")) { "Unsupported color style" }
+                        ThemeState.updateColorStyle(style)
                     }
                     "switchStyle" -> {
                         val style = value as? String ?: error("switchStyle must be a string")

@@ -242,7 +242,14 @@ extension _SbrMorePage on _SbrHomePageState {
         _backRow(colors),
         _groupTitle(colors, '外观'),
         _groupCard(
-          rows: [            toggleRow('使用 Monet 取色', 'monet', subtitle: '按系统壁纸生成配色'),
+          rows: [
+            selectRow('色彩风格', 'colorStyle', {
+              'vivid': 'Vivid 鲜明',
+              'tinted': 'Tinted 染色',
+              'soft': 'Soft 柔和',
+              'monochrome': 'Monochrome 单色',
+            }),
+            toggleRow('使用 Monet 取色', 'monet', subtitle: '按系统壁纸生成配色'),
             toggleRow('深色使用纯黑背景', 'pureBlack'),
           ],
         ),
