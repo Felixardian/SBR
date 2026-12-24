@@ -106,7 +106,7 @@ extension _SbrMorePage on _SbrHomePageState {
         final profileId = _snapshot?.profiles.selectedProfileId ?? -1;
         if (const {'backup', 'tailscale', 'warp'}.contains(_moreRoute) && profileId <= 0) {
           return ListView(padding: const EdgeInsets.all(20), children: [
-            GestureDetector(onTap: () => setState(() => _moreRoute = null), child: Text(_moreFromSettings ? '‹ 设置' : '‹ 工具')),
+            GestureDetector(onTap: () => setState(() => _moreRoute = null), child: Row(mainAxisSize: MainAxisSize.min, children: [Icon(material.Icons.chevron_left_rounded, size: 20), Text(_moreFromSettings ? '设置' : '工具')])),
             _emptyPanel('请先创建并选择一个配置。', colors),
           ]);
         }
@@ -131,7 +131,7 @@ extension _SbrMorePage on _SbrHomePageState {
         final profileId = _snapshot?.profiles.selectedProfileId ?? -1;
         if (profileId <= 0) {
           return ListView(padding: const EdgeInsets.all(20), children: [
-            GestureDetector(onTap: () => setState(() => _moreRoute = null), child: Text(_moreFromSettings ? '‹ 设置' : '‹ 工具')),
+            GestureDetector(onTap: () => setState(() => _moreRoute = null), child: Row(mainAxisSize: MainAxisSize.min, children: [Icon(material.Icons.chevron_left_rounded, size: 20), Text(_moreFromSettings ? '设置' : '工具')])),
             _emptyPanel('请先创建并选择一个配置。', colors),
           ]);
         }
@@ -183,7 +183,7 @@ extension _SbrMorePage on _SbrHomePageState {
         return ListView(
           padding: const EdgeInsets.all(20),
           children: [
-            GestureDetector(onTap: () { unawaited(_stopMoreRoute('connections')); setState(() => _moreRoute = null); }, child: Text(_moreFromSettings ? '‹ 设置' : '‹ 工具')),
+            GestureDetector(onTap: () { unawaited(_stopMoreRoute('connections')); setState(() => _moreRoute = null); }, child: Row(mainAxisSize: MainAxisSize.min, children: [Icon(material.Icons.chevron_left_rounded, size: 20), Text(_moreFromSettings ? '设置' : '工具')])),
             TextField(onChanged: (value) => setState(() => _connectionQuery = value), decoration: const InputDecoration(hintText: '搜索主机、出站、规则或应用')),
             const SizedBox(height: 8),
             material.Material(
@@ -208,10 +208,10 @@ extension _SbrMorePage on _SbrHomePageState {
                   title: Text(item.displayDestination.isEmpty ? item.destination : item.displayDestination),
                   subtitle: Text([
                     item.network.toUpperCase(),
-                    item.chain.isEmpty ? item.outbound : item.chain.join(' → '),
+                    item.chain.isEmpty ? item.outbound : item.chain.join(' / '),
                     item.rule,
                     if (item.packageName.isNotEmpty) item.packageName,
-                    '↑ ${_formatBytes(item.uploadTotal)} · ↓ ${_formatBytes(item.downloadTotal)}',
+                    '上行 ${_formatBytes(item.uploadTotal)} · 下行 ${_formatBytes(item.downloadTotal)}',
                   ].join(' · ')),
                   trailing: Text(_formatBytes(item.uploadTotal + item.downloadTotal)),
                 ),
@@ -228,7 +228,7 @@ extension _SbrMorePage on _SbrHomePageState {
         return ListView(
           padding: const EdgeInsets.all(20),
           children: [
-            GestureDetector(onTap: () { unawaited(_stopMoreRoute('logs')); setState(() => _moreRoute = null); }, child: Text(_moreFromSettings ? '‹ 设置' : '‹ 工具')),
+            GestureDetector(onTap: () { unawaited(_stopMoreRoute('logs')); setState(() => _moreRoute = null); }, child: Row(mainAxisSize: MainAxisSize.min, children: [Icon(material.Icons.chevron_left_rounded, size: 20), Text(_moreFromSettings ? '设置' : '工具')])),
             TextField(onChanged: (value) => setState(() => _logQuery = value), decoration: const InputDecoration(hintText: '搜索日志内容或级别')),
             Row(children: [
               Expanded(child: material.Material(
@@ -295,7 +295,7 @@ extension _SbrMorePage on _SbrHomePageState {
           key: const PageStorageKey('settings-home'),
           padding: const EdgeInsets.fromLTRB(16, 4, 16, 28),
           children: [
-            Surface(color: colors.surfaceContainer, child: Column(children: [
+            Container(decoration: BoxDecoration(color: colors.surfaceContainer, borderRadius: BorderRadius.circular(20)), clipBehavior: Clip.antiAlias, child: Column(children: [
               row(material.Icons.tune_rounded, const Color(0xFF8E8E93), '系统设置',
                 '服务模式、通知、系统代理与 Root 重定向', () => unawaited(_openMoreRoute('settings'))),
               const material.Divider(height: 1, indent: 57),
@@ -317,46 +317,43 @@ extension _SbrMorePage on _SbrHomePageState {
         children: [
           _sectionLabel('工具', colors),
           const SizedBox(height: 10),
-          Surface(
-            color: colors.surfaceContainer,
+          Container(
+            decoration: BoxDecoration(color: colors.surfaceContainer, borderRadius: BorderRadius.circular(20)),
+            clipBehavior: Clip.antiAlias,
             child: Column(children: [
-              GestureDetector(behavior: HitTestBehavior.opaque, onTap: () => unawaited(_openMoreRoute('settings')),
-                child: const ListRow(title: Text('系统设置'), subtitle: Text('服务模式、通知、系统代理与 Root 重定向'), trailing: Text('设置'))),
-              GestureDetector(behavior: HitTestBehavior.opaque, onTap: () => unawaited(_openMoreRoute('theme')),
-                child: const ListRow(title: Text('主题与外观'), subtitle: Text('主题模式、配色、玻璃栏与触觉反馈'), trailing: Text('设置'))),
               GestureDetector(behavior: HitTestBehavior.opaque, onTap: () => unawaited(_openMoreRoute('connections')),
-                child: const ListRow(title: Text('连接管理'), subtitle: Text('实时活动连接、流量与出站信息'), trailing: Text('查看'))),
+                child: const ListRow(title: Text('连接管理'), subtitle: Text('实时活动连接、流量与出站信息'), trailing: const Icon(material.Icons.chevron_right_rounded, size: 19))),
               GestureDetector(behavior: HitTestBehavior.opaque, onTap: () => unawaited(_openMoreRoute('logs')),
-                child: const ListRow(title: Text('运行日志'), subtitle: Text('实时日志、搜索与暂停查看'), trailing: Text('查看'))),
+                child: const ListRow(title: Text('运行日志'), subtitle: Text('实时日志、搜索与暂停查看'), trailing: const Icon(material.Icons.chevron_right_rounded, size: 19))),
   
               GestureDetector(behavior: HitTestBehavior.opaque, onTap: () => unawaited(_openMoreRoute('groups')),
-                child: const ListRow(title: Text('策略组管理'), subtitle: Text('Selector、URLTest、Load Balance 增删改与排序'), trailing: Text('管理'))),
+                child: const ListRow(title: Text('策略组管理'), subtitle: Text('Selector、URLTest、Load Balance 增删改与排序'), trailing: const Icon(material.Icons.chevron_right_rounded, size: 19))),
               GestureDetector(behavior: HitTestBehavior.opaque, onTap: () => unawaited(_openMoreRoute('nodes')),
-                child: const ListRow(title: Text('本地节点'), subtitle: Text('节点列表、JSON 编辑、排序与删除'), trailing: Text('管理'))),
+                child: const ListRow(title: Text('本地节点'), subtitle: Text('节点列表、JSON 编辑、排序与删除'), trailing: const Icon(material.Icons.chevron_right_rounded, size: 19))),
               GestureDetector(behavior: HitTestBehavior.opaque, onTap: () => unawaited(_openMoreRoute('providers')),
-                child: const ListRow(title: Text('节点订阅 / Providers'), subtitle: Text('订阅导入、编辑、分组、更新与节点状态'), trailing: Text('管理'))),
+                child: const ListRow(title: Text('节点订阅 / Providers'), subtitle: Text('订阅导入、编辑、分组、更新与节点状态'), trailing: const Icon(material.Icons.chevron_right_rounded, size: 19))),
               GestureDetector(behavior: HitTestBehavior.opaque, onTap: () => unawaited(_openMoreRoute('rulesets')),
-                child: const ListRow(title: Text('Rule Sets'), subtitle: Text('规则集列表、JSON 编辑、排序与原生更新任务'), trailing: Text('管理'))),
+                child: const ListRow(title: Text('Rule Sets'), subtitle: Text('规则集列表、JSON 编辑、排序与原生更新任务'), trailing: const Icon(material.Icons.chevron_right_rounded, size: 19))),
               GestureDetector(behavior: HitTestBehavior.opaque, onTap: _SbrProfileDomain(this)._openDnsEditor,
-                child: const ListRow(title: Text('DNS 设置'), subtitle: Text('服务器增删改与 DNS 选项'), trailing: Text('编辑'))),
+                child: const ListRow(title: Text('DNS 设置'), subtitle: Text('服务器增删改与 DNS 选项'), trailing: const Icon(material.Icons.chevron_right_rounded, size: 19))),
               GestureDetector(behavior: HitTestBehavior.opaque, onTap: _SbrProfileDomain(this)._openDnsRulesEditor,
-                child: const ListRow(title: Text('DNS 规则'), subtitle: Text('规则列表、新增、JSON 编辑与删除'), trailing: Text('编辑'))),
+                child: const ListRow(title: Text('DNS 规则'), subtitle: Text('规则列表、新增、JSON 编辑与删除'), trailing: const Icon(material.Icons.chevron_right_rounded, size: 19))),
               GestureDetector(behavior: HitTestBehavior.opaque, onTap: _SbrProfileDomain(this)._openInboundsEditor,
-                child: const ListRow(title: Text('入站管理'), subtitle: Text('入站列表、新增、编辑与删除'), trailing: Text('编辑'))),
+                child: const ListRow(title: Text('入站管理'), subtitle: Text('入站列表、新增、编辑与删除'), trailing: const Icon(material.Icons.chevron_right_rounded, size: 19))),
               GestureDetector(behavior: HitTestBehavior.opaque, onTap: _SbrProfileDomain(this)._openRouteRulesEditor,
-                child: const ListRow(title: Text('路由规则'), subtitle: Text('规则列表、JSON 编辑、排序与删除'), trailing: Text('编辑'))),
+                child: const ListRow(title: Text('路由规则'), subtitle: Text('规则列表、JSON 编辑、排序与删除'), trailing: const Icon(material.Icons.chevron_right_rounded, size: 19))),
               GestureDetector(behavior: HitTestBehavior.opaque, onTap: () => unawaited(_openMoreRoute('backup')),
-                child: const ListRow(title: Text('备份与恢复'), subtitle: Text('导出当前配置 JSON，或从文件恢复为新配置'), trailing: Text('文件'))),
+                child: const ListRow(title: Text('备份与恢复'), subtitle: Text('导出当前配置 JSON，或从文件恢复为新配置'), trailing: const Icon(material.Icons.chevron_right_rounded, size: 19))),
               GestureDetector(behavior: HitTestBehavior.opaque, onTap: () => unawaited(_openMoreRoute('remote')),
-                child: const ListRow(title: Text('远程控制'), subtitle: Text('远程服务器管理、连接与断开'), trailing: Text('管理'))),
+                child: const ListRow(title: Text('远程控制'), subtitle: Text('远程服务器管理、连接与断开'), trailing: const Icon(material.Icons.chevron_right_rounded, size: 19))),
               GestureDetector(behavior: HitTestBehavior.opaque, onTap: () => unawaited(_openMoreRoute('diagnostics')),
-                child: const ListRow(title: Text('诊断'), subtitle: Text('STUN / NAT、路由匹配、端点探测与 DNS'), trailing: Text('测试'))),
+                child: const ListRow(title: Text('诊断'), subtitle: Text('STUN / NAT、路由匹配、端点探测与 DNS'), trailing: const Icon(material.Icons.chevron_right_rounded, size: 19))),
               GestureDetector(behavior: HitTestBehavior.opaque, onTap: () => unawaited(_openMoreRoute('tailscale')),
-                child: const ListRow(title: Text('Tailscale'), subtitle: Text('Endpoint 配置、运行状态与设备列表'), trailing: Text('设置'))),
+                child: const ListRow(title: Text('Tailscale'), subtitle: Text('Endpoint 配置、运行状态与设备列表'), trailing: const Icon(material.Icons.chevron_right_rounded, size: 19))),
               GestureDetector(behavior: HitTestBehavior.opaque, onTap: () => unawaited(_openMoreRoute('warp')),
-                child: const ListRow(title: Text('WARP'), subtitle: Text('注册 WireGuard、HTTP/2 或 HTTP/3 节点'), trailing: Text('注册'))),
+                child: const ListRow(title: Text('WARP'), subtitle: Text('注册 WireGuard、HTTP/2 或 HTTP/3 节点'), trailing: const Icon(material.Icons.chevron_right_rounded, size: 19))),
               GestureDetector(behavior: HitTestBehavior.opaque, onTap: () => unawaited(_openMoreRoute('about')),
-                child: const ListRow(title: Text('关于'), subtitle: Text('应用版本、内核版本与项目仓库'), trailing: Text('信息'))),
+                child: const ListRow(title: Text('关于'), subtitle: Text('应用版本、内核版本与项目仓库'), trailing: const Icon(material.Icons.chevron_right_rounded, size: 19))),
             ]),
           ),
           const SizedBox(height: 18),
@@ -366,8 +363,8 @@ extension _SbrMorePage on _SbrHomePageState {
       );
     }
   
-    Widget _emptyPanel(String message, dynamic colors) => Surface(
-          color: colors.surfaceContainer,
+    Widget _emptyPanel(String message, dynamic colors) => Container(
+          decoration: BoxDecoration(color: colors.surfaceContainer, borderRadius: BorderRadius.circular(20)),
           child: Padding(
             padding: const EdgeInsets.all(18),
             child: Text(message,

@@ -211,8 +211,8 @@ extension _SbrDashboardPage on _SbrHomePageState {
               shape: BoxShape.circle,
             ),
             alignment: Alignment.center,
-            child: Text(info?.flagEmoji ?? '🌐',
-                style: const TextStyle(fontSize: 19)),
+            child: Icon(material.Icons.public_rounded,
+                color: colors.onSurfaceVariant, size: 20),
           ),
           const SizedBox(width: 11),
           Expanded(
@@ -573,7 +573,7 @@ extension _SbrDashboardPage on _SbrHomePageState {
                   Text(_formatBytes(total),
                       style: TextStyle(
                           color: colors.onSurface,
-                          fontSize: 38,
+                          fontSize: 34,
                           fontWeight: FontWeight.w800,
                           letterSpacing: -1)),
                   const SizedBox(height: 7),
@@ -592,7 +592,7 @@ extension _SbrDashboardPage on _SbrHomePageState {
                         style: TextStyle(
                             color: colors.onSurfaceVariant, fontSize: 12)),
                   ]),
-                  const SizedBox(height: 16),
+                  const SizedBox(height: 12),
                   Row(children: [
                     Expanded(
                         child: _trafficMetric(
@@ -612,7 +612,7 @@ extension _SbrDashboardPage on _SbrHomePageState {
                             green,
                             colors)),
                   ]),
-                  const SizedBox(height: 18),
+                  const SizedBox(height: 12),
                   _trafficDetails(colors),
                 ],
               ],
@@ -663,7 +663,8 @@ extension _SbrDashboardPage on _SbrHomePageState {
         return value > maximum ? value : maximum;
       });
       const categories = ['APP', 'HOST', 'POLICY'];
-      final rows = traffic.ranking(categories[_trafficRankTab]).take(8).toList();
+      final allRows = traffic.ranking(categories[_trafficRankTab]);
+      final rows = allRows.where((r) => r.name.trim().isNotEmpty && r.name.toLowerCase() != 'unknown').take(5).toList();
       return Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -672,7 +673,7 @@ extension _SbrDashboardPage on _SbrHomePageState {
               style: TextStyle(fontSize: 13, color: colors.onSurfaceVariant, fontWeight: FontWeight.w600)),
             const SizedBox(height: 12),
             SizedBox(
-              height: 112,
+              height: 72,
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
@@ -710,7 +711,8 @@ extension _SbrDashboardPage on _SbrHomePageState {
               ),
             ),
           ],
-          const SizedBox(height: 14),
+          if (rows.isNotEmpty) ...[
+          const SizedBox(height: 12),
           Text('流量排行', style: TextStyle(fontSize: 13, color: colors.onSurfaceVariant, fontWeight: FontWeight.w600)),
           const SizedBox(height: 8),
           Row(
@@ -731,9 +733,6 @@ extension _SbrDashboardPage on _SbrHomePageState {
                 ),
             ],
           ),
-          if (rows.isEmpty)
-            Text('暂无排行数据', style: TextStyle(fontSize: 12, color: colors.onSurfaceVariant))
-          else
             for (var i = 0; i < rows.length; i++)
               Padding(
                 padding: const EdgeInsets.symmetric(vertical: 6),
@@ -759,6 +758,7 @@ extension _SbrDashboardPage on _SbrHomePageState {
                   ],
                 ),
               ),
+          ],
         ],
       );
     }

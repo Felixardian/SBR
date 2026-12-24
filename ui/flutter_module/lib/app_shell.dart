@@ -58,7 +58,19 @@ class _QrScannerPageState extends material.State<_QrScannerPage> {
   );
 }
 
-void main() => runApp(const SbrApp());
+void main() {
+  // Never leave a release build on the blank grey ErrorWidget: show
+  // the failure so a grey page is diagnosable from a screenshot.
+  ErrorWidget.builder = (details) => material.Material(
+        color: const Color(0xFFF2F2F7),
+        child: Padding(
+          padding: const EdgeInsets.all(20),
+          child: Text('页面出错：${details.exception}',
+              style: const TextStyle(color: Color(0xFFFF3B30), fontSize: 13)),
+        ),
+      );
+  runApp(const SbrApp());
+}
 
 class SbrApp extends StatelessWidget {
   const SbrApp({super.key});
@@ -118,7 +130,15 @@ class SbrApp extends StatelessWidget {
         return ViewScope(
           size: size,
           isMobile: size.width < 600,
-          child: child!,
+          // PrismApp provides no Material/ScaffoldMessenger ancestor;
+          // material pages (rule sets, groups, nodes, editors) need
+          // both, otherwise they throw and render as a grey page.
+          child: material.ScaffoldMessenger(
+            child: material.Material(
+              type: material.MaterialType.transparency,
+              child: child!,
+            ),
+          ),
         );
       },
       home: const SbrHomePage(),

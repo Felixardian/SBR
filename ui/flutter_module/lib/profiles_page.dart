@@ -92,7 +92,7 @@ extension _SbrProfilesPage on _SbrHomePageState {
                                     ),
                                   ),
                                   const SizedBox(width: 8),
-                                  Text(isSelected ? '当前使用 ✓' : '点击切换',
+                                  Text(isSelected ? '当前使用' : '点击切换',
                                       style: TextStyle(color: isSelected ? colors.primary : colors.onSurfaceVariant, fontSize: 12)),
                                 ],
                               ),
