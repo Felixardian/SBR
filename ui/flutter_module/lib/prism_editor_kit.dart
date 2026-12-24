@@ -269,10 +269,15 @@ class EditorGroup extends StatelessWidget {
           Builder(
             builder: (context) {
               final row = visible[i];
-              final onTap = row is EditorRow ? row.onTap : null;
+              // Rows own their tap/swipe/drag (EditorRow handles
+              // onTap itself): extracting onTap here only worked
+              // for direct EditorRows, so EditorSelectRow /
+              // EditorCheckboxRow (which build an EditorRow
+              // internally) were dead to taps (.39 condition
+              // editor). Card stays inert to avoid double-firing.
               return prism.Card(
-                inert: onTap == null,
-                onPressed: onTap,
+                inert: true,
+                onPressed: null,
                 shape: prism.AppShape.vertical(
                   top: i == 0 ? 28 : 0,
                   bottom: i == visible.length - 1 ? 28 : 0,
@@ -325,7 +330,7 @@ class EditorRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = prism.Theme.of(context).colorScheme;
-    return prism.ListRow(
+    Widget row = prism.ListRow(
       padding: const EdgeInsets.symmetric(horizontal: 16),
       minHeight: 52,
       minVerticalPadding: 11,
@@ -367,6 +372,35 @@ class EditorRow extends StatelessWidget {
         ],
       ),
     );
+    if (onTap != null) {
+      row = GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: onTap,
+        child: row,
+      );
+    }
+    if (onSwipeDelete != null) {
+      row = SwipeDeleteRow(onDelete: onSwipeDelete!, child: row);
+    }
+    if (dragIndex != null && onDropIndex != null) {
+      final content = row;
+      row = DragTarget<int>(
+        onAcceptWithDetails: (details) {
+          if (details.data != dragIndex) onDropIndex!(details.data);
+        },
+        builder: (context, candidate, rejected) => LongPressDraggable<int>(
+          data: dragIndex,
+          feedback: material.Material(
+            elevation: 6,
+            borderRadius: BorderRadius.circular(16),
+            child: SizedBox(width: 320, child: content),
+          ),
+          childWhenDragging: Opacity(opacity: 0.35, child: content),
+          child: content,
+        ),
+      );
+    }
+    return row;
   }
 }
 

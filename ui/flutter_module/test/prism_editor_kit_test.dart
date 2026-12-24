@@ -165,4 +165,69 @@ void main() {
     expect(find.byType(EditorFullScreenPage), findsNothing);
     expect(find.text('open'), findsOneWidget);
   });
+
+  testWidgets('select row in a group opens options and returns pick',
+      (tester) async {
+    String? picked;
+    await tester.pumpWidget(
+      prism.Theme(
+        data: prism.ThemeData(),
+        child: material.MaterialApp(
+          home: material.Scaffold(
+            body: EditorGroup(
+              rows: [
+                EditorSelectRow(
+                  title: '条件字段',
+                  value: '域名后缀',
+                  options: const ['域名后缀', 'Clash 模式'],
+                  onChanged: (v) => picked = v,
+                ),
+                EditorRow(title: '直接行', onTap: () => picked = 'direct'),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    // .39 regression: EditorSelectRow builds an EditorRow internally,
+    // so EditorGroup could not extract its onTap and taps were dead.
+    await tester.tap(find.text('域名后缀'));
+    await tester.pumpAndSettle();
+    expect(find.text('Clash 模式'), findsOneWidget);
+    await tester.tap(find.text('Clash 模式'));
+    await tester.pumpAndSettle();
+    expect(picked, 'Clash 模式');
+    await tester.tap(find.text('直接行'));
+    await tester.pumpAndSettle();
+    expect(picked, 'direct');
+  });
+
+  testWidgets('editor row swipe-delete fires', (tester) async {
+    var deletes = 0;
+    await tester.pumpWidget(
+      prism.Theme(
+        data: prism.ThemeData(),
+        child: material.MaterialApp(
+          home: material.Scaffold(
+            body: EditorGroup(
+              rows: [
+                EditorRow(
+                  title: '规则 1',
+                  onTap: () {},
+                  onSwipeDelete: () => deletes++,
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    expect(find.text('删除'), findsNothing);
+    await tester.dragFrom(const Offset(300, 26), const Offset(-140, 0));
+    await tester.pumpAndSettle();
+    expect(find.text('删除'), findsOneWidget);
+    await tester.tap(find.text('删除'));
+    await tester.pumpAndSettle();
+    expect(deletes, 1);
+  });
 }
