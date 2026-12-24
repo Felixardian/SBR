@@ -151,7 +151,7 @@ class _NodeManagementPageState extends State<NodeManagementPage> {
       text: const JsonEncoder.withIndent('  ').convert(current),
     );
     String? dialogError;
-    final result = await prism.showFloatingDialog<Map<String, dynamic>>(
+    final result = await showFullScreenEditor<Map<String, dynamic>>(
       context: context,
       child: StatefulBuilder(
         builder: (ctx, update) => prism.AlertDialog(
@@ -355,6 +355,17 @@ class _NodeManagementPageState extends State<NodeManagementPage> {
                     rows: [
                       for (var i = 0; i < visible.length; i++)
                         EditorRow(
+                          onSwipeDelete: saving || loading
+                              ? null
+                              : () => unawaited(
+                                  _delete(
+                                    nodeRawIndices.firstWhere(
+                                      (index) =>
+                                          _nodeAt(index)?['tag'] ==
+                                          visible[i]['tag'],
+                                    ),
+                                  ),
+                                ),
                           title: visible[i]['tag']?.toString() ?? '未命名节点',
                           subtitle: [
                             visible[i]['type']?.toString() ?? '未知类型',

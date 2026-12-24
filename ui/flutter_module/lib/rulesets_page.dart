@@ -134,7 +134,7 @@ class _RuleSetsManagementPageState extends State<RuleSetsManagementPage> {
       text: const JsonEncoder.withIndent('  ').convert(current),
     );
     String? dialogError;
-    final result = await prism.showFloatingDialog<Map<String, dynamic>>(
+    final result = await showFullScreenEditor<Map<String, dynamic>>(
       context: context,
       child: StatefulBuilder(
         builder: (ctx, update) => prism.AlertDialog(
@@ -313,6 +313,9 @@ class _RuleSetsManagementPageState extends State<RuleSetsManagementPage> {
                     rows: [
                       for (var i = 0; i < items.length; i++)
                         EditorRow(
+                          onSwipeDelete: saving || loading
+                              ? null
+                              : () => unawaited(deleteItem(i)),
                           title: items[i]['tag']?.toString() ?? '',
                           subtitle:
                               [

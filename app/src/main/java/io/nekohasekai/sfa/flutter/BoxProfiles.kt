@@ -202,14 +202,20 @@ internal class BoxProfiles(
     suspend fun saveDnsServer(
         id: Long, expectedRevision: String, filteredIndex: Int?, type: String, fields: Map<String, Any?>,
     ): Map<String, Any?> = mutex.withLock {
-        require(type in setOf("local", "udp", "tcp", "tls", "https", "quic", "h3", "dhcp", "mdns", "fakeip")) {
+        require(type in setOf("local", "hosts", "udp", "tcp", "tls", "https", "quic", "h3",
+            "dhcp", "mdns", "fakeip", "group",
+            "tailscale", "ikev2", "openconnect", "openvpn", "sstp", "resolved")) {
             "Unsupported DNS server type"
         }
         val allowed = setOf("tag", "server", "server_port", "path", "tls.server_name", "tls.insecure",
-            "detour", "domain_resolver", "strategy", "client_subnet")
+            "detour", "domain_resolver", "interface", "prefer_go", "neighbor_domain",
+            "inet4_range", "inet6_range", "predefined", "servers", "endpoint", "service",
+            "accept_default_resolvers", "accept_search_domain")
         fields.forEach { (path, value) ->
             require(path in allowed) { "Unsupported DNS server field: $path" }
-            require(value == null || value is String || value is Boolean) { "Invalid DNS server field: $path" }
+            require(value == null || value is String || value is Boolean || value is List<*>) {
+                "Invalid DNS server field: $path"
+            }
             if (path == "server_port" && value is String && value.isNotBlank()) {
                 require(value.toLongOrNull()?.let { it in 1L..65535L } == true) { "DNS server port must be between 1 and 65535" }
             }
@@ -240,13 +246,34 @@ internal class BoxProfiles(
                     putGeneralPath(server, path, value.toLong())
                 } else if (path == "domain_resolver" && value.trimStart().startsWith("{")) {
                     putGeneralPath(server, path, JSONObject(value))
+                } else if (path == "predefined") {
+                    putGeneralPath(server, path, JSONObject(value))
                 } else putGeneralPath(server, path, value)
                 is Boolean -> putGeneralPath(server, path, value)
+                is List<*> -> if (value.isEmpty()) removeGeneralPath(server, path)
+                    else putGeneralPath(server, path, JSONArray(value))
             }
         }
-        if (type in setOf("local", "dhcp", "mdns", "fakeip")) {
-            listOf("server", "server_port", "path", "tls").forEach { server.remove(it) }
+        // Strip known DNS-server keys the (possibly switched) type
+        // does not have, so e.g. a group never keeps server/tls.
+        val typeKeys = when (type) {
+            "udp", "tcp" -> setOf("server", "server_port", "detour", "domain_resolver")
+            "tls", "quic" -> setOf("server", "server_port", "tls", "detour", "domain_resolver")
+            "https", "h3" -> setOf("server", "server_port", "path", "method", "headers", "tls", "detour", "domain_resolver")
+            "local" -> setOf("detour", "domain_resolver", "prefer_go", "neighbor_domain")
+            "dhcp", "mdns" -> setOf("interface", "detour", "domain_resolver", "prefer_go", "neighbor_domain")
+            "hosts" -> setOf("path", "predefined")
+            "fakeip" -> setOf("inet4_range", "inet6_range")
+            "group" -> setOf("servers")
+            "resolved" -> setOf("service", "accept_default_resolvers")
+            else -> setOf("endpoint", "accept_default_resolvers", "accept_search_domain")
         }
+        listOf("server", "server_port", "path", "method", "headers", "tls", "detour",
+            "domain_resolver", "interface", "prefer_go", "neighbor_domain",
+            "inet4_range", "inet6_range", "predefined", "servers", "endpoint",
+            "service", "accept_default_resolvers", "accept_search_domain",
+            "strategy", "client_subnet")
+            .filter { it !in typeKeys }.forEach { server.remove(it) }
         if (rawIndex == null) servers.put(server) else servers.put(rawIndex, server)
         writeContentLocked(id, root.toString(), expectedRevision, normalizeTemplateAuto = true)
     }

@@ -94,7 +94,7 @@ class _ProviderManagementPageState extends State<ProviderManagementPage> {
     );
     var auto = provider?.autoUpdate ?? true;
     String? dialogError;
-    final values = await prism.showFloatingDialog<Map<String, Object?>>(
+    final values = await showFullScreenEditor<Map<String, Object?>>(
       context: context,
       child: StatefulBuilder(
         builder: (ctx, update) {
@@ -509,7 +509,14 @@ class _ProviderManagementPageState extends State<ProviderManagementPage> {
                 for (final p in visibleItems) ...[
                   EditorGroup(
                     rows: [
-                      EditorRow(title: p.name, subtitle: p.tag, value: p.type),
+                      EditorRow(
+                        title: p.name,
+                        subtitle: p.tag,
+                        value: p.type,
+                        onSwipeDelete: busy.contains(p.tag)
+                            ? null
+                            : () => remove(p),
+                      ),
                       if (p.url.isNotEmpty)
                         Padding(
                           padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
@@ -588,15 +595,6 @@ class _ProviderManagementPageState extends State<ProviderManagementPage> {
                                       }),
                                 child: const Text('立即更新'),
                               ),
-                            prism.TextButton(
-                              onPressed: busy.contains(p.tag)
-                                  ? null
-                                  : () => remove(p),
-                              child: Text(
-                                '删除',
-                                style: TextStyle(color: colors.error),
-                              ),
-                            ),
                             if (busy.contains(p.tag))
                               const prism.ActivityIndicator(size: 18),
                           ],

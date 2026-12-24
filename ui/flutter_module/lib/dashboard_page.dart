@@ -514,10 +514,10 @@ extension _SbrDashboardPage on _SbrHomePageState {
               child: LiquidGlass(
                 style: LiquidGlassStyle.pill(colors),
                 pressed: _switchPressed,
-                // Seat hugs the switch body (track 52x32): 64x40,
-                // same height as the profile capsule, no loose pad.
+                // Seat fully hugs the switch track (52x32):
+                // 54x40, same height as the profile capsule.
                 child: SizedBox(
-                  width: 64,
+                  width: 54,
                   height: 40,
                   child: ClipRect(
                     child: Center(

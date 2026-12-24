@@ -145,7 +145,7 @@ class _GroupManagementPageState extends State<GroupManagementPage> {
       text: const JsonEncoder.withIndent('  ').convert(current),
     );
     String? dialogError;
-    final result = await prism.showFloatingDialog<Map<String, dynamic>>(
+    final result = await showFullScreenEditor<Map<String, dynamic>>(
       context: context,
       child: StatefulBuilder(
         builder: (ctx, update) => prism.AlertDialog(
@@ -355,6 +355,17 @@ class _GroupManagementPageState extends State<GroupManagementPage> {
                     rows: [
                       for (var i = 0; i < visible.length; i++)
                         EditorRow(
+                          onSwipeDelete: saving || loading
+                              ? null
+                              : () => unawaited(
+                                  _delete(
+                                    groupRawIndices.firstWhere(
+                                      (index) =>
+                                          _groupAt(index)?['tag'] ==
+                                          visible[i]['tag'],
+                                    ),
+                                  ),
+                                ),
                           title: visible[i]['tag']?.toString() ?? '未命名策略组',
                           subtitle: [
                             visible[i]['type']?.toString() ?? '未知类型',

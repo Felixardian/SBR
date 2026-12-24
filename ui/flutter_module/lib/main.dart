@@ -35,7 +35,6 @@ part 'more_page.dart';
 part 'general_config_editor.dart';
 part 'localizations.dart';
 
-
 class SbrHomePage extends StatefulWidget {
   const SbrHomePage({super.key});
 
@@ -135,7 +134,10 @@ class _SbrHomePageState extends State<SbrHomePage> {
 
   Future<void> _toggleService() async {
     final status = _snapshot?.runtimeStatus;
-    if (_serviceActionBusy || status == null || status == 'Starting' || status == 'Stopping') {
+    if (_serviceActionBusy ||
+        status == null ||
+        status == 'Starting' ||
+        status == 'Stopping') {
       return;
     }
     setState(() => _serviceActionBusy = true);
@@ -181,7 +183,8 @@ class _SbrHomePageState extends State<SbrHomePage> {
       value /= 1024;
       unit++;
     }
-    return unit == 0 ? '${value.toStringAsFixed(0)} ${units[unit]}'
+    return unit == 0
+        ? '${value.toStringAsFixed(0)} ${units[unit]}'
         : '${value.toStringAsFixed(1)} ${units[unit]}';
   }
 
@@ -194,8 +197,12 @@ class _SbrHomePageState extends State<SbrHomePage> {
         case 'runtime.status':
           final status = event.payload['status'];
           if (status is! String ||
-              !const {'Stopped', 'Starting', 'Started', 'Stopping'}
-                  .contains(status)) {
+              !const {
+                'Stopped',
+                'Starting',
+                'Started',
+                'Stopping',
+              }.contains(status)) {
             throw FormatException('Invalid runtime.status event payload');
           }
           setState(
@@ -218,11 +225,16 @@ class _SbrHomePageState extends State<SbrHomePage> {
           unawaited(_SbrProfileDomain(this)._refreshProfiles());
           break;
         case 'connections.snapshot':
-          setState(() => _connections = SbrConnectionsSnapshot.fromWire(event.payload));
+          setState(
+            () => _connections = SbrConnectionsSnapshot.fromWire(event.payload),
+          );
           break;
         case 'logs.snapshot':
           final logs = SbrLogsSnapshot.fromWire(event.payload);
-          setState(() { _logs = logs; if (!_logsPaused) _visibleLogs = logs.logs; });
+          setState(() {
+            _logs = logs;
+            if (!_logsPaused) _visibleLogs = logs.logs;
+          });
           break;
         case 'remote.snapshot':
           setState(() => _remoteSnapshot = event.payload);
@@ -239,7 +251,11 @@ class _SbrHomePageState extends State<SbrHomePage> {
           if (text is! String || (nameHint != null && nameHint is! String)) {
             throw const FormatException('Invalid external import payload');
           }
-          unawaited(_SbrProfileDomain(this)._handleSharedText(text, nameHint: nameHint as String?));
+          unawaited(
+            _SbrProfileDomain(
+              this,
+            )._handleSharedText(text, nameHint: nameHint as String?),
+          );
           break;
       }
     } catch (error) {
@@ -264,8 +280,10 @@ class _SbrHomePageState extends State<SbrHomePage> {
     final selectedProfile = snapshot == null
         ? null
         : snapshot.profiles.profiles
-            .where((profile) => profile.id == snapshot.profiles.selectedProfileId)
-            .firstOrNull;
+              .where(
+                (profile) => profile.id == snapshot.profiles.selectedProfileId,
+              )
+              .firstOrNull;
     // prism NavigationDock metrics are built in (62 high, 21 edge
     // margin, 28 icon, 10 label); destinations only carry glyph+label.
     // prism_ui ships no home/document/swap glyph, so those are drawn
@@ -275,30 +293,62 @@ class _SbrHomePageState extends State<SbrHomePage> {
     // Internal tabs: 0 home, 1 profiles, 2 proxy, 3 more; profiles
     // is reached from the home config capsule.
     const destinations = [
-      NavigationDockDestination(label: '首页', glyph: Glyph([
-        GlyphPolyline([GlyphVertex(12, 4, 1), GlyphVertex(19, 10.5, 1),
-          GlyphVertex(19, 20, 1.5), GlyphVertex(5, 20, 1.5),
-          GlyphVertex(5, 10.5, 1)], closed: true),
-        GlyphPolyline([GlyphVertex(10, 20), GlyphVertex(10, 14.5, 1),
-          GlyphVertex(14, 14.5, 1), GlyphVertex(14, 20)], role: GlyphRole.detail),
-      ])),
-      NavigationDockDestination(label: '代理', glyph: Glyph([
-        GlyphPolyline([GlyphVertex(4, 8), GlyphVertex(17, 8)], role: GlyphRole.line),
-        GlyphPolyline([GlyphVertex(14, 5), GlyphVertex(17.5, 8, 0.4),
-          GlyphVertex(14, 11)], role: GlyphRole.line),
-        GlyphPolyline([GlyphVertex(20, 16), GlyphVertex(7, 16)], role: GlyphRole.line),
-        GlyphPolyline([GlyphVertex(10, 13), GlyphVertex(6.5, 16, 0.4),
-          GlyphVertex(10, 19)], role: GlyphRole.line),
-      ])),
-      NavigationDockDestination(label: '工具', glyph: Glyph([
-        GlyphBox(4, 4, 10.5, 10.5, 2), GlyphBox(13.5, 4, 20, 10.5, 2),
-        GlyphBox(4, 13.5, 10.5, 20, 2), GlyphBox(13.5, 13.5, 20, 20, 2),
-      ])),
+      NavigationDockDestination(
+        label: '首页',
+        glyph: Glyph([
+          GlyphPolyline([
+            GlyphVertex(12, 4, 1),
+            GlyphVertex(19, 10.5, 1),
+            GlyphVertex(19, 20, 1.5),
+            GlyphVertex(5, 20, 1.5),
+            GlyphVertex(5, 10.5, 1),
+          ], closed: true),
+          GlyphPolyline([
+            GlyphVertex(10, 20),
+            GlyphVertex(10, 14.5, 1),
+            GlyphVertex(14, 14.5, 1),
+            GlyphVertex(14, 20),
+          ], role: GlyphRole.detail),
+        ]),
+      ),
+      NavigationDockDestination(
+        label: '代理',
+        glyph: Glyph([
+          GlyphPolyline([
+            GlyphVertex(4, 8),
+            GlyphVertex(17, 8),
+          ], role: GlyphRole.line),
+          GlyphPolyline([
+            GlyphVertex(14, 5),
+            GlyphVertex(17.5, 8, 0.4),
+            GlyphVertex(14, 11),
+          ], role: GlyphRole.line),
+          GlyphPolyline([
+            GlyphVertex(20, 16),
+            GlyphVertex(7, 16),
+          ], role: GlyphRole.line),
+          GlyphPolyline([
+            GlyphVertex(10, 13),
+            GlyphVertex(6.5, 16, 0.4),
+            GlyphVertex(10, 19),
+          ], role: GlyphRole.line),
+        ]),
+      ),
+      NavigationDockDestination(
+        label: '工具',
+        glyph: Glyph([
+          GlyphBox(4, 4, 10.5, 10.5, 2),
+          GlyphBox(13.5, 4, 20, 10.5, 2),
+          GlyphBox(4, 13.5, 10.5, 20, 2),
+          GlyphBox(13.5, 13.5, 20, 20, 2),
+        ]),
+      ),
     ];
     final dockIndex = switch (_selectedTab) {
-      0 || 1 => 0, 2 => 1, _ => 2,
+      0 || 1 => 0,
+      2 => 1,
+      _ => 2,
     };
-
 
     return PopScope<Object?>(
       // Keep the embedded Flutter route alive. Android back is forwarded by
@@ -308,151 +358,210 @@ class _SbrHomePageState extends State<SbrHomePage> {
         if (!didPop) _handleSystemBack();
       },
       child: Surface(
-      color: colors.surface,
-      child: Stack(
-        children: [
-          // Reference backdrop (light): blue-to-mint gradient with a
-          // blue-teal glow at the top right, behind the glass cards.
-          if (colors.brightness == Brightness.light) ...[
-            const Positioned.fill(
-              child: DecoratedBox(
-                decoration: BoxDecoration(
-                  gradient: LinearGradient(
-                    begin: Alignment.topLeft,
-                    end: Alignment.bottomRight,
-                    colors: [
-                      Color(0xFFDFF2F7),
-                      Color(0xFFE6F5F1),
-                      Color(0xFFEAF7EE),
-                    ],
-                  ),
-                ),
-              ),
-            ),
-            const Positioned(
-              top: -140,
-              right: -100,
-              width: 360,
-              height: 360,
-              child: DecoratedBox(
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  gradient: RadialGradient(
-                    colors: [Color(0x6638B6C9), Color(0x0038B6C9)],
-                  ),
-                ),
-              ),
-            ),
-          ],
-          SafeArea(
-        child: Column(
+        color: colors.surface,
+        child: Stack(
           children: [
-            // Home/proxy/profiles/tools carry their own rust-core
-            // top rows; only sub-pages and editors get this header.
-            // Every tab-3 sub-page carries its own back row/title.
-            if (_editingProfile != null)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(20, 14, 20, 8),
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.center,
-                children: [
-                  LiquidGlass(
-                    style: LiquidGlassStyle.pill(colors),
-                    child: IconButton(
-                      tooltip: '返回',
-                      onPressed: _profileDocumentSaving ? null : _SbrProfileDomain(this)._closeProfileEditor,
-                      icon: Icon(material.Icons.chevron_left_rounded, size: 22, color: colors.onSurface),
-                    ),
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          (_routeRulesEditorMode ? '路由规则' : (_dnsRulesEditorMode ? 'DNS 规则' : (_dnsEditorMode ? 'DNS' : (_generalEditorMode ? '通用设置' : _editingProfile?.name)))) ??
-                              switch (_moreRoute) {
-                                'connections' => '连接管理',
-                                'logs' => '运行日志',
-                                'providers' => '节点订阅',
-                                'rulesets' => '规则集',
-                                'groups' => '策略组管理',
-                                'nodes' => '本地节点',
-                                'theme' => '主题',
-                                'settings' => '设置',
-                                'traffic' => '流量统计',
-                                'editor' => '可视化编辑器',
-                                _ => '工具',
-                              },
-                          style: const TextStyle(
-                            fontSize: 24,
-                            fontWeight: FontWeight.w700,
-                          ),
-                        ),
-                        const SizedBox(height: 3),
-                        Text(
-                          'Singbox R  ·  网络代理',
-                          style: TextStyle(
-                            color: colors.onSurfaceVariant,
-                            fontSize: 12,
-                          ),
-                        ),
+            // Reference backdrop (light): blue-to-mint gradient with a
+            // blue-teal glow at the top right, behind the glass cards.
+            if (colors.brightness == Brightness.light) ...[
+              const Positioned.fill(
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.topLeft,
+                      end: Alignment.bottomRight,
+                      colors: [
+                        Color(0xFFDFF2F7),
+                        Color(0xFFE6F5F1),
+                        Color(0xFFEAF7EE),
                       ],
                     ),
                   ),
+                ),
+              ),
+              const Positioned(
+                top: -140,
+                right: -100,
+                width: 360,
+                height: 360,
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    gradient: RadialGradient(
+                      colors: [Color(0x6638B6C9), Color(0x0038B6C9)],
+                    ),
+                  ),
+                ),
+              ),
+            ],
+            SafeArea(
+              child: Column(
+                children: [
+                  // Home/proxy/profiles/tools carry their own rust-core
+                  // top rows; only sub-pages and editors get this header.
+                  // Every tab-3 sub-page carries its own back row/title.
+                  if (_editingProfile != null)
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(20, 14, 20, 8),
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.center,
+                        children: [
+                          LiquidGlass(
+                            style: LiquidGlassStyle.pill(colors),
+                            child: IconButton(
+                              tooltip: '返回',
+                              onPressed: _profileDocumentSaving
+                                  ? null
+                                  : _SbrProfileDomain(this)._closeProfileEditor,
+                              icon: Icon(
+                                material.Icons.chevron_left_rounded,
+                                size: 22,
+                                color: colors.onSurface,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  (_routeRulesEditorMode
+                                          ? '路由规则'
+                                          : (_dnsRulesEditorMode
+                                                ? 'DNS 规则'
+                                                : (_dnsEditorMode
+                                                      ? 'DNS'
+                                                      : (_generalEditorMode
+                                                            ? '通用设置'
+                                                            : _editingProfile
+                                                                  ?.name)))) ??
+                                      switch (_moreRoute) {
+                                        'connections' => '连接管理',
+                                        'logs' => '运行日志',
+                                        'providers' => '节点订阅',
+                                        'rulesets' => '规则集',
+                                        'groups' => '策略组管理',
+                                        'nodes' => '本地节点',
+                                        'theme' => '主题',
+                                        'settings' => '设置',
+                                        'traffic' => '流量统计',
+                                        'editor' => '可视化编辑器',
+                                        _ => '工具',
+                                      },
+                                  style: const TextStyle(
+                                    fontSize: 24,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                                const SizedBox(height: 3),
+                                Text(
+                                  'Singbox R  ·  网络代理',
+                                  style: TextStyle(
+                                    color: colors.onSurfaceVariant,
+                                    fontSize: 12,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  Expanded(
+                    child: EdgeSwipeBack(
+                      // Right-edge right-to-left swipe returns one level, same as
+                      // the back button / system back for this page.
+                      onBack: (_editingProfile != null || _moreRoute != null)
+                          ? () => _handleSystemBack(alreadyClaimed: true)
+                          : null,
+                      child: AnimatedSwitcher(
+                        duration: const Duration(milliseconds: 220),
+                        switchInCurve: Curves.easeInOut,
+                        switchOutCurve: Curves.easeInOut,
+                        child: KeyedSubtree(
+                          key: ValueKey('$_selectedTab:$_moreRoute'),
+                          child: _editingProfile != null
+                              ? (_routeRulesEditorMode
+                                    ? _SbrProfileDomain(
+                                        this,
+                                      )._buildRouteRulesEditor(colors)
+                                    : (_inboundsEditorMode
+                                          ? _SbrProfileDomain(
+                                              this,
+                                            )._buildInboundsEditor(colors)
+                                          : (_dnsRulesEditorMode
+                                                ? _SbrProfileDomain(
+                                                    this,
+                                                  )._buildDnsRulesEditor(colors)
+                                                : (_dnsEditorMode
+                                                      ? _SbrProfileDomain(
+                                                          this,
+                                                        )._buildDnsEditor(
+                                                          colors,
+                                                        )
+                                                      : (_generalEditorMode
+                                                            ? _SbrProfileDomain(
+                                                                this,
+                                                              )._buildGeneralEditor(
+                                                                colors,
+                                                              )
+                                                            : _SbrProfileDomain(
+                                                                this,
+                                                              )._buildProfileEditor(
+                                                                colors,
+                                                              ))))))
+                              : _selectedTab == 0
+                              ? _SbrDashboardPage(
+                                  this,
+                                )._buildHome(colors, snapshot, selectedProfile)
+                              : _selectedTab == 1
+                              ? _SbrProfilesPage(
+                                  this,
+                                )._buildProfiles(colors, snapshot)
+                              : _selectedTab == 2
+                              ? _SbrProxyPage(
+                                  this,
+                                )._buildProxyGroups(colors, snapshot)
+                              : _SbrMorePage(this)._buildMore(colors),
+                        ),
+                      ),
+                    ),
+                  ),
+                  if (_editingProfile == null)
+                    NavigationDock(
+                      destinations: destinations,
+                      selectedIndex: dockIndex,
+                      onSelected: (i) {
+                        if (_moreRoute != null) {
+                          unawaited(
+                            _SbrMorePage(this)._stopMoreRoute(_moreRoute!),
+                          );
+                          _moreRoute = null;
+                        }
+                        setState(() {
+                          _selectedTab = switch (i) {
+                            0 => 0,
+                            1 => 2,
+                            _ => 3,
+                          };
+                        });
+                      },
+                    ),
                 ],
               ),
             ),
-            Expanded(
-              child: EdgeSwipeBack(
-                // Left-edge right-swipe returns one level, same as
-                // the back button / system back for this page.
-                onBack: (_editingProfile != null || _moreRoute != null)
-                    ? _handleSystemBack
-                    : null,
-                child: AnimatedSwitcher(
-                duration: const Duration(milliseconds: 220),
-                switchInCurve: Curves.easeInOut,
-                switchOutCurve: Curves.easeInOut,
-                child: KeyedSubtree(
-                  key: ValueKey('$_selectedTab:$_moreRoute'),
-                  child: _editingProfile != null
-                      ? (_routeRulesEditorMode ? _SbrProfileDomain(this)._buildRouteRulesEditor(colors) : (_inboundsEditorMode ? _SbrProfileDomain(this)._buildInboundsEditor(colors) : (_dnsRulesEditorMode ? _SbrProfileDomain(this)._buildDnsRulesEditor(colors) : (_dnsEditorMode ? _SbrProfileDomain(this)._buildDnsEditor(colors) : (_generalEditorMode ? _SbrProfileDomain(this)._buildGeneralEditor(colors) : _SbrProfileDomain(this)._buildProfileEditor(colors))))))
-                      : _selectedTab == 0
-                          ? _SbrDashboardPage(this)._buildHome(colors, snapshot, selectedProfile)
-                      : _selectedTab == 1
-                          ? _SbrProfilesPage(this)._buildProfiles(colors, snapshot)
-                          : _selectedTab == 2
-                              ? _SbrProxyPage(this)._buildProxyGroups(colors, snapshot)
-                              : _SbrMorePage(this)._buildMore(colors),
-                ),
-              ),
-              ),
-            ),
-            if (_editingProfile == null)
-              NavigationDock(
-                destinations: destinations,
-                selectedIndex: dockIndex,
-                onSelected: (i) {
-                  if (_moreRoute != null) {
-                    unawaited(_SbrMorePage(this)._stopMoreRoute(_moreRoute!));
-                    _moreRoute = null;
-                  }
-                  setState(() {
-                    _selectedTab = switch (i) { 0 => 0, 1 => 2, _ => 3 };
-                  });
-                },
-              ),
           ],
         ),
-          ),
-        ],
-      ),
       ),
     );
   }
 
-  void _handleSystemBack() {
+  void _handleSystemBack({bool alreadyClaimed = false}) {
+    // One physical swipe can deliver both the Android system
+    // back gesture and our right-edge swipe; only the first
+    // may unwind a level, never both (.36 exited the app).
+    if (!alreadyClaimed && !EdgeSwipeBack.claimBack(system: true)) return;
     if (_profileDocumentSaving) return;
     if (_editingProfile != null) {
       _SbrProfileDomain(this)._closeProfileEditor();
