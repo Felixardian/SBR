@@ -6,7 +6,6 @@ import android.net.Uri
 import android.os.Bundle
 import android.util.Log
 import androidx.activity.ComponentActivity
-import androidx.activity.BackEventCompat
 import androidx.activity.OnBackPressedCallback
 import androidx.core.content.IntentCompat
 import androidx.lifecycle.lifecycleScope
@@ -47,24 +46,11 @@ class MainActivity : FlutterFragmentActivity() {
     // (reopening showed the same page, state intact). An always-
     // enabled dispatcher callback is invoked instead of the
     // fallback on every API level, predictive gesture included.
-    // HIG direction (user 2026-12-24): back is the LEFT edge
-    // left-to-right swipe; a right-edge swipe is ignored.
-    // Button back (no gesture event) still forwards.
-    private var backSwipeEdge: Int? = null
+    // Both edges forward (user 2026-12-24: right-edge
+    // right-to-left returns one level, home root exits; .43
+    // ignoring the right edge made back feel completely dead).
     private val backCallback = object : OnBackPressedCallback(true) {
-        override fun handleOnBackStarted(backEvent: BackEventCompat) {
-            backSwipeEdge = backEvent.swipeEdge
-        }
-        override fun handleOnBackCancelled() {
-            backSwipeEdge = null
-        }
         override fun handleOnBackPressed() {
-            val edge = backSwipeEdge
-            backSwipeEdge = null
-            if (edge == BackEventCompat.EDGE_RIGHT) {
-                Log.d(TAG, "right-edge back ignored (HIG left-edge)")
-                return
-            }
             forwardBackToFlutter()
         }
     }

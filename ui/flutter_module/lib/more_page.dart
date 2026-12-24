@@ -627,11 +627,13 @@ extension _SbrMorePage on _SbrHomePageState {
               });
             },
           ),
-          TextField(
+          SearchField(
             onChanged: (value) => setState(() => _logQuery = value),
-            decoration: const InputDecoration(hintText: '搜索日志内容或级别'),
+            hintText: '搜索日志内容或级别',
           ),
+          const SizedBox(height: 12),
           Row(
+            crossAxisAlignment: CrossAxisAlignment.center,
             children: [
               Expanded(
                 child: EditorGroup(rows: [
@@ -665,6 +667,8 @@ extension _SbrMorePage on _SbrHomePageState {
                         'Info': 'info',
                         'Warn': 'warn',
                         'Error': 'error',
+                        'Fatal': 'fatal',
+                        'Panic': 'panic',
                       }[label]!,
                     ),
                   ),
@@ -708,6 +712,7 @@ extension _SbrMorePage on _SbrHomePageState {
               ),
             ],
           ),
+          const SizedBox(height: 12),
           Text(
             '日志（${filtered.length}）${_logs?.defaultLevel == null ? '' : ' · 配置级别 ${_logs!.defaultLevel}'}',
           ),
