@@ -88,9 +88,13 @@ class SbrApp extends StatelessWidget {
       tertiary: Color(0xFFFF9500), onTertiary: Color(0xFFFFFFFF),
       error: Color(0xFFFF3B30), onError: Color(0xFFFFFFFF),
       surface: Color(0xFFF2F2F7), onSurface: Color(0xFF1C1C1E),
+      // Prism Card fills from surfaceBright in light mode; pin it
+      // white so cards do not drift to the scheme default tint.
+      surfaceBright: Color(0xFFFFFFFF), surfaceDim: Color(0xFFF2F2F7),
       surfaceContainerLowest: Color(0xFFFFFFFF),
       surfaceContainerLow: Color(0xFFFFFFFF),
-      surfaceContainer: Color(0xFFFFFFFF),
+      // Prism block level (mode capsules, segmented track inset).
+      surfaceContainer: Color(0xFFF0F0F3),
       surfaceContainerHigh: Color(0xFFE9E9EE),
       surfaceContainerHighest: Color(0xFFDCDCE2),
       onSurfaceVariant: Color(0xFF8A8A8E),
@@ -104,6 +108,7 @@ class SbrApp extends StatelessWidget {
       tertiary: Color(0xFFFF9F0A), onTertiary: Color(0xFF000000),
       error: Color(0xFFFF453A), onError: Color(0xFFFFFFFF),
       surface: Color(0xFF000000), onSurface: Color(0xFFFFFFFF),
+      surfaceBright: Color(0xFF1C1C1E), surfaceDim: Color(0xFF000000),
       surfaceContainerLowest: Color(0xFF1C1C1E),
       surfaceContainerLow: Color(0xFF1C1C1E),
       surfaceContainer: Color(0xFF1C1C1E),

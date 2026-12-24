@@ -98,7 +98,7 @@ class _GeneralConfigEditorState extends State<GeneralConfigEditor> {
       children: [
         Text('基础运行选项', style: TextStyle(color: colors.onSurfaceVariant, fontSize: 12)),
         const SizedBox(height: 8),
-        Surface(color: colors.surfaceContainer, child: Column(children: [
+        Surface(color: colors.surfaceContainerLow, child: Column(children: [
           enumField('日志级别', 'log.level', const ['panic', 'fatal', 'error', 'warn', 'info', 'debug', 'trace']),
           const material.Divider(height: 1),
           boolField('日志时间戳', 'log.timestamp'),
@@ -106,7 +106,7 @@ class _GeneralConfigEditorState extends State<GeneralConfigEditor> {
         const SizedBox(height: 18),
         Text('路由', style: TextStyle(color: colors.onSurfaceVariant, fontSize: 12)),
         const SizedBox(height: 8),
-        Surface(color: colors.surfaceContainer, child: Column(children: [
+        Surface(color: colors.surfaceContainerLow, child: Column(children: [
           enumField('最终出站', 'route.final', [...tags('outbounds'), ...tags('endpoints'), 'direct', 'block']),
           const Divider(height: 1),
           boolField('自动检测网络接口', 'route.auto_detect_interface'),
@@ -116,11 +116,11 @@ class _GeneralConfigEditorState extends State<GeneralConfigEditor> {
         const SizedBox(height: 18),
         Text('Clash API', style: TextStyle(color: colors.onSurfaceVariant, fontSize: 12)),
         const SizedBox(height: 8),
-        Surface(color: colors.surfaceContainer, child: enumField('默认模式', 'experimental.clash_api.default_mode', modes.toList())),
+        Surface(color: colors.surfaceContainerLow, child: enumField('默认模式', 'experimental.clash_api.default_mode', modes.toList())),
         const SizedBox(height: 18),
         Text('缓存文件', style: TextStyle(color: colors.onSurfaceVariant, fontSize: 12)),
         const SizedBox(height: 8),
-        Surface(color: colors.surfaceContainer, child: Column(children: [
+        Surface(color: colors.surfaceContainerLow, child: Column(children: [
           boolField('启用缓存文件', 'experimental.cache_file.enabled'),
           const Divider(height: 1),
           boolField('保存 FakeIP', 'experimental.cache_file.store_fakeip'),

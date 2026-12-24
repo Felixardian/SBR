@@ -56,9 +56,10 @@ class _SbrHomePageState extends State<SbrHomePage> {
   Object? _trafficError;
   bool _trafficLoading = true;
   String? _moreRoute;
-  // Dock 工具/设置 both live on internal tab 3; remembers which
-  // list a sub-page returns to so back stays stepwise.
-  bool _moreFromSettings = false;
+  // Sub-pages opened from home/profiles/proxy (traffic, editor,
+  // nodes) return there on back instead of landing on tools.
+  int _moreReturnTab = 3;
+  String? _moreReturnRoute;
   SbrConnectionsSnapshot? _connections;
   WireMap? _remoteSnapshot;
   WireMap? _stunSnapshot;
@@ -242,13 +243,6 @@ class _SbrHomePageState extends State<SbrHomePage> {
     super.dispose();
   }
 
-  String _statusLabel(String status) => switch (status) {
-        'Started' => '运行中',
-        'Starting' => '正在启动',
-        'Stopping' => '正在停止',
-        _ => '未运行',
-      };
-
   @override
   Widget build(BuildContext context) {
     final colors = context.colorScheme;
@@ -263,9 +257,9 @@ class _SbrHomePageState extends State<SbrHomePage> {
     // prism_ui ships no home/document/swap glyph, so those are drawn
     // on the same 24 grid: body shapes fill when selected, details
     // become cutouts, lines gain weight.
-    // Preview dock: 首页/代理/工具/设置. Internal tabs keep .32
-    // meaning (0 home, 1 profiles, 2 proxy, 3 more); profiles is
-    // reached from the home config name, 工具/设置 share tab 3.
+    // rust-core dock: 首页/代理/工具 only (设置 lives inside 工具).
+    // Internal tabs: 0 home, 1 profiles, 2 proxy, 3 more; profiles
+    // is reached from the home config capsule.
     const destinations = [
       NavigationDockDestination(label: '首页', glyph: Glyph([
         GlyphPolyline([GlyphVertex(12, 4, 1), GlyphVertex(19, 10.5, 1),
@@ -286,20 +280,9 @@ class _SbrHomePageState extends State<SbrHomePage> {
         GlyphBox(4, 4, 10.5, 10.5, 2), GlyphBox(13.5, 4, 20, 10.5, 2),
         GlyphBox(4, 13.5, 10.5, 20, 2), GlyphBox(13.5, 13.5, 20, 20, 2),
       ])),
-      NavigationDockDestination(label: '设置', glyph: Glyph([
-        GlyphCircle(12, 12, 3.2, role: GlyphRole.detail),
-        GlyphPolyline([GlyphVertex(12, 3.5), GlyphVertex(12, 6)], role: GlyphRole.line),
-        GlyphPolyline([GlyphVertex(12, 18), GlyphVertex(12, 20.5)], role: GlyphRole.line),
-        GlyphPolyline([GlyphVertex(3.5, 12), GlyphVertex(6, 12)], role: GlyphRole.line),
-        GlyphPolyline([GlyphVertex(18, 12), GlyphVertex(20.5, 12)], role: GlyphRole.line),
-        GlyphPolyline([GlyphVertex(6, 6), GlyphVertex(7.8, 7.8)], role: GlyphRole.line),
-        GlyphPolyline([GlyphVertex(16.2, 16.2), GlyphVertex(18, 18)], role: GlyphRole.line),
-        GlyphPolyline([GlyphVertex(18, 6), GlyphVertex(16.2, 7.8)], role: GlyphRole.line),
-        GlyphPolyline([GlyphVertex(7.8, 16.2), GlyphVertex(6, 18)], role: GlyphRole.line),
-      ])),
     ];
     final dockIndex = switch (_selectedTab) {
-      0 || 1 => 0, 2 => 1, _ => _moreFromSettings ? 3 : 2,
+      0 || 1 => 0, 2 => 1, _ => 2,
     };
 
 
@@ -315,8 +298,10 @@ class _SbrHomePageState extends State<SbrHomePage> {
       child: SafeArea(
         child: Column(
           children: [
-            // Home/proxy carry their own preview top row.
-            if (_editingProfile != null || (_selectedTab != 0 && _selectedTab != 2))
+            // Home/proxy/profiles/tools carry their own rust-core
+            // top rows; only sub-pages and editors get this header.
+            // Every tab-3 sub-page carries its own back row/title.
+            if (_editingProfile != null)
             Padding(
               padding: const EdgeInsets.fromLTRB(20, 14, 20, 8),
               child: Row(
@@ -328,9 +313,19 @@ class _SbrHomePageState extends State<SbrHomePage> {
                       children: [
                         Text(
                           (_routeRulesEditorMode ? '路由规则' : (_dnsRulesEditorMode ? 'DNS 规则' : (_dnsEditorMode ? 'DNS' : (_generalEditorMode ? '通用设置' : _editingProfile?.name)))) ??
-                              (_selectedTab == 3 && _moreRoute != null
-                                  ? (_moreRoute == 'connections' ? '连接管理' : (_moreRoute == 'logs' ? '运行日志' : (_moreRoute == 'providers' ? '节点订阅' : '规则集')))
-                                  : (_selectedTab == 1 ? '配置' : (_moreFromSettings ? '设置' : '工具'))),
+                              switch (_moreRoute) {
+                                'connections' => '连接管理',
+                                'logs' => '运行日志',
+                                'providers' => '节点订阅',
+                                'rulesets' => '规则集',
+                                'groups' => '策略组管理',
+                                'nodes' => '本地节点',
+                                'theme' => '主题',
+                                'settings' => '设置',
+                                'traffic' => '流量统计',
+                                'editor' => '可视化编辑器',
+                                _ => '工具',
+                              },
                           style: const TextStyle(
                             fontSize: 24,
                             fontWeight: FontWeight.w700,
@@ -385,7 +380,6 @@ class _SbrHomePageState extends State<SbrHomePage> {
                     _moreRoute = null;
                   }
                   setState(() {
-                    _moreFromSettings = i == 3;
                     _selectedTab = switch (i) { 0 => 0, 1 => 2, _ => 3 };
                   });
                 },
@@ -405,7 +399,14 @@ class _SbrHomePageState extends State<SbrHomePage> {
     }
     if (_selectedTab == 3 && _moreRoute != null) {
       final route = _moreRoute!;
-      setState(() => _moreRoute = null);
+      setState(() {
+        _moreRoute = _moreReturnRoute;
+        _moreReturnRoute = null;
+        if (_moreRoute == null) {
+          _selectedTab = _moreReturnTab;
+          _moreReturnTab = 3;
+        }
+      });
       unawaited(_SbrMorePage(this)._stopMoreRoute(route));
       return;
     }

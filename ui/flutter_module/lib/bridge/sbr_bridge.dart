@@ -41,6 +41,7 @@ class SbrProfileSummary {
   bool get isDefault => fields['default'] == true;
   bool get autoUpdate => fields['autoUpdate'] == true;
   int get updateInterval => _integer(fields['interval'], 'profile.interval');
+  int get updatedAt => fields['updatedAt'] is int ? fields['updatedAt'] as int : 0;
 }
 
 class SbrGroupItem {
@@ -178,6 +179,10 @@ class SbrProviderSummary {
       ? Map<String, Object?>.unmodifiable(_wireMap(fields['options'], 'provider.options'))
       : const {};
   int get updatedAt => fields['updatedAt'] is int ? fields['updatedAt'] as int : 0;
+  int get upload => fields['upload'] is int ? fields['upload'] as int : 0;
+  int get download => fields['download'] is int ? fields['download'] as int : 0;
+  int get total => fields['total'] is int ? fields['total'] as int : 0;
+  int get expire => fields['expire'] is int ? fields['expire'] as int : 0;
 }
 
 class SbrProvidersSnapshot {

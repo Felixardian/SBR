@@ -44,11 +44,13 @@ void main() {
         case 'logs.snapshot':
           return {'defaultLevel': 'Info', 'logs': []};
         case 'providers.snapshot':
-          return {'schemaVersion': 1, 'providers': [], 'groups': []};
+          return {'schemaVersion': 1, 'providers': {'providers': [], 'groups': []}, 'subscriptions': []};
+        case 'about.snapshot':
+          return {'schemaVersion': 1, 'appVersion': '2.0.0-rusttest.34'};
         case 'settings.snapshot':
           return {'schemaVersion': 1, 'settings': {}};
         case 'theme.snapshot':
-          return {'schemaVersion': 1, 'settings': {}};
+          return {'mode': 'system', 'monet': false, 'pureBlack': false, 'accentIndex': 0, 'blurEnabled': true, 'topBarStyle': 'liquid', 'bottomBarStyle': 'liquid', 'switchStyle': 'normal', 'haptic': 1};
         case 'connections.start':
         case 'connections.stop':
         case 'logs.start':
@@ -66,15 +68,38 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('工具'));
     await tester.pumpAndSettle();
-    expect(find.text('系统设置'), findsNothing);
-    expect(find.text('主题与外观'), findsNothing);
-
-    for (final entry in ['连接管理','运行日志','策略组管理', '本地节点', '节点订阅 / Providers', 'Rule Sets','DNS 设置','DNS 规则','入站管理','路由规则','备份与恢复','远程控制','诊断','Tailscale','WARP','关于']) {
+    // rust-core tools page: 工具组 + 通用组 (设置 inside 工具).
+    for (final entry in ['Tailscale','WARP','诊断','远程控制','备份与恢复','主题','设置','关于']) {
+      expect(find.text(entry), findsOneWidget, reason: entry);
+    }
+    for (final entry in ['Tailscale','WARP','诊断','远程控制','备份与恢复','主题','设置','关于']) {
       await tester.ensureVisible(find.text(entry)); await tester.pumpAndSettle();
       await tester.tap(find.text(entry));
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull, reason: entry);
-      if (entry == 'Rule Sets') expect(find.text('geoip-cn'), findsOneWidget);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull, reason: 'back from $entry');
+      expect(find.text('Tailscale'), findsOneWidget, reason: 'tools after $entry');
+    }
+
+    // Visual editor hangs off the profile page, as in rust-core.
+    await tester.tap(find.text('首页'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('test'));
+    await tester.pumpAndSettle();
+    expect(find.text('配置列表'), findsOneWidget);
+    await tester.ensureVisible(find.text('可视化编辑器'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('可视化编辑器'));
+    await tester.pumpAndSettle();
+    for (final entry in ['本地代理','策略组','代理集','规则集']) {
+      await tester.ensureVisible(find.text(entry, skipOffstage: false).first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(entry).first);
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull, reason: entry);
+      if (entry == '规则集') expect(find.text('geoip-cn'), findsOneWidget);
       await tester.binding.handlePopRoute();
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull, reason: 'back from $entry');

@@ -268,7 +268,7 @@ class _DnsRulesEditorState extends State<DnsRulesEditor> {
             Padding(
               padding: const EdgeInsets.only(bottom: 8),
               child: Surface(
-                color: material.Theme.of(context).colorScheme.surfaceContainer,
+                color: material.Theme.of(context).colorScheme.surfaceContainerLow,
                 child: material.ListTile(
                   title: Text('规则 ${entry.key + 1}'),
                   subtitle: Text(
@@ -298,7 +298,7 @@ class _DnsRulesEditorState extends State<DnsRulesEditor> {
         if(_disabledEntries.isNotEmpty)...[
           const SizedBox(height:18),
           const Text('已禁用（仅本机）',style:TextStyle(fontWeight:FontWeight.w600)),
-          for(final item in _disabledEntries)Padding(padding:const EdgeInsets.only(top:8),child:Surface(color:material.Theme.of(context).colorScheme.surfaceContainer,child:material.ListTile(
+          for(final item in _disabledEntries)Padding(padding:const EdgeInsets.only(top:8),child:Surface(color:material.Theme.of(context).colorScheme.surfaceContainerLow,child:material.ListTile(
             title:Text((jsonDecode(item['ruleJson']?.toString()??'{}') as Map)['action']?.toString()??'已禁用 DNS 规则'),
             subtitle:Text(item['remark']?.toString()??'',maxLines:2,overflow:TextOverflow.ellipsis),
             trailing:Wrap(children:[

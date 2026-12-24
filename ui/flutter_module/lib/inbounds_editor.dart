@@ -612,7 +612,7 @@ class _InboundsEditorState extends State<InboundsEditor> {
       const SizedBox(height:10),
       if(inbounds.isEmpty)const Text('暂无入站'),
       for(final entry in entries)Padding(padding:const EdgeInsets.only(bottom:8),
-        child:Surface(color:colors.surfaceContainer,child:material.ListTile(
+        child:Surface(color:colors.surfaceContainerLow,child:material.ListTile(
           title:Text(_summary(entry.value)),
           subtitle:Text('第 ${entry.key+1} 项 · 类型化字段编辑，未知字段保留'),
           trailing:Wrap(children:[

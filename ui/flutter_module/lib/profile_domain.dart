@@ -752,6 +752,7 @@ extension _SbrProfileDomain on _SbrHomePageState {
         onSaveServer: _saveDnsServer,
         onDeleteServer: _deleteDnsServer,
         onSaveContent: _saveDnsDocumentContent,
+        onOpenRules: () => unawaited(_openDnsRulesEditor()),
       );
     }
   
@@ -799,7 +800,7 @@ extension _SbrProfileDomain on _SbrHomePageState {
             ),
             const SizedBox(height: 10),
             Surface(
-              color: colors.surfaceContainer,
+              color: colors.surfaceContainerLow,
               child: Padding(
                 padding: const EdgeInsets.all(10),
                 child: material.TextField(

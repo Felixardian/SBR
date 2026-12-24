@@ -4,325 +4,650 @@ part of 'main.dart';
 // URL-test busy state lives outside _SbrHomePageState (main.dart is not
 // part of this change); entries are cleared when each probe finishes.
 final Set<String> _urlTestingGroups = <String>{};
-bool _urlTestingAll = false;
+bool _providerTab = false;
+SbrProvidersSnapshot? _providersSnapshot;
+bool _providersLoading = false;
+Object? _providersError;
+int? _providersProfileId;
+final Set<String> _providerBusy = <String>{};
+final Set<String> _expandedProviders = <String>{};
 
 extension _SbrProxyPage on _SbrHomePageState {
-    Future<void> _urlTestGroup(SbrProxyGroup group) async {
-      if (_urlTestingGroups.contains(group.tag)) return;
-      setState(() {
-        _urlTestingGroups.add(group.tag);
-        _error = null;
-      });
-      try {
-        await _bridge.urlTestGroup(group.tag);
-      } catch (error) {
-        if (mounted) setState(() => _error = error);
-      } finally {
-        _urlTestingGroups.remove(group.tag);
-        if (mounted) setState(() {});
+  Future<void> _urlTestGroup(SbrProxyGroup group) async {
+    if (_urlTestingGroups.contains(group.tag)) return;
+    setState(() {
+      _urlTestingGroups.add(group.tag);
+      _error = null;
+    });
+    try {
+      await _bridge.urlTestGroup(group.tag);
+    } catch (error) {
+      if (mounted) setState(() => _error = error);
+    } finally {
+      _urlTestingGroups.remove(group.tag);
+      if (mounted) setState(() {});
+    }
+  }
+
+  Future<void> _selectProxyNode(SbrProxyGroup group, SbrGroupItem item) async {
+    if (!group.selectable ||
+        item.tag == group.selected ||
+        _selectingNode != null)
+      return;
+    final selectionKey = '${group.tag}::${item.tag}';
+    setState(() {
+      _selectingNode = selectionKey;
+      _error = null;
+    });
+    try {
+      await _bridge.selectOutbound(group.tag, item.tag);
+    } catch (error) {
+      if (mounted) setState(() => _error = error);
+    } finally {
+      if (mounted && _selectingNode == selectionKey) {
+        setState(() => _selectingNode = null);
       }
     }
+  }
 
-    Future<void> _urlTestAll(List<SbrProxyGroup> groups) async {
-      final pending = groups
-          .where((group) => !_urlTestingGroups.contains(group.tag))
-          .toList(growable: false);
-      if (pending.isEmpty || _urlTestingAll) return;
-      setState(() {
-        _urlTestingAll = true;
-        _urlTestingGroups.addAll(pending.map((group) => group.tag));
-        _error = null;
-      });
-      try {
-        // Groups probe in parallel; one group's failure must not
-        // cancel the rest, so collect errors instead of Future.wait's
-        // fail-fast behaviour.
-        final errors = await Future.wait(pending.map((group) async {
-          try {
-            await _bridge.urlTestGroup(group.tag);
-            return null;
-          } catch (error) {
-            return error;
-          } finally {
-            _urlTestingGroups.remove(group.tag);
-            if (mounted) setState(() {});
+  // Stopped service: set a config group's default member by writing
+  // the profile document back under its revision guard.
+  Future<void> _setGroupDefault(String groupTag, String member) async {
+    final profileId = _snapshot?.profiles.selectedProfileId ?? -1;
+    final content = _configDocumentContent;
+    final revision = _configDocumentRevision;
+    if (profileId <= 0 || content == null || revision == null) return;
+    try {
+      final root = jsonDecode(content);
+      if (root is! Map) return;
+      final outbounds = root['outbounds'];
+      if (outbounds is List) {
+        for (final item in outbounds) {
+          if (item is Map && item['tag'] == groupTag) {
+            item['default'] = member;
           }
-        }));
-        final firstError = errors.whereType<Object>().firstOrNull;
-        if (firstError != null && mounted) {
-          setState(() => _error = firstError);
         }
+      }
+      await _bridge.saveProfileContent(
+        id: profileId,
+        content: const JsonEncoder.withIndent('  ').convert(root),
+        revision: revision,
+      );
+      _modeProfileId = null;
+      if (mounted) setState(() {});
+    } catch (error) {
+      if (mounted) setState(() => _error = error);
+    }
+  }
+
+  void _syncProviders(int profileId) {
+    if (_providersLoading || _providersProfileId == profileId) return;
+    _providersProfileId = profileId;
+    _providersLoading = true;
+    scheduleMicrotask(() async {
+      try {
+        final snapshot = await _bridge.getProvidersSnapshot(profileId);
+        if (mounted) {
+          setState(() {
+            _providersSnapshot = snapshot;
+            _providersError = null;
+          });
+        }
+      } catch (error) {
+        if (mounted) setState(() => _providersError = error);
       } finally {
-        _urlTestingAll = false;
+        _providersLoading = false;
         if (mounted) setState(() {});
       }
-    }
+    });
+  }
 
-    Future<void> _selectProxyNode(SbrProxyGroup group, SbrGroupItem item) async {
-      if (!group.selectable || item.tag == group.selected || _selectingNode != null) return;
-      final selectionKey = '${group.tag}::${item.tag}';
-      setState(() {
-        _selectingNode = selectionKey;
-        _error = null;
-      });
-      try {
-        await _bridge.selectOutbound(group.tag, item.tag);
-      } catch (error) {
-        if (mounted) setState(() => _error = error);
-      } finally {
-        if (mounted && _selectingNode == selectionKey) {
-          setState(() => _selectingNode = null);
-        }
-      }
+  Future<void> _refreshProvider(int profileId, String tag) async {
+    if (_providerBusy.contains(tag)) return;
+    setState(() => _providerBusy.add(tag));
+    try {
+      await _bridge.updateProvider(profileId: profileId, tag: tag);
+      _providersProfileId = null;
+      _syncProviders(profileId);
+    } catch (error) {
+      if (mounted) setState(() => _error = error);
+    } finally {
+      _providerBusy.remove(tag);
+      if (mounted) setState(() {});
     }
-    Widget _buildProxyGroups(dynamic colors, SbrHomeSnapshot? snapshot) {
-      final groups = snapshot?.groups.groups ?? const <SbrProxyGroup>[];
-      final running = snapshot?.runtimeStatus == 'Started';
-      const tints = [
-        Color(0xFF007AFF),
-        Color(0xFF34C759),
-        Color(0xFFFF9500),
-        Color(0xFFAF52DE),
-        Color(0xFFFF2D55),
-        Color(0xFF5AC8FA),
-      ];
-      Color delayColor(int delay) => delay <= 0
-          ? colors.onSurfaceVariant
-          : delay < 200
-              ? const Color(0xFF34C759)
-              : delay < 500
-                  ? const Color(0xFFFF9500)
-                  : const Color(0xFFFF3B30);
+  }
 
-      Widget nodeRow(SbrProxyGroup group, SbrGroupItem item, bool last) {
-        final selected = item.tag == group.selected;
-        final switching = _selectingNode == '${group.tag}::${item.tag}';
-        final testing =
-            _urlTestingGroups.contains(group.tag) && item.urlTestDelay <= 0;
-        return GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTap: group.selectable && _selectingNode == null
-              ? () => unawaited(_selectProxyNode(group, item))
-              : null,
-          child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-            decoration: BoxDecoration(
-              border: last
-                  ? null
-                  : Border(
-                      bottom: BorderSide(color: colors.outlineVariant)),
-            ),
-            child: Row(
-              children: [
-                Container(
-                  width: 22,
-                  height: 22,
-                  decoration: BoxDecoration(
-                    color: selected
-                        ? const Color(0xFF007AFF)
-                        : colors.surfaceContainerHigh,
-                    shape: BoxShape.circle,
-                  ),
-                  child: selected
-                      ? const Icon(material.Icons.check_rounded,
-                          color: material.Colors.white, size: 14)
-                      : null,
+  String _providerSubtitle(SbrProviderSummary provider) {
+    final parts = <String>[];
+    if (provider.nodeCount >= 0) parts.add('${provider.nodeCount} 节点');
+    if (provider.total > 0) {
+      parts.add(
+        '↑${_formatBytes(provider.upload)} ↓${_formatBytes(provider.download)} / ${_formatBytes(provider.total)}',
+      );
+    }
+    if (provider.expire > 0) {
+      final date = DateTime.fromMillisecondsSinceEpoch(provider.expire * 1000);
+      parts.add(
+        '到期 ${date.year}-${date.month.toString().padLeft(2, '0')}-${date.day.toString().padLeft(2, '0')}',
+      );
+    }
+    return parts.isEmpty ? provider.type : parts.join(' · ');
+  }
+
+  Widget _delayChip(dynamic colors, int delay) {
+    final color = delay < 200
+        ? const Color(0xFF34C759)
+        : delay < 500
+        ? const Color(0xFFFF9500)
+        : const Color(0xFFFF3B30);
+    return TonalChip(
+      label: '${delay}ms',
+      color: color.withValues(alpha: .15),
+      foregroundColor: color,
+    );
+  }
+
+  Widget _buildProxyGroups(dynamic colors, SbrHomeSnapshot? snapshot) {
+    final groups = snapshot?.groups.groups ?? const <SbrProxyGroup>[];
+    final running = snapshot?.runtimeStatus == 'Started';
+    final starting = snapshot?.runtimeStatus == 'Starting';
+    final profileId = snapshot?.profiles.selectedProfileId ?? -1;
+    _SbrDashboardPage(this)._syncModes(
+      snapshot?.profiles.profiles.where((p) => p.id == profileId).firstOrNull,
+    );
+    if (_providerTab && profileId > 0) _syncProviders(profileId);
+
+    // One grouped card from prism row Cards (press ink per row).
+    Widget groupedCard(List<Widget> rows) =>
+        _SbrMorePage(this)._groupCard(hairlineInset: 32, rows: rows);
+
+    Widget nodeRow({
+      required String title,
+      required String subtitle,
+      required bool selected,
+      required Widget trailing,
+      VoidCallback? onTap,
+    }) {
+      return _PressRow(
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 11),
+          child: Row(
+            children: [
+              SizedBox(
+                width: 20,
+                child: selected
+                    ? const Text(
+                        '✓',
+                        style: TextStyle(
+                          color: Color(0xFF007AFF),
+                          fontSize: 15,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      )
+                    : null,
+              ),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(color: colors.onSurface, fontSize: 15),
+                    ),
+                    if (subtitle.isNotEmpty)
+                      Text(
+                        subtitle,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: colors.onSurfaceVariant,
+                          fontSize: 12,
+                        ),
+                      ),
+                  ],
                 ),
-                const SizedBox(width: 11),
-                Expanded(
+              ),
+              const SizedBox(width: 8),
+              trailing,
+            ],
+          ),
+        ),
+      );
+    }
+
+    Widget groupHeader({
+      required String title,
+      required String subtitle,
+      required VoidCallback onToggle,
+      required VoidCallback onEdit,
+      String? actionLabel,
+      VoidCallback? onAction,
+      bool actionBusy = false,
+    }) {
+      return _PressRow(
+        onTap: onToggle,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 6, 8, 6),
+          child: Row(
+            children: [
+              Expanded(
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 7),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(item.tag,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                              color: colors.onSurface,
-                              fontSize: 14,
-                              fontWeight: selected
-                                  ? FontWeight.w700
-                                  : FontWeight.w500)),
-                      const SizedBox(height: 1),
-                      Text(item.displayType,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                              color: colors.onSurfaceVariant, fontSize: 11)),
+                      Text(
+                        title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(color: colors.onSurface, fontSize: 16),
+                      ),
+                      Text(
+                        subtitle,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: colors.onSurfaceVariant,
+                          fontSize: 13,
+                        ),
+                      ),
                     ],
                   ),
                 ),
-                const SizedBox(width: 8),
-                // Delay / state pinned to the right edge.
-                if (switching)
-                  Text('切换中…',
-                      style: TextStyle(
-                          color: colors.onSurfaceVariant, fontSize: 12))
-                else if (testing)
-                  Text('测速中',
-                      style: TextStyle(
-                          color: colors.onSurfaceVariant, fontSize: 12))
-                else if (item.urlTestDelay > 0)
-                  Text('${item.urlTestDelay} ms',
-                      style: TextStyle(
-                          color: delayColor(item.urlTestDelay),
-                          fontSize: 13,
-                          fontWeight: FontWeight.w600))
-                else
-                  Text(selected ? '当前' : '—',
-                      style: TextStyle(
-                          color: selected
-                              ? const Color(0xFF007AFF)
-                              : colors.onSurfaceVariant,
-                          fontSize: 12,
-                          fontWeight:
-                              selected ? FontWeight.w700 : FontWeight.w400)),
-              ],
-            ),
-          ),
-        );
-      }
-
-      return ListView(
-        key: const PageStorageKey('proxy-groups'),
-        padding: const EdgeInsets.fromLTRB(16, 10, 16, 24),
-        children: [
-          Row(
-            children: [
-              Expanded(
-                child: Text('代理',
-                    style: TextStyle(
-                        color: colors.onSurface,
-                        fontSize: 24,
-                        fontWeight: FontWeight.w800)),
               ),
-              material.TextButton.icon(
-                onPressed: running && groups.isNotEmpty && !_urlTestingAll
-                    ? () => unawaited(_urlTestAll(groups))
-                    : null,
-                icon: _urlTestingAll
-                    ? const SizedBox(
-                        width: 14,
-                        height: 14,
-                        child:
-                            material.CircularProgressIndicator(strokeWidth: 2))
-                    : const Icon(material.Icons.speed_rounded, size: 16),
-                label: Text(_urlTestingAll ? '测速中…' : '全部测速'),
+              if (actionLabel != null)
+                TextButton(
+                  onPressed: actionBusy ? null : onAction,
+                  child: Text(actionBusy ? '测速中…' : actionLabel),
+                ),
+              TextButton(
+                onPressed: onEdit,
+                child: const Text('⋯', style: TextStyle(fontSize: 18)),
               ),
             ],
           ),
-          const SizedBox(height: 4),
-          Text(running ? '点节点切换，延迟靠右显示。' : '启动服务后可测速；点节点切换。',
-              style:
-                  TextStyle(color: colors.onSurfaceVariant, fontSize: 12)),
-          const SizedBox(height: 14),
-          if (snapshot == null || groups.isEmpty)
-            _SbrMorePage(this)._emptyPanel(
-                snapshot?.groups.isLoading == true ? '正在读取代理组…' : '暂无代理组',
-                colors)
-          else
-            for (var gi = 0; gi < groups.length; gi++) ...[
-              Builder(builder: (context) {
-                final group = groups[gi];
-                final expanded = _expandedGroups.contains(group.tag);
-                final testing = _urlTestingGroups.contains(group.tag);
-                return Container(
-                  decoration: BoxDecoration(
-                    color: colors.surfaceContainer,
-                    borderRadius: BorderRadius.circular(20),
+        ),
+      );
+    }
+
+    void openGroupsEditor() {
+      _moreReturnTab = 2;
+      setState(() => _selectedTab = 3);
+      unawaited(_SbrMorePage(this)._openMoreRoute('groups'));
+    }
+
+    void openProvidersEditor() {
+      _moreReturnTab = 2;
+      setState(() => _selectedTab = 3);
+      unawaited(_SbrMorePage(this)._openMoreRoute('providers'));
+    }
+
+    final children = <Widget>[
+      Text(
+        '代理',
+        style: TextStyle(
+          color: colors.onSurface,
+          fontSize: 34,
+          fontWeight: FontWeight.w700,
+        ),
+      ),
+      const SizedBox(height: 10),
+      SegmentedControl<bool>(
+        segments: const [(false, '代理'), (true, '提供商')],
+        value: _providerTab,
+        onChanged: (value) => setState(() => _providerTab = value),
+      ),
+      const SizedBox(height: 12),
+    ];
+
+    if (!_providerTab) {
+      if ((running || starting) && groups.isEmpty) {
+        children.add(
+          _SbrDashboardPage(this)._card(
+            colors,
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  snapshot?.groups.isLoading == true || starting
+                      ? '正在加载代理组…'
+                      : '服务运行中，但未收到代理组',
+                  style: TextStyle(color: colors.onSurface, fontSize: 16),
+                ),
+                Padding(
+                  padding: const EdgeInsets.only(top: 6),
+                  child: Text(
+                    snapshot?.groups.isLoading == true || starting
+                        ? '内核启动后自动显示'
+                        : '内核连接可能已断开，可重试；仍无结果请重启服务或查看日志',
+                    style: TextStyle(
+                      color: colors.onSurfaceVariant,
+                      fontSize: 13,
+                    ),
                   ),
-                  child: Column(
+                ),
+                const SizedBox(height: 10),
+                ElasticPress(
+                  child: Card(
+                    onPressed: _connect,
+                    radius: 999,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 8,
+                    ),
+                    child: Text(
+                      '重试',
+                      style: TextStyle(color: colors.onSurface),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            padding: const EdgeInsets.all(16),
+          ),
+        );
+      } else if (groups.isNotEmpty) {
+        for (final group in groups) {
+          final expanded = _expandedGroups.contains(group.tag);
+          final testing = _urlTestingGroups.contains(group.tag);
+          children.add(
+            groupedCard([
+              groupHeader(
+                title: group.tag,
+                subtitle: group.selected,
+                onToggle: () => setState(() {
+                  if (!_expandedGroups.add(group.tag)) {
+                    _expandedGroups.remove(group.tag);
+                  }
+                }),
+                onEdit: openGroupsEditor,
+                actionLabel: '测速',
+                actionBusy: testing,
+                onAction: running
+                    ? () => unawaited(_urlTestGroup(group))
+                    : null,
+              ),
+              if (expanded)
+                for (final item in group.items)
+                  nodeRow(
+                    title: item.tag,
+                    subtitle: item.displayType,
+                    selected: item.tag == group.selected,
+                    trailing: _selectingNode == '${group.tag}::${item.tag}'
+                        ? Text(
+                            '切换中…',
+                            style: TextStyle(
+                              color: colors.onSurfaceVariant,
+                              fontSize: 12,
+                            ),
+                          )
+                        : testing && item.urlTestDelay <= 0
+                        ? Text(
+                            '测速中',
+                            style: TextStyle(
+                              color: colors.onSurfaceVariant,
+                              fontSize: 12,
+                            ),
+                          )
+                        : item.urlTestDelay > 0
+                        ? _delayChip(colors, item.urlTestDelay)
+                        : const SizedBox.shrink(),
+                    onTap: group.selectable && _selectingNode == null
+                        ? () => unawaited(_selectProxyNode(group, item))
+                        : null,
+                  ),
+            ]),
+          );
+          children.add(const SizedBox(height: 12));
+        }
+      } else if (_configGroups.isEmpty) {
+        children.add(
+          groupedCard([
+            _SbrMorePage(
+              this,
+            )._formRow(colors, '暂无策略组，在可视化编辑器添加', '', chevron: false),
+          ]),
+        );
+      } else {
+        // Stopped: config-defined groups, tap member sets default.
+        for (final group in _configGroups) {
+          final tag = group['tag']?.toString() ?? '';
+          final type = group['type']?.toString() ?? '';
+          final defaultMember = group['default']?.toString() ?? '';
+          final members = (group['outbounds'] as List? ?? const [])
+              .whereType<String>()
+              .toList();
+          final providerRefs = (group['providers'] as List? ?? const [])
+              .whereType<String>()
+              .toList();
+          final expanded = _expandedGroups.contains(tag);
+          children.add(
+            groupedCard([
+              groupHeader(
+                title: tag,
+                subtitle: [
+                  type,
+                  defaultMember,
+                ].where((v) => v.isNotEmpty).join(' · '),
+                onToggle: () => setState(() {
+                  if (!_expandedGroups.add(tag)) {
+                    _expandedGroups.remove(tag);
+                  }
+                }),
+                onEdit: openGroupsEditor,
+              ),
+              if (expanded) ...[
+                if (members.isEmpty &&
+                    providerRefs.isEmpty &&
+                    group['use_all_providers'] != true)
+                  _SbrMorePage(
+                    this,
+                  )._formRow(colors, '暂无成员，点 ⋯ 编辑添加', '', chevron: false),
+                for (final member in members)
+                  nodeRow(
+                    title: member,
+                    subtitle: '',
+                    selected: member == defaultMember,
+                    trailing: Text(
+                      '设为默认',
+                      style: TextStyle(
+                        color: colors.onSurfaceVariant,
+                        fontSize: 12,
+                      ),
+                    ),
+                    onTap: () => unawaited(_setGroupDefault(tag, member)),
+                  ),
+                for (final ref in providerRefs)
+                  _SbrMorePage(this)._formRow(colors, ref, '代理集 · 启动后显示节点'),
+                if (group['use_all_providers'] == true)
+                  _SbrMorePage(this)._formRow(colors, '全部代理集', '启动后显示节点'),
+              ],
+            ]),
+          );
+          children.add(const SizedBox(height: 12));
+        }
+      }
+    } else {
+      children.add(
+        groupedCard([
+          _SbrMorePage(this)._formRow(
+            colors,
+            '＋ 添加代理集',
+            '',
+            labelColor: colors.primary,
+            chevron: false,
+            onTap: profileId > 0 ? openProvidersEditor : null,
+          ),
+        ]),
+      );
+      children.add(const SizedBox(height: 12));
+      if (profileId <= 0) {
+        children.add(_SbrMorePage(this)._emptyPanel('请先创建并选择一个配置。', colors));
+      } else if (_providersLoading && _providersSnapshot == null) {
+        children.add(_SbrMorePage(this)._emptyPanel('正在读取代理集…', colors));
+      } else if (_providersError != null && _providersSnapshot == null) {
+        children.add(
+          _SbrMorePage(this)._emptyPanel('代理集读取失败：$_providersError', colors),
+        );
+      } else {
+        final providers =
+            _providersSnapshot?.providers ?? const <SbrProviderSummary>[];
+        for (final provider in providers) {
+          final expanded = _expandedProviders.contains(provider.tag);
+          final nodes = <(SbrProxyGroup, SbrGroupItem)>[];
+          final seen = <String>{};
+          for (final group in groups) {
+            for (final item in group.items) {
+              if (item.tag.startsWith('${provider.tag}/') &&
+                  seen.add(item.tag)) {
+                nodes.add((group, item));
+              }
+            }
+          }
+          children.add(
+            groupedCard([
+              _PressRow(
+                onTap: () => setState(() {
+                  if (!_expandedProviders.add(provider.tag)) {
+                    _expandedProviders.remove(provider.tag);
+                  }
+                }),
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 8, 8, 8),
+                  child: Row(
                     children: [
-                      GestureDetector(
-                        behavior: HitTestBehavior.opaque,
-                        onTap: () => setState(() {
-                          if (!_expandedGroups.add(group.tag)) {
-                            _expandedGroups.remove(group.tag);
-                          }
-                        }),
+                      Expanded(
                         child: Padding(
-                          padding: const EdgeInsets.fromLTRB(14, 12, 8, 12),
-                          child: Row(
+                          padding: const EdgeInsets.symmetric(vertical: 4),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              Container(
-                                width: 36,
-                                height: 36,
-                                decoration: BoxDecoration(
-                                  color: tints[gi % tints.length],
-                                  shape: BoxShape.circle,
-                                ),
-                                child: const Icon(
-                                    material.Icons.alt_route_rounded,
-                                    color: material.Colors.white,
-                                    size: 18),
-                              ),
-                              const SizedBox(width: 11),
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text(group.tag,
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: TextStyle(
-                                            color: colors.onSurface,
-                                            fontSize: 15,
-                                            fontWeight: FontWeight.w700)),
-                                    const SizedBox(height: 2),
-                                    Text(
-                                        _SbrMorePage(this)
-                                            ._groupSummary(group),
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: TextStyle(
-                                            color: colors.onSurfaceVariant,
-                                            fontSize: 11)),
-                                  ],
+                              Text(
+                                provider.tag,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  color: colors.onSurface,
+                                  fontSize: 16,
                                 ),
                               ),
-                              material.TextButton(
-                                onPressed: running && !testing
-                                    ? () => unawaited(_urlTestGroup(group))
-                                    : null,
-                                child: Text(testing ? '测速中…' : '测速'),
+                              Text(
+                                _providerSubtitle(provider),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  color: colors.onSurfaceVariant,
+                                  fontSize: 12,
+                                ),
                               ),
-                              Icon(
-                                expanded
-                                    ? material.Icons.expand_less_rounded
-                                    : material.Icons.expand_more_rounded,
-                                color: colors.onSurfaceVariant,
-                                size: 20,
-                              ),
+                              if (provider.total > 0) ...[
+                                const SizedBox(height: 6),
+                                ClipRRect(
+                                  borderRadius: BorderRadius.circular(999),
+                                  child: LinearProgressIndicator(
+                                    value:
+                                        ((provider.upload + provider.download) /
+                                                provider.total)
+                                            .clamp(0.0, 1.0),
+                                    minHeight: 5,
+                                    backgroundColor: colors.outlineVariant,
+                                  ),
+                                ),
+                              ],
                             ],
                           ),
                         ),
                       ),
-                      if (expanded) ...[
-                        Container(height: 1, color: colors.outlineVariant),
-                        for (var i = 0; i < group.items.length; i++)
-                          nodeRow(group, group.items[i],
-                              i == group.items.length - 1),
-                      ],
+                      TextButton(
+                        onPressed: _providerBusy.contains(provider.tag)
+                            ? null
+                            : () => unawaited(
+                                _refreshProvider(profileId, provider.tag),
+                              ),
+                        child: Text(
+                          _providerBusy.contains(provider.tag) ? '刷新中…' : '刷新',
+                        ),
+                      ),
+                      TextButton(
+                        onPressed: openProvidersEditor,
+                        child: const Text('⋯', style: TextStyle(fontSize: 18)),
+                      ),
                     ],
                   ),
-                );
-              }),
-              const SizedBox(height: 10),
-            ],
-        ],
-      );
-    }
-
-
-    Future<void> _updateThemeSetting(String key, Object value) async {
-      final current = _themeSettings;
-      if (current == null) return;
-      setState(() { _themeSettings = {...current, key: value}; _error = null; });
-      try {
-        await _bridge.updateThemeSettings({key: value});
-        final fresh = await _bridge.getThemeSettings();
-        if (mounted) setState(() => _themeSettings = fresh);
-      } catch (error) {
-        if (mounted) setState(() { _themeSettings = current; _error = error; });
+                ),
+              ),
+              if (expanded) ...[
+                if (nodes.isNotEmpty)
+                  for (final (group, item) in nodes)
+                    nodeRow(
+                      title: item.tag.substring(provider.tag.length + 1),
+                      subtitle: '${group.tag} · ${item.displayType}',
+                      selected: item.tag == group.selected,
+                      trailing: item.urlTestDelay > 0
+                          ? _delayChip(colors, item.urlTestDelay)
+                          : const SizedBox.shrink(),
+                      onTap: group.selectable && _selectingNode == null
+                          ? () => unawaited(_selectProxyNode(group, item))
+                          : null,
+                    )
+                else ...[
+                  if (provider.url.isNotEmpty)
+                    _SbrMorePage(this)._formRow(colors, '链接', provider.url),
+                  if (provider.updatedAt > 0)
+                    _SbrMorePage(this)._formRow(colors, '更新于', () {
+                      final d = DateTime.fromMillisecondsSinceEpoch(
+                        provider.updatedAt,
+                      );
+                      return '${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')} ${d.hour.toString().padLeft(2, '0')}:${d.minute.toString().padLeft(2, '0')}';
+                    }()),
+                  _SbrMorePage(this)._formRow(
+                    colors,
+                    running ? '节点在代理组内显示' : '启动后显示节点',
+                    '',
+                    chevron: false,
+                  ),
+                ],
+              ],
+            ]),
+          );
+          children.add(const SizedBox(height: 12));
+        }
       }
     }
+
+    return ListView(
+      key: const PageStorageKey('proxy-groups'),
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 28),
+      children: children,
+    );
+  }
+
+  Future<void> _updateThemeSetting(String key, Object value) async {
+    final current = _themeSettings;
+    if (current == null) return;
+    setState(() {
+      _themeSettings = {...current, key: value};
+      _error = null;
+    });
+    try {
+      await _bridge.updateThemeSettings({key: value});
+      final fresh = await _bridge.getThemeSettings();
+      if (mounted) {
+        setState(() {
+          _themeSettings = fresh;
+          _toolsThemeMode = fresh['mode'] as String?;
+        });
+      }
+    } catch (error) {
+      if (mounted) {
+        setState(() {
+          _themeSettings = current;
+          _error = error;
+        });
+      }
+    }
+  }
 }

@@ -258,7 +258,7 @@ class _RouteRulesEditorState extends State<RouteRulesEditor> {
       if (_rules.isEmpty) const Text('暂无路由规则')
       else for (var index = 0; index < _rules.length; index++)
         if (_rules[index] is Map)
-          Padding(padding: const EdgeInsets.only(bottom: 8), child: Surface(color: colors.surfaceContainer, child: material.ListTile(
+          Padding(padding: const EdgeInsets.only(bottom: 8), child: Surface(color: colors.surfaceContainerLow, child: material.ListTile(
             title: Text('规则 ${index + 1}'),
             subtitle: Text(_summary(Map<String, dynamic>.from(_rules[index] as Map)), maxLines: 2, overflow: TextOverflow.ellipsis),
             trailing: Wrap(children: [
@@ -271,13 +271,13 @@ class _RouteRulesEditorState extends State<RouteRulesEditor> {
             onTap: widget.saving ? null : () => _mutate(index),
           )))
         else
-          Padding(padding: const EdgeInsets.only(bottom: 8), child: Surface(color: colors.surfaceContainer, child: ListRow(
+          Padding(padding: const EdgeInsets.only(bottom: 8), child: Surface(color: colors.surfaceContainerLow, child: ListRow(
             title: Text('保留的非对象项 #${index + 1}'), subtitle: Text(jsonEncode(_rules[index]), maxLines: 2, overflow: TextOverflow.ellipsis),
           ))),
       if(_disabledEntries.isNotEmpty)...[
         const SizedBox(height:18),
         const Text('已禁用（仅本机）',style:TextStyle(fontWeight:FontWeight.w600)),
-        for(final item in _disabledEntries)Padding(padding:const EdgeInsets.only(top:8),child:Surface(color:colors.surfaceContainer,child:material.ListTile(
+        for(final item in _disabledEntries)Padding(padding:const EdgeInsets.only(top:8),child:Surface(color:colors.surfaceContainerLow,child:material.ListTile(
           title:Text((jsonDecode(item['ruleJson']?.toString()??'{}') as Map)['action']?.toString()??'已禁用规则'),
           subtitle:Text(item['remark']?.toString()??'',maxLines:2,overflow:TextOverflow.ellipsis),
           trailing:Wrap(children:[

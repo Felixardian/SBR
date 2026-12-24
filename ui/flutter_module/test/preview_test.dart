@@ -1,12 +1,16 @@
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sbr_flutter_ui/bridge/sbr_bridge.dart';
+import 'package:prism_ui/prism_ui.dart' as prism;
 import 'package:sbr_flutter_ui/main.dart';
 
 void main() {
   testWidgets('Preview shell: dock, config entry, switch, tools/settings', (
     tester,
   ) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
     final calls = <MethodCall>[];
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(const MethodChannel(sbrMethodChannelName), (
@@ -29,6 +33,17 @@ void main() {
             case 'service.start':
             case 'service.stop':
               return true;
+            case 'theme.snapshot':
+              return {'mode': 'system'};
+            case 'about.snapshot':
+              return {'schemaVersion': 1, 'appVersion': '2.0.0-rusttest.34'};
+            case 'traffic.snapshot':
+              return {
+                'schemaVersion': 1,
+                'period': 'today',
+                'available': false,
+                'stats': null,
+              };
             case 'connections.start':
             case 'connections.stop':
             case 'logs.start':
@@ -47,62 +62,66 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 1));
 
-    // Home: config name top-left, Rule capsule, start switch,
-    // four full-screen entries, no exit IPs while stopped.
+    // Home (rust-core): profile capsule, power switch, status card,
+    // outbound mode capsules, list card, info tiles; no exit IPs
+    // while stopped, dock has only 首页/代理/工具.
     expect(find.text('首页'), findsWidgets);
     expect(find.text('尚未选择配置'), findsOneWidget);
-    expect(find.text('Rule'), findsOneWidget);
+    expect(find.text('状态'), findsOneWidget);
     expect(find.text('未运行'), findsOneWidget);
-    for (final label in ['规则', 'DNS', '连接', '日志']) {
+    expect(find.text('规则'), findsWidgets);
+    for (final label in ['DNS', '流量统计', '日志', '本地节点', '网络']) {
       expect(find.text(label), findsOneWidget, reason: label);
     }
-    await tester.tap(find.bySemanticsLabel('启动代理服务'));
+    expect(find.text('设置'), findsNothing);
+    await tester.tap(find.byType(prism.Switch));
     await tester.pumpAndSettle();
     expect(calls.any((call) => call.method == 'service.start'), isTrue);
 
-    // Dock is 首页/代理/工具/设置; config list opens from home name.
-    expect(find.text('代理'), findsOneWidget);
+    // Dock is 首页/代理/工具; config list opens from home capsule.
+    expect(find.text('代理'), findsWidgets);
     expect(find.text('工具'), findsOneWidget);
-    expect(find.text('设置'), findsOneWidget);
     await tester.tap(find.text('尚未选择配置'));
     await tester.pumpAndSettle();
-    expect(find.text('配置管理'), findsOneWidget);
+    expect(find.text('配置列表'), findsOneWidget);
     expect(find.text('暂无配置'), findsOneWidget);
+    expect(find.text('从 URL 下载'), findsOneWidget);
+    expect(find.text('可视化编辑器'), findsOneWidget);
+    expect(find.text('复制当前配置'), findsOneWidget);
     await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
     expect(find.text('尚未选择配置'), findsOneWidget);
 
-    await tester.tap(find.text('代理'));
+    await tester.tap(find.text('代理').last);
     await tester.pumpAndSettle();
-    expect(find.text('全部测速'), findsOneWidget);
-    expect(find.text('暂无代理组'), findsOneWidget);
+    expect(find.text('提供商'), findsOneWidget);
+    expect(find.text('暂无策略组，在可视化编辑器添加'), findsOneWidget);
+    await tester.tap(find.text('提供商'));
+    await tester.pumpAndSettle();
+    expect(find.text('＋ 添加代理集'), findsOneWidget);
 
     await tester.tap(find.text('工具'));
     await tester.pumpAndSettle();
-    expect(find.text('连接管理'), findsOneWidget);
-    expect(find.text('运行日志'), findsOneWidget);
+    for (final entry in [
+      'Tailscale',
+      'WARP',
+      '诊断',
+      '远程控制',
+      '备份与恢复',
+      '主题',
+      '设置',
+      '关于',
+    ]) {
+      expect(find.text(entry), findsOneWidget, reason: entry);
+    }
+    expect(find.text('跟随系统'), findsOneWidget);
 
-    await tester.tap(find.text('连接管理'));
+    await tester.tap(find.text('设置'));
     await tester.pumpAndSettle();
-    expect(find.text('活动连接（0 / 0）'), findsOneWidget);
-    expect(find.text('暂无匹配连接'), findsOneWidget);
+    expect(tester.takeException(), isNull);
     await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
-    expect(find.text('连接管理'), findsOneWidget);
-    expect(find.text('运行日志'), findsOneWidget);
-
-    await tester.tap(find.text('运行日志'));
-    await tester.pumpAndSettle();
-    expect(find.text('日志（0） · 配置级别 Info'), findsOneWidget);
-    expect(find.text('暂无匹配日志'), findsOneWidget);
-    await tester.binding.handlePopRoute();
-    await tester.pumpAndSettle();
-
-    await tester.tap(find.text('设置').last);
-    await tester.pumpAndSettle();
-    expect(find.text('系统设置'), findsOneWidget);
-    expect(find.text('主题与外观'), findsOneWidget);
-    expect(find.text('配置管理'), findsOneWidget);
+    expect(find.text('Tailscale'), findsOneWidget);
 
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(
