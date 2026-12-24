@@ -288,6 +288,16 @@ class CommandClient internal constructor(
         SingBoxNative.nativeUrlTest(localHandle(), group)
     }
 
+    fun fetchViaOutbound(outbound: String, url: String): String {
+        // Blocking in the kernel; callers run this on IO threads.
+        return SingBoxNative.nativeFetchViaOutbound(localHandle(), outbound, url)
+    }
+
+    fun fetchRouted(url: String): String {
+        // Blocking in the kernel; callers run this on IO threads.
+        return SingBoxNative.nativeFetchRouted(localHandle(), url)
+    }
+
     fun setClashMode(mode: String) {
         SingBoxNative.nativeSetClashMode(localHandle(), mode)
     }

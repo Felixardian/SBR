@@ -29,8 +29,7 @@ import java.util.Date
  * (scripts/emulator-interop/run.py). It exists so CI can import a
  * complete profile and start/reload/stop the real VPN service
  * without UI automation, while traffic itself is generated from
- * `adb shell` (a different uid, so it really enters the TUN; this
- * app is excluded from its own VPN).
+ * `adb shell` (a different uid, so it really enters the TUN).
  *
  * Actions (adb shell am broadcast -n <pkg>/...EmulatorInteropReceiver):
  *  - INTEROP_APPLY  --es name <label> --es config_b64 <base64 json>

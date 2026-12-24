@@ -249,11 +249,19 @@ internal class PlatformCallbacksAdapter(
 
     override fun openTun(tag: String, optionsJson: String): Int {
         val options = parseTunOptions(optionsJson)
-        // VPNService returns a dup'd fd whose ownership transfers to
-        // the kernel; BoxService keeps and closes the original
-        // ParcelFileDescriptor, so the two closes cannot race on the
-        // same fd number.
-        return platform.openTun(options)
+        // VPNService returns the ParcelFileDescriptor's fd;
+        // the kernel dups it and owns only the dup, while
+        // BoxService keeps and closes the original handle.
+        // Log the failure here: the JNI callback swallows
+        // the exception into a bare code 1, which made
+        // restart-after-stop failures undiagnosable.
+        return try {
+            platform.openTun(options)
+        } catch (error: Throwable) {
+            Log.e("RustCore", "openTun failed tag=$tag", error)
+            RustCore.dispatchLog(2, "rust-core: openTun failed: ${error.message}")
+            throw error
+        }
     }
 
     override fun getInterfacesJson(): String? = runCatching {

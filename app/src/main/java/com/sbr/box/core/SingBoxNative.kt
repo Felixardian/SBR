@@ -206,6 +206,20 @@ object SingBoxNative {
     fun nativeUrlTest(handle: Long, group: String): String =
         callString("service.urlTest", serviceParams(handle).put("group", group))
 
+    /** GET [url] through the named outbound/group's current leaf. */
+    fun nativeFetchViaOutbound(handle: Long, outbound: String, url: String): String =
+        callString(
+            "service.fetchViaOutbound",
+            serviceParams(handle).put("outbound", outbound).put("url", url),
+        )
+
+    /** GET [url] through the actual route rules. */
+    fun nativeFetchRouted(handle: Long, url: String): String =
+        callString(
+            "service.fetchRouted",
+            serviceParams(handle).put("url", url),
+        )
+
     fun nativeSetClashMode(handle: Long, mode: String) =
         callVoid("service.setClashMode", serviceParams(handle).put("mode", mode))
 
