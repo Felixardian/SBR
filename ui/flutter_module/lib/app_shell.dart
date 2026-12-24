@@ -65,20 +65,41 @@ class SbrApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final lightTheme = ThemeData(
-      colorScheme: ColorScheme.fromSeed(
-        seedColor: const Color(0xFF397FE8),
-        brightness: Brightness.light,
-        style: ColorStyle.soft,
-      ),
-    );
-    final darkTheme = ThemeData(
-      colorScheme: ColorScheme.fromSeed(
-        seedColor: const Color(0xFF6CA9FF),
-        brightness: Brightness.dark,
-        style: ColorStyle.soft,
-      ),
-    );
+    // Preview (Stash) palette: light #F2F2F7 + white cards,
+    // dark pure black + deep-grey cards. Explicit schemes so
+    // seeded colours cannot drift surfaces back to blue-grey.
+    final lightTheme = ThemeData(colorScheme: const ColorScheme(
+      brightness: Brightness.light,
+      primary: Color(0xFF007AFF), onPrimary: Color(0xFFFFFFFF),
+      primaryContainer: Color(0xFFE3F0FF), onPrimaryContainer: Color(0xFF004A99),
+      secondary: Color(0xFF8E8E93), onSecondary: Color(0xFFFFFFFF),
+      tertiary: Color(0xFFFF9500), onTertiary: Color(0xFFFFFFFF),
+      error: Color(0xFFFF3B30), onError: Color(0xFFFFFFFF),
+      surface: Color(0xFFF2F2F7), onSurface: Color(0xFF1C1C1E),
+      surfaceContainerLowest: Color(0xFFFFFFFF),
+      surfaceContainerLow: Color(0xFFFFFFFF),
+      surfaceContainer: Color(0xFFFFFFFF),
+      surfaceContainerHigh: Color(0xFFE9E9EE),
+      surfaceContainerHighest: Color(0xFFDCDCE2),
+      onSurfaceVariant: Color(0xFF8A8A8E),
+      outline: Color(0xFFC7C7CC), outlineVariant: Color(0xFFE5E5EA),
+    ));
+    final darkTheme = ThemeData(colorScheme: const ColorScheme(
+      brightness: Brightness.dark,
+      primary: Color(0xFF0A84FF), onPrimary: Color(0xFFFFFFFF),
+      primaryContainer: Color(0xFF12365C), onPrimaryContainer: Color(0xFFB9D8FF),
+      secondary: Color(0xFF98989F), onSecondary: Color(0xFF000000),
+      tertiary: Color(0xFFFF9F0A), onTertiary: Color(0xFF000000),
+      error: Color(0xFFFF453A), onError: Color(0xFFFFFFFF),
+      surface: Color(0xFF000000), onSurface: Color(0xFFFFFFFF),
+      surfaceContainerLowest: Color(0xFF1C1C1E),
+      surfaceContainerLow: Color(0xFF1C1C1E),
+      surfaceContainer: Color(0xFF1C1C1E),
+      surfaceContainerHigh: Color(0xFF2C2C2E),
+      surfaceContainerHighest: Color(0xFF3A3A3C),
+      onSurfaceVariant: Color(0xFF98989F),
+      outline: Color(0xFF48484A), outlineVariant: Color(0xFF2C2C2E),
+    ));
 
     return PrismApp(
       title: 'Singbox R',

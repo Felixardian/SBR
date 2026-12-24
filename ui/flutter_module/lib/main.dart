@@ -56,6 +56,9 @@ class _SbrHomePageState extends State<SbrHomePage> {
   Object? _trafficError;
   bool _trafficLoading = true;
   String? _moreRoute;
+  // Dock 工具/设置 both live on internal tab 3; remembers which
+  // list a sub-page returns to so back stays stepwise.
+  bool _moreFromSettings = false;
   SbrConnectionsSnapshot? _connections;
   WireMap? _remoteSnapshot;
   WireMap? _stunSnapshot;
@@ -260,71 +263,45 @@ class _SbrHomePageState extends State<SbrHomePage> {
     // prism_ui ships no home/document/swap glyph, so those are drawn
     // on the same 24 grid: body shapes fill when selected, details
     // become cutouts, lines gain weight.
+    // Preview dock: 首页/代理/工具/设置. Internal tabs keep .32
+    // meaning (0 home, 1 profiles, 2 proxy, 3 more); profiles is
+    // reached from the home config name, 工具/设置 share tab 3.
     const destinations = [
-      NavigationDockDestination(
-        label: '首页',
-        glyph: Glyph([
-          GlyphPolyline([
-            GlyphVertex(12, 4, 1),
-            GlyphVertex(19, 10.5, 1),
-            GlyphVertex(19, 20, 1.5),
-            GlyphVertex(5, 20, 1.5),
-            GlyphVertex(5, 10.5, 1),
-          ], closed: true),
-          GlyphPolyline([
-            GlyphVertex(10, 20),
-            GlyphVertex(10, 14.5, 1),
-            GlyphVertex(14, 14.5, 1),
-            GlyphVertex(14, 20),
-          ], role: GlyphRole.detail),
-        ]),
-      ),
-      NavigationDockDestination(
-        label: '配置',
-        glyph: Glyph([
-          GlyphBox(6, 3.5, 18, 20.5, 2.5),
-          GlyphPolyline([
-            GlyphVertex(9, 9),
-            GlyphVertex(15, 9),
-          ], role: GlyphRole.detail),
-          GlyphPolyline([
-            GlyphVertex(9, 13),
-            GlyphVertex(15, 13),
-          ], role: GlyphRole.detail),
-        ]),
-      ),
-      NavigationDockDestination(
-        label: '代理',
-        glyph: Glyph([
-          GlyphPolyline([
-            GlyphVertex(4, 8),
-            GlyphVertex(17, 8),
-          ], role: GlyphRole.line),
-          GlyphPolyline([
-            GlyphVertex(14, 5),
-            GlyphVertex(17.5, 8, 0.4),
-            GlyphVertex(14, 11),
-          ], role: GlyphRole.line),
-          GlyphPolyline([
-            GlyphVertex(20, 16),
-            GlyphVertex(7, 16),
-          ], role: GlyphRole.line),
-          GlyphPolyline([
-            GlyphVertex(10, 13),
-            GlyphVertex(6.5, 16, 0.4),
-            GlyphVertex(10, 19),
-          ], role: GlyphRole.line),
-        ]),
-      ),
-      NavigationDockDestination(
-        label: '更多',
-        glyph: Glyph([
-          GlyphCircle(5, 12, 1.65, role: GlyphRole.line, solid: true),
-          GlyphCircle(12, 12, 1.65, role: GlyphRole.line, solid: true),
-          GlyphCircle(19, 12, 1.65, role: GlyphRole.line, solid: true),
-        ]),
-      ),
+      NavigationDockDestination(label: '首页', glyph: Glyph([
+        GlyphPolyline([GlyphVertex(12, 4, 1), GlyphVertex(19, 10.5, 1),
+          GlyphVertex(19, 20, 1.5), GlyphVertex(5, 20, 1.5),
+          GlyphVertex(5, 10.5, 1)], closed: true),
+        GlyphPolyline([GlyphVertex(10, 20), GlyphVertex(10, 14.5, 1),
+          GlyphVertex(14, 14.5, 1), GlyphVertex(14, 20)], role: GlyphRole.detail),
+      ])),
+      NavigationDockDestination(label: '代理', glyph: Glyph([
+        GlyphPolyline([GlyphVertex(4, 8), GlyphVertex(17, 8)], role: GlyphRole.line),
+        GlyphPolyline([GlyphVertex(14, 5), GlyphVertex(17.5, 8, 0.4),
+          GlyphVertex(14, 11)], role: GlyphRole.line),
+        GlyphPolyline([GlyphVertex(20, 16), GlyphVertex(7, 16)], role: GlyphRole.line),
+        GlyphPolyline([GlyphVertex(10, 13), GlyphVertex(6.5, 16, 0.4),
+          GlyphVertex(10, 19)], role: GlyphRole.line),
+      ])),
+      NavigationDockDestination(label: '工具', glyph: Glyph([
+        GlyphBox(4, 4, 10.5, 10.5, 2), GlyphBox(13.5, 4, 20, 10.5, 2),
+        GlyphBox(4, 13.5, 10.5, 20, 2), GlyphBox(13.5, 13.5, 20, 20, 2),
+      ])),
+      NavigationDockDestination(label: '设置', glyph: Glyph([
+        GlyphCircle(12, 12, 3.2, role: GlyphRole.detail),
+        GlyphPolyline([GlyphVertex(12, 3.5), GlyphVertex(12, 6)], role: GlyphRole.line),
+        GlyphPolyline([GlyphVertex(12, 18), GlyphVertex(12, 20.5)], role: GlyphRole.line),
+        GlyphPolyline([GlyphVertex(3.5, 12), GlyphVertex(6, 12)], role: GlyphRole.line),
+        GlyphPolyline([GlyphVertex(18, 12), GlyphVertex(20.5, 12)], role: GlyphRole.line),
+        GlyphPolyline([GlyphVertex(6, 6), GlyphVertex(7.8, 7.8)], role: GlyphRole.line),
+        GlyphPolyline([GlyphVertex(16.2, 16.2), GlyphVertex(18, 18)], role: GlyphRole.line),
+        GlyphPolyline([GlyphVertex(18, 6), GlyphVertex(16.2, 7.8)], role: GlyphRole.line),
+        GlyphPolyline([GlyphVertex(7.8, 16.2), GlyphVertex(6, 18)], role: GlyphRole.line),
+      ])),
     ];
+    final dockIndex = switch (_selectedTab) {
+      0 || 1 => 0, 2 => 1, _ => _moreFromSettings ? 3 : 2,
+    };
+
 
     return PopScope<Object?>(
       // Keep the embedded Flutter route alive. Android back is forwarded by
@@ -338,8 +315,10 @@ class _SbrHomePageState extends State<SbrHomePage> {
       child: SafeArea(
         child: Column(
           children: [
+            // Home/proxy carry their own preview top row.
+            if (_editingProfile != null || (_selectedTab != 0 && _selectedTab != 2))
             Padding(
-              padding: const EdgeInsets.fromLTRB(22, 18, 22, 14),
+              padding: const EdgeInsets.fromLTRB(20, 14, 20, 8),
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.center,
                 children: [
@@ -351,9 +330,9 @@ class _SbrHomePageState extends State<SbrHomePage> {
                           (_routeRulesEditorMode ? '路由规则' : (_dnsRulesEditorMode ? 'DNS 规则' : (_dnsEditorMode ? 'DNS' : (_generalEditorMode ? '通用设置' : _editingProfile?.name)))) ??
                               (_selectedTab == 3 && _moreRoute != null
                                   ? (_moreRoute == 'connections' ? '连接管理' : (_moreRoute == 'logs' ? '运行日志' : (_moreRoute == 'providers' ? '节点订阅' : '规则集')))
-                                  : destinations[_selectedTab].label),
+                                  : (_selectedTab == 1 ? '配置' : (_moreFromSettings ? '设置' : '工具'))),
                           style: const TextStyle(
-                            fontSize: 28,
+                            fontSize: 24,
                             fontWeight: FontWeight.w700,
                           ),
                         ),
@@ -374,15 +353,6 @@ class _SbrHomePageState extends State<SbrHomePage> {
                       onPressed: _profileDocumentSaving ? null : _SbrProfileDomain(this)._closeProfileEditor,
                       icon: const Icon(material.Icons.arrow_back),
                     )
-                  else if (_selectedTab == 0)
-                    GestureDetector(
-                      onTap: _connect,
-                      child: Padding(
-                        padding: const EdgeInsets.all(8),
-                        child: Text('刷新',
-                            style: TextStyle(color: colors.primary)),
-                      ),
-                    ),
                 ],
               ),
             ),
@@ -408,13 +378,16 @@ class _SbrHomePageState extends State<SbrHomePage> {
             if (_editingProfile == null)
               NavigationDock(
                 destinations: destinations,
-                selectedIndex: _selectedTab,
+                selectedIndex: dockIndex,
                 onSelected: (i) {
-                  if (i != 3 && _moreRoute != null) {
+                  if (_moreRoute != null) {
                     unawaited(_SbrMorePage(this)._stopMoreRoute(_moreRoute!));
                     _moreRoute = null;
                   }
-                  setState(() => _selectedTab = i);
+                  setState(() {
+                    _moreFromSettings = i == 3;
+                    _selectedTab = switch (i) { 0 => 0, 1 => 2, _ => 3 };
+                  });
                 },
               ),
           ],

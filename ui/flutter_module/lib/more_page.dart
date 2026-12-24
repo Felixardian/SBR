@@ -23,7 +23,7 @@ extension _SbrMorePage on _SbrHomePageState {
           onChanged: (value) => unawaited(_SbrProxyPage(this)._updateThemeSetting(key, value)),
         );
       return material.ListView(padding: const EdgeInsets.all(16), children: [
-        material.ListTile(leading: const material.Icon(material.Icons.chevron_left), title: const Text('更多功能'),
+        material.ListTile(leading: const material.Icon(material.Icons.chevron_left), title: Text(_moreFromSettings ? '设置' : '工具'),
           onTap: () => setState(() => _moreRoute = null)),
         const Text('外观', style: TextStyle(fontWeight: FontWeight.w600)),
         material.Card(child: Column(children: [
@@ -106,7 +106,7 @@ extension _SbrMorePage on _SbrHomePageState {
         final profileId = _snapshot?.profiles.selectedProfileId ?? -1;
         if (const {'backup', 'tailscale', 'warp'}.contains(_moreRoute) && profileId <= 0) {
           return ListView(padding: const EdgeInsets.all(20), children: [
-            GestureDetector(onTap: () => setState(() => _moreRoute = null), child: const Text('‹ 更多功能')),
+            GestureDetector(onTap: () => setState(() => _moreRoute = null), child: Text(_moreFromSettings ? '‹ 设置' : '‹ 工具')),
             _emptyPanel('请先创建并选择一个配置。', colors),
           ]);
         }
@@ -131,7 +131,7 @@ extension _SbrMorePage on _SbrHomePageState {
         final profileId = _snapshot?.profiles.selectedProfileId ?? -1;
         if (profileId <= 0) {
           return ListView(padding: const EdgeInsets.all(20), children: [
-            GestureDetector(onTap: () => setState(() => _moreRoute = null), child: const Text('‹ 更多功能')),
+            GestureDetector(onTap: () => setState(() => _moreRoute = null), child: Text(_moreFromSettings ? '‹ 设置' : '‹ 工具')),
             _emptyPanel('请先创建并选择一个配置。', colors),
           ]);
         }
@@ -183,7 +183,7 @@ extension _SbrMorePage on _SbrHomePageState {
         return ListView(
           padding: const EdgeInsets.all(20),
           children: [
-            GestureDetector(onTap: () { unawaited(_stopMoreRoute('connections')); setState(() => _moreRoute = null); }, child: const Text('‹ 更多功能')),
+            GestureDetector(onTap: () { unawaited(_stopMoreRoute('connections')); setState(() => _moreRoute = null); }, child: Text(_moreFromSettings ? '‹ 设置' : '‹ 工具')),
             TextField(onChanged: (value) => setState(() => _connectionQuery = value), decoration: const InputDecoration(hintText: '搜索主机、出站、规则或应用')),
             const SizedBox(height: 8),
             material.Material(
@@ -228,7 +228,7 @@ extension _SbrMorePage on _SbrHomePageState {
         return ListView(
           padding: const EdgeInsets.all(20),
           children: [
-            GestureDetector(onTap: () { unawaited(_stopMoreRoute('logs')); setState(() => _moreRoute = null); }, child: const Text('‹ 更多功能')),
+            GestureDetector(onTap: () { unawaited(_stopMoreRoute('logs')); setState(() => _moreRoute = null); }, child: Text(_moreFromSettings ? '‹ 设置' : '‹ 工具')),
             TextField(onChanged: (value) => setState(() => _logQuery = value), decoration: const InputDecoration(hintText: '搜索日志内容或级别')),
             Row(children: [
               Expanded(child: material.Material(
@@ -275,11 +275,47 @@ extension _SbrMorePage on _SbrHomePageState {
           ],
         );
       }
+      if (_moreFromSettings) {
+        Widget row(IconData icon, Color tint, String title, String subtitle, VoidCallback onTap) =>
+          GestureDetector(behavior: HitTestBehavior.opaque, onTap: onTap,
+            child: Padding(padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+              child: Row(children: [
+                Container(width: 32, height: 32,
+                  decoration: BoxDecoration(color: tint, shape: BoxShape.circle),
+                  child: Icon(icon, color: material.Colors.white, size: 17)),
+                const SizedBox(width: 11),
+                Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text(title, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
+                  const SizedBox(height: 2),
+                  Text(subtitle, style: TextStyle(color: colors.onSurfaceVariant, fontSize: 12)),
+                ])),
+                Icon(material.Icons.chevron_right_rounded, color: colors.onSurfaceVariant, size: 19),
+              ])));
+        return ListView(
+          key: const PageStorageKey('settings-home'),
+          padding: const EdgeInsets.fromLTRB(16, 4, 16, 28),
+          children: [
+            Surface(color: colors.surfaceContainer, child: Column(children: [
+              row(material.Icons.tune_rounded, const Color(0xFF8E8E93), '系统设置',
+                '服务模式、通知、系统代理与 Root 重定向', () => unawaited(_openMoreRoute('settings'))),
+              const material.Divider(height: 1, indent: 57),
+              row(material.Icons.palette_rounded, const Color(0xFFAF52DE), '主题与外观',
+                '主题模式、配色、玻璃栏与触觉反馈', () => unawaited(_openMoreRoute('theme'))),
+              const material.Divider(height: 1, indent: 57),
+              row(material.Icons.description_rounded, const Color(0xFF007AFF), '配置管理',
+                '配置切换、导入与编辑', () => setState(() => _selectedTab = 1)),
+              const material.Divider(height: 1, indent: 57),
+              row(material.Icons.info_rounded, const Color(0xFF34C759), '关于',
+                '应用版本、内核版本与项目仓库', () => unawaited(_openMoreRoute('about'))),
+            ])),
+          ],
+        );
+      }
       return ListView(
         key: const PageStorageKey('more'),
-        padding: const EdgeInsets.fromLTRB(20, 8, 20, 28),
+        padding: const EdgeInsets.fromLTRB(16, 4, 16, 28),
         children: [
-          _sectionLabel('更多功能', colors),
+          _sectionLabel('工具', colors),
           const SizedBox(height: 10),
           Surface(
             color: colors.surfaceContainer,
