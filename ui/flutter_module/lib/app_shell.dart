@@ -58,13 +58,23 @@ class _QrScannerPageState extends material.State<_QrScannerPage> {
   );
 }
 
-void main() {
-  // Graphics memory governance (.51, device Graphics 371MB):
-  // the default ImageCache allows 100MB of decoded bitmaps;
-  // this UI only decodes 96px app icons, so cap it hard.
+/// Graphics memory governance (.51, device Graphics 371MB):
+/// the default ImageCache allows 100MB of decoded bitmaps;
+/// this UI only decodes 96px app icons, so cap it hard.
+///
+/// MUST ensureInitialized() first: .51 accessed
+/// PaintingBinding.instance before runApp() created the
+/// binding, checkInstance threw on the null instance, main()
+/// died before runApp and the app would not open at all.
+void configureGraphicsMemoryCache() {
+  WidgetsFlutterBinding.ensureInitialized();
   final imageCache = PaintingBinding.instance.imageCache;
   imageCache.maximumSize = 128;
   imageCache.maximumSizeBytes = 16 << 20;
+}
+
+void main() {
+  configureGraphicsMemoryCache();
   // Never leave a release build on the blank grey ErrorWidget: show
   // the failure so a grey page is diagnosable from a screenshot.
   ErrorWidget.builder = (details) => material.Material(
