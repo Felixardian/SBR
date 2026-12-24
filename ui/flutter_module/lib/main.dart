@@ -18,6 +18,7 @@ import 'package:sbr_flutter_ui/dns_editor.dart';
 import 'package:sbr_flutter_ui/dns_rules_editor.dart';
 import 'package:sbr_flutter_ui/inbounds_editor.dart';
 import 'package:sbr_flutter_ui/route_rules_editor.dart';
+import 'package:sbr_flutter_ui/section_editor.dart';
 import 'package:sbr_flutter_ui/providers_page.dart';
 import 'package:sbr_flutter_ui/rulesets_page.dart';
 import 'package:sbr_flutter_ui/nodes_page.dart';
@@ -80,6 +81,7 @@ class _SbrHomePageState extends State<SbrHomePage> {
   bool _dnsRulesEditorMode = false;
   bool _inboundsEditorMode = false;
   bool _routeRulesEditorMode = false;
+  String? _sectionEditorMode;
   SbrProfileDocument? _profileDocument;
   TextEditingController? _profileEditorController;
   bool _profileDocumentLoading = false;
@@ -426,7 +428,12 @@ class _SbrHomePageState extends State<SbrHomePage> {
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
                                 Text(
-                                  (_routeRulesEditorMode
+                                  (_sectionEditorMode != null
+                                          ? _SbrProfileDomain(this)
+                                                ._sectionTitle(
+                                                  _sectionEditorMode!,
+                                                )
+                                          : (_routeRulesEditorMode
                                           ? '路由规则'
                                           : (_dnsRulesEditorMode
                                                 ? 'DNS 规则'
@@ -435,7 +442,7 @@ class _SbrHomePageState extends State<SbrHomePage> {
                                                       : (_generalEditorMode
                                                             ? '通用设置'
                                                             : _editingProfile
-                                                                  ?.name)))) ??
+                                                                  ?.name))))) ??
                                       switch (_moreRoute) {
                                         'connections' => '连接管理',
                                         'logs' => '运行日志',
@@ -481,7 +488,11 @@ class _SbrHomePageState extends State<SbrHomePage> {
                         child: KeyedSubtree(
                           key: ValueKey('$_selectedTab:$_moreRoute'),
                           child: _editingProfile != null
-                              ? (_routeRulesEditorMode
+                              ? (_sectionEditorMode != null
+                                    ? _SbrProfileDomain(
+                                        this,
+                                      )._buildSectionEditor(colors)
+                                    : (_routeRulesEditorMode
                                     ? _SbrProfileDomain(
                                         this,
                                       )._buildRouteRulesEditor(colors)
@@ -509,7 +520,7 @@ class _SbrHomePageState extends State<SbrHomePage> {
                                                                 this,
                                                               )._buildProfileEditor(
                                                                 colors,
-                                                              ))))))
+                                                              )))))))
                               : _selectedTab == 0
                               ? _SbrDashboardPage(
                                   this,

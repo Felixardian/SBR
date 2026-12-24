@@ -599,6 +599,7 @@ extension _SbrProfileDomain on _SbrHomePageState {
         _dnsRulesEditorMode = false;
         _inboundsEditorMode = false;
         _routeRulesEditorMode = false;
+        _sectionEditorMode = null;
         _profileDocument = null;
         _profileEditorController = null;
         _profileDocumentError = null;
@@ -651,6 +652,103 @@ extension _SbrProfileDomain on _SbrHomePageState {
       }
     }
   
+
+    static const _sections = <String, (String, bool)>{
+      'endpoints': ('端点', true),
+      'http_clients': ('HTTP 客户端', true),
+      'ntp': ('NTP', false),
+      'certificate': ('证书', false),
+      'certificate_providers': ('证书提供商', true),
+      'services': ('服务', true),
+      'network_namespaces': ('网络命名空间', true),
+    };
+
+    String _sectionTitle(String section) =>
+        _sections[section]?.$1 ?? section;
+
+    Future<void> _openSectionEditor(String section) async {
+      final snapshot = _snapshot;
+      final profiles = snapshot?.profiles.profiles ?? const <SbrProfileSummary>[];
+      final profile = profiles.where((item) => item.id == snapshot?.profiles.selectedProfileId).firstOrNull;
+      if (profile == null) return;
+      _profileEditorController?.dispose();
+      setState(() {
+        _editingProfile = profile;
+        _generalEditorMode = false;
+        _dnsEditorMode = false;
+        _dnsRulesEditorMode = false;
+        _inboundsEditorMode = false;
+        _routeRulesEditorMode = false;
+        _sectionEditorMode = section;
+        _profileDocument = null;
+        _profileEditorController = null;
+        _profileDocumentLoading = true;
+        _profileDocumentSaving = false;
+        _profileDocumentError = null;
+      });
+      try {
+        final document = await _bridge.getProfileDocument(profile.id);
+        if (!mounted || _editingProfile?.id != profile.id || _sectionEditorMode != section) return;
+        setState(() {
+          _profileDocument = document;
+          _profileDocumentLoading = false;
+        });
+      } catch (error) {
+        if (!mounted || _editingProfile?.id != profile.id) return;
+        setState(() {
+          _profileDocumentError = error;
+          _profileDocumentLoading = false;
+        });
+      }
+    }
+
+    Future<void> _saveSectionContent(String content) async {
+      final profile = _editingProfile;
+      final document = _profileDocument;
+      final section = _sectionEditorMode;
+      if (profile == null || document == null || section == null || _profileDocumentSaving) return;
+      setState(() {
+        _profileDocumentSaving = true;
+        _profileDocumentError = null;
+      });
+      try {
+        final profiles = await _bridge.saveProfileContent(
+          id: profile.id, content: content, revision: document.revision,
+        );
+        if (!mounted) return;
+        if (_snapshot != null) setState(() => _snapshot = _snapshot!.copyWith(profiles: profiles));
+        final refreshed = await _bridge.getProfileDocument(profile.id);
+        if (!mounted || _editingProfile?.id != profile.id || _sectionEditorMode != section) return;
+        setState(() {
+          _profileDocument = refreshed;
+          _profileDocumentSaving = false;
+        });
+      } catch (error) {
+        if (!mounted) return;
+        setState(() {
+          _profileDocumentError = error;
+          _profileDocumentSaving = false;
+        });
+      }
+    }
+
+    Widget _buildSectionEditor(dynamic colors) {
+      final document = _profileDocument;
+      final section = _sectionEditorMode!;
+      if (_profileDocumentLoading) return _SbrMorePage(this)._emptyPanel('正在读取配置文件…', colors);
+      if (document == null) return _SbrMorePage(this)._emptyPanel('无法读取配置文件', colors);
+      final spec = _sections[section]!;
+      return TopLevelSectionEditor(
+        key: ValueKey('section-$section-' + document.revision),
+        content: document.formatted,
+        saving: _profileDocumentSaving,
+        section: section,
+        title: spec.$1,
+        isList: spec.$2,
+        onSave: _saveSectionContent,
+      );
+    }
+
     Widget _buildGeneralEditor(dynamic colors) {
       final document = _profileDocument;
       if (_profileDocumentLoading) return _SbrMorePage(this)._emptyPanel('正在读取配置文件…', colors);

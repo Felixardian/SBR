@@ -140,9 +140,18 @@ internal class BoxProfiles(
         }
         val root = JSONObject(previous)
         val allowed = setOf(
-            "log.level", "log.timestamp", "route.final",
-            "route.auto_detect_interface", "route.default_domain_resolver",
-            "experimental.clash_api.default_mode", "experimental.cache_file.enabled",
+            "log.level", "log.timestamp", "log.disabled", "log.output",
+            "dns.final", "dns.strategy", "dns.disable_cache", "dns.disable_expire",
+            "dns.independent_cache", "dns.reverse_mapping", "dns.client_subnet",
+            "route.final", "route.auto_detect_interface",
+            "route.default_domain_resolver", "route.default_interface",
+            "route.override_android_vpn",
+            "experimental.clash_api.default_mode",
+            "experimental.clash_api.external_controller",
+            "experimental.clash_api.external_ui", "experimental.clash_api.secret",
+            "experimental.v2ray_api.listen",
+            "experimental.cache_file.enabled", "experimental.cache_file.path",
+            "experimental.cache_file.cache_id",
             "experimental.cache_file.store_fakeip", "experimental.cache_file.store_rdrc",
         )
         fields.forEach { (path, value) ->

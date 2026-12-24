@@ -957,6 +957,45 @@ extension _SbrMorePage on _SbrHomePageState {
             style: TextStyle(color: colors.onSurfaceVariant, fontSize: 13),
           ),
         ),
+        _groupTitle(colors, '高级'),
+        _groupCard(
+          hairlineInset: 58,
+          rows: [
+            for (final entry in const [
+              ('endpoints', '端点', material.Icons.hub_rounded),
+              ('http_clients', 'HTTP 客户端', material.Icons.http_rounded),
+              ('ntp', 'NTP', material.Icons.schedule_rounded),
+              ('certificate', '证书', material.Icons.verified_user_rounded),
+              (
+                'certificate_providers',
+                '证书提供商',
+                material.Icons.workspace_premium_rounded,
+              ),
+              ('services', '服务', material.Icons.dns_rounded),
+              (
+                'network_namespaces',
+                '网络命名空间',
+                material.Icons.account_tree_rounded,
+              ),
+            ])
+              _iconRow(
+                colors,
+                entry.$3,
+                const Color(0xFF8E8E93),
+                entry.$2,
+                onTap: () => unawaited(
+                  _SbrProfileDomain(this)._openSectionEditor(entry.$1),
+                ),
+              ),
+          ],
+        ),
+        Padding(
+          padding: const EdgeInsets.only(left: 4, top: 6),
+          child: Text(
+            '端点、HTTP 客户端、NTP、证书与证书提供商、服务、网络命名空间。',
+            style: TextStyle(color: colors.onSurfaceVariant, fontSize: 13),
+          ),
+        ),
       ],
     );
   }
