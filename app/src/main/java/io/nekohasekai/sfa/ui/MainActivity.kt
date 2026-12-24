@@ -188,6 +188,20 @@ class MainActivity : FlutterFragmentActivity() {
     }
 
 
+    // Memory pressure: drop host-side icon PNG cache (Dart side
+    // clears its decoded bitmaps via didHaveMemoryPressure).
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level >= TRIM_MEMORY_RUNNING_LOW) {
+            io.nekohasekai.sfa.flutter.AppIconCache.clear()
+        }
+    }
+
+    override fun onLowMemory() {
+        super.onLowMemory()
+        io.nekohasekai.sfa.flutter.AppIconCache.clear()
+    }
+
     override fun onDestroy() {
         backCallback.remove()
         super.onDestroy()

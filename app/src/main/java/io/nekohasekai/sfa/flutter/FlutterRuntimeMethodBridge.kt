@@ -136,6 +136,11 @@ internal object AppIconCache {
     }
     private val missing = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
 
+    fun clear() {
+        synchronized(cache) { cache.clear() }
+        missing.clear()
+    }
+
     fun appInfo(context: android.content.Context, packageName: String): Map<String, Any?> {
         val label = runCatching {
             val pm = context.packageManager

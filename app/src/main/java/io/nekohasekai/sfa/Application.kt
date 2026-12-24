@@ -13,7 +13,6 @@ import android.os.PowerManager
 import android.util.Log
 import androidx.core.content.getSystemService
 import androidx.work.WorkManager
-import com.google.mlkit.common.MlKit
 import io.nekohasekai.libbox.Libbox
 import io.nekohasekai.libbox.SetupOptions
 import io.nekohasekai.sfa.bg.AppChangeReceiver
@@ -47,7 +46,11 @@ class Application : Application() {
 
     override fun onCreate() {
         super.onCreate()
-        runCatching { MlKit.initialize(this) }.onFailure { Log.w("Application", "mlkit init: ${it.message}") }
+        // MLKit is NOT initialized here (.51 memory governance):
+        // eager init paid model/runtime cost in every process
+        // start, including pure VPN background. The scanner
+        // plugin creates its BarcodeScanning client lazily on
+        // first scan, which initializes MLKit then.
         AppLifecycleObserver.register(this)
 
 //        Seq.setContext(this)

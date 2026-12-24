@@ -43,7 +43,8 @@ class SbrHomePage extends StatefulWidget {
   State<SbrHomePage> createState() => _SbrHomePageState();
 }
 
-class _SbrHomePageState extends State<SbrHomePage> {
+class _SbrHomePageState extends State<SbrHomePage>
+    with WidgetsBindingObserver {
   final SbrBridgeClient _bridge = SbrBridgeClient();
   final SbrSequenceGate _sequenceGate = SbrSequenceGate();
   StreamSubscription<SbrBridgeEvent>? _events;
@@ -102,6 +103,7 @@ class _SbrHomePageState extends State<SbrHomePage> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     unawaited(_connect());
     unawaited(_bridge.getThemeSettings().then((settings) {
       final accent = settings['accentIndex'] as int?;
@@ -204,8 +206,21 @@ class _SbrHomePageState extends State<SbrHomePage> {
         : '${value.toStringAsFixed(1)} ${units[unit]}';
   }
 
-  Future<(Uint8List?, String)> _appIcon(String packageName) =>
-      _appIcons.putIfAbsent(packageName, () => _bridge.getAppInfo(packageName));
+  // Bounded LRU (was unbounded): each entry holds the icon PNG
+  // bytes; 128 entries match the host cache and stay a few MB.
+  Future<(Uint8List?, String)> _appIcon(String packageName) {
+    final hit = _appIcons.remove(packageName);
+    if (hit != null) {
+      _appIcons[packageName] = hit;
+      return hit;
+    }
+    final future = _bridge.getAppInfo(packageName);
+    _appIcons[packageName] = future;
+    while (_appIcons.length > 128) {
+      _appIcons.remove(_appIcons.keys.first);
+    }
+    return future;
+  }
 
   Future<void> _loadMemory() async {
     try {
@@ -261,6 +276,10 @@ class _SbrHomePageState extends State<SbrHomePage> {
                   bytes,
                   width: size,
                   height: size,
+                  // Decode at tile resolution, not source size:
+                  // full-size decodes were retained by ImageCache.
+                  cacheWidth: 96,
+                  cacheHeight: 96,
                   fit: BoxFit.cover,
                   gaplessPlayback: true,
                 );
@@ -402,8 +421,27 @@ class _SbrHomePageState extends State<SbrHomePage> {
     }
   }
 
+  // System memory pressure / backgrounding: drop decoded icon
+  // bitmaps and cached icon bytes; they refetch on demand.
+  // Graphics buffers were the dominant PSS share on device.
+  @override
+  void didHaveMemoryPressure() {
+    PaintingBinding.instance.imageCache.clear();
+    PaintingBinding.instance.imageCache.clearLiveImages();
+    _appIcons.clear();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.hidden) {
+      PaintingBinding.instance.imageCache.clear();
+    }
+  }
+
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _uptimeTimer?.cancel();
     _uptimeTimer = null;
     _uptimeStartedAt = null;
