@@ -1120,6 +1120,13 @@ class SbrBridgeClient {
     return map ?? const {};
   }
 
+  /// Clear releasable caches (host icons, kernel caches, logs).
+  Future<WireMap> clearMemoryCaches() async {
+    final map =
+        await _methods.invokeMapMethod<String, Object?>('app.memoryClear');
+    return map ?? const {};
+  }
+
   Future<void> startLogs() async {
     await _methods.invokeMethod<bool>('logs.start');
   }

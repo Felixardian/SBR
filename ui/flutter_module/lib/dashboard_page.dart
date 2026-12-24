@@ -922,7 +922,12 @@ extension _SbrDashboardPage on _SbrHomePageState {
     final total = (_traffic?.totalUp ?? 0) + (_traffic?.totalDown ?? 0);
     return ListView(
       key: const PageStorageKey('traffic'),
-      padding: const EdgeInsets.fromLTRB(16, 4, 16, 28),
+      padding: EdgeInsets.fromLTRB(
+        16,
+        MediaQuery.viewPaddingOf(context).top + 8,
+        16,
+        28,
+      ),
       children: [
         Row(
           children: [
@@ -1053,6 +1058,12 @@ extension _SbrDashboardPage on _SbrHomePageState {
     );
   }
 
+  String _trafficAxisLabel(String label, int index, int count) {
+    final step = count > 14 ? 4 : (count > 7 ? 2 : 1);
+    if (index % step != 0 && index != count - 1) return '';
+    return _trafficPeriod == 'today' ? '$label时' : label;
+  }
+
   Widget _trafficDetails(dynamic colors) {
     final traffic = _traffic!;
     final buckets = traffic.buckets;
@@ -1063,9 +1074,7 @@ extension _SbrDashboardPage on _SbrHomePageState {
     const categories = ['APP', 'HOST', 'POLICY'];
     final rows = traffic
         .ranking(categories[_trafficRankTab])
-        .where(
-          (r) => r.name.trim().isNotEmpty && r.name.toLowerCase() != 'unknown',
-        )
+        .where((r) => r.name.trim().isNotEmpty)
         .take(10)
         .toList();
     final rankTotal = rows.fold<int>(0, (sum, r) => sum + r.up + r.down);
@@ -1090,25 +1099,7 @@ extension _SbrDashboardPage on _SbrHomePageState {
                 ),
                 const SizedBox(height: 12),
                 SizedBox(
-                  height: 64,
-                  child: Semantics(
-                    label: '流量趋势图',
-                    child: LineChart(
-                      values: [
-                        for (final b in buckets)
-                          (b.proxy + b.direct).toDouble(),
-                      ],
-                      revision: buckets.length,
-                      capacity: buckets.length < 2 ? 2 : buckets.length,
-                      minScale: 1,
-                      color: colors.primary,
-                      baselineRatio: 0.9,
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 8),
-                SizedBox(
-                  height: 72,
+                  height: 120,
                   child: Row(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
@@ -1152,12 +1143,21 @@ extension _SbrDashboardPage on _SbrHomePageState {
                                   ),
                                 ),
                                 const SizedBox(height: 5),
+                                // Sparse axis labels: 24 hourly
+                                // labels squeezed into unreadable
+                                // digits; show every 4th (today)
+                                // or every 5th day (month).
                                 Text(
-                                  bucket.label,
+                                  _trafficAxisLabel(
+                                    bucket.label,
+                                    buckets.indexOf(bucket),
+                                    buckets.length,
+                                  ),
                                   maxLines: 1,
-                                  overflow: TextOverflow.clip,
+                                  overflow: TextOverflow.visible,
+                                  softWrap: false,
                                   style: TextStyle(
-                                    fontSize: 12,
+                                    fontSize: 11,
                                     color: colors.onSurfaceVariant,
                                   ),
                                 ),
@@ -1223,7 +1223,9 @@ extension _SbrDashboardPage on _SbrHomePageState {
                       children: [
                         _appIconTile(
                           colors,
-                          _trafficRankTab == 0 ? rows[i].name : '',
+                          _trafficRankTab == 0 && rows[i].name != 'unknown'
+                              ? rows[i].name
+                              : '',
                           fallbackLetter: rows[i].name.characters.first
                               .toUpperCase(),
                           activeDot: false,
@@ -1239,7 +1241,11 @@ extension _SbrDashboardPage on _SbrHomePageState {
                                   builder: (context, snapshot) {
                                     final label = snapshot.data?.$2 ?? '';
                                     return Text(
-                                      label.isEmpty ? rows[i].name : label,
+                                      rows[i].name == 'unknown'
+                                          ? '未知应用'
+                                          : (label.isEmpty
+                                                ? rows[i].name
+                                                : label),
                                       maxLines: 1,
                                       overflow: TextOverflow.ellipsis,
                                       style: TextStyle(
@@ -1319,39 +1325,105 @@ extension _SbrDashboardPage on _SbrHomePageState {
     );
   }
 
-  // Memory detail: RSS kinds / PSS / native heap / Java heap, whole process.
-  Widget _buildMemoryPage(dynamic colors) {
-    final rows = <(String, String, int, String)>[
-      ('RSS', '常驻内存', _memoryBytes('rss'), '整个进程实际占用的物理内存（含内核）'),
-      ('RssAnon', '匿名页', _memoryBytes('rssAnon'), '堆、栈等独占内存，内核主要在这块'),
-      ('RssFile', '文件映射', _memoryBytes('rssFile'), '库与文件映射，紧张时可回收'),
-      ('RssShmem', '共享内存', _memoryBytes('rssShmem'), '与其他进程共享的页'),
-      ('PSS', '比例占用', _memoryBytes('pss'), '含图形缓冲与换出页，可大于 RSS'),
-      ('PSS Native', '原生部分', _memoryBytes('pssNative'), 'PSS 中的原生代码与堆'),
-      ('PSS Dalvik', 'Java 部分', _memoryBytes('pssDalvik'), 'PSS 中的 Java/Kotlin 堆'),
-      ('PSS Other', '其他部分', _memoryBytes('pssOther'), 'PSS 中的图形等其他缓冲'),
-      ('Graphics', '图形缓冲', _memoryBytes('graphics'), 'GPU/图形缓冲（不在 RSS 内）'),
-      ('Swap', '换出页', _memoryBytes('swap'), '被压进 zRAM 的换出页（不在 RSS 内）'),
-      (
-        '原生堆',
-        'Native Heap',
-        _memoryBytes('nativeHeap'),
-        '已分配 / 总量 ${_formatBytes(_memoryBytes('nativeHeapTotal'))}',
+  // Memory page (FlClash structure, full-screen): total RSS +
+  // red curve, cleanup broom, rule/shared-buffer card,
+  // expandable diagnostics, script & network group (kernel
+  // stats, estimates labelled), process memory group.
+  int? _kernelStat(String key) {
+    final value = _memoryInfo?['kernel_$key'];
+    return value is int ? value : null;
+  }
+
+  Widget _memoryRow(dynamic colors, String label, String value) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 14),
+      child: Row(
+        children: [
+          Expanded(
+            child: Text(
+              label,
+              style: TextStyle(color: colors.onSurface, fontSize: 16),
+            ),
+          ),
+          Text(
+            value,
+            style: TextStyle(
+              color: colors.onSurface,
+              fontSize: 16,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+        ],
       ),
-      (
-        'Java 堆',
-        'Java Heap',
-        _memoryBytes('javaHeap'),
-        '已用 / 上限 ${_formatBytes(_memoryBytes('javaHeapMax'))}',
-      ),
-    ];
-    final maxValue = rows.fold<int>(
-      1,
-      (m, r) => r.$3 > m ? r.$3 : m,
     );
+  }
+
+  Widget _memoryGroup(
+    dynamic colors,
+    String title,
+    List<(String, String)> rows,
+  ) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(4, 20, 4, 10),
+          child: Text(
+            title,
+            style: TextStyle(
+              color: colors.onSurfaceVariant,
+              fontSize: 15,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+        ),
+        Card(
+          inert: true,
+          radius: 24,
+          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 2),
+          child: Column(
+            children: [
+              for (var i = 0; i < rows.length; i++) ...[
+                if (i > 0) const Divider(height: 1),
+                _memoryRow(colors, rows[i].$1, rows[i].$2),
+              ],
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  String _statCount(String key) {
+    final value = _kernelStat(key);
+    return value == null ? '未提供' : '$value';
+  }
+
+  String _statPair(String usedKey, String capKey) {
+    final used = _kernelStat(usedKey);
+    final cap = _kernelStat(capKey);
+    if (used == null) return '未提供';
+    return cap == null ? '$used' : '$used / $cap';
+  }
+
+  String _statBytes(String key) {
+    final value = _kernelStat(key);
+    return value == null ? '未提供' : _formatBytes(value);
+  }
+
+  Widget _buildMemoryPage(dynamic colors) {
+    _syncMemoryTimer();
+    final rss = _memoryBytes('rss');
+    final rssMb = rss / (1024 * 1024);
+    final kernelRunning = _memoryInfo?['kernelRunning'] == true;
     return ListView(
       key: const PageStorageKey('memory'),
-      padding: const EdgeInsets.fromLTRB(16, 4, 16, 28),
+      padding: EdgeInsets.fromLTRB(
+        16,
+        MediaQuery.viewPaddingOf(context).top + 8,
+        16,
+        28,
+      ),
       children: [
         Row(
           children: [
@@ -1361,145 +1433,343 @@ extension _SbrDashboardPage on _SbrHomePageState {
                 _moreRoute = null;
                 _selectedTab = _moreReturnTab;
                 _moreReturnTab = 3;
+                _syncMemoryTimer();
                 unawaited(_loadMemory());
               }),
               child: Container(
-                width: 40,
-                height: 40,
+                width: 44,
+                height: 44,
                 decoration: BoxDecoration(
                   color: colors.surfaceBright,
                   shape: BoxShape.circle,
                 ),
                 child: Icon(
-                  material.Icons.chevron_left_rounded,
+                  material.Icons.close_rounded,
                   size: 22,
                   color: colors.onSurface,
                 ),
               ),
             ),
-            const SizedBox(width: 12),
-            Text(
-              '内存信息',
-              style: TextStyle(
-                color: colors.onSurface,
-                fontSize: 20,
-                fontWeight: FontWeight.w700,
+            const Expanded(
+              child: Text(
+                '内存信息',
+                textAlign: TextAlign.center,
+                style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700),
               ),
             ),
-            const Spacer(),
             GestureDetector(
               behavior: HitTestBehavior.opaque,
-              onTap: () => unawaited(_loadMemory()),
+              onTap: _memoryCleaning ? null : () => unawaited(_cleanMemory()),
               child: Container(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 14,
-                  vertical: 9,
-                ),
+                width: 44,
+                height: 44,
                 decoration: BoxDecoration(
                   color: colors.surfaceBright,
-                  borderRadius: BorderRadius.circular(999),
+                  shape: BoxShape.circle,
                 ),
-                child: Text(
-                  '刷新',
-                  style: TextStyle(
-                    color: colors.primary,
-                    fontSize: 14,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
+                child: _memoryCleaning
+                    ? const Padding(
+                        padding: EdgeInsets.all(12),
+                        child: material.CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : Icon(
+                        material.Icons.cleaning_services_rounded,
+                        size: 22,
+                        color: colors.onSurface,
+                      ),
               ),
             ),
           ],
         ),
+        const SizedBox(height: 24),
+        Text(
+          '总计',
+          style: TextStyle(
+            color: colors.onSurfaceVariant,
+            fontSize: 16,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+        const SizedBox(height: 4),
+        RichText(
+          text: TextSpan(
+            children: [
+              TextSpan(
+                text: rssMb.toStringAsFixed(1),
+                style: TextStyle(
+                  color: colors.onSurface,
+                  fontSize: 42,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+              TextSpan(
+                text: ' MB',
+                style: TextStyle(
+                  color: colors.onSurfaceVariant,
+                  fontSize: 18,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ],
+          ),
+        ),
+        if (_memoryCleanResult != null) ...[
+          const SizedBox(height: 6),
+          Text(
+            '清理后 $_memoryCleanResult',
+            style: TextStyle(color: colors.primary, fontSize: 13),
+          ),
+        ],
+        const SizedBox(height: 12),
+        SizedBox(
+          height: 110,
+          child: CustomPaint(
+            painter: _MemoryCurvePainter(List.of(_memoryHistory)),
+            size: Size.infinite,
+          ),
+        ),
+        const SizedBox(height: 20),
+        Card(
+          inert: true,
+          radius: 24,
+          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 6),
+          child: Column(
+            children: [
+              _memoryIconRow(
+                colors,
+                material.Icons.list_alt_rounded,
+                const Color(0xFFAF52DE),
+                '规则程序（含主表）',
+                _statBytes('ruleProgramBytesEstimate'),
+              ),
+              const Padding(
+                padding: EdgeInsets.only(left: 58),
+                child: Divider(height: 1),
+              ),
+              _memoryIconRow(
+                colors,
+                material.Icons.memory_rounded,
+                const Color(0xFFFF3B30),
+                '共享空闲缓冲',
+                _statBytes('sharedIdleBufferBytes'),
+              ),
+            ],
+          ),
+        ),
         const SizedBox(height: 16),
         Card(
           inert: true,
-          radius: 20,
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+          radius: 24,
+          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 6),
           child: Column(
             children: [
-              for (var i = 0; i < rows.length; i++) ...[
-                if (i > 0)
-                  const Padding(
-                    padding: EdgeInsets.only(left: 58),
-                    child: Divider(height: 1),
+              GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: () => setState(
+                  () => _memoryDiagnosticsOpen = !_memoryDiagnosticsOpen,
+                ),
+                child: _memoryIconRow(
+                  colors,
+                  material.Icons.developer_board_rounded,
+                  const Color(0xFFAF52DE),
+                  '诊断',
+                  '',
+                  trailing: Icon(
+                    _memoryDiagnosticsOpen
+                        ? material.Icons.keyboard_arrow_up_rounded
+                        : material.Icons.keyboard_arrow_down_rounded,
+                    color: colors.onSurfaceVariant,
                   ),
-                Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 12),
-                  child: Row(
-                    children: [
-                      Container(
-                        width: 44,
-                        height: 44,
-                        decoration: BoxDecoration(
-                          color: colors.surfaceContainerHighest,
-                          borderRadius: BorderRadius.circular(12),
-                        ),
-                        alignment: Alignment.center,
-                        child: Text(
-                          rows[i].$1.characters.first,
-                          style: TextStyle(
-                            color: colors.onSurfaceVariant,
-                            fontSize: 18,
-                            fontWeight: FontWeight.w700,
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 14),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              '${rows[i].$1} · ${rows[i].$2}',
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                color: colors.onSurface,
-                                fontSize: 16,
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
-                            const SizedBox(height: 6),
-                            Wrap(
-                              spacing: 6,
-                              children: [
-                                _metaChip(
-                                  colors,
-                                  '${(rows[i].$3 * 100 / maxValue).toStringAsFixed(0)}%',
-                                  accent: i == 0,
-                                ),
-                                _metaChip(colors, rows[i].$4),
-                              ],
-                            ),
-                          ],
-                        ),
-                      ),
-                      const SizedBox(width: 10),
-                      Text(
-                        _formatBytes(rows[i].$3),
-                        style: TextStyle(
-                          color: colors.onSurface,
-                          fontSize: 15,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                    ],
-                  ),
+                ),
+              ),
+              if (_memoryDiagnosticsOpen) ...[
+                const Divider(height: 1),
+                _memoryRow(colors, 'PSS 比例占用', _formatBytes(_memoryBytes('pss'))),
+                const Divider(height: 1),
+                _memoryRow(
+                  colors,
+                  'PSS 原生部分',
+                  _formatBytes(_memoryBytes('pssNative')),
+                ),
+                const Divider(height: 1),
+                _memoryRow(
+                  colors,
+                  'PSS Java 部分',
+                  _formatBytes(_memoryBytes('pssDalvik')),
+                ),
+                const Divider(height: 1),
+                _memoryRow(
+                  colors,
+                  'PSS 其他部分',
+                  _formatBytes(_memoryBytes('pssOther')),
+                ),
+                const Divider(height: 1),
+                _memoryRow(
+                  colors,
+                  'Graphics 图形缓冲',
+                  _formatBytes(_memoryBytes('graphics')),
+                ),
+                const Divider(height: 1),
+                _memoryRow(colors, 'Swap 换出页', _formatBytes(_memoryBytes('swap'))),
+                const Divider(height: 1),
+                _memoryRow(
+                  colors,
+                  'Java 堆已用',
+                  _formatBytes(_memoryBytes('javaHeap')),
                 ),
               ],
             ],
           ),
         ),
+        _memoryGroup(colors, '脚本与网络', [
+          if (!kernelRunning)
+            ('内核统计', '未运行')
+          else ...[
+            ('连接', _statCount('connections')),
+            ('UDP 流', _statCount('udpFlows')),
+            ('NAT 槽', _statCount('natSlots')),
+            (
+              '主 DNS 缓存',
+              _statPair('dnsCacheEntries', 'dnsCacheCapacity'),
+            ),
+            ('主规则数', _statCount('routeRules')),
+            ('规则集数量', _statCount('ruleSets')),
+            ('规则集估算', _statBytes('ruleSetBytesEstimate')),
+            ('连接记录估算', _statBytes('connectionRecordsEstimate')),
+            ('UDP 状态估算', _statBytes('udpStateEstimate')),
+            ('DNS 缓存条目数', _statCount('dnsCacheEntries')),
+            ('DNS 缓存估算', _statBytes('dnsCacheBytesEstimate')),
+            (
+              'Fake-IP（IPv4）',
+              _statPair('fakeIpV4Used', 'fakeIpV4Capacity'),
+            ),
+            ('Fake-IP 存储估算', _statBytes('fakeIpBytesEstimate')),
+            // GeoSite: official sing-box removed geoip/geosite
+            // (rule-set replaces it); we have no such store.
+            ('GeoSite 估算', '无（规则集替代）'),
+            ('GeoSite 集合数', '0'),
+          ],
+        ]),
+        _memoryGroup(colors, '进程内存', [
+          ('匿名页 RSS', _formatBytes(_memoryBytes('rssAnon'))),
+          ('文件映射 RSS', _formatBytes(_memoryBytes('rssFile'))),
+          ('共享内存 RSS', _formatBytes(_memoryBytes('rssShmem'))),
+          ('原生堆已用', _formatBytes(_memoryBytes('nativeHeap'))),
+        ]),
         const SizedBox(height: 12),
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 4),
           child: Text(
-            '整个 App 进程内存，含同进程的内核；Rust 无 Go 式堆栈统计。',
+            '总计为整个 App 进程 RSS（含同进程内核）；估算项为内核估算值，未提供表示内核未上报。',
             style: TextStyle(color: colors.onSurfaceVariant, fontSize: 12),
           ),
         ),
       ],
     );
   }
+
+  Widget _memoryIconRow(
+    dynamic colors,
+    IconData icon,
+    Color tileColor,
+    String label,
+    String value, {
+    Widget? trailing,
+  }) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 12),
+      child: Row(
+        children: [
+          Container(
+            width: 44,
+            height: 44,
+            decoration: BoxDecoration(
+              color: tileColor,
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: Icon(icon, size: 22, color: const Color(0xFFFFFFFF)),
+          ),
+          const SizedBox(width: 14),
+          Expanded(
+            child: Text(
+              label,
+              style: TextStyle(color: colors.onSurface, fontSize: 16),
+            ),
+          ),
+          if (value.isNotEmpty)
+            Text(
+              value,
+              style: TextStyle(
+                color: colors.onSurface,
+                fontSize: 16,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ?trailing,
+        ],
+      ),
+    );
+  }
+}
+
+/// Red RSS curve with dashed peak line and end dot (FlClash style).
+class _MemoryCurvePainter extends CustomPainter {
+  _MemoryCurvePainter(this.samples);
+
+  final List<int> samples;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (samples.isEmpty) return;
+    final values = samples.length == 1
+        ? [samples.first, samples.first]
+        : samples;
+    var minValue = values.first;
+    var maxValue = values.first;
+    for (final value in values) {
+      if (value < minValue) minValue = value;
+      if (value > maxValue) maxValue = value;
+    }
+    final span = (maxValue - minValue).clamp(1, 1 << 62);
+    final pad = span * 0.15;
+    final low = minValue - pad;
+    final high = maxValue + pad;
+    Offset point(int index) {
+      final x = size.width * index / (values.length - 1);
+      final t = (values[index] - low) / (high - low);
+      return Offset(x, size.height * (1 - t));
+    }
+
+    const red = Color(0xFFFF3B30);
+    final peakY = point(values.indexOf(maxValue)).dy;
+    final dashPaint = Paint()
+      ..color = red.withValues(alpha: 0.35)
+      ..strokeWidth = 1;
+    for (var x = 0.0; x < size.width; x += 10) {
+      canvas.drawLine(Offset(x, peakY), Offset(x + 5, peakY), dashPaint);
+    }
+    final path = Path()..moveTo(point(0).dx, point(0).dy);
+    for (var i = 1; i < values.length; i++) {
+      final prev = point(i - 1);
+      final current = point(i);
+      final midX = (prev.dx + current.dx) / 2;
+      path.cubicTo(midX, prev.dy, midX, current.dy, current.dx, current.dy);
+    }
+    canvas.drawPath(
+      path,
+      Paint()
+        ..color = red
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 2.5
+        ..strokeCap = StrokeCap.round,
+    );
+    canvas.drawCircle(point(values.length - 1), 4.5, Paint()..color = red);
+  }
+
+  @override
+  bool shouldRepaint(_MemoryCurvePainter oldDelegate) =>
+      oldDelegate.samples.length != samples.length ||
+      (samples.isNotEmpty &&
+          oldDelegate.samples.isNotEmpty &&
+          oldDelegate.samples.last != samples.last);
 }

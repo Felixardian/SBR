@@ -104,6 +104,10 @@ internal class FlutterRuntimeMethodBridge(
                 val info = withContext(Dispatchers.IO) { AppMemoryInfo.read() }
                 withContext(Dispatchers.Main.immediate) { result.success(info) }
             }
+            "app.memoryClear" -> scope.launch {
+                val cleared = withContext(Dispatchers.IO) { AppMemoryInfo.clearCaches() }
+                withContext(Dispatchers.Main.immediate) { result.success(cleared) }
+            }
             "logs.start" -> {
                 subscriptions.startLogs()
                 result.success(true)
@@ -207,6 +211,43 @@ internal object AppMemoryInfo {
             "nativeHeapTotal" to android.os.Debug.getNativeHeapSize(),
             "javaHeap" to (runtime.totalMemory() - runtime.freeMemory()),
             "javaHeapMax" to runtime.maxMemory(),
+        ) + kernelStats()
+    }
+
+    /** Kernel statistics merged flat; absent when the service is stopped. */
+    private fun kernelStats(): Map<String, Any?> {
+        val json = io.nekohasekai.libbox.RustCore.activeServer?.memoryStats() ?: return emptyMap()
+        return runCatching {
+            val obj = org.json.JSONObject(json)
+            val out = mutableMapOf<String, Any?>("kernelRunning" to true)
+            val keys = obj.keys()
+            while (keys.hasNext()) {
+                val key = keys.next()
+                out["kernel_$key"] = when (val value = obj.get(key)) {
+                    is Number -> value.toLong()
+                    is Boolean -> value
+                    else -> value.toString()
+                }
+            }
+            out
+        }.getOrDefault(emptyMap())
+    }
+
+    /**
+     * Real cleanup for the memory page broom button: host icon
+     * cache, kernel releasable caches, log buffer, and a GC hint.
+     * Running connections and config are untouched. Returns what
+     * was cleared; Dart also clears its ImageCache/icon bytes.
+     */
+    fun clearCaches(): Map<String, Any?> {
+        AppIconCache.clear()
+        val kernel = io.nekohasekai.libbox.RustCore.activeServer?.clearMemoryCaches()
+        io.nekohasekai.libbox.RustCore.dispatchLogsCleared()
+        System.gc()
+        return mapOf(
+            "hostIconCache" to true,
+            "logs" to true,
+            "kernel" to (kernel ?: ""),
         )
     }
 }

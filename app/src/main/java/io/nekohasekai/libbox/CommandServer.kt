@@ -521,6 +521,20 @@ class CommandServer(
         handler.serviceStop()
     }
 
+    /** Kernel memory stats JSON, or null when not running. */
+    fun memoryStats(): String? {
+        val currentHandle = handle
+        if (currentHandle == 0L || !running) return null
+        return runCatching { SingBoxNative.nativeMemoryStats(currentHandle) }.getOrNull()
+    }
+
+    /** Clear releasable kernel caches; JSON result or null when not running. */
+    fun clearMemoryCaches(): String? {
+        val currentHandle = handle
+        if (currentHandle == 0L || !running) return null
+        return runCatching { SingBoxNative.nativeClearMemoryCaches(currentHandle) }.getOrNull()
+    }
+
     internal fun requireRunningHandle(): Long {
         val currentHandle = handle
         check(currentHandle != 0L && running) { "service is not started" }

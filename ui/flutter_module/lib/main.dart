@@ -80,6 +80,11 @@ class _SbrHomePageState extends State<SbrHomePage>
   int _trafficRankTab = 0;
   bool _logsPaused = false;
   WireMap? _memoryInfo;
+  final List<int> _memoryHistory = [];
+  Timer? _memoryTimer;
+  bool _memoryDiagnosticsOpen = false;
+  bool _memoryCleaning = false;
+  String? _memoryCleanResult;
   bool _profileActionBusy = false;
   bool _serviceActionBusy = false;
   String? _selectingNode;
@@ -225,10 +230,67 @@ class _SbrHomePageState extends State<SbrHomePage>
   Future<void> _loadMemory() async {
     try {
       final info = await _bridge.getAppMemory();
-      if (mounted) setState(() => _memoryInfo = info);
+      if (!mounted) return;
+      setState(() {
+        _memoryInfo = info;
+        final rss = info['rss'];
+        if (rss is int && rss > 0) {
+          _memoryHistory.add(rss);
+          while (_memoryHistory.length > 60) {
+            _memoryHistory.removeAt(0);
+          }
+        }
+      });
     } catch (_) {
       // Old host build without app.memory: card shows placeholder.
     }
+  }
+
+  // Sample RSS every 2s while the memory page is open so the
+  // red curve is real; stops when leaving the page.
+  void _syncMemoryTimer() {
+    final open = _moreRoute == 'memory';
+    if (open && _memoryTimer == null) {
+      _memoryTimer = Timer.periodic(
+        const Duration(seconds: 2),
+        (_) => unawaited(_loadMemory()),
+      );
+    } else if (!open && _memoryTimer != null) {
+      _memoryTimer?.cancel();
+      _memoryTimer = null;
+    }
+  }
+
+  Future<void> _cleanMemory() async {
+    if (_memoryCleaning) return;
+    final beforeRss = _memoryBytes('rss');
+    final beforeGraphics = _memoryBytes('graphics');
+    setState(() {
+      _memoryCleaning = true;
+      _memoryCleanResult = null;
+    });
+    // Dart side: decoded bitmaps + icon bytes.
+    PaintingBinding.instance.imageCache.clear();
+    PaintingBinding.instance.imageCache.clearLiveImages();
+    _appIcons.clear();
+    _connectionPrevTotals.clear();
+    _connectionRates.clear();
+    try {
+      await _bridge.clearMemoryCaches();
+    } catch (_) {
+      // Old host: Dart-side cleanup above still happened.
+    }
+    await Future<void>.delayed(const Duration(milliseconds: 600));
+    await _loadMemory();
+    if (!mounted) return;
+    final afterRss = _memoryBytes('rss');
+    final afterGraphics = _memoryBytes('graphics');
+    setState(() {
+      _memoryCleaning = false;
+      _memoryCleanResult =
+          'RSS ${_formatBytes(beforeRss)} → ${_formatBytes(afterRss)}'
+          ' · Graphics ${_formatBytes(beforeGraphics)} → ${_formatBytes(afterGraphics)}';
+    });
   }
 
   int _memoryBytes(String key) {
@@ -442,6 +504,7 @@ class _SbrHomePageState extends State<SbrHomePage>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _memoryTimer?.cancel();
     _uptimeTimer?.cancel();
     _uptimeTimer = null;
     _uptimeStartedAt = null;

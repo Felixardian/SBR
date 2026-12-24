@@ -559,8 +559,71 @@ internal object Snapshots {
                 downlinkTotal = downlink
                 this.outbound = outbound
                 chainList = if (outbound.isEmpty()) emptyList() else listOf(outbound)
+                processInfo = resolveProcessInfo(item, network)
             }
         }
+    }
+
+    // Connection-owner cache by connection id (bounded LRU).
+    // processInfo was never filled, so connection icons were
+    // letter placeholders and traffic app ranking was all
+    // "unknown". Resolve UID via ConnectivityManager with the
+    // real destination IP exported by the kernel, then map UID
+    // to packages. Failures cache as null for this connection.
+    private val processInfoCache =
+        object : LinkedHashMap<String, ProcessInfo?>(64, 0.75f, true) {
+            override fun removeEldestEntry(
+                eldest: MutableMap.MutableEntry<String, ProcessInfo?>,
+            ): Boolean = size > 512
+        }
+
+    private fun resolveProcessInfo(item: JSONObject, network: String): ProcessInfo? {
+        val id = item.optString("id", "")
+        synchronized(processInfoCache) {
+            if (processInfoCache.containsKey(id)) return processInfoCache[id]
+        }
+        val resolved = runCatching {
+            val processPath = item.optString("process_path", "")
+            val sourceIp = item.optString("source_ip", "")
+            val sourcePort = item.optInt("source_port", 0)
+            val destIp = item.optString("destination_ip", "")
+            val destPort = item.optInt("destination_port", 0)
+            var uid = item.optInt("user_id", -1)
+            val kernelPackage = item.optString("package_name", "")
+            var packages = if (kernelPackage.isNotEmpty()) {
+                listOf(kernelPackage)
+            } else {
+                emptyList()
+            }
+            if (packages.isEmpty() &&
+                android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q &&
+                sourceIp.isNotEmpty() && sourcePort > 0 &&
+                destIp.isNotEmpty() && destPort > 0
+            ) {
+                val protocol = if (network.equals("udp", true)) 17 else 6
+                uid = Application.connectivity.getConnectionOwnerUid(
+                    protocol,
+                    java.net.InetSocketAddress(sourceIp, sourcePort),
+                    java.net.InetSocketAddress(destIp, destPort),
+                )
+                if (uid > 0) {
+                    packages = io.nekohasekai.sfa.vendor.PackageQueryManager
+                        .getPackagesForUid(uid)
+                }
+            }
+            if (packages.isEmpty() && processPath.isEmpty()) {
+                null
+            } else {
+                ProcessInfo().apply {
+                    userID = uid
+                    userName = packages.firstOrNull() ?: ""
+                    this.processPath = processPath
+                    packageNameList = packages
+                }
+            }
+        }.getOrNull()
+        synchronized(processInfoCache) { processInfoCache[id] = resolved }
+        return resolved
     }
 
     private fun isIpLiteral(host: String): Boolean {

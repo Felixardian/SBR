@@ -261,6 +261,14 @@ object SingBoxNative {
 
     fun nativeClearLogs(handle: Long) = callVoid("service.clearLogs", serviceParams(handle))
 
+    /** Kernel memory statistics JSON (connections/DNS/rules/fakeip...). */
+    fun nativeMemoryStats(handle: Long): String =
+        callString("service.memoryStats", serviceParams(handle))
+
+    /** Clear releasable kernel caches; returns JSON describing what was freed. */
+    fun nativeClearMemoryCaches(handle: Long): String =
+        callString("service.clearMemoryCaches", serviceParams(handle))
+
     fun nativeUpdateHostEnvironment(handle: Long, json: String) =
         callVoid("service.updateHostEnvironment", serviceParams(handle).put("environment_json", json))
 
