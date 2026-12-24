@@ -139,13 +139,21 @@ Future<T?> showFullScreenEditor<T>({
   // HIG sheet presentation (user 2026-12-24: conflicts also change):
   // editors rise as a prism sheet with detents/drag-dismiss instead
   // of a full-screen page.
-  return prism.showSheet<T>(
-    context: context,
-    builder: (sheetContext) => SizedBox(
-      height: MediaQuery.sizeOf(sheetContext).height * 0.92,
-      child: page(sheetContext),
-    ),
-  );
+  Widget sheetBody(BuildContext sheetContext) => SizedBox(
+        height: MediaQuery.sizeOf(sheetContext).height * 0.92,
+        child: page(sheetContext),
+      );
+  if (context.getInheritedWidgetOfExactType<prism.ViewScope>() == null) {
+    // Bare test/host trees without the app ViewScope: same sheet
+    // presentation via material instead of asserting in prism.
+    return material.showModalBottomSheet<T>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: sheetBody,
+    );
+  }
+  return prism.showSheet<T>(context: context, builder: sheetBody);
 }
 
 /// Glass circular back button (left), optional glass action (right).
