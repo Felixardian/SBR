@@ -72,6 +72,11 @@ void main() {
           }
         });
 
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockStreamHandler(
+          const EventChannel(sbrEventChannelName),
+          MockStreamHandler.inline(onListen: (args, sink) {}),
+        );
     await tester.pumpWidget(const SbrApp());
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 1));

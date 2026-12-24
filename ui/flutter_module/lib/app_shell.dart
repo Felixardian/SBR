@@ -77,28 +77,31 @@ class SbrApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    // Preview (Stash) palette: light #F2F2F7 + white cards,
-    // dark pure black + deep-grey cards. Explicit schemes so
-    // seeded colours cannot drift surfaces back to blue-grey.
+    // Reference palette (user 2026-12-24): light blue-to-mint
+    // gradient backdrop with a top-right glow (painted in main),
+    // translucent white glass cards, light blue/mint inner blocks,
+    // deep blue text. Dark stays pure black + deep-grey cards.
+    // Explicit schemes so seeded colours cannot drift surfaces.
     final lightTheme = ThemeData(colorScheme: const ColorScheme(
       brightness: Brightness.light,
-      primary: Color(0xFF007AFF), onPrimary: Color(0xFFFFFFFF),
-      primaryContainer: Color(0xFFE3F0FF), onPrimaryContainer: Color(0xFF004A99),
-      secondary: Color(0xFF8E8E93), onSecondary: Color(0xFFFFFFFF),
+      primary: Color(0xFF0A84FF), onPrimary: Color(0xFFFFFFFF),
+      primaryContainer: Color(0xFFD6EEF7), onPrimaryContainer: Color(0xFF0B4A7A),
+      secondary: Color(0xFF5E7A8C), onSecondary: Color(0xFFFFFFFF),
       tertiary: Color(0xFFFF9500), onTertiary: Color(0xFFFFFFFF),
       error: Color(0xFFFF3B30), onError: Color(0xFFFFFFFF),
-      surface: Color(0xFFF2F2F7), onSurface: Color(0xFF1C1C1E),
-      // Prism Card fills from surfaceBright in light mode; pin it
-      // white so cards do not drift to the scheme default tint.
-      surfaceBright: Color(0xFFFFFFFF), surfaceDim: Color(0xFFF2F2F7),
-      surfaceContainerLowest: Color(0xFFFFFFFF),
-      surfaceContainerLow: Color(0xFFFFFFFF),
-      // Prism block level (mode capsules, segmented track inset).
-      surfaceContainer: Color(0xFFF0F0F3),
-      surfaceContainerHigh: Color(0xFFE9E9EE),
-      surfaceContainerHighest: Color(0xFFDCDCE2),
-      onSurfaceVariant: Color(0xFF8A8A8E),
-      outline: Color(0xFFC7C7CC), outlineVariant: Color(0xFFE5E5EA),
+      surface: Color(0xFFE6F3F1), onSurface: Color(0xFF12365E),
+      // Prism Card fills from surfaceBright in light mode; translucent
+      // white so the gradient/glow shows through as glass.
+      surfaceBright: Color(0xB8FFFFFF), surfaceDim: Color(0xFFDDEEEA),
+      surfaceContainerLowest: Color(0xCCFFFFFF),
+      surfaceContainerLow: Color(0xB8FFFFFF),
+      // Prism block level (mode capsules, segmented track inset):
+      // light blue / mint inner blocks.
+      surfaceContainer: Color(0xFFDDEFF5),
+      surfaceContainerHigh: Color(0xFFD2E9EC),
+      surfaceContainerHighest: Color(0xFFC4DFE6),
+      onSurfaceVariant: Color(0xFF5E7A8C),
+      outline: Color(0xFFA9CBD6), outlineVariant: Color(0xFFC9E2E8),
     ));
     final darkTheme = ThemeData(colorScheme: const ColorScheme(
       brightness: Brightness.dark,

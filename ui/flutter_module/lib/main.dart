@@ -308,7 +308,42 @@ class _SbrHomePageState extends State<SbrHomePage> {
       },
       child: Surface(
       color: colors.surface,
-      child: SafeArea(
+      child: Stack(
+        children: [
+          // Reference backdrop (light): blue-to-mint gradient with a
+          // blue-teal glow at the top right, behind the glass cards.
+          if (colors.brightness == Brightness.light) ...[
+            const Positioned.fill(
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
+                    colors: [
+                      Color(0xFFDFF2F7),
+                      Color(0xFFE6F5F1),
+                      Color(0xFFEAF7EE),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+            const Positioned(
+              top: -140,
+              right: -100,
+              width: 360,
+              height: 360,
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  gradient: RadialGradient(
+                    colors: [Color(0x6638B6C9), Color(0x0038B6C9)],
+                  ),
+                ),
+              ),
+            ),
+          ],
+          SafeArea(
         child: Column(
           children: [
             // Home/proxy/profiles/tools carry their own rust-core
@@ -399,6 +434,8 @@ class _SbrHomePageState extends State<SbrHomePage> {
               ),
           ],
         ),
+          ),
+        ],
       ),
       ),
     );
