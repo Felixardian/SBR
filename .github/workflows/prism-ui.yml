@@ -1,0 +1,163 @@
+name: Prism UI module CI
+
+on:
+  push:
+    branches: [ui/prism-ui-migration]
+    paths:
+      - "ui/flutter_module/**"
+      - "ui/android_add_to_app_smoke/**"
+      - "gradle/wrapper/gradle-wrapper.properties"
+      - "settings.gradle.kts"
+      - "app/build.gradle.kts"
+      - "app/src/test/java/io/nekohasekai/sfa/flutter/**"
+      - "app/src/main/java/io/nekohasekai/sfa/flutter/**"
+      - "app/src/main/java/io/nekohasekai/sfa/**"
+      - "app/src/main/java/io/nekohasekai/sfa/bg/**"
+      - "app/src/main/java/io/nekohasekai/sfa/ui/**"
+      - "app/src/main/java/io/nekohasekai/sfa/compose/**"
+      - "app/src/main/java/io/nekohasekai/sfa/backend/log/**"
+      - "app/src/main/java/io/nekohasekai/sfa/backend/connections/**"
+      - "app/src/test/java/io/nekohasekai/sfa/compose/**"
+      - "app/src/test/java/io/nekohasekai/sfa/backend/log/**"
+      - "app/src/test/java/io/nekohasekai/sfa/backend/connections/**"
+      - "gradle.properties"
+      - ".github/workflows/prism-ui.yml"
+      - ".github/actions/build-rust-core/**"
+  pull_request:
+    branches: [ui/prism-ui-migration]
+    paths:
+      - "ui/flutter_module/**"
+      - "ui/android_add_to_app_smoke/**"
+      - "gradle/wrapper/gradle-wrapper.properties"
+      - "settings.gradle.kts"
+      - "app/build.gradle.kts"
+      - "app/src/test/java/io/nekohasekai/sfa/flutter/**"
+      - "app/src/main/java/io/nekohasekai/sfa/flutter/**"
+      - "app/src/main/java/io/nekohasekai/sfa/**"
+      - "app/src/main/java/io/nekohasekai/sfa/bg/**"
+      - "app/src/main/java/io/nekohasekai/sfa/ui/**"
+      - "app/src/main/java/io/nekohasekai/sfa/compose/**"
+      - "app/src/main/java/io/nekohasekai/sfa/backend/log/**"
+      - "app/src/main/java/io/nekohasekai/sfa/backend/connections/**"
+      - "app/src/test/java/io/nekohasekai/sfa/compose/**"
+      - "app/src/test/java/io/nekohasekai/sfa/backend/log/**"
+      - "app/src/test/java/io/nekohasekai/sfa/backend/connections/**"
+      - "gradle.properties"
+      - ".github/workflows/prism-ui.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: prism-ui-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  flutter-validation:
+    name: Flutter analyze and tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: "3.50.1"
+          channel: stable
+          cache: true
+
+      - name: Resolve Flutter dependencies
+        working-directory: ui/flutter_module
+        run: flutter pub get
+
+      - name: Analyze Flutter module
+        working-directory: ui/flutter_module
+        run: flutter analyze --fatal-infos
+
+      - name: Test Prism UI preview
+        working-directory: ui/flutter_module
+        run: flutter test --reporter expanded
+
+  rust-kernel-validation:
+    name: Build latest Rust kernel (arm64)
+    # The private read-only token is intentionally used only on branch pushes,
+    # never on pull_request events.
+    if: github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Build pinned netlab-core for Android arm64
+        uses: ./.github/actions/build-rust-core
+        with:
+          token: ${{ secrets.SING_BOX_RUST_TOKEN }}
+
+  android-validation:
+    name: Android host builds and tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: "3.50.1"
+          channel: stable
+          cache: true
+
+      - name: Resolve Flutter dependencies for add-to-app
+        working-directory: ui/flutter_module
+        run: flutter pub get
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - uses: android-actions/setup-android@v3
+        with:
+          log-accepted-android-sdk-licenses: false
+          packages: >-
+            platform-tools
+            platforms;android-36
+            platforms;android-37.2
+            build-tools;36.0.0
+            build-tools;37.0.0
+            ndk;28.0.13004108
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-read-only: false
+
+      - name: Configure Flutter SDK for isolated add-to-app host
+        run: |
+          printf 'flutter.sdk=%s\n' "$FLUTTER_ROOT" > ui/android_add_to_app_smoke/local.properties
+
+      - name: Build isolated Kotlin host with embedded Flutter module
+        run: |
+          ./gradlew -p ui/android_add_to_app_smoke :app:assembleDebug \
+            --build-cache --no-daemon --console=plain --max-workers=2 \
+            '-Dorg.gradle.jvmargs=-Xmx4g -Dfile.encoding=UTF-8'
+
+      - name: Compile SBR host and run unit tests with Flutter module
+        run: |
+          export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/28.0.13004108"
+          ./gradlew --build-cache :app:assembleOtherDebug :app:compileOtherDebugAndroidTestKotlin :app:testOtherDebugUnitTest \
+            -Parm64Only=true --no-daemon --console=plain --max-workers=2 \
+            '-Dorg.gradle.jvmargs=-Xmx4g -Dfile.encoding=UTF-8' \
+            -Pkotlin.compiler.execution.strategy=in-process
+
+      - name: Upload SBR debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: SBR-other-debug-arm64
+          path: app/build/outputs/apk/other/debug/*.apk
+          if-no-files-found: error
+          retention-days: 14
