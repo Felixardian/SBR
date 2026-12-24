@@ -366,7 +366,10 @@ class _SbrHomePageState extends State<SbrHomePage> {
         if (!didPop) _handleSystemBack();
       },
       child: Surface(
-        color: colors.surface,
+        // FlClash page level: surfaceContainer (tone 94) under
+        // surfaceBright cards (98); colors.surface equals the card
+        // colour in seeded schemes, so cards vanished (.43).
+        color: SurfaceLevel.page.colorOf(colors),
         child: Stack(
           children: [
             SafeArea(

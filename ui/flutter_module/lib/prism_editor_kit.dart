@@ -75,7 +75,11 @@ class EditorFullScreenPage extends StatelessWidget {
     return EdgeSwipeBack(
       onBack: back,
       child: DecoratedBox(
-        decoration: BoxDecoration(color: colors.surface),
+        // Page level (FlClash), not colors.surface: seeded surface
+        // equals the card colour, cards would vanish (.43).
+        decoration: BoxDecoration(
+          color: prism.SurfaceLevel.page.colorOf(colors),
+        ),
         child: SafeArea(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
