@@ -3,12 +3,16 @@ package io.nekohasekai.sfa.ui
 import android.content.ClipData
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
+import android.window.OnBackInvokedCallback
+import android.window.OnBackInvokedDispatcher
 import androidx.activity.ComponentActivity
 import androidx.core.content.IntentCompat
 import androidx.lifecycle.lifecycleScope
 import io.flutter.embedding.android.FlutterFragment
 import io.flutter.embedding.android.FlutterFragmentActivity
+import io.flutter.embedding.engine.FlutterEngineCache
 import io.nekohasekai.sfa.flutter.BoxHost
 import io.nekohasekai.sfa.flutter.FlutterRootEngine
 import io.nekohasekai.sfa.flutter.ThemeState
@@ -18,6 +22,26 @@ import kotlinx.coroutines.launch
 class MainActivity : FlutterFragmentActivity() {
     internal lateinit var host: BoxHost
     private val flutterRootEngine = FlutterRootEngine(this)
+    // Any: OnBackInvokedCallback is API 33+, minSdk is 24.
+    private var backCallback: Any? = null
+
+    // Back (edge gesture or button) is forwarded to Flutter as a
+    // single popRoute and never finishes the activity here: Dart
+    // pops one level (pushed editor route, or the root PopScope
+    // state machine) and only calls SystemNavigator.pop at the
+    // home root. The predictive-back callback and the legacy
+    // onBackPressed both funnel into this one path; the system
+    // dispatcher invokes only the topmost callback, so a swipe
+    // cannot unwind two levels or exit from a secondary page.
+    private fun forwardBackToFlutter() {
+        FlutterEngineCache.getInstance().get(FlutterRootEngine.ENGINE_ID)
+            ?.navigationChannel?.popRoute()
+    }
+
+    @Deprecated("Legacy back path; predictive back uses the callback below")
+    override fun onBackPressed() {
+        forwardBackToFlutter()
+    }
 
     internal fun queueFlutterImport(text: String, nameHint: String?) =
         flutterRootEngine.enqueueExternalImport(text, nameHint)
@@ -83,6 +107,12 @@ class MainActivity : FlutterFragmentActivity() {
         supportFragmentManager.beginTransaction()
             .replace(android.R.id.content, flutterRoot, "sbr_flutter_root")
             .commit()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val callback = OnBackInvokedCallback { forwardBackToFlutter() }
+            backCallback = callback
+            onBackInvokedDispatcher.registerOnBackInvokedCallback(
+                OnBackInvokedDispatcher.PRIORITY_DEFAULT, callback)
+        }
         // Only a fresh create handles the launching intent; recreation
         // after rotation/process death must not re-import the same share.
         if (savedInstanceState == null) handleExternalIntent(intent)
@@ -99,6 +129,12 @@ class MainActivity : FlutterFragmentActivity() {
 
 
     override fun onDestroy() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            (backCallback as? OnBackInvokedCallback)?.let {
+                onBackInvokedDispatcher.unregisterOnBackInvokedCallback(it)
+            }
+            backCallback = null
+        }
         super.onDestroy()
         flutterRootEngine.release()
     }

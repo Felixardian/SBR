@@ -6,8 +6,7 @@ import 'package:prism_ui/prism_ui.dart' as prism;
 import 'package:sbr_flutter_ui/prism_editor_kit.dart';
 
 void main() {
-  setUp(EdgeSwipeBack.resetClaimForTest);
-  testWidgets('right-edge right-to-left swipe goes back one level', (
+  testWidgets('edge swipe alone never fires back (system gesture owns it)', (
     tester,
   ) async {
     var backs = 0;
@@ -21,42 +20,63 @@ void main() {
       ),
     );
     final width = tester.view.physicalSize.width / tester.view.devicePixelRatio;
-    // Swipe starting at the right edge, moving left: back.
+    // Right-edge right-to-left is the Android system back gesture;
+    // the widget must not also fire, or one swipe unwinds two
+    // levels and exits the app from a secondary page (.36/.37).
     await tester.dragFrom(Offset(width - 8, 300), const Offset(-160, 0));
     await tester.pumpAndSettle();
-    expect(backs, 1);
-    // Left-to-right swipe: not a back gesture here.
+    expect(backs, 0);
     await tester.dragFrom(const Offset(8, 300), const Offset(160, 0));
     await tester.pumpAndSettle();
-    expect(backs, 1);
-    // Swipe starting mid-page: not a back gesture.
-    await tester.dragFrom(Offset(width - 200, 300), const Offset(-160, 0));
-    await tester.pumpAndSettle();
-    expect(backs, 1);
-    // Short edge swipe: below threshold, no back.
-    await tester.dragFrom(Offset(width - 8, 300), const Offset(-30, 0));
-    await tester.pumpAndSettle();
-    expect(backs, 1);
+    expect(backs, 0);
   });
 
-  testWidgets('nested swipe layers fire back only once', (tester) async {
-    var backs = 0;
+  testWidgets('system back pops editor one level, then root handler once', (
+    tester,
+  ) async {
+    var rootBacks = 0;
     await tester.pumpWidget(
-      Directionality(
-        textDirection: TextDirection.ltr,
-        child: EdgeSwipeBack(
-          onBack: () => backs++,
-          child: EdgeSwipeBack(
-            onBack: () => backs++,
-            child: const SizedBox.expand(child: Text('page')),
+      prism.Theme(
+        data: prism.ThemeData(),
+        child: material.MaterialApp(
+          home: PopScope<Object?>(
+            canPop: false,
+            onPopInvokedWithResult: (didPop, result) {
+              if (!didPop) rootBacks++;
+            },
+            child: Builder(
+              builder: (context) => material.Scaffold(
+                body: material.TextButton(
+                  onPressed: () => showFullScreenEditor<void>(
+                    context: context,
+                    child: prism.AlertDialog(
+                      title: '编辑',
+                      child: const Text('字段区'),
+                      actions: const [],
+                    ),
+                  ),
+                  child: const Text('open'),
+                ),
+              ),
+            ),
           ),
         ),
       ),
     );
-    final width = tester.view.physicalSize.width / tester.view.devicePixelRatio;
-    await tester.dragFrom(Offset(width - 8, 300), const Offset(-160, 0));
+    await tester.tap(find.text('open'));
     await tester.pumpAndSettle();
-    expect(backs, 1);
+    expect(find.byType(EditorFullScreenPage), findsOneWidget);
+    // One system back: only the editor route pops, root untouched.
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(find.byType(EditorFullScreenPage), findsNothing);
+    expect(find.text('open'), findsOneWidget);
+    expect(rootBacks, 0);
+    // Next system back at the root route: handler fires exactly once.
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(rootBacks, 1);
+    expect(find.text('open'), findsOneWidget);
   });
 
   testWidgets('row swipe reveals delete, edge swipe does not', (tester) async {

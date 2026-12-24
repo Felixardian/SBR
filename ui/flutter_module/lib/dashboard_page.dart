@@ -25,7 +25,6 @@ Timer? _uptimeTimer;
 int? _uptimeStartedAt;
 // Pressed state for the liquid-glass glow on the top corners.
 bool _capsulePressed = false;
-bool _switchPressed = false;
 
 extension _SbrDashboardPage on _SbrHomePageState {
   /// Signature of everything that can change the routed exit: the
@@ -506,30 +505,18 @@ extension _SbrDashboardPage on _SbrHomePageState {
               ),
             ),
             const SizedBox(width: 12),
-            Listener(
-              onPointerDown: (_) => setState(() => _switchPressed = true),
-              onPointerUp: (_) => setState(() => _switchPressed = false),
-              onPointerCancel: (_) =>
-                  setState(() => _switchPressed = false),
-              child: LiquidGlass(
-                style: LiquidGlassStyle.pill(colors),
-                pressed: _switchPressed,
-                // Seat fully hugs the switch track (52x32):
-                // 54x40, same height as the profile capsule.
-                child: SizedBox(
-                  width: 54,
-                  height: 40,
-                  child: ClipRect(
-                    child: Center(
-                      child: Switch(
-                        value: running,
-                        semanticLabel: running ? '停止代理服务' : '启动代理服务',
-                        onChanged: busy || snapshot == null
-                            ? null
-                            : (_) => unawaited(_toggleService()),
-                      ),
-                    ),
-                  ),
+            // No glass seat: the prism Switch itself is the liquid-glass
+            // control (lens thumb on press); a wrapper pill only reads
+            // as an oversized seat around it.
+            SizedBox(
+              height: 40,
+              child: Center(
+                child: Switch(
+                  value: running,
+                  semanticLabel: running ? '停止代理服务' : '启动代理服务',
+                  onChanged: busy || snapshot == null
+                      ? null
+                      : (_) => unawaited(_toggleService()),
                 ),
               ),
             ),

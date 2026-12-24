@@ -470,11 +470,10 @@ class _SbrHomePageState extends State<SbrHomePage> {
                     ),
                   Expanded(
                     child: EdgeSwipeBack(
-                      // Right-edge right-to-left swipe returns one level, same as
-                      // the back button / system back for this page.
-                      onBack: (_editingProfile != null || _moreRoute != null)
-                          ? () => _handleSystemBack(alreadyClaimed: true)
-                          : null,
+                      // Back is the Android system gesture only
+                      // (right-edge right-to-left); it reaches
+                      // _handleSystemBack via the root PopScope.
+                      onBack: null,
                       child: AnimatedSwitcher(
                         duration: const Duration(milliseconds: 220),
                         switchInCurve: Curves.easeInOut,
@@ -557,11 +556,9 @@ class _SbrHomePageState extends State<SbrHomePage> {
     );
   }
 
-  void _handleSystemBack({bool alreadyClaimed = false}) {
-    // One physical swipe can deliver both the Android system
-    // back gesture and our right-edge swipe; only the first
-    // may unwind a level, never both (.36 exited the app).
-    if (!alreadyClaimed && !EdgeSwipeBack.claimBack(system: true)) return;
+  void _handleSystemBack() {
+    // Sole back entry point (system gesture/button via PopScope):
+    // unwind exactly one level; exit only at the home root.
     if (_profileDocumentSaving) return;
     if (_editingProfile != null) {
       _SbrProfileDomain(this)._closeProfileEditor();

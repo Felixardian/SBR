@@ -3,101 +3,40 @@
 // logs/settings/tools) builds from these so no material Card/ListTile/
 // AppBar styling survives. Layout follows rust-core: grouped glass
 // cards (squircle 28), hairlines, values right-aligned, full-screen
-// pages, right-edge right-to-left swipe back level by level.
+// pages; back is the Android system gesture only, one level.
 import 'package:flutter/widgets.dart';
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart' as material;
 import 'package:prism_ui/prism_ui.dart' as prism;
 
-/// Right-edge right-to-left swipe to go back one level (user
-/// direction). Only gestures starting within [edgeWidth] of the
-/// right edge count. One physical swipe must pop exactly one
-/// level: nested EdgeSwipeBack layers and the Android system
-/// back gesture can all fire for the same swipe, so firing is
-/// de-duplicated globally and ignored while another route
-/// (editor page/dialog) sits on top of this one.
-class EdgeSwipeBack extends StatefulWidget {
+/// Host for secondary pages. Back navigation is owned solely by
+/// the Android system back gesture/button: right-edge right-to-left
+/// swipe is the system gesture, forwarded by MainActivity to
+/// Flutter as one popRoute, which pops exactly one level (pushed
+/// editor route, or the root PopScope state machine, exiting only
+/// at the home root). A custom Dart edge gesture here fired in
+/// addition to the system gesture for the same swipe, unwinding
+/// two levels and exiting the app from secondary pages (.36/.37),
+/// so this widget deliberately recognises no gesture of its own.
+/// [onBack] is retained for call-site symmetry with the page back
+/// buttons and is not invoked by this widget.
+class EdgeSwipeBack extends StatelessWidget {
   const EdgeSwipeBack({super.key, required this.onBack, required this.child});
   final VoidCallback? onBack;
   final Widget child;
+
+  /// Width of the system back-gesture zone at the right edge; row
+  /// swipe-to-delete ignores drags starting inside it so it never
+  /// fights the system gesture.
   static const double edgeWidth = 28;
-  static int _lastFireMs = 0;
-  static int? _lastPointer;
-  static bool _lastWasSystem = false;
-
-  static void resetClaimForTest() {
-    _lastFireMs = 0;
-    _lastPointer = null;
-    _lastWasSystem = false;
-  }
-
-  /// True when a back action may run now; records it. The same
-  /// physical swipe can deliver nested EdgeSwipeBack layers
-  /// (same pointer id) plus the Android system back gesture
-  /// (cross-source, near-simultaneous): only the first unwinds
-  /// a level (.36 popped to the root and exited). Legit rapid
-  /// repeats from the same source still go through.
-  static bool claimBack({int? pointer, bool system = false}) {
-    final now = DateTime.now().millisecondsSinceEpoch;
-    final elapsed = now - _lastFireMs;
-    if (pointer != null && pointer == _lastPointer && elapsed < 1000) {
-      return false;
-    }
-    if (system != _lastWasSystem && elapsed < 300) return false;
-    _lastFireMs = now;
-    _lastPointer = pointer;
-    _lastWasSystem = system;
-    return true;
-  }
-
-  @override
-  State<EdgeSwipeBack> createState() => _EdgeSwipeBackState();
-}
-
-class _EdgeSwipeBackState extends State<EdgeSwipeBack> {
-  double _startX = 0;
-  double _dx = 0;
-  bool _tracking = false;
-  int? _pointer;
 
   @override
   Widget build(BuildContext context) {
     // Transparent Scaffold host: SnackBars (undo-delete) and keyboard
     // insets keep working now that pages are prism, not material.
-    final hosted = material.Scaffold(
+    return material.Scaffold(
       backgroundColor: const Color(0x00000000),
-      body: widget.child,
-    );
-    if (widget.onBack == null) return hosted;
-    final width = MediaQuery.sizeOf(context).width;
-    return Listener(
-      onPointerDown: (e) => _pointer = e.pointer,
-      child: GestureDetector(
-      behavior: HitTestBehavior.translucent,
-      onHorizontalDragStart: (d) {
-        _tracking =
-            d.localPosition.dx >= width - EdgeSwipeBack.edgeWidth &&
-            (ModalRoute.of(context)?.isCurrent ?? true);
-        _startX = d.localPosition.dx;
-        _dx = 0;
-      },
-      onHorizontalDragUpdate: (d) {
-        if (_tracking) _dx = d.localPosition.dx - _startX;
-      },
-      onHorizontalDragEnd: (d) {
-        final velocity = d.primaryVelocity ?? 0;
-        if (_tracking &&
-            (ModalRoute.of(context)?.isCurrent ?? true) &&
-            (_dx < -72 || (velocity < -320 && _dx < -24)) &&
-            EdgeSwipeBack.claimBack(pointer: _pointer)) {
-          widget.onBack!();
-        }
-        _tracking = false;
-        _dx = 0;
-      },
-      onHorizontalDragCancel: () => _tracking = false,
-      child: hosted,
-      ),
+      body: child,
     );
   }
 }
@@ -105,8 +44,7 @@ class _EdgeSwipeBackState extends State<EdgeSwipeBack> {
 /// Full-screen editor page (user rule: no half-screen sheets).
 /// Replaces prism floating dialogs for every add/edit/select/
 /// confirm flow: glass header with back button, scrollable body,
-/// actions pinned at the bottom, right-edge swipe / system back
-/// pops only this page.
+/// actions pinned at the bottom; system back pops only this page.
 class EditorFullScreenPage extends StatelessWidget {
   const EditorFullScreenPage({
     super.key,
@@ -125,9 +63,7 @@ class EditorFullScreenPage extends StatelessWidget {
     // Dialog-era height caps no longer apply on a full page.
     if (body is ConstrainedBox) body = body.child;
     void back() {
-      // Only pop while this page is the top route; a late swipe
-      // callback after the system gesture already popped it must
-      // not pop the page underneath.
+      // Only pop while this page is the top route.
       if ((ModalRoute.of(context)?.isCurrent ?? false) &&
           Navigator.of(context).canPop()) {
         Navigator.of(context).pop();
