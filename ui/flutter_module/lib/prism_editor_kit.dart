@@ -4,6 +4,8 @@
 // AppBar styling survives. Layout follows rust-core: grouped glass
 // cards (squircle 28), hairlines, values right-aligned, full-screen
 // pages; back is the Android system gesture only, one level.
+import 'dart:convert';
+
 import 'package:flutter/widgets.dart';
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart' as material;
@@ -922,6 +924,272 @@ class EditorValueTextRow extends StatelessWidget {
           ),
         ],
       ),
+    );
+  }
+}
+
+/// Code-style JSON editor (图2): line-number gutter synced to the
+/// field scroll, syntax highlighting, undo/redo + format toolbar
+/// and in-text search. Formatting is explicit (toolbar), the text
+/// is otherwise untouched.
+class JsonCodeEditor extends StatefulWidget {
+  const JsonCodeEditor({super.key, required this.controller});
+  final JsonHighlightController controller;
+
+  @override
+  State<JsonCodeEditor> createState() => _JsonCodeEditorState();
+}
+
+class _JsonCodeEditorState extends State<JsonCodeEditor> {
+  static const double _fontSize = 12;
+  static const double _lineHeight = _fontSize * 1.45;
+  final _undo = UndoHistoryController();
+  final _editorScroll = ScrollController();
+  final _gutterScroll = ScrollController();
+  final _searchController = TextEditingController();
+  bool _searchOpen = false;
+  String? _notice;
+  int _matchIndex = -1;
+
+  int get _lineCount => '\n'.allMatches(widget.controller.text).length + 1;
+
+  List<int> get _matches {
+    final query = _searchController.text;
+    if (query.isEmpty) return const [];
+    final text = widget.controller.text.toLowerCase();
+    final needle = query.toLowerCase();
+    final found = <int>[];
+    var at = text.indexOf(needle);
+    while (at >= 0) {
+      found.add(at);
+      at = text.indexOf(needle, at + needle.length);
+    }
+    return found;
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    widget.controller.addListener(_onText);
+    _editorScroll.addListener(_syncGutter);
+  }
+
+  @override
+  void dispose() {
+    widget.controller.removeListener(_onText);
+    _editorScroll.removeListener(_syncGutter);
+    _undo.dispose();
+    _editorScroll.dispose();
+    _gutterScroll.dispose();
+    _searchController.dispose();
+    super.dispose();
+  }
+
+  void _onText() {
+    if (mounted) setState(() {});
+  }
+
+  void _syncGutter() {
+    if (!_gutterScroll.hasClients || !_editorScroll.hasClients) return;
+    final target = _editorScroll.offset.clamp(
+      0.0,
+      _gutterScroll.position.maxScrollExtent,
+    );
+    if ((_gutterScroll.offset - target).abs() > 0.5) {
+      _gutterScroll.jumpTo(target);
+    }
+  }
+
+  void _format() {
+    try {
+      final decoded = jsonDecode(widget.controller.text);
+      widget.controller.text =
+          const JsonEncoder.withIndent('  ').convert(decoded);
+      setState(() => _notice = '已格式化');
+    } catch (e) {
+      setState(() => _notice = 'JSON 无效，无法格式化：$e');
+    }
+  }
+
+  void _stepMatch(int delta) {
+    final matches = _matches;
+    if (matches.isEmpty) {
+      setState(() => _notice = '没有匹配');
+      return;
+    }
+    _matchIndex = (_matchIndex + delta) % matches.length;
+    if (_matchIndex < 0) _matchIndex += matches.length;
+    final start = matches[_matchIndex];
+    widget.controller.selection = TextSelection(
+      baseOffset: start,
+      extentOffset: start + _searchController.text.length,
+    );
+    // Scroll the match line into view.
+    final line =
+        '\n'.allMatches(widget.controller.text.substring(0, start)).length;
+    if (_editorScroll.hasClients) {
+      final target = (line * _lineHeight - 80).clamp(
+        0.0,
+        _editorScroll.position.maxScrollExtent,
+      );
+      _editorScroll.animateTo(
+        target,
+        duration: const Duration(milliseconds: 200),
+        curve: Curves.easeOut,
+      );
+    }
+    setState(() => _notice = '${_matchIndex + 1}/${matches.length}');
+  }
+
+  Widget _tool(IconData icon, String tip, VoidCallback? onTap) {
+    final colors = prism.Theme.of(context).colorScheme;
+    return prism.IconButton(
+      tooltip: tip,
+      onPressed: onTap,
+      icon: Icon(
+        icon,
+        size: 19,
+        color: onTap == null ? colors.onSurfaceVariant : colors.onSurface,
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = prism.Theme.of(context).colorScheme;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          children: [
+            ValueListenableBuilder<UndoHistoryValue>(
+              valueListenable: _undo,
+              builder: (context, value, _) => Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  _tool(
+                    material.Icons.undo_rounded,
+                    '撤销',
+                    value.canUndo ? _undo.undo : null,
+                  ),
+                  _tool(
+                    material.Icons.redo_rounded,
+                    '重做',
+                    value.canRedo ? _undo.redo : null,
+                  ),
+                ],
+              ),
+            ),
+            _tool(material.Icons.format_align_left_rounded, '格式化', _format),
+            _tool(
+              material.Icons.search_rounded,
+              '搜索',
+              () => setState(() => _searchOpen = !_searchOpen),
+            ),
+            const Spacer(),
+            if (_notice != null)
+              Flexible(
+                child: Text(
+                  _notice!,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: colors.onSurfaceVariant,
+                    fontSize: 12,
+                  ),
+                ),
+              ),
+          ],
+        ),
+        if (_searchOpen)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: Row(
+              children: [
+                Expanded(
+                  child: prism.TextField(
+                    controller: _searchController,
+                    autofocus: true,
+                    onChanged: (_) => setState(() => _matchIndex = -1),
+                    onSubmitted: (_) => _stepMatch(1),
+                    decoration: const prism.InputDecoration(
+                      hintText: '搜索',
+                      isDense: true,
+                    ),
+                  ),
+                ),
+                _tool(
+                  material.Icons.keyboard_arrow_up_rounded,
+                  '上一个',
+                  () => _stepMatch(-1),
+                ),
+                _tool(
+                  material.Icons.keyboard_arrow_down_rounded,
+                  '下一个',
+                  () => _stepMatch(1),
+                ),
+              ],
+            ),
+          ),
+        Expanded(
+          child: prism.Card(
+            inert: true,
+            radius: 28,
+            padding: EdgeInsets.zero,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 14),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  SizedBox(
+                    width: 46,
+                    child: ListView.builder(
+                      controller: _gutterScroll,
+                      physics: const NeverScrollableScrollPhysics(),
+                      itemCount: _lineCount,
+                      itemExtent: _lineHeight,
+                      itemBuilder: (context, index) => Text(
+                        '${index + 1}',
+                        textAlign: TextAlign.right,
+                        style: TextStyle(
+                          fontFamily: 'monospace',
+                          fontSize: _fontSize,
+                          height: 1.45,
+                          color: colors.onSurfaceVariant,
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: prism.TextField(
+                      controller: widget.controller,
+                      undoController: _undo,
+                      scrollController: _editorScroll,
+                      expands: true,
+                      maxLines: null,
+                      textAlignVertical: TextAlignVertical.top,
+                      keyboardType: TextInputType.multiline,
+                      autocorrect: false,
+                      enableSuggestions: false,
+                      style: const TextStyle(
+                        fontFamily: 'monospace',
+                        fontSize: _fontSize,
+                        height: 1.45,
+                      ),
+                      decoration: const prism.InputDecoration(
+                        hintText: '配置 JSON',
+                        isDense: true,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ],
     );
   }
 }

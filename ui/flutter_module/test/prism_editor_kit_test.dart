@@ -230,4 +230,32 @@ void main() {
     await tester.pumpAndSettle();
     expect(deletes, 1);
   });
+  _jsonCodeEditorTests();
+}
+
+void _jsonCodeEditorTests() {
+  testWidgets('json code editor: line numbers, format, search', (tester) async {
+    final controller = JsonHighlightController(text: '{"a":1,"b":[2,3]}');
+    await tester.pumpWidget(
+      prism.Theme(
+        data: prism.ThemeData(),
+        child: material.MaterialApp(
+          home: material.Scaffold(body: JsonCodeEditor(controller: controller)),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('1'), findsOneWidget);
+    await tester.tap(find.byIcon(material.Icons.format_align_left_rounded));
+    await tester.pumpAndSettle();
+    expect(controller.text, contains('\n  "a": 1,'));
+    expect(find.text('2'), findsOneWidget);
+    await tester.tap(find.byIcon(material.Icons.search_rounded));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(prism.TextField).first, '"b"');
+    await tester.tap(find.byIcon(material.Icons.keyboard_arrow_down_rounded));
+    await tester.pumpAndSettle();
+    expect(find.text('1/1'), findsOneWidget);
+    expect(controller.selection.baseOffset, controller.text.indexOf('"b"'));
+  });
 }

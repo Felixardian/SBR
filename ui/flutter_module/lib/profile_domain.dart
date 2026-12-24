@@ -578,7 +578,7 @@ extension _SbrProfileDomain on _SbrHomePageState {
         if (!mounted || _editingProfile?.id != profile.id) return;
         setState(() {
           _profileDocument = document;
-          _profileEditorController = TextEditingController(text: document.content);
+          _profileEditorController = JsonHighlightController(text: document.formatted);
           _profileDocumentLoading = false;
         });
       } catch (error) {
@@ -766,31 +766,10 @@ extension _SbrProfileDomain on _SbrHomePageState {
               ),
               const SizedBox(height: 10),
               Expanded(
-                child: Card(
-                  inert: true,
-                  radius: 28,
-                  padding: EdgeInsets.zero,
-                  child: Padding(
-                    padding: const EdgeInsets.all(14),
-                    child: TextField(
-                      controller: controller,
-                      expands: true,
-                      maxLines: null,
-                      textAlignVertical: TextAlignVertical.top,
-                      keyboardType: TextInputType.multiline,
-                      autocorrect: false,
-                      enableSuggestions: false,
-                      style: const TextStyle(
-                        fontFamily: 'monospace',
-                        fontSize: 12,
-                        height: 1.45,
-                      ),
-                      decoration: const InputDecoration(
-                        hintText: '配置 JSON',
-                        isDense: true,
-                      ),
-                    ),
-                  ),
+                child: JsonCodeEditor(
+                  controller: controller is JsonHighlightController
+                      ? controller
+                      : JsonHighlightController(text: controller.text),
                 ),
               ),
               const SizedBox(height: 12),
