@@ -100,6 +100,10 @@ internal class FlutterRuntimeMethodBridge(
                 val info = withContext(Dispatchers.IO) { AppIconCache.appInfo(host, pkg) }
                 withContext(Dispatchers.Main.immediate) { result.success(info) }
             }
+            "app.memory" -> scope.launch {
+                val info = withContext(Dispatchers.IO) { AppMemoryInfo.read() }
+                withContext(Dispatchers.Main.immediate) { result.success(info) }
+            }
             "logs.start" -> {
                 subscriptions.startLogs()
                 result.success(true)
@@ -152,5 +156,28 @@ internal object AppIconCache {
         }.getOrNull()
         if (bytes == null) missing.add(packageName) else cache[packageName] = bytes
         return bytes
+    }
+}
+
+/** UI-process memory: RSS / PSS / native heap / Java heap, bytes. */
+internal object AppMemoryInfo {
+    fun read(): Map<String, Any?> {
+        val rss = runCatching {
+            java.io.File("/proc/self/status").useLines { lines ->
+                lines.firstOrNull { it.startsWith("VmRSS:") }
+                    ?.filter { it.isDigit() }?.toLongOrNull()?.times(1024)
+            }
+        }.getOrNull() ?: 0L
+        val memoryInfo = android.os.Debug.MemoryInfo()
+        android.os.Debug.getMemoryInfo(memoryInfo)
+        val runtime = Runtime.getRuntime()
+        return mapOf(
+            "rss" to rss,
+            "pss" to memoryInfo.totalPss.toLong() * 1024,
+            "nativeHeap" to android.os.Debug.getNativeHeapAllocatedSize(),
+            "nativeHeapTotal" to android.os.Debug.getNativeHeapSize(),
+            "javaHeap" to (runtime.totalMemory() - runtime.freeMemory()),
+            "javaHeapMax" to runtime.maxMemory(),
+        )
     }
 }

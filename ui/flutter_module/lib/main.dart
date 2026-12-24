@@ -78,6 +78,7 @@ class _SbrHomePageState extends State<SbrHomePage> {
   String _logLevel = 'all';
   int _trafficRankTab = 0;
   bool _logsPaused = false;
+  WireMap? _memoryInfo;
   bool _profileActionBusy = false;
   bool _serviceActionBusy = false;
   String? _selectingNode;
@@ -109,6 +110,7 @@ class _SbrHomePageState extends State<SbrHomePage> {
           sbrColorStyleFromName(settings['colorStyle'] as String?);
     }).catchError((_) {}));
     unawaited(_loadTraffic(_trafficPeriod));
+    unawaited(_loadMemory());
   }
 
   Future<void> _connect() async {
@@ -204,6 +206,20 @@ class _SbrHomePageState extends State<SbrHomePage> {
 
   Future<(Uint8List?, String)> _appIcon(String packageName) =>
       _appIcons.putIfAbsent(packageName, () => _bridge.getAppInfo(packageName));
+
+  Future<void> _loadMemory() async {
+    try {
+      final info = await _bridge.getAppMemory();
+      if (mounted) setState(() => _memoryInfo = info);
+    } catch (_) {
+      // Old host build without app.memory: card shows placeholder.
+    }
+  }
+
+  int _memoryBytes(String key) {
+    final value = _memoryInfo?[key];
+    return value is int ? value : 0;
+  }
 
   String _formatRate(double bytesPerSecond) =>
       '${_formatBytes(bytesPerSecond.round())}/s';
@@ -576,6 +592,7 @@ class _SbrHomePageState extends State<SbrHomePage> {
                                         'nodes' => '本地节点',
                                         'settings' => '设置',
                                         'traffic' => '流量统计',
+                                        'memory' => '内存信息',
                                         'editor' => '可视化编辑器',
                                         _ => '工具',
                                       },

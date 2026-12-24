@@ -325,6 +325,9 @@ extension _SbrMorePage on _SbrHomePageState {
     if (_moreRoute == 'traffic') {
       return _SbrDashboardPage(this)._buildTrafficPage(colors);
     }
+    if (_moreRoute == 'memory') {
+      return _SbrDashboardPage(this)._buildMemoryPage(colors);
+    }
     if (_moreRoute == 'editor') return _buildEditorHub(colors);
     if (_moreRoute == 'settings') {
       return SystemSettingsPage(

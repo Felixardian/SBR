@@ -1114,6 +1114,12 @@ class SbrBridgeClient {
     }
   }
 
+  /// UI-process memory in bytes: rss / pss / nativeHeap / javaHeap (+totals).
+  Future<WireMap> getAppMemory() async {
+    final map = await _methods.invokeMapMethod<String, Object?>('app.memory');
+    return map ?? const {};
+  }
+
   Future<void> startLogs() async {
     await _methods.invokeMethod<bool>('logs.start');
   }

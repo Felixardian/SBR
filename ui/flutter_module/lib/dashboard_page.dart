@@ -800,6 +800,92 @@ extension _SbrDashboardPage on _SbrHomePageState {
             ),
           ],
         ),
+        const SizedBox(height: 14),
+        _card(
+          colors,
+          Row(
+            children: [
+              Container(
+                width: 44,
+                height: 44,
+                decoration: BoxDecoration(
+                  color: colors.surfaceContainerHighest,
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Icon(
+                  material.Icons.memory_rounded,
+                  size: 22,
+                  color: colors.primary,
+                ),
+              ),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      '内存信息',
+                      style: TextStyle(
+                        color: colors.onSurface,
+                        fontSize: 16,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 4,
+                      children: [
+                        _metaChip(
+                          colors,
+                          'RSS ${_formatBytes(_memoryBytes('rss'))}',
+                          accent: true,
+                        ),
+                        _metaChip(
+                          colors,
+                          '原生堆 ${_formatBytes(_memoryBytes('nativeHeap'))}',
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: [
+                  Text(
+                    _formatBytes(_memoryBytes('pss')),
+                    style: TextStyle(
+                      color: colors.onSurface,
+                      fontSize: 15,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  Text(
+                    'PSS',
+                    style: TextStyle(
+                      color: colors.onSurfaceVariant,
+                      fontSize: 11,
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(width: 4),
+              Icon(
+                material.Icons.chevron_right_rounded,
+                size: 20,
+                color: colors.onSurfaceVariant,
+              ),
+            ],
+          ),
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+          onPressed: () {
+            _moreReturnTab = 0;
+            setState(() => _selectedTab = 3);
+            unawaited(_loadMemory());
+            unawaited(_SbrMorePage(this)._openMoreRoute('memory'));
+          },
+        ),
         if (_error != null) ...[
           const SizedBox(height: 14),
           _card(
@@ -1229,6 +1315,182 @@ extension _SbrDashboardPage on _SbrHomePageState {
               ],
             ),
           ),
+      ],
+    );
+  }
+
+  // Memory detail: RSS / PSS / native heap / Java heap of the UI process.
+  Widget _buildMemoryPage(dynamic colors) {
+    final rows = <(String, String, int, String)>[
+      ('RSS', '常驻内存', _memoryBytes('rss'), '进程实际占用的物理内存'),
+      ('PSS', '比例占用', _memoryBytes('pss'), '共享页按比例分摊后的占用'),
+      (
+        '原生堆',
+        'Native Heap',
+        _memoryBytes('nativeHeap'),
+        '已分配 / 总量 ${_formatBytes(_memoryBytes('nativeHeapTotal'))}',
+      ),
+      (
+        'Java 堆',
+        'Java Heap',
+        _memoryBytes('javaHeap'),
+        '已用 / 上限 ${_formatBytes(_memoryBytes('javaHeapMax'))}',
+      ),
+    ];
+    final maxValue = rows.fold<int>(
+      1,
+      (m, r) => r.$3 > m ? r.$3 : m,
+    );
+    return ListView(
+      key: const PageStorageKey('memory'),
+      padding: const EdgeInsets.fromLTRB(16, 4, 16, 28),
+      children: [
+        Row(
+          children: [
+            GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: () => setState(() {
+                _moreRoute = null;
+                _selectedTab = _moreReturnTab;
+                _moreReturnTab = 3;
+                unawaited(_loadMemory());
+              }),
+              child: Container(
+                width: 40,
+                height: 40,
+                decoration: BoxDecoration(
+                  color: colors.surfaceBright,
+                  shape: BoxShape.circle,
+                ),
+                child: Icon(
+                  material.Icons.chevron_left_rounded,
+                  size: 22,
+                  color: colors.onSurface,
+                ),
+              ),
+            ),
+            const SizedBox(width: 12),
+            Text(
+              '内存信息',
+              style: TextStyle(
+                color: colors.onSurface,
+                fontSize: 20,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+            const Spacer(),
+            GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: () => unawaited(_loadMemory()),
+              child: Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 14,
+                  vertical: 9,
+                ),
+                decoration: BoxDecoration(
+                  color: colors.surfaceBright,
+                  borderRadius: BorderRadius.circular(999),
+                ),
+                child: Text(
+                  '刷新',
+                  style: TextStyle(
+                    color: colors.primary,
+                    fontSize: 14,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 16),
+        Card(
+          inert: true,
+          radius: 20,
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+          child: Column(
+            children: [
+              for (var i = 0; i < rows.length; i++) ...[
+                if (i > 0)
+                  const Padding(
+                    padding: EdgeInsets.only(left: 58),
+                    child: Divider(height: 1),
+                  ),
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 12),
+                  child: Row(
+                    children: [
+                      Container(
+                        width: 44,
+                        height: 44,
+                        decoration: BoxDecoration(
+                          color: colors.surfaceContainerHighest,
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                        alignment: Alignment.center,
+                        child: Text(
+                          rows[i].$1.characters.first,
+                          style: TextStyle(
+                            color: colors.onSurfaceVariant,
+                            fontSize: 18,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 14),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              '${rows[i].$1} · ${rows[i].$2}',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                color: colors.onSurface,
+                                fontSize: 16,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                            const SizedBox(height: 6),
+                            Wrap(
+                              spacing: 6,
+                              children: [
+                                _metaChip(
+                                  colors,
+                                  '${(rows[i].$3 * 100 / maxValue).toStringAsFixed(0)}%',
+                                  accent: i == 0,
+                                ),
+                                _metaChip(colors, rows[i].$4),
+                              ],
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Text(
+                        _formatBytes(rows[i].$3),
+                        style: TextStyle(
+                          color: colors.onSurface,
+                          fontSize: 15,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+        const SizedBox(height: 12),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 4),
+          child: Text(
+            '界面进程内存；内核服务进程不在内。',
+            style: TextStyle(color: colors.onSurfaceVariant, fontSize: 12),
+          ),
+        ),
       ],
     );
   }
