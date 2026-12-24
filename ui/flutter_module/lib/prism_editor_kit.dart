@@ -937,10 +937,11 @@ class EditorValueTextRow extends StatelessWidget {
   }
 }
 
-/// Code-style JSON editor (图2): line-number gutter synced to the
-/// field scroll, syntax highlighting, undo/redo + format toolbar
-/// and in-text search. Formatting is explicit (toolbar), the text
-/// is otherwise untouched.
+/// Code-style JSON editor, FlClash-style: soft wrap stays on and
+/// each gutter cell is as tall as its logical line's wrapped visual
+/// lines, so line numbers stay aligned with line starts. Syntax
+/// highlighting, undo/redo + format toolbar and in-text search.
+/// Formatting is explicit (toolbar), the text is otherwise untouched.
 class JsonCodeEditor extends StatefulWidget {
   const JsonCodeEditor({super.key, required this.controller});
   final JsonHighlightController controller;
@@ -959,8 +960,52 @@ class _JsonCodeEditorState extends State<JsonCodeEditor> {
   bool _searchOpen = false;
   String? _notice;
   int _matchIndex = -1;
+  // Wrapped-height cache: recomputed only when text, width or the
+  // text scaler changes.
+  String? _heightText;
+  double _heightWidth = -1;
+  TextScaler? _heightScaler;
+  List<double> _heights = const [];
+
+  static const _codeStyle = TextStyle(
+    fontFamily: 'monospace',
+    fontSize: _fontSize,
+    height: 1.45,
+  );
 
   int get _lineCount => '\n'.allMatches(widget.controller.text).length + 1;
+
+  int get _currentLine {
+    final offset = widget.controller.selection.baseOffset;
+    if (offset < 0) return -1;
+    final end = offset.clamp(0, widget.controller.text.length);
+    return '\n'.allMatches(widget.controller.text.substring(0, end)).length;
+  }
+
+  /// Height of every logical line after soft wrapping at [width],
+  /// measured with the same style/scaler the field renders with.
+  List<double> _lineHeights(double width, TextScaler scaler) {
+    final text = widget.controller.text;
+    if (text == _heightText &&
+        width == _heightWidth &&
+        scaler == _heightScaler) {
+      return _heights;
+    }
+    final painter = TextPainter(textDirection: TextDirection.ltr);
+    final heights = <double>[];
+    for (final line in text.split('\n')) {
+      painter
+        ..text = TextSpan(text: line.isEmpty ? ' ' : line, style: _codeStyle)
+        ..textScaler = scaler
+        ..layout(maxWidth: width);
+      heights.add(painter.height);
+    }
+    painter.dispose();
+    _heightText = text;
+    _heightWidth = width;
+    _heightScaler = scaler;
+    return _heights = heights;
+  }
 
   List<int> get _matches {
     final query = _searchController.text;
@@ -1145,56 +1190,72 @@ class _JsonCodeEditorState extends State<JsonCodeEditor> {
             inert: true,
             radius: 28,
             padding: EdgeInsets.zero,
-            child: Padding(
-              padding: const EdgeInsets.symmetric(vertical: 14),
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  SizedBox(
-                    width: 46,
-                    child: ListView.builder(
-                      controller: _gutterScroll,
-                      physics: const NeverScrollableScrollPhysics(),
-                      itemCount: _lineCount,
-                      itemExtent: _lineHeight,
-                      itemBuilder: (context, index) => Text(
-                        '${index + 1}',
-                        textAlign: TextAlign.right,
-                        style: TextStyle(
-                          fontFamily: 'monospace',
-                          fontSize: _fontSize,
-                          height: 1.45,
-                          color: colors.onSurfaceVariant,
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                // Gutter 46 + gap 10 + right inset 12; the field gets
+                // the rest, and wrapped heights are measured at
+                // exactly that width.
+                final textWidth = constraints.maxWidth - 46 - 10 - 12;
+                final heights = _lineHeights(
+                  textWidth,
+                  MediaQuery.textScalerOf(context),
+                );
+                final current = _currentLine;
+                return Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 14),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      SizedBox(
+                        width: 46,
+                        child: ListView.builder(
+                          controller: _gutterScroll,
+                          physics: const NeverScrollableScrollPhysics(),
+                          itemCount: _lineCount,
+                          itemBuilder: (context, index) => SizedBox(
+                            height: heights[index],
+                            child: Align(
+                              alignment: Alignment.topRight,
+                              child: Text(
+                                '${index + 1}',
+                                style: _codeStyle.copyWith(
+                                  color: index == current
+                                      ? colors.primary
+                                      : colors.onSurfaceVariant,
+                                  fontWeight: index == current
+                                      ? FontWeight.bold
+                                      : null,
+                                ),
+                              ),
+                            ),
+                          ),
                         ),
                       ),
-                    ),
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: prism.TextField(
-                      controller: widget.controller,
-                      undoController: _undo,
-                      scrollController: _editorScroll,
-                      expands: true,
-                      maxLines: null,
-                      textAlignVertical: TextAlignVertical.top,
-                      keyboardType: TextInputType.multiline,
-                      autocorrect: false,
-                      enableSuggestions: false,
-                      style: const TextStyle(
-                        fontFamily: 'monospace',
-                        fontSize: _fontSize,
-                        height: 1.45,
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: prism.TextField(
+                          controller: widget.controller,
+                          undoController: _undo,
+                          scrollController: _editorScroll,
+                          expands: true,
+                          maxLines: null,
+                          textAlignVertical: TextAlignVertical.top,
+                          keyboardType: TextInputType.multiline,
+                          autocorrect: false,
+                          enableSuggestions: false,
+                          style: _codeStyle,
+                          decoration: const prism.InputDecoration(
+                            hintText: '配置 JSON',
+                            isDense: true,
+                            contentPadding: EdgeInsets.zero,
+                          ),
+                        ),
                       ),
-                      decoration: const prism.InputDecoration(
-                        hintText: '配置 JSON',
-                        isDense: true,
-                      ),
-                    ),
+                      const SizedBox(width: 12),
+                    ],
                   ),
-                  const SizedBox(width: 12),
-                ],
-              ),
+                );
+              },
             ),
           ),
         ),

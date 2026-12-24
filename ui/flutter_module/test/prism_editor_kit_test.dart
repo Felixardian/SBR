@@ -258,4 +258,33 @@ void _jsonCodeEditorTests() {
     expect(find.text('1/1'), findsOneWidget);
     expect(controller.selection.baseOffset, controller.text.indexOf('"b"'));
   });
+
+  testWidgets('json code editor: wrapped line keeps numbers aligned',
+      (tester) async {
+    // Line 1 wraps several times at this width; line 2's number must
+    // sit below all of line 1's visual rows, not one row down.
+    final controller = JsonHighlightController(
+      text: '{"long":"${'x' * 200}"}\n{"b":2}',
+    );
+    await tester.pumpWidget(
+      prism.Theme(
+        data: prism.ThemeData(),
+        child: material.MaterialApp(
+          home: material.Scaffold(
+            body: SizedBox(
+              width: 320,
+              height: 400,
+              child: JsonCodeEditor(controller: controller),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final one = tester.getTopLeft(find.text('1'));
+    final two = tester.getTopLeft(find.text('2'));
+    // One visual row is 12 * 1.45 = 17.4; a wrapped first line spans
+    // well over three rows at 320 wide.
+    expect(two.dy - one.dy, greaterThan(17.4 * 3));
+  });
 }
