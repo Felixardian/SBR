@@ -34,6 +34,7 @@ void main() {
     );
     await tester.tap(find.text('规则 1'));
     await tester.pumpAndSettle();
+    await tester.pump(const Duration(milliseconds: 700));
     // Full-screen single-object JSON, not the condition tree.
     expect(find.text('编辑路由规则'), findsOneWidget);
     expect(find.text('配置内容'), findsOneWidget);
@@ -46,6 +47,7 @@ void main() {
     await tester.enterText(field, '{bad');
     await tester.tap(find.text('应用'));
     await tester.pumpAndSettle();
+    await tester.pump(const Duration(milliseconds: 700));
     expect(find.textContaining('JSON 无效'), findsOneWidget);
     expect(saved, isNull);
     // Valid edit round-trips unknown fields verbatim.
@@ -56,6 +58,7 @@ void main() {
     );
     await tester.tap(find.text('应用'));
     await tester.pumpAndSettle();
+    await tester.pump(const Duration(milliseconds: 700));
     final rule =
         ((jsonDecode(saved!) as Map)['route'] as Map)['rules'][0] as Map;
     expect(rule['method'], 'default');

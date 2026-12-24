@@ -140,7 +140,7 @@ Future<T?> showFullScreenEditor<T>({
   // editors rise as a prism sheet with detents/drag-dismiss instead
   // of a full-screen page.
   Widget sheetBody(BuildContext sheetContext) => SizedBox(
-        height: MediaQuery.sizeOf(sheetContext).height * 0.92,
+        height: MediaQuery.sizeOf(sheetContext).height * 0.88,
         child: page(sheetContext),
       );
   if (context.getInheritedWidgetOfExactType<prism.ViewScope>() == null) {
@@ -149,7 +149,6 @@ Future<T?> showFullScreenEditor<T>({
     return material.showModalBottomSheet<T>(
       context: context,
       isScrollControlled: true,
-      showDragHandle: true,
       builder: sheetBody,
     );
   }

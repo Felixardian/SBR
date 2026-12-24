@@ -29,6 +29,7 @@ void main() {
     expect(find.text('wg'), findsOneWidget);
     await tester.tap(find.text('wg'));
     await tester.pumpAndSettle();
+    await tester.pump(const Duration(milliseconds: 700));
     final field = find.byType(prism.TextField).last;
     await tester.enterText(
       field,
@@ -36,6 +37,7 @@ void main() {
     );
     await tester.tap(find.text('应用'));
     await tester.pumpAndSettle();
+    await tester.pump(const Duration(milliseconds: 700));
     final root = jsonDecode(saved!) as Map;
     expect((root['endpoints'][0] as Map)['tag'], 'wg2');
     expect((root['endpoints'][0] as Map)['future'], 2);
@@ -64,12 +66,14 @@ void main() {
     expect(find.text('未配置'), findsOneWidget);
     await tester.tap(find.text('未配置'));
     await tester.pumpAndSettle();
+    await tester.pump(const Duration(milliseconds: 700));
     await tester.enterText(
       find.byType(prism.TextField).last,
       '{"enabled":true,"server":"time.example"}',
     );
     await tester.tap(find.text('应用'));
     await tester.pumpAndSettle();
+    await tester.pump(const Duration(milliseconds: 700));
     final root = jsonDecode(saved!) as Map;
     expect((root['ntp'] as Map)['server'], 'time.example');
   });

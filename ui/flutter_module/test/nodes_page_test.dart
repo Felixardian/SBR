@@ -84,6 +84,7 @@ void main() {
       ),
     ));
     await tester.pumpAndSettle();
+    await tester.pump(const Duration(milliseconds: 700));
 
     expect(find.text('node-a'), findsOneWidget);
     expect(find.text('proxy'), findsNothing);
@@ -103,9 +104,11 @@ void main() {
       ),
     ));
     await tester.pumpAndSettle();
+    await tester.pump(const Duration(milliseconds: 700));
 
     await tester.tap(find.text('添加'));
     await tester.pumpAndSettle();
+    await tester.pump(const Duration(milliseconds: 700));
     // Screenshot-style form: 基础信息/认证/选项, values right.
     expect(find.text('基础信息'), findsOneWidget);
     expect(find.text('认证'), findsOneWidget);
@@ -115,6 +118,7 @@ void main() {
     await tester.enterText(fields.at(1), 'b.example');
     await tester.tap(find.text('保存').last);
     await tester.pumpAndSettle();
+    await tester.pump(const Duration(milliseconds: 700));
 
     expect(savedContent, isNotNull);
     final root = jsonDecode(savedContent!) as Map<String, dynamic>;
@@ -137,14 +141,17 @@ void main() {
       ),
     ));
     await tester.pumpAndSettle();
+    await tester.pump(const Duration(milliseconds: 700));
 
     await tester.tap(find.text('添加'));
     await tester.pumpAndSettle();
+    await tester.pump(const Duration(milliseconds: 700));
     final fields = find.byType(prism.TextField);
     await tester.enterText(fields.at(0), 'node-a');
     await tester.enterText(fields.at(1), 'duplicate.example');
     await tester.tap(find.text('保存').last);
     await tester.pumpAndSettle();
+    await tester.pump(const Duration(milliseconds: 700));
 
     expect(savedContent, isNull);
     expect(find.textContaining('Tag 已存在'), findsOneWidget);
@@ -163,14 +170,18 @@ void main() {
       ),
     ));
     await tester.pumpAndSettle();
+    await tester.pump(const Duration(milliseconds: 700));
 
     await tester.tap(find.byType(prism.PopupAnchor).first);
     await tester.pumpAndSettle();
+    await tester.pump(const Duration(milliseconds: 700));
     await tester.tap(find.text('删除'));
     await tester.pumpAndSettle();
+    await tester.pump(const Duration(milliseconds: 700));
     expect(find.text('删除节点'), findsOneWidget);
     await tester.tap(find.text('删除').last);
     await tester.pumpAndSettle();
+    await tester.pump(const Duration(milliseconds: 700));
 
     final root = jsonDecode(savedContent!) as Map<String, dynamic>;
     final tags = (root['outbounds'] as List).whereType<Map>().map((e) => e['tag']).toList();
