@@ -105,6 +105,9 @@ void main() {
         ),
       ),
     );
+    // At rest the delete layer is not in the tree at all (translucent
+    // glass rows would show a resident red layer through).
+    expect(find.text('删除'), findsNothing);
     // Row swipe right-to-left from mid-row reveals delete.
     await tester.dragFrom(const Offset(300, 28), const Offset(-140, 0));
     await tester.pumpAndSettle();

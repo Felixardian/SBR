@@ -408,7 +408,11 @@ class _SwipeDeleteRowState extends State<SwipeDeleteRow> {
       borderRadius: BorderRadius.circular(28),
       child: Stack(
         children: [
-          Positioned.fill(
+          // Delete layer exists only while swiped open: rows are
+          // translucent glass, so a resident red layer shows through
+          // at rest.
+          if (_offset < 0)
+            Positioned.fill(
             child: Align(
               alignment: Alignment.centerRight,
               child: SizedBox(
