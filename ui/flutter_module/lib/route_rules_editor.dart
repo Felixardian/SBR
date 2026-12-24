@@ -4,7 +4,6 @@ import 'package:flutter/material.dart' as material;
 import 'package:flutter/widgets.dart';
 import 'package:prism_ui/prism_ui.dart' as prism;
 import 'package:sbr_flutter_ui/prism_editor_kit.dart';
-import 'package:sbr_flutter_ui/route_condition_tree.dart';
 import 'package:sbr_flutter_ui/route_rule_import.dart';
 
 class RouteRulesEditor extends StatefulWidget {
@@ -114,94 +113,80 @@ class _RouteRulesEditorState extends State<RouteRulesEditor> {
           .map((item) => Map<String, Object?>.from(item))
           .toList(growable: false);
 
+  /// Single-rule JSON editing (user decision .42): the whole rule
+  /// object is edited as highlighted JSON on a full-screen page,
+  /// replacing the condition-tree + action form. Nothing is
+  /// dropped or rewritten: unknown fields round-trip verbatim,
+  /// only the local remark stays outside the JSON.
   Future<Map<String, dynamic>?> _editRule(
     Map<String, dynamic> initial, {
     required String initialRemark,
   }) async {
-    final conditioned = await RouteConditionTreeDialog.show(context, initial);
-    if (conditioned == null || !mounted) return null;
-    final existingAction = initial['action']?.toString() ?? '';
-    const actions = ['route', 'reject', 'sniff', 'hijack-dns', 'resolve'];
-    if (existingAction.isNotEmpty && !actions.contains(existingAction))
-      return Map<String, dynamic>.from(conditioned)
-        ..['_localRemark'] = initialRemark;
-    var action = existingAction.isEmpty ? 'route' : existingAction;
-    final root = jsonDecode(widget.content) as Map<String, dynamic>;
-    final rawOutbounds = root['outbounds'], rawEndpoints = root['endpoints'];
-    final choices = <String>{
-      if (rawOutbounds is List)
-        for (final item in rawOutbounds)
-          if (item is Map && item['tag'] is String) (item['tag'] as String),
-      if (rawEndpoints is List)
-        for (final item in rawEndpoints)
-          if (item is Map && item['tag'] is String) (item['tag'] as String),
-      'direct',
-      'block',
-      if (initial['outbound'] is String &&
-          (initial['outbound'] as String).isNotEmpty)
-        initial['outbound'] as String,
-    }.toList();
-    var outbound = (initial['outbound'] ?? '').toString();
-    var timeout = (initial['timeout'] ?? '').toString();
-    final outboundController = TextEditingController(text: outbound);
-    final timeoutController = TextEditingController(text: timeout);
+    final controller = JsonHighlightController(
+      text: const JsonEncoder.withIndent('  ').convert(initial),
+    );
     final remarkController = TextEditingController(text: initialRemark);
     String? error;
     final accepted = await showFullScreenEditor<Map<String, dynamic>>(
       context: context,
       child: StatefulBuilder(
         builder: (context, refresh) => prism.AlertDialog(
-          title: '路由动作',
+          title: '编辑路由规则',
           hasFields: true,
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxHeight: 520, minWidth: 300),
-            child: SingleChildScrollView(
-              child: EditorGroup(
-                rows: [
-                  EditorSelectRow(
-                    title: '动作',
-                    value: action,
-                    options: actions,
-                    onChanged: (value) => refresh(() => action = value),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const Text(
+                '配置内容',
+                style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+              ),
+              const SizedBox(height: 8),
+              SizedBox(
+                height: MediaQuery.sizeOf(context).height * 0.52,
+                child: prism.TextField(
+                  controller: controller,
+                  expands: true,
+                  maxLines: null,
+                  textAlignVertical: TextAlignVertical.top,
+                  style: const TextStyle(
+                    fontFamily: 'monospace',
+                    fontSize: 13,
+                    height: 1.45,
                   ),
-                  if (action == 'route')
-                    if (choices.isNotEmpty)
-                      EditorSelectRow(
-                        title: '目标出站',
-                        value: outbound,
-                        options: choices,
-                        onChanged: (value) => refresh(() => outbound = value),
-                      )
-                    else
-                      EditorTextRow(
-                        label: '目标出站',
-                        controller: outboundController,
-                        onChanged: (value) => outbound = value,
-                      ),
-                  if (action == 'sniff' || action == 'resolve')
-                    EditorTextRow(
-                      label: '超时',
-                      controller: timeoutController,
-                      hint: '如 1s',
-                      onChanged: (value) => timeout = value,
-                    ),
+                  keyboardType: TextInputType.multiline,
+                  autocorrect: false,
+                  enableSuggestions: false,
+                  decoration: const prism.InputDecoration(
+                    hintText: '单条规则 JSON 对象',
+                  ),
+                ),
+              ),
+              const SizedBox(height: 6),
+              const Text(
+                '单条规则的完整 JSON 对象；未知字段保留，保存前校验。',
+                style: TextStyle(fontSize: 12),
+              ),
+              const SizedBox(height: 12),
+              EditorGroup(
+                rows: [
                   EditorTextRow(
                     label: '备注（仅保存在本机）',
                     controller: remarkController,
                   ),
-                  if (error != null)
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(16, 10, 16, 12),
-                      child: Text(
-                        error!,
-                        style: TextStyle(
-                          color: prism.Theme.of(context).colorScheme.error,
-                        ),
-                      ),
-                    ),
                 ],
               ),
-            ),
+              if (error != null)
+                Padding(
+                  padding: const EdgeInsets.only(top: 10),
+                  child: Text(
+                    error!,
+                    style: TextStyle(
+                      color: prism.Theme.of(context).colorScheme.error,
+                      fontSize: 13,
+                    ),
+                  ),
+                ),
+            ],
           ),
           actions: [
             prism.TextButton(
@@ -210,30 +195,39 @@ class _RouteRulesEditorState extends State<RouteRulesEditor> {
             ),
             prism.FilledButton(
               onPressed: () {
-                if (action == 'route' && outbound.trim().isEmpty) {
-                  refresh(() => error = '请选择目标出站');
-                  return;
+                try {
+                  final value = jsonDecode(controller.text);
+                  if (value is! Map<String, dynamic>) {
+                    throw const FormatException('必须是 JSON 对象');
+                  }
+                  if (value.isEmpty) {
+                    throw const FormatException('规则不能为空对象');
+                  }
+                  if (value['type'] == 'logical') {
+                    if (!{'and', 'or'}.contains(value['mode'])) {
+                      throw const FormatException(
+                        'logical 规则的 mode 必须是 and 或 or',
+                      );
+                    }
+                    if (value['rules'] is! List ||
+                        (value['rules'] as List).isEmpty) {
+                      throw const FormatException(
+                        'logical 规则必须有非空 rules 数组',
+                      );
+                    }
+                  }
+                  final action = value['action']?.toString();
+                  if ((action == null || action == 'route') &&
+                      (value['outbound']?.toString() ?? '').trim().isEmpty) {
+                    throw const FormatException(
+                      'route 动作必须填写 outbound 目标出站',
+                    );
+                  }
+                  value['_localRemark'] = remarkController.text;
+                  Navigator.pop(context, value);
+                } catch (e) {
+                  refresh(() => error = 'JSON 无效：$e');
                 }
-                final next = Map<String, dynamic>.from(conditioned)
-                  ..['action'] = action;
-                if (action == 'route')
-                  next['outbound'] = outbound.trim();
-                else
-                  next.remove('outbound');
-                if (action == 'sniff' || action == 'resolve') {
-                  if (timeout.trim().isEmpty)
-                    next.remove('timeout');
-                  else
-                    next['timeout'] = timeout.trim();
-                } else
-                  next.remove('timeout');
-                if (action != 'reject') {
-                  next.remove('method');
-                  next.remove('no_drop');
-                }
-                if (action != 'sniff') next.remove('sniffer');
-                next['_localRemark'] = remarkController.text;
-                Navigator.pop(context, next);
               },
               child: const Text('应用'),
             ),
@@ -241,8 +235,7 @@ class _RouteRulesEditorState extends State<RouteRulesEditor> {
         ),
       ),
     );
-    outboundController.dispose();
-    timeoutController.dispose();
+    controller.dispose();
     remarkController.dispose();
     return accepted;
   }
@@ -490,7 +483,7 @@ class _RouteRulesEditorState extends State<RouteRulesEditor> {
           ),
         const SizedBox(height: 12),
         Text(
-          '支持条件树、动作/目标、启用/禁用、备注、删除撤销和规则排序；未知字段与非对象数组项保留。',
+          '点规则以单条 JSON 全屏编辑；启用/禁用、备注、删除撤销和规则排序保留，未知字段与非对象数组项不丢。',
           style: TextStyle(color: colors.onSurfaceVariant, fontSize: 12),
         ),
       ],

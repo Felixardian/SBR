@@ -818,3 +818,57 @@ class EditorEmptyRow extends StatelessWidget {
     );
   }
 }
+
+/// JSON syntax-highlighting controller (keys blue, strings purple,
+/// numbers/booleans/null orange), matching the reference editor.
+/// Highlighting is display-only; [text] is untouched.
+class JsonHighlightController extends TextEditingController {
+  JsonHighlightController({super.text});
+
+  static final RegExp _token = RegExp(
+    r'("(?:\\.|[^"\\])*")(\s*:)?|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?|\btrue\b|\bfalse\b|\bnull\b',
+  );
+
+  @override
+  TextSpan buildTextSpan({
+    required BuildContext context,
+    TextStyle? style,
+    required bool withComposing,
+  }) {
+    final dark = prism.Theme.of(context).colorScheme.brightness ==
+        Brightness.dark;
+    final keyColor = dark ? const Color(0xFF64B5F6) : const Color(0xFF1976D2);
+    final stringColor =
+        dark ? const Color(0xFFCE93D8) : const Color(0xFF8E24AA);
+    final literalColor =
+        dark ? const Color(0xFFFFB74D) : const Color(0xFFE65100);
+    final spans = <TextSpan>[];
+    var last = 0;
+    for (final match in _token.allMatches(text)) {
+      if (match.start > last) {
+        spans.add(TextSpan(text: text.substring(last, match.start)));
+      }
+      final string = match.group(1);
+      if (string != null) {
+        final isKey = match.group(2) != null;
+        spans.add(
+          TextSpan(
+            text: string,
+            style: TextStyle(color: isKey ? keyColor : stringColor),
+          ),
+        );
+        if (isKey) spans.add(TextSpan(text: match.group(2)));
+      } else {
+        spans.add(
+          TextSpan(
+            text: match.group(0),
+            style: TextStyle(color: literalColor),
+          ),
+        );
+      }
+      last = match.end;
+    }
+    if (last < text.length) spans.add(TextSpan(text: text.substring(last)));
+    return TextSpan(style: style, children: spans);
+  }
+}
