@@ -59,6 +59,7 @@ void main() {
         ),
       ),
     );
+    await tester.pumpAndSettle();
     expect(find.text('wg'), findsOneWidget);
     await tester.tap(find.text('wg'));
     await tester.pumpAndSettle();
@@ -95,6 +96,7 @@ void main() {
         ),
       ),
     );
+    await tester.pumpAndSettle();
     expect(find.text('未配置'), findsOneWidget);
     await tester.tap(find.text('未配置'));
     await tester.pumpAndSettle();
