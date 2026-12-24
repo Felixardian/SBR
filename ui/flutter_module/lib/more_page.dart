@@ -628,6 +628,7 @@ extension _SbrMorePage on _SbrHomePageState {
             },
           ),
           SearchField(
+            fill: colors.surfaceBright,
             onChanged: (value) => setState(() => _logQuery = value),
             hintText: '搜索日志内容或级别',
           ),
@@ -679,8 +680,13 @@ extension _SbrMorePage on _SbrHomePageState {
                   _logsPaused = !_logsPaused;
                   if (!_logsPaused) _visibleLogs = _logs?.logs ?? const [];
                 }),
-                child: Padding(
-                  padding: const EdgeInsets.all(12),
+                child: Container(
+                  margin: const EdgeInsets.only(left: 8),
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                  decoration: BoxDecoration(
+                    color: colors.surfaceBright,
+                    borderRadius: BorderRadius.circular(999),
+                  ),
                   child: Text(_logsPaused ? '继续' : '暂停'),
                 ),
               ),
@@ -705,9 +711,14 @@ extension _SbrMorePage on _SbrHomePageState {
                     if (mounted) setState(() => _error = error);
                   }
                 },
-                child: const Padding(
-                  padding: EdgeInsets.all(12),
-                  child: Text('清空'),
+                child: Container(
+                  margin: const EdgeInsets.only(left: 8),
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                  decoration: BoxDecoration(
+                    color: colors.surfaceBright,
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                  child: const Text('清空'),
                 ),
               ),
             ],

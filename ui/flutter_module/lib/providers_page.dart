@@ -485,6 +485,7 @@ class _ProviderManagementPageState extends State<ProviderManagementPage> {
                 ],
                 if (items.isNotEmpty) ...[
                   prism.SearchField(
+                    fill: prism.Theme.of(context).colorScheme.surfaceBright,
                     onChanged: (value) => setState(() => query = value),
                     hintText: '搜索名称、Tag、类型、URL 或策略组',
                   ),

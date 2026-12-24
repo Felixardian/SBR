@@ -329,6 +329,7 @@ class _GroupManagementPageState extends State<GroupManagementPage> {
                 ],
                 if (groupRawIndices.isNotEmpty) ...[
                   prism.SearchField(
+                    fill: prism.Theme.of(context).colorScheme.surfaceBright,
                     onChanged: (value) => setState(() => query = value),
                     hintText: '搜索策略组 Tag、类型或成员节点',
                   ),

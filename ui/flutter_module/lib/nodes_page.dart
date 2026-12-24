@@ -631,6 +631,7 @@ class _NodeManagementPageState extends State<NodeManagementPage> {
                 ],
                 if (nodeRawIndices.isNotEmpty) ...[
                   prism.SearchField(
+                    fill: prism.Theme.of(context).colorScheme.surfaceBright,
                     onChanged: (value) => setState(() => query = value),
                     hintText: '搜索 Tag、类型、服务器或用户名',
                   ),
