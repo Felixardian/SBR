@@ -1,7 +1,6 @@
-// ignore: deprecated_member_use
+// ignore_for_file: deprecated_member_use
 import 'dart:convert';
 import 'package:flutter/material.dart' as material;
-import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:prism_ui/prism_ui.dart' as prism;
 import 'package:sbr_flutter_ui/route_rules_editor.dart';
