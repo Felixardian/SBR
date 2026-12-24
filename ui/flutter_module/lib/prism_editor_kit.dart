@@ -872,3 +872,56 @@ class JsonHighlightController extends TextEditingController {
     return TextSpan(style: style, children: spans);
   }
 }
+
+/// Screenshot-style form row: label left, value right-aligned and
+/// editable inline (node editor 基础信息/认证/选项 groups).
+class EditorValueTextRow extends StatelessWidget {
+  const EditorValueTextRow({
+    super.key,
+    required this.label,
+    required this.controller,
+    this.hint,
+    this.keyboardType,
+    this.obscureText = false,
+  });
+  final String label;
+  final TextEditingController controller;
+  final String? hint;
+  final TextInputType? keyboardType;
+  final bool obscureText;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = prism.Theme.of(context).colorScheme;
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+      child: Row(
+        children: [
+          SizedBox(
+            width: 104,
+            child: Text(
+              label,
+              style: TextStyle(color: colors.onSurface, fontSize: 15),
+            ),
+          ),
+          Expanded(
+            child: prism.TextField(
+              controller: controller,
+              keyboardType: keyboardType,
+              obscureText: obscureText,
+              textAlign: TextAlign.end,
+              style: TextStyle(
+                color: colors.onSurfaceVariant,
+                fontSize: 15,
+              ),
+              decoration: prism.InputDecoration(
+                hintText: hint ?? '未设置',
+                isDense: true,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}

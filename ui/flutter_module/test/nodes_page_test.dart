@@ -106,10 +106,13 @@ void main() {
 
     await tester.tap(find.text('添加'));
     await tester.pumpAndSettle();
-    await tester.enterText(
-      find.byType(prism.TextField).last,
-      '{"type":"socks","tag":"node-b","server":"b.example","server_port":1080}',
-    );
+    // Screenshot-style form: 基础信息/认证/选项, values right.
+    expect(find.text('基础信息'), findsOneWidget);
+    expect(find.text('认证'), findsOneWidget);
+    expect(find.text('选项'), findsOneWidget);
+    final fields = find.byType(prism.TextField);
+    await tester.enterText(fields.at(0), 'node-b');
+    await tester.enterText(fields.at(1), 'b.example');
     await tester.tap(find.text('保存').last);
     await tester.pumpAndSettle();
 
@@ -137,10 +140,9 @@ void main() {
 
     await tester.tap(find.text('添加'));
     await tester.pumpAndSettle();
-    await tester.enterText(
-      find.byType(prism.TextField).last,
-      '{"type":"socks","tag":"node-a","server":"duplicate.example","server_port":1080}',
-    );
+    final fields = find.byType(prism.TextField);
+    await tester.enterText(fields.at(0), 'node-a');
+    await tester.enterText(fields.at(1), 'duplicate.example');
     await tester.tap(find.text('保存').last);
     await tester.pumpAndSettle();
 

@@ -137,6 +137,32 @@ class _NodeManagementPageState extends State<NodeManagementPage> {
     }
   }
 
+  static Object? _obfsPassword(Map<String, dynamic> node) =>
+      node['obfs'] is Map ? (node['obfs'] as Map)['password'] : null;
+
+  static const _nodeTypes = [
+    'socks',
+    'http',
+    'shadowsocks',
+    'vmess',
+    'vless',
+    'trojan',
+    'anytls',
+    'hysteria2',
+    'hysteria',
+    'tuic',
+    'naive',
+    'shadowtls',
+    'snell',
+    'cns',
+    'wireguard',
+    'ssh',
+  ];
+
+  /// Screenshot-style node form (.42): 基础信息 / 认证 / 选项
+  /// grouped rows, values right-aligned, full-screen. Fields are
+  /// shown per protocol; every other key in the node object is
+  /// preserved verbatim, blank optional fields are removed.
   Future<void> edit({int? rawIndex}) async {
     final current = rawIndex == null
         ? <String, dynamic>{
@@ -147,49 +173,213 @@ class _NodeManagementPageState extends State<NodeManagementPage> {
           }
         : _nodeAt(rawIndex);
     if (current == null) return;
-    final controller = TextEditingController(
-      text: const JsonEncoder.withIndent('  ').convert(current),
-    );
+    var type = current['type']?.toString() ?? 'socks';
+    final controllers = <String, TextEditingController>{};
+    TextEditingController ctl(String key, [Object? initial]) =>
+        controllers.putIfAbsent(
+          key,
+          () => TextEditingController(
+            text: (initial ?? current[key])?.toString() ?? '',
+          ),
+        );
+    final tls = current['tls'] is Map
+        ? Map<String, dynamic>.from(current['tls'] as Map)
+        : <String, dynamic>{};
+    final transport = current['transport'] is Map
+        ? Map<String, dynamic>.from(current['transport'] as Map)
+        : <String, dynamic>{};
+    var tlsEnabled = tls['enabled'] == true;
+    var tlsInsecure = tls['insecure'] == true;
+    var udpEnabled = current['udp'] != false;
+    var transportType = transport['type']?.toString() ?? '';
     String? dialogError;
+
+    bool has(Set<String> types) => types.contains(type);
+    const uuidTypes = {'vless', 'vmess', 'tuic'};
+    const passwordTypes = {
+      'shadowsocks',
+      'trojan',
+      'anytls',
+      'hysteria2',
+      'hysteria',
+      'tuic',
+      'naive',
+      'shadowtls',
+      'snell',
+      'cns',
+      'http',
+      'socks',
+      'ssh',
+    };
+    const usernameTypes = {'http', 'socks', 'naive', 'ssh', 'cns'};
+    const tlsTypes = {
+      'vless',
+      'vmess',
+      'trojan',
+      'anytls',
+      'hysteria2',
+      'hysteria',
+      'tuic',
+      'naive',
+      'shadowtls',
+      'http',
+    };
+    const transportTypes = {'vless', 'vmess', 'trojan'};
+
     final result = await showFullScreenEditor<Map<String, dynamic>>(
       context: context,
       child: StatefulBuilder(
         builder: (ctx, update) => prism.AlertDialog(
           title: rawIndex == null ? '添加本地节点' : '编辑 ${current['tag']}',
           hasFields: true,
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxHeight: 520, minWidth: 300),
-            child: SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  prism.TextField(
-                    controller: controller,
-                    minLines: 12,
-                    maxLines: 20,
-                    style: const TextStyle(
-                      fontFamily: 'monospace',
-                      fontSize: 12,
-                    ),
-                    decoration: const prism.InputDecoration(
-                      helperText: '完整 JSON 对象；未知字段会原样保留。',
-                    ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              EditorGroup(
+                title: '基础信息',
+                rows: [
+                  EditorSelectRow(
+                    title: '类型',
+                    value: type,
+                    options: _nodeTypes,
+                    onChanged: (value) => update(() => type = value),
                   ),
-                  if (dialogError != null)
-                    Padding(
-                      padding: const EdgeInsets.only(top: 10),
-                      child: Text(
-                        dialogError!,
-                        style: TextStyle(
-                          color: prism.Theme.of(ctx).colorScheme.error,
-                          fontSize: 13,
-                        ),
-                      ),
-                    ),
+                  EditorValueTextRow(label: '名称', controller: ctl('tag')),
+                  EditorValueTextRow(
+                    label: '服务器',
+                    controller: ctl('server'),
+                  ),
+                  EditorValueTextRow(
+                    label: '端口',
+                    controller: ctl('server_port'),
+                    keyboardType: TextInputType.number,
+                  ),
                 ],
               ),
-            ),
+              EditorGroup(
+                title: '认证',
+                rows: [
+                  if (has(usernameTypes))
+                    EditorValueTextRow(
+                      label: '用户名',
+                      controller: ctl('username'),
+                    ),
+                  if (has(uuidTypes))
+                    EditorValueTextRow(label: 'UUID', controller: ctl('uuid')),
+                  if (has(passwordTypes))
+                    EditorValueTextRow(
+                      label: '密码',
+                      controller: ctl('password'),
+                      obscureText: true,
+                    ),
+                  if (type == 'shadowsocks')
+                    EditorValueTextRow(
+                      label: '加密方法',
+                      controller: ctl('method'),
+                      hint: '如 aes-128-gcm',
+                    ),
+                  if (type == 'vmess')
+                    EditorValueTextRow(
+                      label: 'Alter ID',
+                      controller: ctl('alter_id'),
+                      keyboardType: TextInputType.number,
+                    ),
+                  if (type == 'vless') ...[
+                    EditorValueTextRow(
+                      label: 'Flow',
+                      controller: ctl('flow'),
+                      hint: '如 xtls-rprx-vision',
+                    ),
+                    EditorValueTextRow(
+                      label: 'Encryption',
+                      controller: ctl('encryption'),
+                      hint: 'none',
+                    ),
+                  ],
+                  if (type == 'hysteria2')
+                    EditorValueTextRow(
+                      label: '混淆密码',
+                      controller: ctl('obfs_password', _obfsPassword(current)),
+                      obscureText: true,
+                    ),
+                  if (!has(usernameTypes) &&
+                      !has(uuidTypes) &&
+                      !has(passwordTypes))
+                    const EditorEmptyRow(message: '此协议无认证字段'),
+                ],
+              ),
+              EditorGroup(
+                title: '选项',
+                rows: [
+                  if (has(tlsTypes)) ...[
+                    EditorSwitchRow(
+                      title: 'TLS',
+                      value: tlsEnabled,
+                      onChanged: (value) => update(() => tlsEnabled = value),
+                    ),
+                    if (tlsEnabled) ...[
+                      EditorValueTextRow(
+                        label: 'SNI',
+                        controller: ctl('tls_server_name', tls['server_name']),
+                      ),
+                      EditorSwitchRow(
+                        title: '跳过证书验证',
+                        value: tlsInsecure,
+                        onChanged: (value) =>
+                            update(() => tlsInsecure = value),
+                      ),
+                    ],
+                  ],
+                  if (has(transportTypes)) ...[
+                    EditorSelectRow(
+                      title: '传输',
+                      value: transportType.isEmpty ? 'tcp' : transportType,
+                      options: const ['tcp', 'ws', 'grpc', 'httpupgrade'],
+                      onChanged: (value) => update(
+                        () => transportType = value == 'tcp' ? '' : value,
+                      ),
+                    ),
+                    if (transportType.isNotEmpty)
+                      EditorValueTextRow(
+                        label: '路径',
+                        controller: ctl('transport_path', transport['path']),
+                      ),
+                  ],
+                  EditorSwitchRow(
+                    title: 'UDP 转发',
+                    value: udpEnabled,
+                    onChanged: (value) => update(() => udpEnabled = value),
+                  ),
+                  EditorValueTextRow(
+                    label: '前置代理',
+                    controller: ctl('detour'),
+                    hint: 'detour tag',
+                  ),
+                  EditorValueTextRow(
+                    label: '域名解析器',
+                    controller: ctl('domain_resolver'),
+                  ),
+                ],
+              ),
+              if (dialogError != null)
+                Padding(
+                  padding: const EdgeInsets.only(top: 12),
+                  child: Text(
+                    dialogError!,
+                    style: TextStyle(
+                      color: prism.Theme.of(ctx).colorScheme.error,
+                      fontSize: 13,
+                    ),
+                  ),
+                ),
+              const Padding(
+                padding: EdgeInsets.only(top: 12),
+                child: Text(
+                  '表单外的字段原样保留；清空的可选字段会移除。',
+                  style: TextStyle(fontSize: 12),
+                ),
+              ),
+            ],
           ),
           actions: [
             prism.TextButton(
@@ -199,21 +389,128 @@ class _NodeManagementPageState extends State<NodeManagementPage> {
             prism.FilledButton(
               onPressed: () {
                 try {
-                  final value = jsonDecode(controller.text);
-                  if (value is! Map<String, dynamic>) {
-                    throw const FormatException('必须是 JSON 对象');
+                  final value = Map<String, dynamic>.from(current);
+                  String text(String key) =>
+                      controllers[key]?.text.trim() ?? '';
+                  void put(String key, [String? raw]) {
+                    final v = (raw ?? text(key)).trim();
+                    if (v.isEmpty) {
+                      value.remove(key);
+                    } else {
+                      value[key] = v;
+                    }
                   }
-                  final tag = value['tag'];
-                  final type = value['type'];
-                  if (tag is! String || tag.trim().isEmpty) {
-                    throw const FormatException('tag 不能为空');
+
+                  value['type'] = type;
+                  if (text('tag').isEmpty) {
+                    throw const FormatException('名称不能为空');
                   }
-                  if (type is! String ||
-                      type.trim().isEmpty ||
-                      _groupTypes.contains(type) ||
-                      _nonNodeTypes.contains(type)) {
-                    throw const FormatException('必须填写有效的节点出站 type');
+                  if (text('server').isEmpty) {
+                    throw const FormatException('服务器不能为空');
                   }
+                  final port = int.tryParse(text('server_port'));
+                  if (port == null || port < 1 || port > 65535) {
+                    throw const FormatException('端口必须是 1-65535');
+                  }
+                  value['tag'] = text('tag');
+                  value['server'] = text('server');
+                  value['server_port'] = port;
+                  // Protocol fields: write shown ones, strip known
+                  // fields of other protocols (type switch).
+                  final shown = <String>{
+                    if (has(usernameTypes)) 'username',
+                    if (has(uuidTypes)) 'uuid',
+                    if (has(passwordTypes)) 'password',
+                    if (type == 'shadowsocks') 'method',
+                    if (type == 'vmess') 'alter_id',
+                    if (type == 'vless') ...['flow', 'encryption'],
+                  };
+                  const known = {
+                    'username',
+                    'uuid',
+                    'password',
+                    'method',
+                    'alter_id',
+                    'flow',
+                    'encryption',
+                  };
+                  for (final key in known) {
+                    if (shown.contains(key)) {
+                      if (key == 'alter_id') {
+                        final alter = int.tryParse(text(key));
+                        if (text(key).isNotEmpty && alter == null) {
+                          throw const FormatException('Alter ID 必须是数字');
+                        }
+                        if (alter == null || alter == 0) {
+                          value.remove(key);
+                        } else {
+                          value[key] = alter;
+                        }
+                      } else {
+                        put(key);
+                      }
+                    } else if (type != current['type']) {
+                      value.remove(key);
+                    }
+                  }
+                  if (type == 'hysteria2') {
+                    final obfs = text('obfs_password');
+                    if (obfs.isEmpty) {
+                      value.remove('obfs');
+                    } else {
+                      final old = current['obfs'] is Map
+                          ? Map<String, dynamic>.from(current['obfs'] as Map)
+                          : <String, dynamic>{'type': 'salamander'};
+                      old['password'] = obfs;
+                      value['obfs'] = old;
+                    }
+                  }
+                  if (has(tlsTypes)) {
+                    if (tlsEnabled) {
+                      final nextTls = Map<String, dynamic>.from(tls)
+                        ..['enabled'] = true;
+                      final sni = text('tls_server_name');
+                      if (sni.isEmpty) {
+                        nextTls.remove('server_name');
+                      } else {
+                        nextTls['server_name'] = sni;
+                      }
+                      if (tlsInsecure) {
+                        nextTls['insecure'] = true;
+                      } else {
+                        nextTls.remove('insecure');
+                      }
+                      value['tls'] = nextTls;
+                    } else if (current.containsKey('tls')) {
+                      value['tls'] = Map<String, dynamic>.from(tls)
+                        ..['enabled'] = false;
+                    }
+                  }
+                  if (has(transportTypes)) {
+                    if (transportType.isEmpty) {
+                      if (current.containsKey('transport')) {
+                        value.remove('transport');
+                      }
+                    } else {
+                      final nextTransport =
+                          Map<String, dynamic>.from(transport)
+                            ..['type'] = transportType;
+                      final path = text('transport_path');
+                      if (path.isEmpty) {
+                        nextTransport.remove('path');
+                      } else {
+                        nextTransport['path'] = path;
+                      }
+                      value['transport'] = nextTransport;
+                    }
+                  }
+                  if (udpEnabled) {
+                    value.remove('udp');
+                  } else {
+                    value['udp'] = false;
+                  }
+                  put('detour');
+                  put('domain_resolver');
                   Navigator.pop(ctx, value);
                 } catch (e) {
                   update(() => dialogError = '输入无效：$e');
@@ -225,6 +522,9 @@ class _NodeManagementPageState extends State<NodeManagementPage> {
         ),
       ),
     );
+    for (final controller in controllers.values) {
+      controller.dispose();
+    }
     if (result == null || !mounted) return;
 
     final doc = document;
@@ -392,7 +692,7 @@ class _NodeManagementPageState extends State<NodeManagementPage> {
                               return prism.PopupMenu(
                                 items: [
                                   prism.PopupMenuItem(
-                                    label: '编辑 JSON',
+                                    label: '编辑',
                                     onPressed: () =>
                                         unawaited(edit(rawIndex: rawIndex)),
                                   ),
