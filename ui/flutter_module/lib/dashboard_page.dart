@@ -91,8 +91,9 @@ extension _SbrDashboardPage on _SbrHomePageState {
   // ---- Clash modes + config counts ----
   // Modes come from the selected profile's actual clash_mode rules;
   // Rule is always first/default and no Global/Direct is injected.
-  // There is no mode.set bridge method yet, so the outbound
-  // capsules display the config modes without faking a switch.
+  // Capsule tap switches for real: running goes through the
+  // mode.set bridge to the kernel; stopped persists default_mode
+  // so the next start uses it.
   void _syncModes(SbrProfileSummary? profile) {
     final id = profile?.id;
     if (id == _modeProfileId) return;
@@ -194,6 +195,50 @@ extension _SbrDashboardPage on _SbrHomePageState {
     } catch (_) {
       // Keep the Rule-only capsule; config read errors surface
       // on the profiles page, not as a home banner.
+    }
+  }
+
+  bool _modeSwitchBusy = false;
+
+  Future<void> _switchMode(
+    String mode,
+    bool running,
+    SbrProfileSummary? profile,
+  ) async {
+    if (_modeSwitchBusy || mode == _currentMode) return;
+    _modeSwitchBusy = true;
+    try {
+      if (running) {
+        await _bridge.setMode(mode);
+      } else {
+        final id = profile?.id;
+        final revision = _configDocumentRevision;
+        if (id == null || revision == null) {
+          throw StateError('配置未加载完成');
+        }
+        await _bridge.saveGeneralOptions(
+          id: id,
+          revision: revision,
+          fields: {
+            'experimental.clash_api.default_mode': mode == 'Rule' ? '' : mode,
+          },
+        );
+        _modeProfileId = null;
+        _syncModes(profile);
+      }
+      if (!mounted) return;
+      setState(() {
+        _currentMode = mode;
+        // Routed exit may change with the mode; re-query.
+        _exitRequestedKey = null;
+      });
+    } catch (error) {
+      if (!mounted) return;
+      material.ScaffoldMessenger.of(context).showSnackBar(
+        material.SnackBar(content: Text('切换模式失败：$error')),
+      );
+    } finally {
+      _modeSwitchBusy = false;
     }
   }
 
@@ -433,7 +478,8 @@ extension _SbrDashboardPage on _SbrHomePageState {
       return SizedBox(
         height: 44,
         child: Card(
-          inert: true,
+          onPressed: () =>
+              unawaited(_switchMode(mode, running, selectedProfile)),
           isSelected: selected,
           fillsSelection: true,
           radius: 14,
@@ -493,7 +539,7 @@ extension _SbrDashboardPage on _SbrHomePageState {
                       pressed: _capsulePressed,
                       child: GestureDetector(
                         behavior: HitTestBehavior.opaque,
-                        onTap: () => setState(() => _selectedTab = 1),
+                        onPressed: () => setState(() => _selectedTab = 1),
                         child: IntrinsicWidth(
                           child: Container(
                           height: 40,
@@ -683,7 +729,7 @@ extension _SbrDashboardPage on _SbrHomePageState {
               '代理',
               firstGroup?.selected ??
                   '${_homeStats['groups'] ?? groups.length} 个策略组',
-              onTap: () => setState(() => _selectedTab = 2),
+              onPressed: () => setState(() => _selectedTab = 2),
             ),
             _SbrMorePage(this)._formRow(
               colors,
@@ -794,7 +840,7 @@ extension _SbrDashboardPage on _SbrHomePageState {
       padding: const EdgeInsets.fromLTRB(16, 4, 16, 28),
       children: [
         GestureDetector(
-          onTap: () => setState(() {
+          onPressed: () => setState(() {
             _moreRoute = null;
             _selectedTab = _moreReturnTab;
             _moreReturnTab = 3;
@@ -1109,7 +1155,7 @@ extension _SbrDashboardPage on _SbrHomePageState {
                 Expanded(
                   child: GestureDetector(
                     behavior: HitTestBehavior.opaque,
-                    onTap: () => setState(() => _trafficRankTab = i),
+                    onPressed: () => setState(() => _trafficRankTab = i),
                     child: Padding(
                       padding: const EdgeInsets.symmetric(vertical: 8),
                       child: Center(

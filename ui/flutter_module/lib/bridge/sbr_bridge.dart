@@ -1067,6 +1067,14 @@ class SbrBridgeClient {
     return SbrExitSnapshot.fromWire(result);
   }
 
+  /// Switches the running kernel's clash mode (service.setClashMode).
+  Future<void> setMode(String mode) async {
+    if (mode.trim().isEmpty) {
+      throw ArgumentError('Mode must not be empty');
+    }
+    await _methods.invokeMethod<bool>('mode.set', {'mode': mode});
+  }
+
   Future<void> startService() async {
     await _methods.invokeMethod<bool>('service.start');
   }

@@ -49,6 +49,21 @@ internal class FlutterRuntimeMethodBridge(
                     }
                 }
             }
+            "mode.set" -> scope.launch {
+                runCatching {
+                    val mode = requireNotNull(call.argument<String>("mode")) { "Mode is required" }
+                    require(mode.isNotBlank()) { "Mode is required" }
+                    withContext(Dispatchers.IO) {
+                        CommandTarget.standaloneClient().setClashMode(mode)
+                    }
+                }.onSuccess {
+                    withContext(Dispatchers.Main.immediate) { result.success(true) }
+                }.onFailure { error ->
+                    withContext(Dispatchers.Main.immediate) {
+                        result.error("mode_set_failed", error.message ?: "Unable to set mode", null)
+                    }
+                }
+            }
             "groups.urlTest" -> scope.launch {
                 runCatching {
                     val group = requireNotNull(call.argument<String>("group")) { "Proxy group is required" }
