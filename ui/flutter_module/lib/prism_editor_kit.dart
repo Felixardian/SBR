@@ -1218,11 +1218,7 @@ class _JsonCodeEditorState extends State<JsonCodeEditor> {
             ),
           ),
         Expanded(
-          child: prism.Card(
-            inert: true,
-            radius: 16,
-            padding: EdgeInsets.zero,
-            child: LayoutBuilder(
+          child: LayoutBuilder(
               builder: (context, constraints) {
                 // Gutter 46 + gap 10 + right inset 12; the field gets
                 // the rest, and wrapped heights are measured at
@@ -1279,6 +1275,10 @@ class _JsonCodeEditorState extends State<JsonCodeEditor> {
                           decoration: const prism.InputDecoration(
                             hintText: '配置 JSON',
                             isDense: true,
+                            filled: false,
+                            border: prism.NoInputBorder(),
+                            enabledBorder: prism.NoInputBorder(),
+                            focusedBorder: prism.NoInputBorder(),
                             contentPadding: EdgeInsets.zero,
                           ),
                         ),
@@ -1289,7 +1289,6 @@ class _JsonCodeEditorState extends State<JsonCodeEditor> {
                 );
               },
             ),
-          ),
         ),
       ],
     );

@@ -807,25 +807,21 @@ extension _SbrProfileDomain on _SbrHomePageState {
     }
   
     Widget _buildProfileEditor(dynamic colors) {
-      final profile = _editingProfile;
       final document = _profileDocument;
       final controller = _profileEditorController;
-      // Not a ListView around an expanding TextField: the field's
-      // selection drag recogniser wins the gesture arena over the
-      // outer scrollable, so vertical swipes on the JSON did
-      // nothing (.39). Fixed header + Expanded field with
-      // expands:true gives the field its own internal scrolling.
+      // FlClash-style full-screen editor: slim action row only, code
+      // fills every remaining pixel (no card, no duplicate title).
       return Padding(
         key: const PageStorageKey('profile-json-editor'),
-        padding: const EdgeInsets.fromLTRB(18, 4, 18, 18),
+        padding: const EdgeInsets.fromLTRB(8, 0, 8, 0),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Row(
               children: [
-                Expanded(
-                  child: Text(profile?.name ?? '配置编辑',
-                      style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w600)),
+                const Expanded(
+                  child: Text('原始 JSON',
+                      style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
                 ),
                 TextButton(
                   onPressed: _profileDocumentLoading || _profileDocumentSaving
@@ -845,17 +841,11 @@ extension _SbrProfileDomain on _SbrHomePageState {
                 ),
               ],
             ),
-            const SizedBox(height: 8),
             if (_profileDocumentLoading)
-              _SbrMorePage(this)._emptyPanel('正在读取配置文件…', colors)
+              Expanded(child: _SbrMorePage(this)._emptyPanel('正在读取配置文件…', colors))
             else if (controller == null || document == null)
-              _SbrMorePage(this)._emptyPanel('无法读取配置文件', colors)
-            else ...[
-              Text(
-                '原始 JSON',
-                style: TextStyle(color: colors.onSurfaceVariant, fontSize: 12),
-              ),
-              const SizedBox(height: 10),
+              Expanded(child: _SbrMorePage(this)._emptyPanel('无法读取配置文件', colors))
+            else
               Expanded(
                 child: JsonCodeEditor(
                   controller: controller is JsonHighlightController
@@ -863,17 +853,12 @@ extension _SbrProfileDomain on _SbrHomePageState {
                       : JsonHighlightController(text: controller.text),
                 ),
               ),
-              const SizedBox(height: 12),
-              Text(
-                '保存前会校验；配置已被其他操作修改时会拒绝保存。',
-                style: TextStyle(color: colors.onSurfaceVariant, fontSize: 12),
+            if (_profileDocumentError != null)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(8, 6, 8, 10),
+                child: Text('配置操作失败：$_profileDocumentError',
+                    style: TextStyle(color: colors.error, fontSize: 12)),
               ),
-            ],
-            if (_profileDocumentError != null) ...[
-              const SizedBox(height: 12),
-              Text('配置操作失败：$_profileDocumentError',
-                  style: TextStyle(color: colors.error, fontSize: 12)),
-            ],
           ],
         ),
       );

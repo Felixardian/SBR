@@ -402,7 +402,18 @@ class _SbrHomePageState extends State<SbrHomePage> {
                   // Every tab-3 sub-page carries its own back row/title.
                   if (_editingProfile != null)
                     Padding(
-                      padding: const EdgeInsets.fromLTRB(20, 14, 20, 8),
+                      padding: EdgeInsets.fromLTRB(
+                          16,
+                          (_sectionEditorMode == null &&
+                                  !_routeRulesEditorMode &&
+                                  !_inboundsEditorMode &&
+                                  !_dnsRulesEditorMode &&
+                                  !_dnsEditorMode &&
+                                  !_generalEditorMode)
+                              ? 6
+                              : 14,
+                          16,
+                          4),
                       child: Row(
                         crossAxisAlignment: CrossAxisAlignment.center,
                         children: [
@@ -454,11 +465,24 @@ class _SbrHomePageState extends State<SbrHomePage> {
                                         'editor' => '可视化编辑器',
                                         _ => '工具',
                                       },
-                                  style: const TextStyle(
-                                    fontSize: 24,
+                                  style: TextStyle(
+                                    fontSize: (_sectionEditorMode == null &&
+                                            !_routeRulesEditorMode &&
+                                            !_inboundsEditorMode &&
+                                            !_dnsRulesEditorMode &&
+                                            !_dnsEditorMode &&
+                                            !_generalEditorMode)
+                                        ? 17
+                                        : 24,
                                     fontWeight: FontWeight.w700,
                                   ),
                                 ),
+                                if (!(_sectionEditorMode == null &&
+                                    !_routeRulesEditorMode &&
+                                    !_inboundsEditorMode &&
+                                    !_dnsRulesEditorMode &&
+                                    !_dnsEditorMode &&
+                                    !_generalEditorMode)) ...[
                                 const SizedBox(height: 3),
                                 Text(
                                   'Singbox R  ·  网络代理',
@@ -467,6 +491,7 @@ class _SbrHomePageState extends State<SbrHomePage> {
                                     fontSize: 12,
                                   ),
                                 ),
+                                ],
                               ],
                             ),
                           ),
