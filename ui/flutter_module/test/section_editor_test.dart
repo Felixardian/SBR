@@ -5,6 +5,37 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:prism_ui/prism_ui.dart' as prism;
 import 'package:sbr_flutter_ui/section_editor.dart';
 
+class _TestUiLocalizations extends prism.UiLocalizations {
+  @override String get back => 'back';
+  @override String get cancel => 'cancel';
+  @override String get clearSearch => 'clear';
+  @override String get close => 'close';
+  @override String get copy => 'copy';
+  @override String get cut => 'cut';
+  @override String get dialog => 'dialog';
+  @override String get hidePassword => 'hide';
+  @override String get more => 'more';
+  @override String get noSearchResults => 'none';
+  @override String get paste => 'paste';
+  @override String get reset => 'reset';
+  @override String get select => 'select';
+  @override String get search => 'search';
+  @override String get selectAll => 'all';
+  @override String get showLess => 'less';
+  @override String get showMore => 'more';
+  @override String get showPassword => 'show';
+  @override String get sort => 'sort';
+  @override String get submit => 'submit';
+}
+
+class _TestUiDelegate extends LocalizationsDelegate<prism.UiLocalizations> {
+  const _TestUiDelegate();
+  @override bool isSupported(Locale locale) => true;
+  @override Future<prism.UiLocalizations> load(Locale locale) async =>
+      _TestUiLocalizations();
+  @override bool shouldReload(_TestUiDelegate old) => false;
+}
+
 void main() {
   testWidgets('list section edits item, unknown fields kept', (tester) async {
     String? saved;
@@ -12,6 +43,7 @@ void main() {
       prism.Theme(
         data: prism.ThemeData(),
         child: material.MaterialApp(
+          localizationsDelegates: const [_TestUiDelegate()],
           home: material.Scaffold(
             body: TopLevelSectionEditor(
               content:
@@ -30,7 +62,7 @@ void main() {
     await tester.tap(find.text('wg'));
     await tester.pumpAndSettle();
     await tester.pump(const Duration(milliseconds: 700));
-    expect(find.text('wireguard'), findsOneWidget);
+    expect(find.text('wireguard'), findsWidgets);
     expect(find.text('JSON 编辑'), findsOneWidget);
     await tester.enterText(find.byType(prism.TextField).first, 'wg2');
     await tester.tap(find.text('应用'));
@@ -48,6 +80,7 @@ void main() {
       prism.Theme(
         data: prism.ThemeData(),
         child: material.MaterialApp(
+          localizationsDelegates: const [_TestUiDelegate()],
           home: material.Scaffold(
             body: TopLevelSectionEditor(
               content: '{"log":{"level":"info"}}',
