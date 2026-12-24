@@ -89,6 +89,7 @@ internal class FlutterRuntimeMethodBridge(
                 result.success(true)
             }
             "logs.snapshot" -> result.success(subscriptions.logsSnapshot())
+            "logs.crashReports" -> result.success(ClientLog.crashReports(host))
             "logs.clear" -> {
                 subscriptions.clearLogs()
                 result.success(true)

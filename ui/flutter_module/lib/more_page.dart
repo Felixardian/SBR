@@ -635,16 +635,20 @@ extension _SbrMorePage on _SbrHomePageState {
                       'trace': 'Trace',
                       'debug': 'Debug',
                       'info': 'Info',
-                      'warning': 'Warning',
+                      'warn': 'Warn',
                       'error': 'Error',
+                      'fatal': 'Fatal',
+                      'panic': 'Panic',
                     }[_logLevel]!,
                     options: const [
                       '全部级别',
                       'Trace',
                       'Debug',
                       'Info',
-                      'Warning',
+                      'Warn',
                       'Error',
+                      'Fatal',
+                      'Panic',
                     ],
                     onChanged: (label) => setState(
                       () => _logLevel = const {
@@ -652,7 +656,7 @@ extension _SbrMorePage on _SbrHomePageState {
                         'Trace': 'trace',
                         'Debug': 'debug',
                         'Info': 'info',
-                        'Warning': 'warning',
+                        'Warn': 'warn',
                         'Error': 'error',
                       }[label]!,
                     ),
@@ -700,6 +704,50 @@ extension _SbrMorePage on _SbrHomePageState {
           Text(
             '日志（${filtered.length}）${_logs?.defaultLevel == null ? '' : ' · 配置级别 ${_logs!.defaultLevel}'}',
           ),
+          Wrap(spacing: 16, children: [
+            for (final action in ['复制', '分享', '保存', '崩溃报告'])
+              GestureDetector(
+                onTap: () async {
+                  final text = filtered.reversed
+                      .map((e) => '[${e.level}] ${e.message}')
+                      .join('\n');
+                  if (action == '复制') {
+                    await Clipboard.setData(ClipboardData(text: text));
+                  } else if (action == '分享') {
+                    await const MethodChannel('sbr/navigation')
+                        .invokeMethod('shareText', {'text': text});
+                  } else if (action == '保存') {
+                    await const MethodChannel('sbr/navigation').invokeMethod(
+                        'saveText', {'text': text, 'name': 'sbr-log.txt'});
+                  } else {
+                    final reports = await _bridge.crashReports();
+                    if (!mounted) return;
+                    await showFullScreenEditor<void>(
+                      context: context,
+                      child: prism.AlertDialog(
+                        title: '崩溃报告',
+                        child: Text(reports.isEmpty
+                            ? '暂无崩溃报告'
+                            : reports
+                                .map((r) => '${r['name']}\n${r['text']}')
+                                .join('\n\n')),
+                        actions: [
+                          prism.Button(
+                            onPressed: () => Navigator.of(context).pop(),
+                            child: const Text('关闭'),
+                          ),
+                        ],
+                      ),
+                    );
+                  }
+                },
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 10),
+                  child: Text(action,
+                      style: TextStyle(color: colors.primary, fontSize: 15)),
+                ),
+              ),
+          ]),
           if (_logs == null) const Text('正在读取日志…'),
           if (_logs != null && filtered.isEmpty) const Text('暂无匹配日志'),
           for (final item in filtered)

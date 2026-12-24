@@ -1103,6 +1103,18 @@ class SbrBridgeClient {
     );
   }
 
+  Future<List<Map<String, String>>> crashReports() async {
+    final raw = await _methods.invokeListMethod<Object?>('logs.crashReports');
+    return [
+      for (final item in raw ?? const [])
+        if (item is Map)
+          {
+            'name': '${item['name'] ?? ''}',
+            'text': '${item['text'] ?? ''}',
+          },
+    ];
+  }
+
   Future<void> clearLogs() async {
     await _methods.invokeMethod<bool>('logs.clear');
   }

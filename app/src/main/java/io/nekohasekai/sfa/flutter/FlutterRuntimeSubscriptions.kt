@@ -139,10 +139,14 @@ internal class FlutterRuntimeSubscriptions(
 
     fun logsSnapshot(): Map<String, Any?> {
         val state = logViewModel.uiState.value
-        return FlutterWireFormat.logsToWire(state.logs, state.defaultLogLevel?.label)
+        val wire = FlutterWireFormat.logsToWire(state.logs, state.defaultLogLevel?.label)
+        @Suppress("UNCHECKED_CAST")
+        val kernel = wire["logs"] as List<Map<String, Any?>>
+        return wire + ("logs" to (ClientLog.entries() + kernel))
     }
 
     fun clearLogs() {
+        ClientLog.clear()
         logViewModel.requestClearLogs()
     }
 

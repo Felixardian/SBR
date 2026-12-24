@@ -15,6 +15,7 @@ import io.flutter.embedding.android.FlutterFragmentActivity
 import io.flutter.embedding.engine.FlutterEngineCache
 import io.flutter.plugin.common.MethodChannel
 import io.nekohasekai.sfa.flutter.BoxHost
+import io.nekohasekai.sfa.flutter.ClientLog
 import io.nekohasekai.sfa.flutter.FlutterRootEngine
 import io.nekohasekai.sfa.flutter.ThemeState
 import io.nekohasekai.sfa.utils.friendlyError
@@ -79,6 +80,24 @@ class MainActivity : FlutterFragmentActivity() {
                 if (call.method == "moveToBack") {
                     Log.d(TAG, "moveToBack")
                     result.success(moveTaskToBack(true))
+                } else if (call.method == "shareText") {
+                    val text = call.argument<String>("text").orEmpty()
+                    val intent = Intent(Intent.ACTION_SEND).apply {
+                        type = "text/plain"
+                        putExtra(Intent.EXTRA_TEXT, text)
+                    }
+                    startActivity(Intent.createChooser(intent, "分享日志"))
+                    result.success(true)
+                } else if (call.method == "saveText") {
+                    val text = call.argument<String>("text").orEmpty()
+                    val name = call.argument<String>("name") ?: "sbr-log.txt"
+                    runCatching {
+                        val dir = getExternalFilesDir(null) ?: filesDir
+                        val file = java.io.File(dir, name)
+                        file.writeText(text)
+                        android.widget.Toast.makeText(this, "已保存到 ${file.absolutePath}", android.widget.Toast.LENGTH_LONG).show()
+                        result.success(file.absolutePath)
+                    }.onFailure { result.error("save_failed", it.message, null) }
                 } else {
                     result.notImplemented()
                 }
@@ -143,10 +162,12 @@ class MainActivity : FlutterFragmentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        ClientLog.init(applicationContext)
         host = BoxHost(applicationContext) { method, arg -> permissionGateway.handleRequestUi(method, arg) }
         // Every start failure (permission, empty config, service alert)
         // must be visible; without this the power button looked dead.
         host.reportError = { message ->
+            ClientLog.append("error", message)
             android.widget.Toast.makeText(
                 this,
                 friendlyError(IllegalStateException(message), "启动失败"),
