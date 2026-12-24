@@ -724,7 +724,7 @@ extension _SbrMorePage on _SbrHomePageState {
                     if (!mounted) return;
                     await showFullScreenEditor<void>(
                       context: context,
-                      child: prism.AlertDialog(
+                      child: AlertDialog(
                         title: '崩溃报告',
                         child: Text(reports.isEmpty
                             ? '暂无崩溃报告'
@@ -732,7 +732,7 @@ extension _SbrMorePage on _SbrHomePageState {
                                 .map((r) => '${r['name']}\n${r['text']}')
                                 .join('\n\n')),
                         actions: [
-                          prism.Button(
+                          FilledButton(
                             onPressed: () => Navigator.of(context).pop(),
                             child: const Text('关闭'),
                           ),
