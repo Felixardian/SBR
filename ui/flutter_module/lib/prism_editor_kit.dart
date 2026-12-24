@@ -326,8 +326,8 @@ class EditorGroup extends StatelessWidget {
                 inert: true,
                 onPressed: null,
                 shape: prism.AppShape.vertical(
-                  top: i == 0 ? 28 : 0,
-                  bottom: i == visible.length - 1 ? 28 : 0,
+                  top: i == 0 ? 16 : 0,
+                  bottom: i == visible.length - 1 ? 16 : 0,
                 ),
                 padding: EdgeInsets.zero,
                 child: row,
@@ -485,7 +485,7 @@ class _SwipeDeleteRowState extends State<SwipeDeleteRow> {
   Widget build(BuildContext context) {
     final colors = prism.Theme.of(context).colorScheme;
     return ClipRRect(
-      borderRadius: BorderRadius.circular(28),
+      borderRadius: BorderRadius.circular(16),
       child: Stack(
         children: [
           // Delete layer exists only while swiped open: rows are
@@ -1228,7 +1228,7 @@ class _JsonCodeEditorState extends State<JsonCodeEditor> {
         Expanded(
           child: prism.Card(
             inert: true,
-            radius: 28,
+            radius: 16,
             padding: EdgeInsets.zero,
             child: LayoutBuilder(
               builder: (context, constraints) {

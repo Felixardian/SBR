@@ -173,6 +173,19 @@ extension _SbrDashboardPage on _SbrHomePageState {
           'inbounds': stat('inbounds'),
           'groups': stat('groups'),
           'localNodes': localNodes,
+          for (final section in const [
+            'endpoints',
+            'http_clients',
+            'certificate_providers',
+            'services',
+            'network_namespaces',
+          ])
+            section: decoded is Map && decoded[section] is List
+                ? (decoded[section] as List).length
+                : 0,
+          'ntp': decoded is Map && decoded['ntp'] is Map ? 1 : 0,
+          'certificate':
+              decoded is Map && decoded['certificate'] is Map ? 1 : 0,
         };
         _configGroups = configGroups;
         _configDocumentRevision = document.revision;
@@ -279,7 +292,7 @@ extension _SbrDashboardPage on _SbrHomePageState {
     return Card(
       inert: onPressed == null,
       onPressed: onPressed,
-      radius: 28,
+      radius: 16,
       padding: padding,
       child: child,
     );
@@ -294,7 +307,7 @@ extension _SbrDashboardPage on _SbrHomePageState {
     return ElasticPress(
       child: Card(
         onPressed: onTap,
-        radius: 28,
+        radius: 16,
         padding: const EdgeInsets.all(20),
         child: SizedBox(
           height: 56,

@@ -30,17 +30,15 @@ void main() {
     await tester.tap(find.text('wg'));
     await tester.pumpAndSettle();
     await tester.pump(const Duration(milliseconds: 700));
-    final field = find.byType(prism.TextField).last;
-    await tester.enterText(
-      field,
-      '{"type":"wireguard","tag":"wg2","future":2}',
-    );
+    expect(find.text('wireguard'), findsOneWidget);
+    expect(find.text('JSON 编辑'), findsOneWidget);
+    await tester.enterText(find.byType(prism.TextField).first, 'wg2');
     await tester.tap(find.text('应用'));
     await tester.pumpAndSettle();
     await tester.pump(const Duration(milliseconds: 700));
     final root = jsonDecode(saved!) as Map;
     expect((root['endpoints'][0] as Map)['tag'], 'wg2');
-    expect((root['endpoints'][0] as Map)['future'], 2);
+    expect((root['endpoints'][0] as Map)['future'], 1);
     expect((root['log'] as Map)['level'], 'info');
   });
 
@@ -68,8 +66,8 @@ void main() {
     await tester.pumpAndSettle();
     await tester.pump(const Duration(milliseconds: 700));
     await tester.enterText(
-      find.byType(prism.TextField).last,
-      '{"enabled":true,"server":"time.example"}',
+      find.byType(prism.TextField).first,
+      'time.example',
     );
     await tester.tap(find.text('应用'));
     await tester.pumpAndSettle();

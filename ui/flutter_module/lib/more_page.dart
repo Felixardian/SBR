@@ -146,8 +146,8 @@ extension _SbrMorePage on _SbrHomePageState {
                 inert: onTap == null,
                 onPressed: onTap,
                 shape: AppShape.vertical(
-                  top: i == 0 ? 28 : 0,
-                  bottom: i == rows.length - 1 ? 28 : 0,
+                  top: i == 0 ? 16 : 0,
+                  bottom: i == rows.length - 1 ? 16 : 0,
                 ),
                 padding: EdgeInsets.zero,
                 child: child,
@@ -256,7 +256,7 @@ extension _SbrMorePage on _SbrHomePageState {
         _groupTitle(colors, '主题色'),
         Card(
           inert: true,
-          radius: 28,
+          radius: 16,
           padding: EdgeInsets.zero,
           child: Padding(
             padding: const EdgeInsets.all(12),
@@ -284,7 +284,7 @@ extension _SbrMorePage on _SbrHomePageState {
         ),
         Card(
           inert: true,
-          radius: 28,
+          radius: 16,
           padding: EdgeInsets.zero,
           child: Padding(
             padding: const EdgeInsets.all(12),
@@ -1062,6 +1062,7 @@ extension _SbrMorePage on _SbrHomePageState {
                 entry.$3,
                 const Color(0xFF636366),
                 entry.$2,
+                value: count(entry.$1),
                 onTap: () => unawaited(
                   _SbrProfileDomain(this)._openSectionEditor(entry.$1),
                 ),
@@ -1075,7 +1076,7 @@ extension _SbrMorePage on _SbrHomePageState {
 
   Widget _emptyPanel(String message, dynamic colors) => Card(
     inert: true,
-    radius: 28,
+    radius: 16,
     padding: const EdgeInsets.all(18),
     child: Text(message, style: TextStyle(color: colors.onSurfaceVariant)),
   );
