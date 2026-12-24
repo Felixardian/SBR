@@ -82,7 +82,6 @@ class _SbrHomePageState extends State<SbrHomePage>
   WireMap? _memoryInfo;
   final List<int> _memoryHistory = [];
   Timer? _memoryTimer;
-  bool _memoryDiagnosticsOpen = false;
   bool _memoryCleaning = false;
   String? _memoryCleanResult;
   bool _profileActionBusy = false;

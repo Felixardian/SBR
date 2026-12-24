@@ -1394,18 +1394,6 @@ extension _SbrDashboardPage on _SbrHomePageState {
     );
   }
 
-  String _statCount(String key) {
-    final value = _kernelStat(key);
-    return value == null ? '未提供' : '$value';
-  }
-
-  String _statPair(String usedKey, String capKey) {
-    final used = _kernelStat(usedKey);
-    final cap = _kernelStat(capKey);
-    if (used == null) return '未提供';
-    return cap == null ? '$used' : '$used / $cap';
-  }
-
   String _statBytes(String key) {
     final value = _kernelStat(key);
     return value == null ? '未提供' : _formatBytes(value);
@@ -1415,7 +1403,6 @@ extension _SbrDashboardPage on _SbrHomePageState {
     _syncMemoryTimer();
     final rss = _memoryBytes('rss');
     final rssMb = rss / (1024 * 1024);
-    final kernelRunning = _memoryInfo?['kernelRunning'] == true;
     return ListView(
       key: const PageStorageKey('memory'),
       padding: EdgeInsets.fromLTRB(
@@ -1556,100 +1543,6 @@ extension _SbrDashboardPage on _SbrHomePageState {
             ],
           ),
         ),
-        const SizedBox(height: 16),
-        Card(
-          inert: true,
-          radius: 24,
-          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 6),
-          child: Column(
-            children: [
-              GestureDetector(
-                behavior: HitTestBehavior.opaque,
-                onTap: () => setState(
-                  () => _memoryDiagnosticsOpen = !_memoryDiagnosticsOpen,
-                ),
-                child: _memoryIconRow(
-                  colors,
-                  material.Icons.developer_board_rounded,
-                  const Color(0xFFAF52DE),
-                  '诊断',
-                  '',
-                  trailing: Icon(
-                    _memoryDiagnosticsOpen
-                        ? material.Icons.keyboard_arrow_up_rounded
-                        : material.Icons.keyboard_arrow_down_rounded,
-                    color: colors.onSurfaceVariant,
-                  ),
-                ),
-              ),
-              if (_memoryDiagnosticsOpen) ...[
-                const Divider(height: 1),
-                _memoryRow(colors, 'PSS 比例占用', _formatBytes(_memoryBytes('pss'))),
-                const Divider(height: 1),
-                _memoryRow(
-                  colors,
-                  'PSS 原生部分',
-                  _formatBytes(_memoryBytes('pssNative')),
-                ),
-                const Divider(height: 1),
-                _memoryRow(
-                  colors,
-                  'PSS Java 部分',
-                  _formatBytes(_memoryBytes('pssDalvik')),
-                ),
-                const Divider(height: 1),
-                _memoryRow(
-                  colors,
-                  'PSS 其他部分',
-                  _formatBytes(_memoryBytes('pssOther')),
-                ),
-                const Divider(height: 1),
-                _memoryRow(
-                  colors,
-                  'Graphics 图形缓冲',
-                  _formatBytes(_memoryBytes('graphics')),
-                ),
-                const Divider(height: 1),
-                _memoryRow(colors, 'Swap 换出页', _formatBytes(_memoryBytes('swap'))),
-                const Divider(height: 1),
-                _memoryRow(
-                  colors,
-                  'Java 堆已用',
-                  _formatBytes(_memoryBytes('javaHeap')),
-                ),
-              ],
-            ],
-          ),
-        ),
-        _memoryGroup(colors, '脚本与网络', [
-          if (!kernelRunning)
-            ('内核统计', '未运行')
-          else ...[
-            ('连接', _statCount('connections')),
-            ('UDP 流', _statCount('udpFlows')),
-            ('NAT 槽', _statCount('natSlots')),
-            (
-              '主 DNS 缓存',
-              _statPair('dnsCacheEntries', 'dnsCacheCapacity'),
-            ),
-            ('主规则数', _statCount('routeRules')),
-            ('规则集数量', _statCount('ruleSets')),
-            ('规则集估算', _statBytes('ruleSetBytesEstimate')),
-            ('连接记录估算', _statBytes('connectionRecordsEstimate')),
-            ('UDP 状态估算', _statBytes('udpStateEstimate')),
-            ('DNS 缓存条目数', _statCount('dnsCacheEntries')),
-            ('DNS 缓存估算', _statBytes('dnsCacheBytesEstimate')),
-            (
-              'Fake-IP（IPv4）',
-              _statPair('fakeIpV4Used', 'fakeIpV4Capacity'),
-            ),
-            ('Fake-IP 存储估算', _statBytes('fakeIpBytesEstimate')),
-            // GeoSite: official sing-box removed geoip/geosite
-            // (rule-set replaces it); we have no such store.
-            ('GeoSite 估算', '无（规则集替代）'),
-            ('GeoSite 集合数', '0'),
-          ],
-        ]),
         _memoryGroup(colors, '进程内存', [
           ('匿名页 RSS', _formatBytes(_memoryBytes('rssAnon'))),
           ('文件映射 RSS', _formatBytes(_memoryBytes('rssFile'))),
@@ -1673,9 +1566,8 @@ extension _SbrDashboardPage on _SbrHomePageState {
     IconData icon,
     Color tileColor,
     String label,
-    String value, {
-    Widget? trailing,
-  }) {
+    String value,
+  ) {
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 12),
       child: Row(
@@ -1705,7 +1597,6 @@ extension _SbrDashboardPage on _SbrHomePageState {
                 fontWeight: FontWeight.w600,
               ),
             ),
-          ?trailing,
         ],
       ),
     );
