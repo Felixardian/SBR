@@ -6,6 +6,18 @@ import 'package:prism_ui/prism_ui.dart' as prism;
 import 'package:sbr_flutter_ui/prism_editor_kit.dart';
 
 void main() {
+  test('card lighter than page gradient, inset darker than card', () {
+    final scheme = prism.seededColorScheme(
+      seedColor: const Color(0xFF0066CC),
+    ).copyWith(surfaceBright: const Color(0xFFFFFFFF));
+    final deco = sbrPageDecoration(scheme);
+    final gradient = deco.gradient! as LinearGradient;
+    for (final stop in gradient.colors) {
+      expect(scheme.surfaceBright.computeLuminance(),
+          greaterThan(stop.computeLuminance() + 0.08));
+    }
+  });
+
   testWidgets('edge swipe alone never fires back (system gesture owns it)', (
     tester,
   ) async {

@@ -33,7 +33,7 @@ BoxDecoration sbrPageDecoration(prism.ColorScheme colors) {
     gradient: LinearGradient(
       begin: Alignment.topLeft,
       end: Alignment.bottomRight,
-      colors: [Color(0xFFDFF2F7), Color(0xFFE6F5F1), Color(0xFFEAF7EE)],
+      colors: [Color(0xFFC9E7F1), Color(0xFFD3EEE6), Color(0xFFD9F1DF)],
     ),
   );
 }
