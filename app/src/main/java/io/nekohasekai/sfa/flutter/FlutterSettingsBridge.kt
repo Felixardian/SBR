@@ -47,6 +47,8 @@ internal object FlutterSettingsBridge {
             "bottomBarStyle" to ThemeState.bottomBarStyle,
             "switchStyle" to ThemeState.switchStyle,
             "colorStyle" to ThemeState.colorStyle,
+            "gradientEnabled" to ThemeState.gradientEnabled,
+            "gradientIndex" to ThemeState.gradientIndex,
         )
     
         internal fun applyThemeUpdate(values: Map<String, Any?>) {
@@ -84,6 +86,12 @@ internal object FlutterSettingsBridge {
                         val style = value as? String ?: error("colorStyle must be a string")
                         require(style in setOf("vivid", "tinted", "soft", "monochrome")) { "Unsupported color style" }
                         ThemeState.updateColorStyle(style)
+                    }
+                    "gradientEnabled" -> ThemeState.updateGradientEnabled(value as? Boolean ?: error("gradientEnabled must be boolean"))
+                    "gradientIndex" -> {
+                        val index = value as? Int ?: error("gradientIndex must be an integer")
+                        require(index in 0..6) { "Unsupported gradient index" }
+                        ThemeState.setGradientIndex(index)
                     }
                     "switchStyle" -> {
                         val style = value as? String ?: error("switchStyle must be a string")

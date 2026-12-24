@@ -30,6 +30,10 @@ object ThemeState {
         private set
     var switchStyle: String = "liquid"
         private set
+    var gradientEnabled: Boolean = false
+        private set
+    var gradientIndex: Int = 0
+        private set
 
     private var prefs: SharedPreferences? = null
 
@@ -56,6 +60,8 @@ object ThemeState {
             ?.putString("bottom_bar_style", bottomBarStyle)
             ?.apply()
         colorStyle = prefs?.getString("color_style", "vivid")?.takeIf { it in setOf("vivid","tinted","soft","monochrome") } ?: "vivid"
+        gradientEnabled = prefs?.getBoolean("gradient_enabled", false) ?: false
+        gradientIndex = (prefs?.getInt("gradient_index", 0) ?: 0).coerceIn(0..6)
         switchStyle = when (prefs?.getString("switch_style", "liquid")) {
             "normal" -> "normal"
             else -> "liquid"
@@ -109,6 +115,17 @@ object ThemeState {
         switchStyle = if (value == "normal") "normal" else "liquid"
         prefs?.edit()?.putString("switch_style", switchStyle)?.apply()
     }
+    fun updateGradientEnabled(value: Boolean) {
+        gradientEnabled = value
+        prefs?.edit()?.putBoolean("gradient_enabled", value)?.apply()
+    }
+
+    fun setGradientIndex(index: Int) {
+        require(index in 0..6)
+        gradientIndex = index
+        prefs?.edit()?.putInt("gradient_index", index)?.apply()
+    }
+
     fun updateColorStyle(value: String) {
         require(value in setOf("vivid", "tinted", "soft", "monochrome"))
         colorStyle = value
