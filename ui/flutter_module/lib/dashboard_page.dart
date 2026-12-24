@@ -838,7 +838,7 @@ extension _SbrDashboardPage on _SbrHomePageState {
                       children: [
                         _metaChip(
                           colors,
-                          'RSS ${_formatBytes(_memoryBytes('rss'))}',
+                          'PSS ${_formatBytes(_memoryBytes('pss'))}',
                           accent: true,
                         ),
                         _metaChip(
@@ -854,7 +854,7 @@ extension _SbrDashboardPage on _SbrHomePageState {
                 crossAxisAlignment: CrossAxisAlignment.end,
                 children: [
                   Text(
-                    _formatBytes(_memoryBytes('pss')),
+                    _formatBytes(_memoryBytes('rss')),
                     style: TextStyle(
                       color: colors.onSurface,
                       fontSize: 15,
@@ -862,7 +862,7 @@ extension _SbrDashboardPage on _SbrHomePageState {
                     ),
                   ),
                   Text(
-                    'PSS',
+                    'RSS',
                     style: TextStyle(
                       color: colors.onSurfaceVariant,
                       fontSize: 11,
@@ -1326,7 +1326,12 @@ extension _SbrDashboardPage on _SbrHomePageState {
       ('RssAnon', '匿名页', _memoryBytes('rssAnon'), '堆、栈等独占内存，内核主要在这块'),
       ('RssFile', '文件映射', _memoryBytes('rssFile'), '库与文件映射，紧张时可回收'),
       ('RssShmem', '共享内存', _memoryBytes('rssShmem'), '与其他进程共享的页'),
-      ('PSS', '比例占用', _memoryBytes('pss'), '共享页按比例分摊后的占用'),
+      ('PSS', '比例占用', _memoryBytes('pss'), '含图形缓冲与换出页，可大于 RSS'),
+      ('PSS Native', '原生部分', _memoryBytes('pssNative'), 'PSS 中的原生代码与堆'),
+      ('PSS Dalvik', 'Java 部分', _memoryBytes('pssDalvik'), 'PSS 中的 Java/Kotlin 堆'),
+      ('PSS Other', '其他部分', _memoryBytes('pssOther'), 'PSS 中的图形等其他缓冲'),
+      ('Graphics', '图形缓冲', _memoryBytes('graphics'), 'GPU/图形缓冲（不在 RSS 内）'),
+      ('Swap', '换出页', _memoryBytes('swap'), '被压进 zRAM 的换出页（不在 RSS 内）'),
       (
         '原生堆',
         'Native Heap',

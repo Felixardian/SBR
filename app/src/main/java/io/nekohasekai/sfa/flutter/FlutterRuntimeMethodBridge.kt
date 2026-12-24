@@ -126,7 +126,14 @@ internal class FlutterRuntimeMethodBridge(
 
 /** App launcher icons for the connections/traffic pages, PNG bytes cached per package. */
 internal object AppIconCache {
-    private val cache = java.util.concurrent.ConcurrentHashMap<String, ByteArray>()
+    // Memory governance: bounded LRU (was unbounded); icons
+    // are 96px PNGs, 128 entries stay well under a few MB.
+    private const val MAX_ENTRIES = 128
+    private val cache = object : java.util.LinkedHashMap<String, ByteArray>(64, 0.75f, true) {
+        override fun removeEldestEntry(
+            eldest: MutableMap.MutableEntry<String, ByteArray>,
+        ): Boolean = size > MAX_ENTRIES
+    }
     private val missing = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
 
     fun appInfo(context: android.content.Context, packageName: String): Map<String, Any?> {
@@ -139,7 +146,7 @@ internal object AppIconCache {
 
     private fun iconPng(context: android.content.Context, packageName: String): ByteArray? {
         if (packageName.isBlank() || packageName in missing) return null
-        cache[packageName]?.let { return it }
+        synchronized(cache) { cache[packageName] }?.let { return it }
         val bytes = runCatching {
             val drawable = context.packageManager.getApplicationIcon(packageName)
             val size = 96
@@ -154,7 +161,12 @@ internal object AppIconCache {
             bitmap.recycle()
             out.toByteArray()
         }.getOrNull()
-        if (bytes == null) missing.add(packageName) else cache[packageName] = bytes
+        if (bytes == null) {
+            if (missing.size > MAX_ENTRIES) missing.clear()
+            missing.add(packageName)
+        } else {
+            synchronized(cache) { cache[packageName] = bytes }
+        }
         return bytes
     }
 }
@@ -181,6 +193,11 @@ internal object AppMemoryInfo {
             "rssFile" to (status["RssFile"] ?: 0L),
             "rssShmem" to (status["RssShmem"] ?: 0L),
             "pss" to memoryInfo.totalPss.toLong() * 1024,
+            "pssNative" to memoryInfo.nativePss.toLong() * 1024,
+            "pssDalvik" to memoryInfo.dalvikPss.toLong() * 1024,
+            "pssOther" to memoryInfo.otherPss.toLong() * 1024,
+            "graphics" to ((memoryInfo.getMemoryStat("summary.graphics")?.toLongOrNull() ?: 0L) * 1024),
+            "swap" to ((memoryInfo.getMemoryStat("summary.total-swap")?.toLongOrNull() ?: 0L) * 1024),
             "nativeHeap" to android.os.Debug.getNativeHeapAllocatedSize(),
             "nativeHeapTotal" to android.os.Debug.getNativeHeapSize(),
             "javaHeap" to (runtime.totalMemory() - runtime.freeMemory()),
