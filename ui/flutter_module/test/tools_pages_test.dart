@@ -69,10 +69,10 @@ void main() {
     await tester.tap(find.text('工具'));
     await tester.pumpAndSettle();
     // rust-core tools page: 工具组 + 通用组 (设置 inside 工具).
-    for (final entry in ['Tailscale','WARP','诊断','远程控制','备份与恢复','设置','关于']) {
+    for (final entry in ['Tailscale','WARP','诊断','远程控制','备份与恢复','主题','设置','关于']) {
       expect(find.text(entry), findsOneWidget, reason: entry);
     }
-    for (final entry in ['Tailscale','WARP','诊断','远程控制','备份与恢复','设置','关于']) {
+    for (final entry in ['Tailscale','WARP','诊断','远程控制','备份与恢复','主题','设置','关于']) {
       await tester.ensureVisible(find.text(entry)); await tester.pumpAndSettle();
       await tester.tap(find.text(entry));
       await tester.pumpAndSettle();

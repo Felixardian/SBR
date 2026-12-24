@@ -86,8 +86,11 @@ class SbrApp extends StatelessWidget {
     // deep blue text. Dark stays pure black + deep-grey cards.
     // Explicit schemes so seeded colours cannot drift surfaces.
     const style = ColorStyle.vivid;
-    const seed = Color(0xFF0066CC);
-    return PrismApp(
+    return ValueListenableBuilder<int>(
+      valueListenable: sbrAccentIndex,
+      builder: (context, accent, _) {
+        final seed = sbrAccentSeeds[accent.clamp(0, 6)];
+        return PrismApp(
       title: 'Singbox R',
       // Card surfaces adapted to the fixed blue-mint gradient
       // (.35-.42 palette): near-white cards (88% white) so the
@@ -100,11 +103,11 @@ class SbrApp extends StatelessWidget {
         // gradient on device (.45); inset blocks deepened a step
         // so card > block > inset stays readable on every page.
         surfaceBright: const Color(0xFFFFFFFF),
-        surfaceContainer: const Color(0xFFD8EDF3),
-        surfaceContainerHigh: const Color(0xFFCBE6EC),
-        surfaceContainerHighest: const Color(0xFFBCDCE6),
-        outline: const Color(0xFF8FB8C6),
-        outlineVariant: const Color(0xFFB9D6DF),
+        surfaceContainer: Color.lerp(seed, const Color(0xFFFFFFFF), 0.84),
+        surfaceContainerHigh: Color.lerp(seed, const Color(0xFFFFFFFF), 0.78),
+        surfaceContainerHighest: Color.lerp(seed, const Color(0xFFFFFFFF), 0.70),
+        outline: Color.lerp(seed, const Color(0xFFFFFFFF), 0.55),
+        outlineVariant: Color.lerp(seed, const Color(0xFFFFFFFF), 0.72),
       )),
       darkTheme: ThemeData(colorScheme: seededColorScheme(
         seedColor: seed, brightness: Brightness.dark, style: style,
@@ -164,6 +167,8 @@ class SbrApp extends StatelessWidget {
         );
       },
       home: const BannerHost(stacked: false, topInset: 8, child: SbrHomePage()),
+        );
+      },
     );
   }
 }

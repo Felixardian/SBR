@@ -11,31 +11,49 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter/material.dart' as material;
 import 'package:prism_ui/prism_ui.dart' as prism;
 
-/// Fixed page backdrop: the pre-.43 reference gradient restored
-/// verbatim (light blue to mint, three stops, .35-.42). No theme
-/// toggle/colour choice (.44 options removed at user direction).
-/// Dark keeps the page-level solid, as before .43.
+/// Theme colour: default blue-mint (index 0, the restored
+/// reference gradient); picking another colour re-tints the whole
+/// screen gradient, glow and inset blocks. Cards stay opaque
+/// white, lighter than every gradient stop, so boundaries hold.
+final sbrAccentIndex = ValueNotifier<int>(0);
+const sbrAccentSeeds = [
+  Color(0xFF0066CC), Color(0xFF0A84FF), Color(0xFF8E2FB8),
+  Color(0xFF1E7A34), Color(0xFFB25E00), Color(0xFFD70015),
+  Color(0xFF007A75),
+];
+const sbrAccentNames = ['蓝薄荷', 'iOS 蓝', '紫', '绿', '橙', '红', '青'];
+const _sbrGradients = [
+  [Color(0xFFC9E7F1), Color(0xFFD3EEE6), Color(0xFFD9F1DF)],
+  [Color(0xFFBFDDF8), Color(0xFFCBE6FA), Color(0xFFD8EFFC)],
+  [Color(0xFFDCCFF5), Color(0xFFE3D9F7), Color(0xFFEADFF5)],
+  [Color(0xFFC2EACD), Color(0xFFCFF0D8), Color(0xFFDCF5E0)],
+  [Color(0xFFF6D9B8), Color(0xFFF9E3C4), Color(0xFFFBEED3)],
+  [Color(0xFFF6CACA), Color(0xFFF9D8D8), Color(0xFFFBE4E4)],
+  [Color(0xFFB8E6E2), Color(0xFFC4EDE9), Color(0xFFD2F2EE)],
+];
+
 BoxDecoration sbrPageDecoration(prism.ColorScheme colors) {
   if (colors.brightness == Brightness.dark) {
     return BoxDecoration(
       color: prism.SurfaceLevel.page.colorOf(colors),
     );
   }
-  return const BoxDecoration(
+  return BoxDecoration(
     gradient: LinearGradient(
       begin: Alignment.topLeft,
       end: Alignment.bottomRight,
-      colors: [Color(0xFFC9E7F1), Color(0xFFD3EEE6), Color(0xFFD9F1DF)],
+      colors: _sbrGradients[sbrAccentIndex.value.clamp(0, 6)],
     ),
   );
 }
 
-/// Top-right glow over the gradient (main page only, .35-.42);
+/// Top-right glow over the gradient (main page only);
 /// null in dark.
 Color? sbrGradientGlowColor(prism.ColorScheme colors) =>
     colors.brightness == Brightness.dark
         ? null
-        : const Color(0x6638B6C9);
+        : sbrAccentSeeds[sbrAccentIndex.value.clamp(0, 6)]
+            .withValues(alpha: 0.35);
 
 /// Host for secondary pages. Back navigation is owned solely by
 /// the Android system back gesture/button: left-edge left-to-right

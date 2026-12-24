@@ -256,7 +256,44 @@ extension _SbrMorePage on _SbrHomePageState {
     });
   }
 
+  Widget _buildThemeColor(dynamic colors) {
+    return ListView(
+      padding: const EdgeInsets.all(16),
+      children: [
+        _backRow(colors),
+        _groupTitle(colors, '主题色'),
+        Card(
+          inert: true,
+          radius: 16,
+          padding: EdgeInsets.zero,
+          child: Padding(
+            padding: const EdgeInsets.all(12),
+            child: ValueListenableBuilder<int>(
+              valueListenable: sbrAccentIndex,
+              builder: (context, accent, _) => Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  for (var i = 0; i < sbrAccentNames.length; i++)
+                    Chip(
+                      label: sbrAccentNames[i],
+                      selected: accent == i,
+                      onPressed: () {
+                        sbrAccentIndex.value = i;
+                        unawaited(_bridge.updateThemeSettings({'accentIndex': i}));
+                      },
+                    ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
   Widget _buildMore(dynamic colors) {
+    if (_moreRoute == 'theme') return _buildThemeColor(colors);
     if (_moreRoute == 'traffic') {
       return _SbrDashboardPage(this)._buildTrafficPage(colors);
     }
@@ -717,6 +754,14 @@ extension _SbrMorePage on _SbrHomePageState {
         _groupCard(
           hairlineInset: 58,
           rows: [
+            _iconRow(
+              colors,
+              material.Icons.palette_rounded,
+              const Color(0xFF8E2FB8),
+              '主题',
+              value: sbrAccentNames[sbrAccentIndex.value.clamp(0, 6)],
+              onTap: () => unawaited(_openMoreRoute('theme')),
+            ),
             _iconRow(
               colors,
               material.Icons.settings_rounded,

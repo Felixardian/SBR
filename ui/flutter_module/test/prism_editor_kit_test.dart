@@ -10,12 +10,17 @@ void main() {
     final scheme = prism.seededColorScheme(
       seedColor: const Color(0xFF0066CC),
     ).copyWith(surfaceBright: const Color(0xFFFFFFFF));
-    final deco = sbrPageDecoration(scheme);
-    final gradient = deco.gradient! as LinearGradient;
-    for (final stop in gradient.colors) {
-      expect(scheme.surfaceBright.computeLuminance(),
-          greaterThan(stop.computeLuminance() + 0.08));
+    for (var i = 0; i < sbrAccentNames.length; i++) {
+      sbrAccentIndex.value = i;
+      final deco = sbrPageDecoration(scheme);
+      final gradient = deco.gradient! as LinearGradient;
+      for (final stop in gradient.colors) {
+        expect(scheme.surfaceBright.computeLuminance(),
+            greaterThan(stop.computeLuminance() + 0.08),
+            reason: sbrAccentNames[i]);
+      }
     }
+    sbrAccentIndex.value = 0;
   });
 
   testWidgets('edge swipe alone never fires back (system gesture owns it)', (

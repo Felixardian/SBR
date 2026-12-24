@@ -108,12 +108,12 @@ void main() {
       '诊断',
       '远程控制',
       '备份与恢复',
+      '主题',
       '设置',
       '关于',
     ]) {
       expect(find.text(entry), findsOneWidget, reason: entry);
     }
-    expect(find.text('主题'), findsNothing);
 
     await tester.tap(find.text('设置'));
     await tester.pumpAndSettle();
