@@ -12,6 +12,7 @@ import androidx.lifecycle.lifecycleScope
 import io.flutter.embedding.android.FlutterFragment
 import io.flutter.embedding.android.FlutterFragmentActivity
 import io.flutter.embedding.engine.FlutterEngineCache
+import io.flutter.plugin.common.MethodChannel
 import io.nekohasekai.sfa.flutter.BoxHost
 import io.nekohasekai.sfa.flutter.FlutterRootEngine
 import io.nekohasekai.sfa.flutter.ThemeState
@@ -48,6 +49,23 @@ class MainActivity : FlutterFragmentActivity() {
         override fun handleOnBackPressed() {
             forwardBackToFlutter()
         }
+    }
+
+    // SystemNavigator.pop is a no-op for this cached-engine
+    // FlutterFragment host (home root swipe did nothing), so Dart
+    // asks native to move the task to the launcher instead. The
+    // VPN service keeps running; only the UI leaves.
+    private fun installNavigationChannel() {
+        val engine = FlutterEngineCache.getInstance().get(FlutterRootEngine.ENGINE_ID) ?: return
+        MethodChannel(engine.dartExecutor.binaryMessenger, "sbr/navigation")
+            .setMethodCallHandler { call, result ->
+                if (call.method == "moveToBack") {
+                    Log.d(TAG, "moveToBack")
+                    result.success(moveTaskToBack(true))
+                } else {
+                    result.notImplemented()
+                }
+            }
     }
 
     private fun forwardBackToFlutter() {
@@ -128,6 +146,7 @@ class MainActivity : FlutterFragmentActivity() {
             .replace(android.R.id.content, flutterRoot, "sbr_flutter_root")
             .commit()
         installBackCallback()
+        installNavigationChannel()
         // Only a fresh create handles the launching intent; recreation
         // after rotation/process death must not re-import the same share.
         if (savedInstanceState == null) handleExternalIntent(intent)
@@ -135,6 +154,7 @@ class MainActivity : FlutterFragmentActivity() {
     override fun onResume() {
         super.onResume()
         installBackCallback()
+        installNavigationChannel()
         if (::host.isInitialized) host.updateForeground(true)
     }
 

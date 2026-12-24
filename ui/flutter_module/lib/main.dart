@@ -585,7 +585,19 @@ class _SbrHomePageState extends State<SbrHomePage> {
       setState(() => _selectedTab = 0);
       return;
     }
-    // Flutter is the launcher root now; leave the Android task at its root.
-    SystemNavigator.pop();
+    // Home root: leave to the launcher. SystemNavigator.pop is a
+    // no-op under the cached-engine FlutterFragment host, so ask
+    // native to move the task back (VPN service keeps running).
+    unawaited(_moveTaskToBack());
+  }
+
+  Future<void> _moveTaskToBack() async {
+    try {
+      await const MethodChannel(
+        'sbr/navigation',
+      ).invokeMethod<bool>('moveToBack');
+    } on MissingPluginException {
+      await SystemNavigator.pop();
+    }
   }
 }
