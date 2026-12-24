@@ -461,73 +461,265 @@ extension _SbrMorePage on _SbrHomePageState {
         return matches &&
             (_connectionNetwork == 'all' ||
                 item.network.toLowerCase() == _connectionNetwork);
-      }).toList()..sort((a, b) => b.createdAt.compareTo(a.createdAt));
+      }).toList()
+        ..sort(
+          (a, b) => _connectionSortDesc
+              ? b.createdAt.compareTo(a.createdAt)
+              : a.createdAt.compareTo(b.createdAt),
+        );
       final networks =
           items.map((item) => item.network.toLowerCase()).toSet().toList()
             ..sort();
+      DateTime createdOf(SbrConnectionSummary item) =>
+          DateTime.fromMillisecondsSinceEpoch(
+            item.createdAt < 100000000000
+                ? item.createdAt * 1000
+                : item.createdAt,
+          );
+      String two(int v) => v.toString().padLeft(2, '0');
+      String durationOf(SbrConnectionSummary item) {
+        final seconds = DateTime.now()
+            .difference(createdOf(item))
+            .inSeconds
+            .clamp(0, 1 << 31);
+        final m = seconds ~/ 60;
+        return m >= 60
+            ? '${m ~/ 60}:${two(m % 60)}:${two(seconds % 60)}'
+            : '$m:${two(seconds % 60)}';
+      }
+
+      // Fig2 grouping: one header per minute, rows in one rounded card.
+      final groups = <String, List<SbrConnectionSummary>>{};
+      for (final item in filtered) {
+        final t = createdOf(item);
+        groups
+            .putIfAbsent('${two(t.hour)}:${two(t.minute)}', () => [])
+            .add(item);
+      }
+      Widget filterChip(
+        String label,
+        VoidCallback onTap, {
+        bool accent = false,
+      }) {
+        return GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: onTap,
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+            decoration: BoxDecoration(
+              color: colors.surfaceBright,
+              borderRadius: BorderRadius.circular(999),
+            ),
+            child: Text(
+              label,
+              style: TextStyle(
+                color: accent ? colors.primary : colors.onSurface,
+                fontSize: 14,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
+        );
+      }
+
       return ListView(
-        padding: const EdgeInsets.all(20),
+        padding: const EdgeInsets.fromLTRB(16, 4, 16, 28),
         children: [
-          _backRow(
-            colors,
-            onTap: () {
-              unawaited(_stopMoreRoute('connections'));
-              setState(() {
-                _moreRoute = null;
-                _selectedTab = _moreReturnTab;
-                _moreReturnTab = 3;
-              });
-            },
+          Row(
+            children: [
+              _backRow(
+                colors,
+                onTap: () {
+                  unawaited(_stopMoreRoute('connections'));
+                  setState(() {
+                    _moreRoute = null;
+                    _selectedTab = _moreReturnTab;
+                    _moreReturnTab = 3;
+                  });
+                },
+              ),
+              const SizedBox(width: 12),
+              Text(
+                '连接',
+                style: TextStyle(
+                  color: colors.onSurface,
+                  fontSize: 20,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ],
           ),
-          TextField(
+          const SizedBox(height: 14),
+          SearchField(
+            fill: colors.surfaceBright,
             onChanged: (value) => setState(() => _connectionQuery = value),
-            decoration: const InputDecoration(hintText: '搜索主机、出站、规则或应用'),
+            hintText: '搜索主机、出站、规则或应用',
           ),
-          const SizedBox(height: 8),
-          EditorGroup(rows: [
-            EditorSelectRow(
-              title: '网络',
-              value: _connectionNetwork == 'all' ||
-                      !networks.contains(_connectionNetwork)
-                  ? '全部网络'
-                  : _connectionNetwork.toUpperCase(),
-              options: [
-                '全部网络',
-                for (final network in networks) network.toUpperCase(),
-              ],
-              onChanged: (label) => setState(
-                () => _connectionNetwork =
-                    label == '全部网络' ? 'all' : label.toLowerCase(),
-              ),
-            ),
-          ]),
           const SizedBox(height: 12),
-          Text('活动连接（${filtered.length} / ${items.length}）'),
-          if (_connections?.isLoading == true) const Text('正在更新连接…'),
-          if (_connections != null && filtered.isEmpty) const SizedBox(height: 320, child: NullStatus(label: '暂无连接', description: '运行服务后连接会显示在这里', illustration: Illustration.search)),
-          for (final item in filtered)
+          Row(
+            children: [
+              filterChip('活动 ${filtered.length}', () {}, accent: true),
+              const SizedBox(width: 10),
+              filterChip(
+                _connectionNetwork == 'all'
+                    ? '全部网络'
+                    : _connectionNetwork.toUpperCase(),
+                () {
+                  final options = ['all', ...networks];
+                  final next =
+                      options[(options.indexOf(_connectionNetwork) + 1) %
+                          options.length];
+                  setState(() => _connectionNetwork = next);
+                },
+              ),
+              const SizedBox(width: 10),
+              filterChip(
+                _connectionSortDesc ? '时间 ↓' : '时间 ↑',
+                () =>
+                    setState(() => _connectionSortDesc = !_connectionSortDesc),
+              ),
+            ],
+          ),
+          if (_connections?.isLoading == true) ...[
+            const SizedBox(height: 12),
+            Text(
+              '正在更新连接…',
+              style: TextStyle(color: colors.onSurfaceVariant, fontSize: 12),
+            ),
+          ],
+          if (_connections != null && filtered.isEmpty)
+            const SizedBox(
+              height: 320,
+              child: NullStatus(
+                label: '暂无连接',
+                description: '运行服务后连接会显示在这里',
+                illustration: Illustration.search,
+              ),
+            ),
+          for (final entry in groups.entries) ...[
             Padding(
-              padding: const EdgeInsets.symmetric(vertical: 5),
-              child: ListRow(
-                title: Text(
-                  item.displayDestination.isEmpty
-                      ? item.destination
-                      : item.displayDestination,
-                ),
-                subtitle: Text(
-                  [
-                    item.network.toUpperCase(),
-                    item.chain.isEmpty ? item.outbound : item.chain.join(' / '),
-                    item.rule,
-                    if (item.packageName.isNotEmpty) item.packageName,
-                    '上行 ${_formatBytes(item.uploadTotal)} · 下行 ${_formatBytes(item.downloadTotal)}',
-                  ].join(' · '),
-                ),
-                trailing: Text(
-                  _formatBytes(item.uploadTotal + item.downloadTotal),
+              padding: const EdgeInsets.fromLTRB(4, 18, 4, 8),
+              child: Text(
+                '${entry.key}  ${entry.value.length}',
+                style: TextStyle(
+                  color: colors.onSurfaceVariant,
+                  fontSize: 13,
+                  fontWeight: FontWeight.w600,
                 ),
               ),
             ),
+            Card(
+              inert: true,
+              radius: 20,
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+              child: Column(
+                children: [
+                  for (var i = 0; i < entry.value.length; i++) ...[
+                    if (i > 0)
+                      const Padding(
+                        padding: EdgeInsets.only(left: 58),
+                        child: Divider(height: 1),
+                      ),
+                    Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 12),
+                      child: Row(
+                        children: [
+                          _appIconTile(
+                            colors,
+                            entry.value[i].packageName,
+                            fallbackLetter: entry.value[i].packageName.isEmpty
+                                ? 'C'
+                                : entry.value[i].packageName
+                                      .split('.')
+                                      .last
+                                      .characters
+                                      .first
+                                      .toUpperCase(),
+                          ),
+                          const SizedBox(width: 14),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  entry.value[i].displayDestination.isEmpty
+                                      ? entry.value[i].destination
+                                      : entry.value[i].displayDestination,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    color: colors.onSurface,
+                                    fontSize: 16,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                                const SizedBox(height: 6),
+                                Wrap(
+                                  spacing: 6,
+                                  runSpacing: 4,
+                                  children: [
+                                    _metaChip(
+                                      colors,
+                                      entry.value[i].outbound.isEmpty
+                                          ? 'DIRECT'
+                                          : entry.value[i].outbound,
+                                      accent: true,
+                                    ),
+                                    _metaChip(
+                                      colors,
+                                      entry.value[i].network.toUpperCase(),
+                                    ),
+                                    _metaChip(
+                                      colors,
+                                      durationOf(entry.value[i]),
+                                    ),
+                                  ],
+                                ),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          Column(
+                            crossAxisAlignment: CrossAxisAlignment.end,
+                            children: [
+                              Text(
+                                _formatRate(
+                                  _connectionRates[entry.value[i].id] ?? 0,
+                                ),
+                                style: TextStyle(
+                                  color: colors.onSurface,
+                                  fontSize: 14,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                              const SizedBox(height: 4),
+                              Text(
+                                _formatBytes(
+                                  entry.value[i].uploadTotal +
+                                      entry.value[i].downloadTotal,
+                                ),
+                                style: TextStyle(
+                                  color: colors.onSurfaceVariant,
+                                  fontSize: 12,
+                                ),
+                              ),
+                              Text(
+                                '↑${_formatBytes(entry.value[i].uploadTotal)} ↓${_formatBytes(entry.value[i].downloadTotal)}',
+                                style: TextStyle(
+                                  color: colors.onSurfaceVariant,
+                                  fontSize: 11,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ],
         ],
       );
     }

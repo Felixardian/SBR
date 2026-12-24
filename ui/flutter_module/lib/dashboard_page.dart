@@ -829,102 +829,91 @@ extension _SbrDashboardPage on _SbrHomePageState {
   }
 
   // Traffic detail as its own full-screen page (rust-core
-  // Dest.Traffic), reached from the home tile.
+  // Dest.Traffic), reached from the home tile. Fig2 layout: segmented
+  // pill, grouped rounded cards with app-icon ranking rows
+  // (应用 / 域名 / 节点).
   Widget _buildTrafficPage(dynamic colors) {
     final total = (_traffic?.totalUp ?? 0) + (_traffic?.totalDown ?? 0);
-    const blue = Color(0xFF0066CC);
-    const green = Color(0xFF1E7A34);
     return ListView(
       key: const PageStorageKey('traffic'),
       padding: const EdgeInsets.fromLTRB(16, 4, 16, 28),
       children: [
-        GestureDetector(
-          onTap: () => setState(() {
-            _moreRoute = null;
-            _selectedTab = _moreReturnTab;
-            _moreReturnTab = 3;
-          }),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(
-                material.Icons.chevron_left_rounded,
-                size: 20,
-                color: colors.onSurfaceVariant,
+        Row(
+          children: [
+            GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: () => setState(() {
+                _moreRoute = null;
+                _selectedTab = _moreReturnTab;
+                _moreReturnTab = 3;
+              }),
+              child: Container(
+                width: 40,
+                height: 40,
+                decoration: BoxDecoration(
+                  color: colors.surfaceBright,
+                  shape: BoxShape.circle,
+                ),
+                child: Icon(
+                  material.Icons.chevron_left_rounded,
+                  size: 22,
+                  color: colors.onSurface,
+                ),
               ),
-              Text(
-                _moreReturnTab == 0 ? '首页' : '工具',
-                style: TextStyle(color: colors.onSurfaceVariant),
+            ),
+            const SizedBox(width: 12),
+            Text(
+              '流量统计',
+              style: TextStyle(
+                color: colors.onSurface,
+                fontSize: 20,
+                fontWeight: FontWeight.w700,
               ),
-            ],
-          ),
+            ),
+          ],
         ),
-        const SizedBox(height: 10),
-        _card(
-          colors,
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      '流量',
-                      style: TextStyle(
-                        color: colors.onSurface,
-                        fontSize: 15,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                  ),
-                  SizedBox(
-                    width: 168,
-                    child: SegmentedControl<String>(
-                      segments: const [
-                        ('today', '日'),
-                        ('week', '周'),
-                        ('month', '月'),
-                      ],
-                      value: _trafficPeriod,
-                      onChanged: (value) {
-                        if (_trafficPeriod == value) return;
-                        setState(() => _trafficPeriod = value);
-                        unawaited(_loadTraffic(value));
-                      },
-                    ),
-                  ),
-                ],
+        const SizedBox(height: 16),
+        SegmentedControl<String>(
+          segments: const [('today', '日'), ('week', '周'), ('month', '月')],
+          value: _trafficPeriod,
+          onChanged: (value) {
+            if (_trafficPeriod == value) return;
+            setState(() => _trafficPeriod = value);
+            unawaited(_loadTraffic(value));
+          },
+        ),
+        const SizedBox(height: 14),
+        if (_trafficLoading)
+          const SizedBox(
+            height: 160,
+            child: Center(
+              child: material.CircularProgressIndicator(strokeWidth: 2),
+            ),
+          )
+        else if (_trafficError != null)
+          _card(
+            colors,
+            Text(
+              '流量数据暂时不可用：$_trafficError',
+              style: TextStyle(color: colors.error, fontSize: 12),
+            ),
+          )
+        else if (_traffic?.available != true)
+          _card(
+            colors,
+            const Center(
+              child: Padding(
+                padding: EdgeInsets.symmetric(vertical: 18),
+                child: Text('暂无流量记录，运行服务后开始统计'),
               ),
-              const SizedBox(height: 10),
-              if (_trafficLoading)
-                const SizedBox(
-                  height: 84,
-                  child: Center(
-                    child: material.CircularProgressIndicator(strokeWidth: 2),
-                  ),
-                )
-              else if (_trafficError != null)
-                Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 18),
-                  child: Text(
-                    '流量数据暂时不可用：$_trafficError',
-                    style: TextStyle(color: colors.error, fontSize: 12),
-                  ),
-                )
-              else if (_traffic?.available != true)
-                Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 18),
-                  child: Center(
-                    child: Text(
-                      '暂无流量记录，运行服务后开始统计',
-                      style: TextStyle(
-                        color: colors.onSurfaceVariant,
-                        fontSize: 12,
-                      ),
-                    ),
-                  ),
-                )
-              else ...[
+            ),
+          )
+        else ...[
+          _card(
+            colors,
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
                 Text(
                   '累计流量',
                   style: TextStyle(
@@ -943,94 +932,37 @@ extension _SbrDashboardPage on _SbrHomePageState {
                     letterSpacing: -1,
                   ),
                 ),
-                const SizedBox(height: 7),
-                Row(
+                const SizedBox(height: 10),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
                   children: [
-                    const Icon(
-                      material.Icons.arrow_upward_rounded,
-                      size: 14,
-                      color: blue,
+                    _metaChip(
+                      colors,
+                      '↑ ${_formatBytes(_traffic!.totalUp)}',
+                      accent: true,
                     ),
-                    const SizedBox(width: 4),
-                    Text(
-                      _formatBytes(_traffic!.totalUp),
-                      style: TextStyle(
-                        color: colors.onSurfaceVariant,
-                        fontSize: 12,
-                      ),
+                    _metaChip(
+                      colors,
+                      '↓ ${_formatBytes(_traffic!.totalDown)}',
                     ),
-                    const SizedBox(width: 18),
-                    const Icon(
-                      material.Icons.arrow_downward_rounded,
-                      size: 14,
-                      color: green,
+                    _metaChip(
+                      colors,
+                      '代理 ${_formatBytes(_traffic!.proxyUp + _traffic!.proxyDown)}',
+                      accent: true,
                     ),
-                    const SizedBox(width: 4),
-                    Text(
-                      _formatBytes(_traffic!.totalDown),
-                      style: TextStyle(
-                        color: colors.onSurfaceVariant,
-                        fontSize: 12,
-                      ),
+                    _metaChip(
+                      colors,
+                      '直连 ${_formatBytes(_traffic!.directUp + _traffic!.directDown)}',
                     ),
                   ],
                 ),
-                const SizedBox(height: 12),
-                Row(
-                  children: [
-                    Expanded(
-                      child: _trafficMetric(
-                        '代理流量',
-                        _formatBytes(_traffic!.proxyUp + _traffic!.proxyDown),
-                        blue,
-                        colors,
-                      ),
-                    ),
-                    Container(
-                      width: 1,
-                      height: 32,
-                      color: colors.outlineVariant,
-                    ),
-                    const SizedBox(width: 18),
-                    Expanded(
-                      child: _trafficMetric(
-                        '直连流量',
-                        _formatBytes(_traffic!.directUp + _traffic!.directDown),
-                        green,
-                        colors,
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 12),
-                _trafficDetails(colors),
               ],
-            ],
+            ),
           ),
-        ),
-      ],
-    );
-  }
-
-  Widget _trafficMetric(
-    String label,
-    String value,
-    Color accent,
-    dynamic colors,
-  ) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(label, style: TextStyle(color: accent, fontSize: 12)),
-        const SizedBox(height: 4),
-        Text(
-          value,
-          style: TextStyle(
-            color: colors.onSurface,
-            fontSize: 17,
-            fontWeight: FontWeight.w600,
-          ),
-        ),
+          const SizedBox(height: 14),
+          _trafficDetails(colors),
+        ],
       ],
     );
   }
@@ -1043,185 +975,260 @@ extension _SbrDashboardPage on _SbrHomePageState {
       return value > maximum ? value : maximum;
     });
     const categories = ['APP', 'HOST', 'POLICY'];
-    final allRows = traffic.ranking(categories[_trafficRankTab]);
-    final rows = allRows
+    final rows = traffic
+        .ranking(categories[_trafficRankTab])
         .where(
           (r) => r.name.trim().isNotEmpty && r.name.toLowerCase() != 'unknown',
         )
-        .take(5)
+        .take(10)
         .toList();
+    final rankTotal = rows.fold<int>(0, (sum, r) => sum + r.up + r.down);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         if (buckets.isNotEmpty) ...[
-          Text(
-            _trafficPeriod == 'today'
-                ? '今日时段流量'
-                : (_trafficPeriod == 'week' ? '近 7 天' : '本月每日'),
-            style: TextStyle(
-              fontSize: 13,
-              color: colors.onSurfaceVariant,
-              fontWeight: FontWeight.w600,
-            ),
-          ),
-          const SizedBox(height: 12),
-          SizedBox(
-            height: 64,
-            child: Semantics(label: '流量趋势图', child: LineChart(
-              values: [for (final b in buckets) (b.proxy + b.direct).toDouble()],
-              revision: buckets.length,
-              capacity: buckets.length < 2 ? 2 : buckets.length,
-              minScale: 1,
-              color: colors.primary,
-              baselineRatio: 0.9,
-            )),
-          ),
-          const SizedBox(height: 8),
-          SizedBox(
-            height: 72,
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
+          _card(
+            colors,
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                for (final bucket in buckets)
-                  Expanded(
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 2),
-                      child: Column(
-                        children: [
-                          Expanded(
-                            child: Align(
-                              alignment: Alignment.bottomCenter,
-                              child: FractionallySizedBox(
-                                heightFactor:
-                                    ((bucket.proxy + bucket.direct) / maxBucket)
-                                        .clamp(0.0, 1.0),
-                                child: Column(
-                                  mainAxisAlignment: MainAxisAlignment.end,
-                                  children: [
-                                    if (bucket.proxy > 0)
-                                      Expanded(
-                                        flex: bucket.proxy,
-                                        child: Container(
-                                          color: colors.primary,
-                                          width: double.infinity,
-                                        ),
-                                      ),
-                                    if (bucket.direct > 0)
-                                      Expanded(
-                                        flex: bucket.direct,
-                                        child: Container(
-                                          color: colors.tertiary,
-                                          width: double.infinity,
-                                        ),
-                                      ),
-                                  ],
-                                ),
-                              ),
-                            ),
-                          ),
-                          const SizedBox(height: 5),
-                          Text(
-                            bucket.label,
-                            maxLines: 1,
-                            overflow: TextOverflow.clip,
-                            style: TextStyle(
-                              fontSize: 12,
-                              color: colors.onSurfaceVariant,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
+                Text(
+                  _trafficPeriod == 'today'
+                      ? '今日时段流量'
+                      : (_trafficPeriod == 'week' ? '近 7 天' : '本月每日'),
+                  style: TextStyle(
+                    fontSize: 13,
+                    color: colors.onSurfaceVariant,
+                    fontWeight: FontWeight.w600,
                   ),
-              ],
-            ),
-          ),
-        ],
-        if (rows.isNotEmpty) ...[
-          const SizedBox(height: 12),
-          Text(
-            '流量排行',
-            style: TextStyle(
-              fontSize: 13,
-              color: colors.onSurfaceVariant,
-              fontWeight: FontWeight.w600,
-            ),
-          ),
-          const SizedBox(height: 8),
-          Row(
-            children: [
-              for (var i = 0; i < categories.length; i++)
-                Expanded(
-                  child: GestureDetector(
-                    behavior: HitTestBehavior.opaque,
-                    onTap: () => setState(() => _trafficRankTab = i),
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 8),
-                      child: Center(
-                        child: Text(
-                          ['应用', '域名', '节点'][i],
-                          style: TextStyle(
-                            fontSize: 12,
-                            color: _trafficRankTab == i
-                                ? colors.primary
-                                : colors.onSurfaceVariant,
-                            fontWeight: _trafficRankTab == i
-                                ? FontWeight.w700
-                                : FontWeight.normal,
-                          ),
-                        ),
-                      ),
+                ),
+                const SizedBox(height: 12),
+                SizedBox(
+                  height: 64,
+                  child: Semantics(
+                    label: '流量趋势图',
+                    child: LineChart(
+                      values: [
+                        for (final b in buckets)
+                          (b.proxy + b.direct).toDouble(),
+                      ],
+                      revision: buckets.length,
+                      capacity: buckets.length < 2 ? 2 : buckets.length,
+                      minScale: 1,
+                      color: colors.primary,
+                      baselineRatio: 0.9,
                     ),
                   ),
                 ),
-            ],
-          ),
-          for (var i = 0; i < rows.length; i++)
-            Padding(
-              padding: const EdgeInsets.symmetric(vertical: 6),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
+                const SizedBox(height: 8),
+                SizedBox(
+                  height: 72,
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      Expanded(
-                        child: Text(
-                          rows[i].name,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontSize: 12,
-                            color: colors.onSurface,
+                      for (final bucket in buckets)
+                        Expanded(
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 2),
+                            child: Column(
+                              children: [
+                                Expanded(
+                                  child: Align(
+                                    alignment: Alignment.bottomCenter,
+                                    child: FractionallySizedBox(
+                                      heightFactor:
+                                          ((bucket.proxy + bucket.direct) /
+                                                  maxBucket)
+                                              .clamp(0.0, 1.0),
+                                      child: Column(
+                                        mainAxisAlignment:
+                                            MainAxisAlignment.end,
+                                        children: [
+                                          if (bucket.proxy > 0)
+                                            Expanded(
+                                              flex: bucket.proxy,
+                                              child: Container(
+                                                color: colors.primary,
+                                                width: double.infinity,
+                                              ),
+                                            ),
+                                          if (bucket.direct > 0)
+                                            Expanded(
+                                              flex: bucket.direct,
+                                              child: Container(
+                                                color: colors.tertiary,
+                                                width: double.infinity,
+                                              ),
+                                            ),
+                                        ],
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(height: 5),
+                                Text(
+                                  bucket.label,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.clip,
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    color: colors.onSurfaceVariant,
+                                  ),
+                                ),
+                              ],
+                            ),
                           ),
                         ),
-                      ),
-                      Text(
-                        _formatBytes(rows[i].up + rows[i].down),
-                        style: TextStyle(
-                          fontSize: 12,
-                          color: colors.onSurfaceVariant,
-                        ),
-                      ),
                     ],
                   ),
-                  const SizedBox(height: 4),
-                  ClipRRect(
-                    borderRadius: BorderRadius.circular(4),
-                    child: LinearProgressIndicator(
-                      value:
-                          (rows[i].up + rows[i].down) /
-                          (rows.first.up + rows.first.down).clamp(
-                            1,
-                            0x7fffffffffffffff,
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 14),
+        ],
+        Text(
+          '流量排行',
+          style: TextStyle(
+            fontSize: 16,
+            color: colors.onSurface,
+            fontWeight: FontWeight.w700,
+          ),
+        ),
+        const SizedBox(height: 10),
+        SegmentedControl<int>(
+          segments: const [(0, '应用'), (1, '域名'), (2, '节点')],
+          value: _trafficRankTab,
+          onChanged: (value) => setState(() => _trafficRankTab = value),
+        ),
+        const SizedBox(height: 12),
+        if (rows.isEmpty)
+          _card(
+            colors,
+            Center(
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 14),
+                child: Text(
+                  '暂无排行数据',
+                  style: TextStyle(
+                    color: colors.onSurfaceVariant,
+                    fontSize: 13,
+                  ),
+                ),
+              ),
+            ),
+          )
+        else
+          Card(
+            inert: true,
+            radius: 20,
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+            child: Column(
+              children: [
+                for (var i = 0; i < rows.length; i++) ...[
+                  if (i > 0)
+                    const Padding(
+                      padding: EdgeInsets.only(left: 58),
+                      child: Divider(height: 1),
+                    ),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 12),
+                    child: Row(
+                      children: [
+                        _appIconTile(
+                          colors,
+                          _trafficRankTab == 0 ? rows[i].name : '',
+                          fallbackLetter: rows[i].name.characters.first
+                              .toUpperCase(),
+                          activeDot: false,
+                        ),
+                        const SizedBox(width: 14),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              if (_trafficRankTab == 0)
+                                FutureBuilder<(Uint8List?, String)>(
+                                  future: _appIcon(rows[i].name),
+                                  builder: (context, snapshot) {
+                                    final label = snapshot.data?.$2 ?? '';
+                                    return Text(
+                                      label.isEmpty ? rows[i].name : label,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        color: colors.onSurface,
+                                        fontSize: 16,
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                    );
+                                  },
+                                )
+                              else
+                                Text(
+                                  rows[i].name,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    color: colors.onSurface,
+                                    fontSize: 16,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                              const SizedBox(height: 6),
+                              Wrap(
+                                spacing: 6,
+                                runSpacing: 4,
+                                children: [
+                                  _metaChip(
+                                    colors,
+                                    ['应用', '域名', '节点'][_trafficRankTab],
+                                    accent: true,
+                                  ),
+                                  if (rows[i].requests > 0)
+                                    _metaChip(
+                                      colors,
+                                      '${rows[i].requests} 次请求',
+                                    ),
+                                  if (rankTotal > 0)
+                                    _metaChip(
+                                      colors,
+                                      '${((rows[i].up + rows[i].down) * 100 / rankTotal).toStringAsFixed(1)}%',
+                                    ),
+                                ],
+                              ),
+                            ],
                           ),
-                      minHeight: 4,
-                      backgroundColor: colors.surfaceContainerHighest,
+                        ),
+                        const SizedBox(width: 10),
+                        Column(
+                          crossAxisAlignment: CrossAxisAlignment.end,
+                          children: [
+                            Text(
+                              _formatBytes(rows[i].up + rows[i].down),
+                              style: TextStyle(
+                                color: colors.onSurface,
+                                fontSize: 14,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                            const SizedBox(height: 4),
+                            Text(
+                              '↑${_formatBytes(rows[i].up)} ↓${_formatBytes(rows[i].down)}',
+                              style: TextStyle(
+                                color: colors.onSurfaceVariant,
+                                fontSize: 11,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
                     ),
                   ),
                 ],
-              ),
+              ],
             ),
-        ],
+          ),
       ],
     );
   }

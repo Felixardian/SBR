@@ -1097,6 +1097,23 @@ class SbrBridgeClient {
     );
   }
 
+  /// Launcher icon PNG + display label for [packageName]; both empty when
+  /// the host has none (unknown package, kernel-owned, old host build).
+  Future<(Uint8List?, String)> getAppInfo(String packageName) async {
+    try {
+      final map = await _methods.invokeMapMethod<String, Object?>('app.info', {
+        'packageName': packageName,
+      });
+      final icon = map?['icon'];
+      final label = map?['label'];
+      return (icon is Uint8List ? icon : null, label is String ? label : '');
+    } on MissingPluginException {
+      return (null, '');
+    } on PlatformException {
+      return (null, '');
+    }
+  }
+
   Future<void> startLogs() async {
     await _methods.invokeMethod<bool>('logs.start');
   }

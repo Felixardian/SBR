@@ -95,6 +95,11 @@ internal class FlutterRuntimeMethodBridge(
                 result.success(true)
             }
             "connections.snapshot" -> result.success(subscriptions.connectionsSnapshot())
+            "app.info" -> scope.launch {
+                val pkg = call.argument<String>("packageName").orEmpty()
+                val info = withContext(Dispatchers.IO) { AppIconCache.appInfo(host, pkg) }
+                withContext(Dispatchers.Main.immediate) { result.success(info) }
+            }
             "logs.start" -> {
                 subscriptions.startLogs()
                 result.success(true)
@@ -112,5 +117,40 @@ internal class FlutterRuntimeMethodBridge(
             else -> return false
         }
         return true
+    }
+}
+
+/** App launcher icons for the connections/traffic pages, PNG bytes cached per package. */
+internal object AppIconCache {
+    private val cache = java.util.concurrent.ConcurrentHashMap<String, ByteArray>()
+    private val missing = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+
+    fun appInfo(context: android.content.Context, packageName: String): Map<String, Any?> {
+        val label = runCatching {
+            val pm = context.packageManager
+            pm.getApplicationLabel(pm.getApplicationInfo(packageName, 0)).toString()
+        }.getOrDefault("")
+        return mapOf("icon" to iconPng(context, packageName), "label" to label)
+    }
+
+    private fun iconPng(context: android.content.Context, packageName: String): ByteArray? {
+        if (packageName.isBlank() || packageName in missing) return null
+        cache[packageName]?.let { return it }
+        val bytes = runCatching {
+            val drawable = context.packageManager.getApplicationIcon(packageName)
+            val size = 96
+            val bitmap = android.graphics.Bitmap.createBitmap(
+                size, size, android.graphics.Bitmap.Config.ARGB_8888,
+            )
+            val canvas = android.graphics.Canvas(bitmap)
+            drawable.setBounds(0, 0, size, size)
+            drawable.draw(canvas)
+            val out = java.io.ByteArrayOutputStream()
+            bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, out)
+            bitmap.recycle()
+            out.toByteArray()
+        }.getOrNull()
+        if (bytes == null) missing.add(packageName) else cache[packageName] = bytes
+        return bytes
     }
 }

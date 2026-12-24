@@ -68,6 +68,12 @@ class _SbrHomePageState extends State<SbrHomePage> {
   SbrLogsSnapshot? _logs;
   String _connectionQuery = '';
   String _connectionNetwork = 'all';
+  bool _connectionSortDesc = true;
+  // App launcher icons by package, fetched once from the host.
+  final Map<String, Future<(Uint8List?, String)>> _appIcons = {};
+  // Per-connection byte totals at the previous snapshot, for B/s rates.
+  final Map<String, (int, DateTime)> _connectionPrevTotals = {};
+  final Map<String, double> _connectionRates = {};
   String _logQuery = '';
   String _logLevel = 'all';
   int _trafficRankTab = 0;
@@ -196,6 +202,100 @@ class _SbrHomePageState extends State<SbrHomePage> {
         : '${value.toStringAsFixed(1)} ${units[unit]}';
   }
 
+  Future<(Uint8List?, String)> _appIcon(String packageName) =>
+      _appIcons.putIfAbsent(packageName, () => _bridge.getAppInfo(packageName));
+
+  String _formatRate(double bytesPerSecond) =>
+      '${_formatBytes(bytesPerSecond.round())}/s';
+
+  /// Fig2-style app tile: rounded icon with a green active dot, letter
+  /// fallback when the host has no icon for the package.
+  Widget _appIconTile(
+    dynamic colors,
+    String packageName, {
+    String fallbackLetter = 'C',
+    double size = 44,
+    bool activeDot = true,
+  }) {
+    Widget letter() => Text(
+          fallbackLetter,
+          style: TextStyle(
+            color: colors.onSurfaceVariant,
+            fontSize: size * 0.42,
+            fontWeight: FontWeight.w700,
+          ),
+        );
+    final tile = Container(
+      width: size,
+      height: size,
+      decoration: BoxDecoration(
+        color: colors.surfaceContainerHighest,
+        borderRadius: BorderRadius.circular(size * 0.28),
+      ),
+      alignment: Alignment.center,
+      clipBehavior: Clip.antiAlias,
+      child: packageName.isEmpty
+          ? letter()
+          : FutureBuilder<(Uint8List?, String)>(
+              future: _appIcon(packageName),
+              builder: (context, snapshot) {
+                final bytes = snapshot.data?.$1;
+                if (bytes == null || bytes.isEmpty) return letter();
+                return Image.memory(
+                  bytes,
+                  width: size,
+                  height: size,
+                  fit: BoxFit.cover,
+                  gaplessPlayback: true,
+                );
+              },
+            ),
+    );
+    if (!activeDot) return tile;
+    return Stack(
+      clipBehavior: Clip.none,
+      children: [
+        tile,
+        Positioned(
+          right: -2,
+          bottom: -2,
+          child: Container(
+            width: 13,
+            height: 13,
+            decoration: BoxDecoration(
+              color: const Color(0xFF1E7A34),
+              shape: BoxShape.circle,
+              border: Border.all(color: colors.surfaceBright, width: 2),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  /// Small pill label under a row title (outbound / duration / network).
+  Widget _metaChip(dynamic colors, String text, {bool accent = false}) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+      decoration: BoxDecoration(
+        color: accent
+            ? colors.primary.withValues(alpha: .14)
+            : colors.surfaceContainerHighest.withValues(alpha: .65),
+        borderRadius: BorderRadius.circular(999),
+      ),
+      child: Text(
+        text,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: TextStyle(
+          color: accent ? colors.primary : colors.onSurfaceVariant,
+          fontSize: 12,
+          fontWeight: FontWeight.w600,
+        ),
+      ),
+    );
+  }
+
   void _applyEvent(SbrBridgeEvent event) {
     if (!_sequenceGate.accept(event) || !mounted) return;
     final current = _snapshot;
@@ -233,9 +333,24 @@ class _SbrHomePageState extends State<SbrHomePage> {
           unawaited(_SbrProfileDomain(this)._refreshProfiles());
           break;
         case 'connections.snapshot':
-          setState(
-            () => _connections = SbrConnectionsSnapshot.fromWire(event.payload),
-          );
+          final snapshot = SbrConnectionsSnapshot.fromWire(event.payload);
+          final now = DateTime.now();
+          final seen = <String>{};
+          for (final item in snapshot.connections) {
+            seen.add(item.id);
+            final total = item.uploadTotal + item.downloadTotal;
+            final prev = _connectionPrevTotals[item.id];
+            if (prev != null) {
+              final seconds = now.difference(prev.$2).inMilliseconds / 1000.0;
+              if (seconds > 0.2 && total >= prev.$1) {
+                _connectionRates[item.id] = (total - prev.$1) / seconds;
+              }
+            }
+            _connectionPrevTotals[item.id] = (total, now);
+          }
+          _connectionPrevTotals.removeWhere((id, _) => !seen.contains(id));
+          _connectionRates.removeWhere((id, _) => !seen.contains(id));
+          setState(() => _connections = snapshot);
           break;
         case 'logs.snapshot':
           final logs = SbrLogsSnapshot.fromWire(event.payload);
