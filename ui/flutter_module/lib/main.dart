@@ -96,12 +96,6 @@ class _SbrHomePageState extends State<SbrHomePage> {
   void initState() {
     super.initState();
     unawaited(_connect());
-    unawaited(_bridge.getThemeSettings().then((settings) {
-      final style = settings['colorStyle'] as String?;
-      if (style != null) sbrColorStyle.value = style;
-      final accent = settings['accentIndex'] as int?;
-      if (accent != null) sbrAccentIndex.value = accent;
-    }).catchError((_) {}));
     unawaited(_loadTraffic(_trafficPeriod));
   }
 
@@ -459,7 +453,6 @@ class _SbrHomePageState extends State<SbrHomePage> {
                                         'rulesets' => '规则集',
                                         'groups' => '策略组管理',
                                         'nodes' => '本地节点',
-                                        'theme' => '主题',
                                         'settings' => '设置',
                                         'traffic' => '流量统计',
                                         'editor' => '可视化编辑器',

@@ -197,141 +197,9 @@ extension _SbrMorePage on _SbrHomePageState {
     ),
   );
 
-  Widget _buildThemeSettings(dynamic colors) {
-    final settings = _themeSettings;
-    if (settings == null) {
-      return const Padding(padding: EdgeInsets.all(20), child: Column(children: [SkeletonText(width: 180), SizedBox(height: 12), SkeletonPill(width: 320, height: 52), SizedBox(height: 12), SkeletonPill(width: 320, height: 52)]));
-    }
-    Widget selectRow(String title, String key, Map<String, String> options) {
-      final selected = settings[key] as String? ?? options.keys.first;
-      final current = options.containsKey(selected) ? selected : options.keys.first;
-      return EditorSelectRow(
-        title: title,
-        value: options[current]!,
-        options: options.values.toList(),
-        onChanged: (label) {
-          final value = options.entries
-              .firstWhere((e) => e.value == label)
-              .key;
-          unawaited(_SbrProxyPage(this)._updateThemeSetting(key, value));
-        },
-      );
-    }
-
-    Widget toggleRow(String title, String key, {String? subtitle}) {
-      final value = settings[key] == true;
-      void update(bool v) =>
-          unawaited(_SbrProxyPage(this)._updateThemeSetting(key, v));
-      return _PressRow(
-        onTap: () => update(!value),
-        child: ListRow(
-          title: Text(title),
-          subtitle: subtitle == null ? null : Text(subtitle),
-          trailing: Switch(
-            value: value,
-            semanticLabel: title,
-            onChanged: update,
-          ),
-        ),
-      );
-    }
-
-    return ListView(
-      padding: const EdgeInsets.all(16),
-      children: [
-        _backRow(colors),
-        _groupTitle(colors, '外观'),
-        _groupCard(
-          rows: [
-            selectRow('色彩风格', 'colorStyle', {
-              'vivid': 'Vivid 鲜明',
-              'tinted': 'Tinted 染色',
-              'soft': 'Soft 柔和',
-              'monochrome': 'Monochrome 单色',
-            }),
-            toggleRow('使用 Monet 取色', 'monet', subtitle: '按系统壁纸生成配色'),
-            toggleRow('深色使用纯黑背景', 'pureBlack'),
-          ],
-        ),
-        _groupTitle(colors, '主题色'),
-        Card(
-          inert: true,
-          radius: 16,
-          padding: EdgeInsets.zero,
-          child: Padding(
-            padding: const EdgeInsets.all(12),
-            child: Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: [
-                for (var i = 0; i < 7; i++)
-                  Chip(
-                    label: ['Miuix 蓝', 'iOS 蓝', '紫', '绿', '橙', '红', '青'][i],
-                    selected: settings['accentIndex'] == i,
-                    onPressed: () => unawaited(
-                      _SbrProxyPage(this)._updateThemeSetting('accentIndex', i),
-                    ),
-                  ),
-              ],
-            ),
-          ),
-        ),
-        _groupTitle(colors, '玻璃栏'),
-        _groupCard(
-          rows: [
-            toggleRow('模糊', 'blurEnabled', subtitle: '顶底栏背景模糊效果'),
-            selectRow('顶栏样式', 'topBarStyle', {
-              'liquid': '液态玻璃',
-              'opaque': '不透明',
-            }),
-            selectRow('底栏样式', 'bottomBarStyle', {
-              'liquid': '液态玻璃',
-              'floating': '悬浮胶囊',
-              'edge': '贴边栏',
-            }),
-          ],
-        ),
-        _groupTitle(colors, '开关与触觉反馈'),
-        _groupCard(
-          rows: [
-            selectRow('开关样式', 'switchStyle', {
-              'normal': '普通',
-              'liquid': '液态玻璃',
-            }),
-            EditorSelectRow(
-              title: '触觉反馈',
-              value: const ['关闭', '标准', '强'][
-                  (settings['haptic'] as int? ?? 1).clamp(0, 2).toInt()],
-              options: const ['关闭', '标准', '强'],
-              onChanged: (label) {
-                final value = const ['关闭', '标准', '强'].indexOf(label);
-                unawaited(
-                  _SbrProxyPage(this)._updateThemeSetting('haptic', value),
-                );
-              },
-            ),
-          ],
-        ),
-      ],
-    );
-  }
-
   Future<void> _openMoreRoute(String route) async {
     if (_moreRoute == 'editor') _moreReturnRoute = 'editor';
     setState(() => _moreRoute = route);
-    if (route == 'theme') {
-      try {
-        final settings = await _bridge.getThemeSettings();
-        if (mounted && _moreRoute == route) {
-          setState(() {
-            _themeSettings = settings;
-            _toolsThemeMode = settings['mode'] as String?;
-          });
-        }
-      } catch (error) {
-        if (mounted) setState(() => _error = error);
-      }
-    }
     try {
       if (route == 'connections') {
         await _bridge.startConnections();
@@ -389,7 +257,6 @@ extension _SbrMorePage on _SbrHomePageState {
   }
 
   Widget _buildMore(dynamic colors) {
-    if (_moreRoute == 'theme') return _buildThemeSettings(colors);
     if (_moreRoute == 'traffic') {
       return _SbrDashboardPage(this)._buildTrafficPage(colors);
     }
@@ -793,11 +660,6 @@ extension _SbrMorePage on _SbrHomePageState {
           .where((p) => p.id == _snapshot?.profiles.selectedProfileId)
           .firstOrNull,
     );
-    final themeValue = switch (_toolsThemeMode) {
-      'dark' => '深色',
-      'light' => '浅色',
-      _ => '跟随系统',
-    };
     return ListView(
       key: const PageStorageKey('more'),
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 28),
@@ -855,14 +717,6 @@ extension _SbrMorePage on _SbrHomePageState {
         _groupCard(
           hairlineInset: 58,
           rows: [
-            _iconRow(
-              colors,
-              material.Icons.palette_rounded,
-              const Color(0xFF8E2FB8),
-              '主题',
-              value: themeValue,
-              onTap: () => unawaited(_openMoreRoute('theme')),
-            ),
             _iconRow(
               colors,
               material.Icons.settings_rounded,

@@ -74,9 +74,6 @@ void main() {
 
 /// ColorStyle (vivid default) + accent seed, persisted host-side;
 /// theme page updates these and the app rebuilds seeded schemes.
-final sbrColorStyle = ValueNotifier<String>('vivid');
-final sbrAccentIndex = ValueNotifier<int>(0);
-// sbrAccentSeeds lives in prism_editor_kit.
 
 class SbrApp extends StatelessWidget {
   const SbrApp({super.key});
@@ -88,17 +85,9 @@ class SbrApp extends StatelessWidget {
     // translucent white glass cards, light blue/mint inner blocks,
     // deep blue text. Dark stays pure black + deep-grey cards.
     // Explicit schemes so seeded colours cannot drift surfaces.
-    return ValueListenableBuilder<String>(
-      valueListenable: sbrColorStyle,
-      builder: (context, styleName, _) => ValueListenableBuilder<int>(
-        valueListenable: sbrAccentIndex,
-        builder: (context, accent, _) {
-          final style = ColorStyle.values.firstWhere(
-            (e) => e.name == styleName,
-            orElse: () => ColorStyle.vivid,
-          );
-          final seed = sbrAccentSeeds[accent.clamp(0, 6)];
-          return PrismApp(
+    const style = ColorStyle.vivid;
+    const seed = Color(0xFF0066CC);
+    return PrismApp(
       title: 'Singbox R',
       // Card surfaces adapted to the fixed blue-mint gradient
       // (.35-.42 palette): near-white cards (88% white) so the
@@ -175,9 +164,6 @@ class SbrApp extends StatelessWidget {
         );
       },
       home: const BannerHost(stacked: false, topInset: 8, child: SbrHomePage()),
-          );
-        },
-      ),
     );
   }
 }

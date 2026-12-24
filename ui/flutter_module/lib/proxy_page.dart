@@ -652,8 +652,6 @@ extension _SbrProxyPage on _SbrHomePageState {
     if (current == null) return;
     setState(() {
       _themeSettings = {...current, key: value};
-      if (key == 'colorStyle') sbrColorStyle.value = value as String;
-      if (key == 'accentIndex') sbrAccentIndex.value = value as int;
       _error = null;
     });
     try {

@@ -11,14 +11,6 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter/material.dart' as material;
 import 'package:prism_ui/prism_ui.dart' as prism;
 
-/// Accent seed palette (theme page chips), persisted
-/// host-side by index.
-const sbrAccentSeeds = [
-  Color(0xFF0066CC), Color(0xFF0066CC), Color(0xFF8E2FB8),
-  Color(0xFF1E7A34), Color(0xFFB25E00), Color(0xFFD70015),
-  Color(0xFF007A75),
-];
-
 /// Fixed page backdrop: the pre-.43 reference gradient restored
 /// verbatim (light blue to mint, three stops, .35-.42). No theme
 /// toggle/colour choice (.44 options removed at user direction).
