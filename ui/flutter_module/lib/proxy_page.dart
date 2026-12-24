@@ -168,19 +168,34 @@ extension _SbrProxyPage on _SbrHomePageState {
       required Widget trailing,
       VoidCallback? onTap,
     }) {
+      // FlClash hierarchy adapted to blue-mint: node rows are
+      // inset light blocks inside the near-white group card;
+      // the selected block takes the theme colour tint + ring.
       return _PressRow(
         onTap: onTap,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 11),
+        child: Container(
+          margin: const EdgeInsets.fromLTRB(12, 4, 12, 4),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+          decoration: BoxDecoration(
+            color: selected
+                ? colors.primaryContainer
+                : colors.surfaceContainer,
+            borderRadius: BorderRadius.circular(12),
+            border: selected
+                ? Border.all(
+                    color: colors.primary.withValues(alpha: 0.55),
+                  )
+                : null,
+          ),
           child: Row(
             children: [
               SizedBox(
                 width: 20,
                 child: selected
-                    ? const Text(
+                    ? Text(
                         '✓',
                         style: TextStyle(
-                          color: Color(0xFF0066CC),
+                          color: colors.primary,
                           fontSize: 15,
                           fontWeight: FontWeight.w700,
                         ),
@@ -195,7 +210,14 @@ extension _SbrProxyPage on _SbrHomePageState {
                       title,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: TextStyle(color: colors.onSurface, fontSize: 15),
+                      style: TextStyle(
+                        color: selected
+                            ? colors.onPrimaryContainer
+                            : colors.onSurface,
+                        fontSize: 15,
+                        fontWeight:
+                            selected ? FontWeight.w600 : FontWeight.normal,
+                      ),
                     ),
                     if (subtitle.isNotEmpty)
                       Text(

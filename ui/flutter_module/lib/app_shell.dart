@@ -101,13 +101,13 @@ class SbrApp extends StatelessWidget {
           return PrismApp(
       title: 'Singbox R',
       // Card surfaces adapted to the fixed blue-mint gradient
-      // (.35-.42 palette): translucent white cards so the
+      // (.35-.42 palette): near-white cards (88% white) so the
       // gradient shows through as glass, light blue/mint inner
       // blocks. Seeded primary/text colours stay for contrast.
       theme: ThemeData(colorScheme: seededColorScheme(
         seedColor: seed, brightness: Brightness.light, style: style,
       ).copyWith(
-        surfaceBright: const Color(0xB8FFFFFF),
+        surfaceBright: const Color(0xE0FFFFFF),
         surfaceContainer: const Color(0xFFDDEFF5),
         surfaceContainerHigh: const Color(0xFFD2E9EC),
         surfaceContainerHighest: const Color(0xFFC4DFE6),
