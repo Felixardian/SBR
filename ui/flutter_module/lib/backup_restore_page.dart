@@ -90,9 +90,6 @@ class _BackupRestorePageState extends State<BackupRestorePage> {
   @override
   Widget build(BuildContext context) {
     final document = _document;
-    final revision = document == null
-        ? ''
-        : document.revision.substring(0, document.revision.length.clamp(0, 10).toInt());
     final summary = document == null
         ? '读取中'
         : document.content.length.toString() + ' 个字符';

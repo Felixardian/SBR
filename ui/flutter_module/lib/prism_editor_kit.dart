@@ -433,7 +433,6 @@ class _SwipeDeleteRowState extends State<SwipeDeleteRow> {
   @override
   Widget build(BuildContext context) {
     final colors = prism.Theme.of(context).colorScheme;
-    final width = MediaQuery.sizeOf(context).width;
     return ClipRRect(
       borderRadius: BorderRadius.circular(28),
       child: Stack(
