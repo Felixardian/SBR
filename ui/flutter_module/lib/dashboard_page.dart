@@ -251,9 +251,9 @@ extension _SbrDashboardPage on _SbrHomePageState {
               _badge(colors, info.typeLabel, colors.onSurfaceVariant),
               const SizedBox(height: 4),
               _badge(colors, info.qualityLabel, switch (info.qualityLabel) {
-                '优' => const Color(0xFF34C759),
-                '良' => const Color(0xFF007AFF),
-                '差' => const Color(0xFFFF3B30),
+                '优' => const Color(0xFF1E7A34),
+                '良' => const Color(0xFF0066CC),
+                '差' => const Color(0xFFD70015),
                 _ => colors.onSurfaceVariant,
               }, filled: info.qualityLabel == '优'),
             ],
@@ -381,8 +381,8 @@ extension _SbrDashboardPage on _SbrHomePageState {
         _serviceActionBusy ||
         snapshot?.runtimeStatus == 'Starting' ||
         snapshot?.runtimeStatus == 'Stopping';
-    const blue = Color(0xFF007AFF);
-    const green = Color(0xFF34C759);
+    const blue = Color(0xFF0066CC);
+    const green = Color(0xFF1E7A34);
     final groups = snapshot?.groups.groups ?? const <SbrProxyGroup>[];
     final firstGroup = groups.firstOrNull;
     final statusText = snapshot == null
@@ -396,7 +396,7 @@ extension _SbrDashboardPage on _SbrHomePageState {
     final statusColor = running
         ? green
         : busy
-        ? const Color(0xFFFF9500)
+        ? const Color(0xFFB25E00)
         : colors.onSurfaceVariant;
     final todayTraffic =
         _trafficPeriod == 'today' && _traffic?.available == true
@@ -756,8 +756,8 @@ extension _SbrDashboardPage on _SbrHomePageState {
                 const SizedBox(width: 9),
                 Expanded(
                   child: Text(
-                    '宿主连接异常：$_error',
-                    style: TextStyle(color: colors.error, fontSize: 11),
+                    '连接异常：$_error',
+                    style: TextStyle(color: colors.error, fontSize: 12),
                   ),
                 ),
                 TextButton(onPressed: _connect, child: const Text('重试')),
@@ -774,8 +774,8 @@ extension _SbrDashboardPage on _SbrHomePageState {
   // Dest.Traffic), reached from the home tile.
   Widget _buildTrafficPage(dynamic colors) {
     final total = (_traffic?.totalUp ?? 0) + (_traffic?.totalDown ?? 0);
-    const blue = Color(0xFF007AFF);
-    const green = Color(0xFF34C759);
+    const blue = Color(0xFF0066CC);
+    const green = Color(0xFF1E7A34);
     return ListView(
       key: const PageStorageKey('traffic'),
       padding: const EdgeInsets.fromLTRB(16, 4, 16, 28),
@@ -871,7 +871,7 @@ extension _SbrDashboardPage on _SbrHomePageState {
                   '累计流量',
                   style: TextStyle(
                     color: colors.onSurfaceVariant,
-                    fontSize: 11,
+                    fontSize: 12,
                     fontWeight: FontWeight.w600,
                   ),
                 ),
@@ -1055,7 +1055,7 @@ extension _SbrDashboardPage on _SbrHomePageState {
                             maxLines: 1,
                             overflow: TextOverflow.clip,
                             style: TextStyle(
-                              fontSize: 9,
+                              fontSize: 12,
                               color: colors.onSurfaceVariant,
                             ),
                           ),
@@ -1128,7 +1128,7 @@ extension _SbrDashboardPage on _SbrHomePageState {
                       Text(
                         _formatBytes(rows[i].up + rows[i].down),
                         style: TextStyle(
-                          fontSize: 11,
+                          fontSize: 12,
                           color: colors.onSurfaceVariant,
                         ),
                       ),

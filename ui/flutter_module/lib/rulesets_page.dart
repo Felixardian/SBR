@@ -393,7 +393,7 @@ class _RuleSetsManagementPageState extends State<RuleSetsManagementPage> {
                   Padding(
                     padding: const EdgeInsets.only(top: 16),
                     child: Text(
-                      '配置写入使用 revision ${document!.revision.substring(0, document!.revision.length > 12 ? 12 : document!.revision.length)}；远程更新走原生 Rule Set worker，并校验当前运行会话。',
+                      '保存前会校验配置。',
                       style: TextStyle(
                         color: colors.onSurfaceVariant,
                         fontSize: 12,

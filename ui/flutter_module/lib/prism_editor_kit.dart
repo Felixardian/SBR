@@ -12,8 +12,8 @@ import 'package:flutter/material.dart' as material;
 import 'package:prism_ui/prism_ui.dart' as prism;
 
 /// Host for secondary pages. Back navigation is owned solely by
-/// the Android system back gesture/button: right-edge right-to-left
-/// swipe is the system gesture, forwarded by MainActivity to
+/// the Android system back gesture/button: left-edge left-to-right
+/// swipe (HIG direction; right edge ignored natively), forwarded by MainActivity to
 /// Flutter as one popRoute, which pops exactly one level (pushed
 /// editor route, or the root PopScope state machine, exiting only
 /// at the home root). A custom Dart edge gesture here fired in
@@ -30,7 +30,7 @@ class EdgeSwipeBack extends StatelessWidget {
   /// Width of the system back-gesture zone at the right edge; row
   /// swipe-to-delete ignores drags starting inside it so it never
   /// fights the system gesture.
-  static const double edgeWidth = 28;
+  static const double edgeWidth = 28; // left system-back zone
 
   @override
   Widget build(BuildContext context) {
@@ -75,20 +75,7 @@ class EditorFullScreenPage extends StatelessWidget {
     return EdgeSwipeBack(
       onBack: back,
       child: DecoratedBox(
-        decoration: BoxDecoration(
-          gradient: colors.brightness == Brightness.light
-              ? const LinearGradient(
-                  begin: Alignment.topLeft,
-                  end: Alignment.bottomRight,
-                  colors: [
-                    Color(0xFFDFF2F7),
-                    Color(0xFFE6F5F1),
-                    Color(0xFFEAF7EE),
-                  ],
-                )
-              : null,
-          color: colors.brightness == Brightness.light ? null : colors.surface,
-        ),
+        decoration: BoxDecoration(color: colors.surface),
         child: SafeArea(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -149,8 +136,15 @@ Future<T?> showFullScreenEditor<T>({
     return resolve(child);
   }
 
-  return Navigator.of(context).push<T>(
-    material.MaterialPageRoute<T>(fullscreenDialog: true, builder: page),
+  // HIG sheet presentation (user 2026-12-24: conflicts also change):
+  // editors rise as a prism sheet with detents/drag-dismiss instead
+  // of a full-screen page.
+  return prism.showSheet<T>(
+    context: context,
+    builder: (sheetContext) => SizedBox(
+      height: MediaQuery.sizeOf(sheetContext).height * 0.92,
+      child: page(sheetContext),
+    ),
   );
 }
 
@@ -479,7 +473,7 @@ class _SwipeDeleteRowState extends State<SwipeDeleteRow> {
             behavior: HitTestBehavior.translucent,
             onHorizontalDragStart: (d) {
               // Right-edge zone is the back gesture, not row swipe.
-              _tracking = d.globalPosition.dx < width - EdgeSwipeBack.edgeWidth;
+              _tracking = d.globalPosition.dx > EdgeSwipeBack.edgeWidth;
             },
             onHorizontalDragUpdate: (d) {
               if (!_tracking) return;

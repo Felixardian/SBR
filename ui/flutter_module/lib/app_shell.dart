@@ -66,7 +66,7 @@ void main() {
         child: Padding(
           padding: const EdgeInsets.all(20),
           child: Text('页面出错：${details.exception}',
-              style: const TextStyle(color: Color(0xFFFF3B30), fontSize: 13)),
+              style: const TextStyle(color: Color(0xFFD70015), fontSize: 13)),
         ),
       );
   runApp(const SbrApp());
@@ -84,28 +84,28 @@ class SbrApp extends StatelessWidget {
     // Explicit schemes so seeded colours cannot drift surfaces.
     final lightTheme = ThemeData(colorScheme: const ColorScheme(
       brightness: Brightness.light,
-      primary: Color(0xFF0A84FF), onPrimary: Color(0xFFFFFFFF),
+      primary: Color(0xFF0066CC), onPrimary: Color(0xFFFFFFFF),
       primaryContainer: Color(0xFFD6EEF7), onPrimaryContainer: Color(0xFF0B4A7A),
-      secondary: Color(0xFF5E7A8C), onSecondary: Color(0xFFFFFFFF),
-      tertiary: Color(0xFFFF9500), onTertiary: Color(0xFFFFFFFF),
-      error: Color(0xFFFF3B30), onError: Color(0xFFFFFFFF),
-      surface: Color(0xFFE6F3F1), onSurface: Color(0xFF12365E),
+      secondary: Color(0xFF3F5D70), onSecondary: Color(0xFFFFFFFF),
+      tertiary: Color(0xFFB25E00), onTertiary: Color(0xFFFFFFFF),
+      error: Color(0xFFD70015), onError: Color(0xFFFFFFFF),
+      surface: Color(0xFFF2F2F7), onSurface: Color(0xFF12365E),
       // Prism Card fills from surfaceBright in light mode; translucent
       // white so the gradient/glow shows through as glass.
-      surfaceBright: Color(0xB8FFFFFF), surfaceDim: Color(0xFFDDEEEA),
-      surfaceContainerLowest: Color(0xCCFFFFFF),
-      surfaceContainerLow: Color(0xB8FFFFFF),
+      surfaceBright: Color(0xFFFFFFFF), surfaceDim: Color(0xFFE5E5EA),
+      surfaceContainerLowest: Color(0xFFFFFFFF),
+      surfaceContainerLow: Color(0xFFFFFFFF),
       // Prism block level (mode capsules, segmented track inset):
       // light blue / mint inner blocks.
-      surfaceContainer: Color(0xFFDDEFF5),
-      surfaceContainerHigh: Color(0xFFD2E9EC),
-      surfaceContainerHighest: Color(0xFFC4DFE6),
-      onSurfaceVariant: Color(0xFF5E7A8C),
-      outline: Color(0xFFA9CBD6), outlineVariant: Color(0xFFC9E2E8),
+      surfaceContainer: Color(0xFFE9E9EE),
+      surfaceContainerHigh: Color(0xFFDEDEE3),
+      surfaceContainerHighest: Color(0xFFD1D1D6),
+      onSurfaceVariant: Color(0xFF3F5D70),
+      outline: Color(0xFF8E8E93), outlineVariant: Color(0xFFC7C7CC),
     ));
     final darkTheme = ThemeData(colorScheme: const ColorScheme(
       brightness: Brightness.dark,
-      primary: Color(0xFF0A84FF), onPrimary: Color(0xFFFFFFFF),
+      primary: Color(0xFF0066CC), onPrimary: Color(0xFFFFFFFF),
       primaryContainer: Color(0xFF12365C), onPrimaryContainer: Color(0xFFB9D8FF),
       secondary: Color(0xFF98989F), onSecondary: Color(0xFF000000),
       tertiary: Color(0xFFFF9F0A), onTertiary: Color(0xFF000000),
@@ -128,7 +128,12 @@ class SbrApp extends StatelessWidget {
       // Null would draw no glass at all; standard enables the
       // liquid-glass treatment (dock lens, switches) at the
       // cheaper quality tier.
-      liquidGlass: LiquidGlassQuality.standard,
+      liquidGlass: (WidgetsBinding.instance.platformDispatcher
+                .accessibilityFeatures.highContrast ||
+            WidgetsBinding.instance.platformDispatcher
+                .accessibilityFeatures.disableAnimations)
+        ? null
+        : LiquidGlassQuality.standard,
       // ignore: deprecated_member_use
       localizationsDelegates: const [GlobalMaterialLocalizations.delegate, GlobalWidgetsLocalizations.delegate, GlobalCupertinoLocalizations.delegate, SbrUiLocalizations.delegate],
       supportedLocales: const [Locale('zh', 'CN'), Locale('en', 'US')],
@@ -141,7 +146,19 @@ class SbrApp extends StatelessWidget {
           // PrismApp provides no Material/ScaffoldMessenger ancestor;
           // material pages (rule sets, groups, nodes, editors) need
           // both, otherwise they throw and render as a grey page.
-          child: material.ScaffoldMessenger(
+          child: material.Theme(
+            data: material.ThemeData(
+              snackBarTheme: const material.SnackBarThemeData(
+                behavior: material.SnackBarBehavior.floating,
+                backgroundColor: Color(0xFF2C2C2E),
+                contentTextStyle: TextStyle(color: Color(0xFFFFFFFF), fontSize: 15),
+                actionTextColor: Color(0xFF64D2FF),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.all(Radius.circular(16)),
+                ),
+              ),
+            ),
+            child: material.ScaffoldMessenger(
             // Transparent Scaffold so SnackBars (undo-delete etc.)
             // still have a host now that pages are prism, not
             // material Scaffolds.
@@ -151,6 +168,7 @@ class SbrApp extends StatelessWidget {
                 type: material.MaterialType.transparency,
                 child: child!,
               ),
+            ),
             ),
           ),
         );

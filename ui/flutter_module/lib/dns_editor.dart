@@ -464,7 +464,7 @@ class _DnsConfigEditorState extends State<DnsConfigEditor> {
           ),
         const SizedBox(height: 10),
         Text(
-          'DNS 规则由 Flutter 条件树编辑；服务器删除支持撤销。',
+          '删除服务器可撤销。',
           style: TextStyle(color: colors.onSurfaceVariant, fontSize: 12),
         ),
       ],

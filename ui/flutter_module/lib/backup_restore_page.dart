@@ -95,7 +95,7 @@ class _BackupRestorePageState extends State<BackupRestorePage> {
         : document.revision.substring(0, document.revision.length.clamp(0, 10).toInt());
     final summary = document == null
         ? '读取中'
-        : document.content.length.toString() + ' 个字符 · revision ' + revision;
+        : document.content.length.toString() + ' 个字符';
     return ToolPageScaffold(
       title: '备份与恢复',
       onBack: widget.onBack,

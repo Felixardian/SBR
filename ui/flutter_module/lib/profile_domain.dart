@@ -859,8 +859,8 @@ extension _SbrProfileDomain on _SbrHomePageState {
               _SbrMorePage(this)._emptyPanel('无法读取配置文件', colors)
             else ...[
               Text(
-                '原始 JSON · revision ${document.revision.substring(0, document.revision.length > 12 ? 12 : document.revision.length)}',
-                style: TextStyle(color: colors.onSurfaceVariant, fontSize: 11),
+                '原始 JSON',
+                style: TextStyle(color: colors.onSurfaceVariant, fontSize: 12),
               ),
               const SizedBox(height: 10),
               Expanded(
@@ -872,7 +872,7 @@ extension _SbrProfileDomain on _SbrHomePageState {
               ),
               const SizedBox(height: 12),
               Text(
-                '保存会校验 JSON，并使用读取时的 revision 做并发保护；如果配置在编辑期间被其他操作修改，保存会被拒绝，不会覆盖新内容。',
+                '保存前会校验；配置已被其他操作修改时会拒绝保存。',
                 style: TextStyle(color: colors.onSurfaceVariant, fontSize: 12),
               ),
             ],

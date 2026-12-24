@@ -363,39 +363,6 @@ class _SbrHomePageState extends State<SbrHomePage> {
         color: colors.surface,
         child: Stack(
           children: [
-            // Reference backdrop (light): blue-to-mint gradient with a
-            // blue-teal glow at the top right, behind the glass cards.
-            if (colors.brightness == Brightness.light) ...[
-              const Positioned.fill(
-                child: DecoratedBox(
-                  decoration: BoxDecoration(
-                    gradient: LinearGradient(
-                      begin: Alignment.topLeft,
-                      end: Alignment.bottomRight,
-                      colors: [
-                        Color(0xFFDFF2F7),
-                        Color(0xFFE6F5F1),
-                        Color(0xFFEAF7EE),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-              const Positioned(
-                top: -140,
-                right: -100,
-                width: 360,
-                height: 360,
-                child: DecoratedBox(
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    gradient: RadialGradient(
-                      colors: [Color(0x6638B6C9), Color(0x0038B6C9)],
-                    ),
-                  ),
-                ),
-              ),
-            ],
             SafeArea(
               child: Column(
                 children: [
@@ -478,7 +445,7 @@ class _SbrHomePageState extends State<SbrHomePage> {
                   Expanded(
                     child: EdgeSwipeBack(
                       // Back is the Android system gesture only
-                      // (right-edge right-to-left); it reaches
+                      // (left-edge left-to-right); it reaches
                       // _handleSystemBack via the root PopScope.
                       onBack: null,
                       child: AnimatedSwitcher(

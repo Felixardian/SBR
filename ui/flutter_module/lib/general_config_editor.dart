@@ -151,7 +151,7 @@ class _GeneralConfigEditorState extends State<GeneralConfigEditor> {
           textField('缓存 ID', 'experimental.cache_file.cache_id'),
         ]),
         const SizedBox(height: 18),
-        Text('只提交本页实际修改的字段。原生端按 revision 校验并合并，未展示字段及数值类型不会经过 Dart JSON 重编码。',
+        Text('只保存本页修改的字段，未展示字段保持不变。',
             style: TextStyle(color: colors.onSurfaceVariant, fontSize: 12)),
         const SizedBox(height: 14),
         EditorActionButton(

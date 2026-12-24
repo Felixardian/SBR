@@ -428,7 +428,7 @@ class _GroupManagementPageState extends State<GroupManagementPage> {
                   Padding(
                     padding: const EdgeInsets.only(top: 16),
                     child: Text(
-                      '写入使用配置 revision ${document!.revision.substring(0, document!.revision.length > 12 ? 12 : document!.revision.length)}；节点出站与其他配置字段不会被重建。',
+                      '只修改策略组，其他字段保持不变。',
                       style: TextStyle(
                         color: colors.onSurfaceVariant,
                         fontSize: 12,

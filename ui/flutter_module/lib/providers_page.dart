@@ -619,7 +619,7 @@ class _ProviderManagementPageState extends State<ProviderManagementPage> {
                   Padding(
                     padding: const EdgeInsets.only(top: 8),
                     child: Text(
-                      '所有写入使用配置 revision ${document!.revision.substring(0, document!.revision.length > 12 ? 12 : document!.revision.length)}。',
+                      '保存前会校验配置。',
                       style: TextStyle(
                         color: colors.onSurfaceVariant,
                         fontSize: 12,

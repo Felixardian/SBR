@@ -242,13 +242,7 @@ extension _SbrMorePage on _SbrHomePageState {
         _backRow(colors),
         _groupTitle(colors, '外观'),
         _groupCard(
-          rows: [
-            selectRow('主题模式', 'mode', {
-              'system': '跟随系统',
-              'light': '浅色',
-              'dark': '深色',
-            }),
-            toggleRow('使用 Monet 取色', 'monet', subtitle: '按系统壁纸生成配色'),
+          rows: [            toggleRow('使用 Monet 取色', 'monet', subtitle: '按系统壁纸生成配色'),
             toggleRow('深色使用纯黑背景', 'pureBlack'),
           ],
         ),
@@ -751,35 +745,35 @@ extension _SbrMorePage on _SbrHomePageState {
             _iconRow(
               colors,
               material.Icons.list_rounded,
-              const Color(0xFFAF52DE),
+              const Color(0xFF8E2FB8),
               'Tailscale',
               onTap: () => unawaited(_openMoreRoute('tailscale')),
             ),
             _iconRow(
               colors,
               material.Icons.location_on_rounded,
-              const Color(0xFF00C7BE),
+              const Color(0xFF007A75),
               'WARP',
               onTap: () => unawaited(_openMoreRoute('warp')),
             ),
             _iconRow(
               colors,
               material.Icons.info_rounded,
-              const Color(0xFFFF9500),
+              const Color(0xFFB25E00),
               '诊断',
               onTap: () => unawaited(_openMoreRoute('diagnostics')),
             ),
             _iconRow(
               colors,
               material.Icons.monitor_rounded,
-              const Color(0xFF007AFF),
+              const Color(0xFF0066CC),
               '远程控制',
               onTap: () => unawaited(_openMoreRoute('remote')),
             ),
             _iconRow(
               colors,
               material.Icons.backup_rounded,
-              const Color(0xFF34C759),
+              const Color(0xFF1E7A34),
               '备份与恢复',
               onTap: () => unawaited(_openMoreRoute('backup')),
             ),
@@ -792,7 +786,7 @@ extension _SbrMorePage on _SbrHomePageState {
             _iconRow(
               colors,
               material.Icons.palette_rounded,
-              const Color(0xFFAF52DE),
+              const Color(0xFF8E2FB8),
               '主题',
               value: themeValue,
               onTap: () => unawaited(_openMoreRoute('theme')),
@@ -800,14 +794,14 @@ extension _SbrMorePage on _SbrHomePageState {
             _iconRow(
               colors,
               material.Icons.settings_rounded,
-              const Color(0xFF8E8E93),
+              const Color(0xFF636366),
               '设置',
               onTap: () => unawaited(_openMoreRoute('settings')),
             ),
             _iconRow(
               colors,
               material.Icons.info_rounded,
-              const Color(0xFF007AFF),
+              const Color(0xFF0066CC),
               '关于',
               value: _toolsAppVersion ?? '',
               onTap: () => unawaited(_openMoreRoute('about')),
@@ -843,7 +837,7 @@ extension _SbrMorePage on _SbrHomePageState {
             _iconRow(
               colors,
               material.Icons.tune_rounded,
-              const Color(0xFF8E8E93),
+              const Color(0xFF636366),
               '通用',
               onTap: profile == null
                   ? null
@@ -854,7 +848,7 @@ extension _SbrMorePage on _SbrHomePageState {
             _iconRow(
               colors,
               material.Icons.location_on_rounded,
-              const Color(0xFF007AFF),
+              const Color(0xFF0066CC),
               'DNS',
               value: '${count('dnsServers')} 服务器 · ${count('dnsRules')} 规则',
               onTap: () => unawaited(_SbrProfileDomain(this)._openDnsEditor()),
@@ -875,7 +869,7 @@ extension _SbrMorePage on _SbrHomePageState {
             _iconRow(
               colors,
               material.Icons.list_rounded,
-              const Color(0xFF007AFF),
+              const Color(0xFF0066CC),
               '本地代理',
               value: count('localNodes'),
               onTap: () => unawaited(_openMoreRoute('nodes')),
@@ -883,7 +877,7 @@ extension _SbrMorePage on _SbrHomePageState {
             _iconRow(
               colors,
               material.Icons.layers_rounded,
-              const Color(0xFF00C7BE),
+              const Color(0xFF007A75),
               '策略组',
               value: count('groups'),
               onTap: () => unawaited(_openMoreRoute('groups')),
@@ -891,7 +885,7 @@ extension _SbrMorePage on _SbrHomePageState {
             _iconRow(
               colors,
               material.Icons.download_rounded,
-              const Color(0xFF00C7BE),
+              const Color(0xFF007A75),
               '代理集',
               value: count('providers'),
               onTap: () => unawaited(_openMoreRoute('providers')),
@@ -901,7 +895,7 @@ extension _SbrMorePage on _SbrHomePageState {
         Padding(
           padding: const EdgeInsets.only(left: 4, top: 6),
           child: Text(
-            '策略组可以包含单个代理和代理集中的节点。代理集可以加载本地文件，也可以通过 URL 更新。',
+            '策略组与代理集。',
             style: TextStyle(color: colors.onSurfaceVariant, fontSize: 13),
           ),
         ),
@@ -912,7 +906,7 @@ extension _SbrMorePage on _SbrHomePageState {
             _iconRow(
               colors,
               material.Icons.task_alt_rounded,
-              const Color(0xFFAF52DE),
+              const Color(0xFF8E2FB8),
               '规则',
               value: count('rules'),
               onTap: () =>
@@ -921,7 +915,7 @@ extension _SbrMorePage on _SbrHomePageState {
             _iconRow(
               colors,
               material.Icons.description_rounded,
-              const Color(0xFFAF52DE),
+              const Color(0xFF8E2FB8),
               '规则集',
               value: count('ruleSets'),
               onTap: () => unawaited(_openMoreRoute('rulesets')),
@@ -931,7 +925,7 @@ extension _SbrMorePage on _SbrHomePageState {
         Padding(
           padding: const EdgeInsets.only(left: 4, top: 6),
           child: Text(
-            '规则决定连接的路由方式。规则集可以汇集大量规则，并可从本地文件或 URL 加载。',
+            '路由规则与规则集。',
             style: TextStyle(color: colors.onSurfaceVariant, fontSize: 13),
           ),
         ),
@@ -942,7 +936,7 @@ extension _SbrMorePage on _SbrHomePageState {
             _iconRow(
               colors,
               material.Icons.download_rounded,
-              const Color(0xFF007AFF),
+              const Color(0xFF0066CC),
               '入站',
               value: count('inbounds'),
               onTap: () =>
@@ -981,7 +975,7 @@ extension _SbrMorePage on _SbrHomePageState {
               _iconRow(
                 colors,
                 entry.$3,
-                const Color(0xFF8E8E93),
+                const Color(0xFF636366),
                 entry.$2,
                 onTap: () => unawaited(
                   _SbrProfileDomain(this)._openSectionEditor(entry.$1),

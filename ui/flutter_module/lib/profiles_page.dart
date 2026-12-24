@@ -193,7 +193,7 @@ extension _SbrProfilesPage on _SbrHomePageState {
                             const Text(
                               '✓',
                               style: TextStyle(
-                                color: Color(0xFF007AFF),
+                                color: Color(0xFF0066CC),
                                 fontSize: 20,
                                 fontWeight: FontWeight.w700,
                               ),
@@ -220,7 +220,7 @@ extension _SbrProfilesPage on _SbrHomePageState {
             _SbrMorePage(this)._iconRow(
               colors,
               material.Icons.download_rounded,
-              const Color(0xFFAF52DE),
+              const Color(0xFF8E2FB8),
               '从 URL 下载',
               blueLabel: true,
               onTap: _profileActionBusy
@@ -231,7 +231,7 @@ extension _SbrProfilesPage on _SbrHomePageState {
             _SbrMorePage(this)._iconRow(
               colors,
               material.Icons.qr_code_scanner_rounded,
-              const Color(0xFFAF52DE),
+              const Color(0xFF8E2FB8),
               '从二维码下载',
               blueLabel: true,
               onTap: _profileActionBusy
@@ -243,7 +243,7 @@ extension _SbrProfilesPage on _SbrHomePageState {
             _SbrMorePage(this)._iconRow(
               colors,
               material.Icons.file_download_rounded,
-              const Color(0xFFAF52DE),
+              const Color(0xFF8E2FB8),
               '从文件中导入',
               blueLabel: true,
               onTap: _profileActionBusy
@@ -260,7 +260,7 @@ extension _SbrProfilesPage on _SbrHomePageState {
             _SbrMorePage(this)._iconRow(
               colors,
               material.Icons.edit_rounded,
-              const Color(0xFF007AFF),
+              const Color(0xFF0066CC),
               '编辑',
               blueLabel: true,
               onTap: selected == null
@@ -272,7 +272,7 @@ extension _SbrProfilesPage on _SbrHomePageState {
             _SbrMorePage(this)._iconRow(
               colors,
               material.Icons.grid_view_rounded,
-              const Color(0xFF007AFF),
+              const Color(0xFF0066CC),
               '可视化编辑器',
               blueLabel: true,
               onTap: () {
@@ -290,7 +290,7 @@ extension _SbrProfilesPage on _SbrHomePageState {
             _SbrMorePage(this)._iconRow(
               colors,
               material.Icons.download_rounded,
-              const Color(0xFF00C7BE),
+              const Color(0xFF007A75),
               '从服务提供商链接创建',
               blueLabel: true,
               onTap: _profileActionBusy
@@ -307,7 +307,7 @@ extension _SbrProfilesPage on _SbrHomePageState {
             _SbrMorePage(this)._iconRow(
               colors,
               material.Icons.add_circle_rounded,
-              const Color(0xFF00C7BE),
+              const Color(0xFF007A75),
               '创建一个空的配置文件',
               blueLabel: true,
               onTap: _profileActionBusy
@@ -317,7 +317,7 @@ extension _SbrProfilesPage on _SbrHomePageState {
             _SbrMorePage(this)._iconRow(
               colors,
               material.Icons.copy_rounded,
-              const Color(0xFF34C759),
+              const Color(0xFF1E7A34),
               '复制当前配置',
               blueLabel: true,
               onTap: selected == null || _profileActionBusy
