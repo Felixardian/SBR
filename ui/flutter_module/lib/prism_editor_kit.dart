@@ -13,9 +13,66 @@ import 'package:prism_ui/prism_ui.dart' as prism;
 
 /// Theme colour: default blue-mint (index 0, the restored
 /// reference gradient); picking another colour re-tints the whole
-/// screen gradient, glow and inset blocks. Cards stay opaque
-/// white, lighter than every gradient stop, so boundaries hold.
+/// screen gradient, glow, cards and inset blocks. Cards are the
+/// theme colour's pale tint (blue-mint light by default), still
+/// lighter than every gradient stop, so boundaries hold.
 final sbrAccentIndex = ValueNotifier<int>(0);
+
+/// prism_ui colour style, persisted host-side (colorStyle).
+/// vivid: pale-tint cards on the reference gradient; tinted:
+/// deeper tint everywhere; soft: muted pastel; monochrome:
+/// greyscale. Default vivid.
+final sbrColorStyle = ValueNotifier<prism.ColorStyle>(prism.ColorStyle.vivid);
+const sbrColorStyles = [
+  (prism.ColorStyle.vivid, '鲜明'),
+  (prism.ColorStyle.tinted, '染色'),
+  (prism.ColorStyle.soft, '柔和'),
+  (prism.ColorStyle.monochrome, '单色'),
+];
+
+prism.ColorStyle sbrColorStyleFromName(String? name) => switch (name) {
+      'tinted' => prism.ColorStyle.tinted,
+      'soft' => prism.ColorStyle.soft,
+      'monochrome' => prism.ColorStyle.monochrome,
+      _ => prism.ColorStyle.vivid,
+    };
+
+/// Seed adjusted per style: soft desaturates, monochrome greys.
+Color _sbrStyleSeed(Color seed, prism.ColorStyle style) => switch (style) {
+      prism.ColorStyle.soft => Color.lerp(seed, const Color(0xFF808080), 0.45)!,
+      prism.ColorStyle.monochrome => const Color(0xFF808080),
+      _ => seed,
+    };
+
+/// Card fill: theme pale tint, never plain white, always
+/// lighter than the page gradient (checked in tests for every
+/// accent x style). Dark: deep grey with a whisper of theme.
+Color sbrCardColor(Color seed, prism.ColorStyle style, Brightness brightness) {
+  if (brightness == Brightness.dark) {
+    return Color.lerp(const Color(0xFF232A30), _sbrStyleSeed(seed, style),
+        style == prism.ColorStyle.monochrome ? 0 : 0.07)!;
+  }
+  final factor = switch (style) {
+    prism.ColorStyle.tinted => 0.85,
+    prism.ColorStyle.soft => 0.93,
+    prism.ColorStyle.monochrome => 0.92,
+    prism.ColorStyle.vivid => 0.90,
+  };
+  return Color.lerp(_sbrStyleSeed(seed, style), const Color(0xFFFFFFFF), factor)!;
+}
+
+/// Inset/block fill below the card: same tint family, one step
+/// deeper than the card so card > block > inset stays readable.
+Color sbrInsetColor(
+    Color seed, prism.ColorStyle style, double whiteFactor) {
+  final adjusted = switch (style) {
+    prism.ColorStyle.tinted => whiteFactor - 0.06,
+    prism.ColorStyle.soft => whiteFactor + 0.04,
+    _ => whiteFactor,
+  };
+  return Color.lerp(
+      _sbrStyleSeed(seed, style), const Color(0xFFFFFFFF), adjusted.clamp(0.0, 1.0))!;
+}
 const sbrAccentSeeds = [
   Color(0xFF0066CC), Color(0xFF0A84FF), Color(0xFF8E2FB8),
   Color(0xFF1E7A34), Color(0xFFB25E00), Color(0xFFD70015),
@@ -38,11 +95,24 @@ BoxDecoration sbrPageDecoration(prism.ColorScheme colors) {
       color: prism.SurfaceLevel.page.colorOf(colors),
     );
   }
+  final seed = sbrAccentSeeds[sbrAccentIndex.value.clamp(0, 6)];
+  final stops = switch (sbrColorStyle.value) {
+    prism.ColorStyle.monochrome => const [
+        Color(0xFFD9D9D9), Color(0xFFE2E2E2), Color(0xFFE8E8E8)],
+    prism.ColorStyle.tinted => [
+        for (final stop in _sbrGradients[sbrAccentIndex.value.clamp(0, 6)])
+          Color.lerp(stop, seed, 0.10)!],
+    prism.ColorStyle.soft => [
+        for (final stop in _sbrGradients[sbrAccentIndex.value.clamp(0, 6)])
+          Color.lerp(stop, const Color(0xFFFFFFFF), 0.35)!],
+    prism.ColorStyle.vivid =>
+      _sbrGradients[sbrAccentIndex.value.clamp(0, 6)],
+  };
   return BoxDecoration(
     gradient: LinearGradient(
       begin: Alignment.topLeft,
       end: Alignment.bottomRight,
-      colors: _sbrGradients[sbrAccentIndex.value.clamp(0, 6)],
+      colors: stops,
     ),
   );
 }
@@ -52,8 +122,11 @@ BoxDecoration sbrPageDecoration(prism.ColorScheme colors) {
 Color? sbrGradientGlowColor(prism.ColorScheme colors) =>
     colors.brightness == Brightness.dark
         ? null
-        : sbrAccentSeeds[sbrAccentIndex.value.clamp(0, 6)]
-            .withValues(alpha: 0.35);
+        : _sbrStyleSeed(
+                sbrAccentSeeds[sbrAccentIndex.value.clamp(0, 6)],
+                sbrColorStyle.value)
+            .withValues(
+                alpha: sbrColorStyle.value == prism.ColorStyle.soft ? 0.2 : 0.35);
 
 /// Host for secondary pages. Back navigation is owned solely by
 /// the Android system back gesture/button: left-edge left-to-right

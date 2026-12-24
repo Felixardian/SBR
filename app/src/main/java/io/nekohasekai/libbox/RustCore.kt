@@ -6,6 +6,7 @@ import android.util.Log
 import com.sbr.box.core.PlatformCallbacks
 import com.sbr.box.core.SingBoxNative
 import io.nekohasekai.sfa.Application
+import io.nekohasekai.sfa.bg.DefaultNetworkMonitor
 import java.net.InetAddress
 import org.json.JSONArray
 import org.json.JSONObject
@@ -266,6 +267,11 @@ internal class PlatformCallbacksAdapter(
 
     override fun getInterfacesJson(): String? = runCatching {
         val array = JSONArray()
+        // Mark the monitor-selected default interface: several
+        // interfaces can be up at once (Wi-Fi + cellular), and
+        // the kernel derives network_type from this mark during
+        // its pre-start platform refresh (cold start).
+        val defaultName = DefaultNetworkMonitor.currentDefaultInterface()?.name
         val iterator = platform.getInterfaces()
         while (iterator.hasNext()) {
             val iface = iterator.next()
@@ -280,7 +286,8 @@ internal class PlatformCallbacksAdapter(
                     .put("dns_server", JSONArray(iface.dnsServer?.drain().orEmpty()))
                     .put("dns_search_domain", JSONArray(iface.dnsSearchDomain?.drain().orEmpty()))
                     .put("gateway", JSONArray(iface.gateway?.drain().orEmpty()))
-                    .put("metered", iface.metered),
+                    .put("metered", iface.metered)
+                    .put("default", iface.name != null && iface.name == defaultName),
             )
         }
         array.toString()

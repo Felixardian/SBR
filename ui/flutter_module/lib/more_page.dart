@@ -288,6 +288,34 @@ extension _SbrMorePage on _SbrHomePageState {
             ),
           ),
         ),
+        _groupTitle(colors, '色彩风格'),
+        Card(
+          inert: true,
+          radius: 16,
+          padding: EdgeInsets.zero,
+          child: Padding(
+            padding: const EdgeInsets.all(12),
+            child: ValueListenableBuilder<ColorStyle>(
+              valueListenable: sbrColorStyle,
+              builder: (context, style, _) => Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  for (final (value, label) in sbrColorStyles)
+                    Chip(
+                      label: label,
+                      selected: style == value,
+                      onPressed: () {
+                        sbrColorStyle.value = value;
+                        unawaited(_bridge
+                            .updateThemeSettings({'colorStyle': value.name}));
+                      },
+                    ),
+                ],
+              ),
+            ),
+          ),
+        ),
       ],
     );
   }

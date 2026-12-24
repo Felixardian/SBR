@@ -6,21 +6,35 @@ import 'package:prism_ui/prism_ui.dart' as prism;
 import 'package:sbr_flutter_ui/prism_editor_kit.dart';
 
 void main() {
-  test('card lighter than page gradient, inset darker than card', () {
+  test('theme-tint card lighter than gradient, every accent x style', () {
     final scheme = prism.seededColorScheme(
       seedColor: const Color(0xFF0066CC), brightness: Brightness.light,
-    ).copyWith(surfaceBright: const Color(0xFFFFFFFF));
-    for (var i = 0; i < sbrAccentNames.length; i++) {
-      sbrAccentIndex.value = i;
-      final deco = sbrPageDecoration(scheme);
-      final gradient = deco.gradient! as LinearGradient;
-      for (final stop in gradient.colors) {
-        expect(scheme.surfaceBright.computeLuminance(),
-            greaterThan(stop.computeLuminance() + 0.08),
-            reason: sbrAccentNames[i]);
+    );
+    for (final (style, label) in sbrColorStyles) {
+      sbrColorStyle.value = style;
+      for (var i = 0; i < sbrAccentNames.length; i++) {
+        sbrAccentIndex.value = i;
+        final card =
+            sbrCardColor(sbrAccentSeeds[i], style, Brightness.light);
+        // Never plain white: cards carry the theme tint.
+        expect(card, isNot(const Color(0xFFFFFFFF)),
+            reason: '$label/${sbrAccentNames[i]}');
+        final deco = sbrPageDecoration(scheme);
+        final gradient = deco.gradient! as LinearGradient;
+        for (final stop in gradient.colors) {
+          expect(card.computeLuminance(),
+              greaterThan(stop.computeLuminance()),
+              reason: '$label/${sbrAccentNames[i]}');
+        }
+        // Inset one step deeper than the card.
+        expect(
+            sbrInsetColor(sbrAccentSeeds[i], style, 0.84).computeLuminance(),
+            lessThan(card.computeLuminance()),
+            reason: '$label/${sbrAccentNames[i]} inset');
       }
     }
     sbrAccentIndex.value = 0;
+    sbrColorStyle.value = prism.ColorStyle.vivid;
   });
 
   testWidgets('edge swipe alone never fires back (system gesture owns it)', (

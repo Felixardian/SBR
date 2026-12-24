@@ -27,6 +27,28 @@ object DefaultNetworkMonitor {
         private set
     val defaultNetwork: Network? get() = networkState?.network
 
+    data class DefaultInterfaceSnapshot(
+        val name: String,
+        val index: Int,
+        val isExpensive: Boolean,
+    )
+
+    /** Current default interface, synchronously. The monitor's
+     *  first publication fires before the native handle exists
+     *  and is dropped, so the command server re-publishes this
+     *  snapshot into the kernel right before native start;
+     *  without it network_type stayed unset on cold start and
+     *  Wi-Fi rules missed until the network changed. */
+    fun currentDefaultInterface(): DefaultInterfaceSnapshot? {
+        val state = networkState ?: return null
+        val name = state.linkProperties?.interfaceName?.takeIf { it.isNotEmpty() } ?: return null
+        val index = runCatching { NetworkInterface.getByName(name)?.index ?: -1 }
+            .getOrDefault(-1)
+        val expensive = state.capabilities
+            ?.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED) == false
+        return DefaultInterfaceSnapshot(name, index, expensive)
+    }
+
     suspend fun start() = lifecycle.withLock {
         // A previous stop that timed out behind a stuck native start can
         // leave a stale monitor/state behind; the next start then dials

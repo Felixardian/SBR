@@ -85,10 +85,11 @@ class SbrApp extends StatelessWidget {
     // translucent white glass cards, light blue/mint inner blocks,
     // deep blue text. Dark stays pure black + deep-grey cards.
     // Explicit schemes so seeded colours cannot drift surfaces.
-    const style = ColorStyle.vivid;
-    return ValueListenableBuilder<int>(
-      valueListenable: sbrAccentIndex,
-      builder: (context, accent, _) {
+    return ListenableBuilder(
+      listenable: Listenable.merge([sbrAccentIndex, sbrColorStyle]),
+      builder: (context, _) {
+        final accent = sbrAccentIndex.value;
+        final style = sbrColorStyle.value;
         final seed = sbrAccentSeeds[accent.clamp(0, 6)];
         return PrismApp(
       title: 'Singbox R',
@@ -99,22 +100,22 @@ class SbrApp extends StatelessWidget {
       theme: ThemeData(colorScheme: seededColorScheme(
         seedColor: seed, brightness: Brightness.light, style: style,
       ).copyWith(
-        // Opaque white cards: 88% white melted into the pale
-        // gradient on device (.45); inset blocks deepened a step
-        // so card > block > inset stays readable on every page.
-        surfaceBright: const Color(0xFFFFFFFF),
-        surfaceContainer: Color.lerp(seed, const Color(0xFFFFFFFF), 0.84),
-        surfaceContainerHigh: Color.lerp(seed, const Color(0xFFFFFFFF), 0.78),
-        surfaceContainerHighest: Color.lerp(seed, const Color(0xFFFFFFFF), 0.70),
-        outline: Color.lerp(seed, const Color(0xFFFFFFFF), 0.55),
-        outlineVariant: Color.lerp(seed, const Color(0xFFFFFFFF), 0.72),
+        // Theme pale-tint cards (blue-mint light by default),
+        // lighter than the gradient; inset blocks one step
+        // deeper so card > block > inset reads on every page.
+        surfaceBright: sbrCardColor(seed, style, Brightness.light),
+        surfaceContainer: sbrInsetColor(seed, style, 0.84),
+        surfaceContainerHigh: sbrInsetColor(seed, style, 0.78),
+        surfaceContainerHighest: sbrInsetColor(seed, style, 0.70),
+        outline: sbrInsetColor(seed, style, 0.55),
+        outlineVariant: sbrInsetColor(seed, style, 0.72),
       )),
       darkTheme: ThemeData(colorScheme: seededColorScheme(
         seedColor: seed, brightness: Brightness.dark, style: style,
       ).copyWith(
         surface: const Color(0xFF000000),
-        surfaceBright: const Color(0xFF262D33),
-        surfaceContainer: const Color(0xFF1C2126),
+        surfaceBright: sbrCardColor(seed, style, Brightness.dark),
+        surfaceContainer: sbrCardColor(seed, style, Brightness.dark),
         surfaceContainerHigh: const Color(0xFF262D33),
         surfaceContainerHighest: const Color(0xFF30383F),
       )),

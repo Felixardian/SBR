@@ -2,6 +2,7 @@ package io.nekohasekai.libbox
 
 import android.util.Log
 import com.sbr.box.core.SingBoxNative
+import io.nekohasekai.sfa.bg.DefaultNetworkMonitor
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.atomic.AtomicBoolean
@@ -84,6 +85,29 @@ class CommandServer(
         }
     }
 
+    /**
+     * Publish the current default interface into the kernel
+     * synchronously. Registering the monitor publishes before
+     * the native handle exists (dropped), and later events are
+     * queued on the push executor behind the blocking native
+     * start, so without this the kernel starts with no
+     * network_type and Wi-Fi/cellular rules miss on cold start.
+     */
+    private fun publishCurrentDefaultInterface(nativeHandle: Long) {
+        val snapshot = DefaultNetworkMonitor.currentDefaultInterface() ?: return
+        runCatching {
+            SingBoxNative.nativeUpdateDefaultInterface(
+                nativeHandle,
+                snapshot.name,
+                snapshot.index,
+                resolveInterfaceType(snapshot.name),
+                snapshot.isExpensive,
+                false,
+            )
+            SingBoxNative.nativeRefreshPlatformState(nativeHandle)
+        }.onFailure { Log.w(TAG, "publishCurrentDefaultInterface failed", it) }
+    }
+
     private fun resolveInterfaceType(name: String): Int {
         if (name.isEmpty()) return Libbox.InterfaceTypeOther.toInt()
         return runCatching {
@@ -116,8 +140,9 @@ class CommandServer(
         RustCore.dispatchLog(4, "rust-core: starting service")
         // Registering publishes the current default interface
         // synchronously; on first start there is no handle yet, so
-        // the listener drops it and the kernel pulls platform state
-        // itself during nativeStart.
+        // the listener drops it. publishCurrentDefaultInterface
+        // re-publishes synchronously once the handle exists,
+        // before nativeStart/nativeReload.
         runCatching { platform.startDefaultInterfaceMonitor(interfaceListener) }
             .onFailure { Log.w(TAG, "startDefaultInterfaceMonitor failed", it) }
         val currentHandle = handle
@@ -135,6 +160,7 @@ class CommandServer(
                     Libbox.workingPath.takeIf { it.isNotEmpty() }?.let { directory ->
                         SingBoxNative.nativeSetWorkingDirectory(newHandle, directory)
                     }
+                    publishCurrentDefaultInterface(newHandle)
                     SingBoxNative.nativeStart(newHandle)
                     break
                 } catch (error: Exception) {
@@ -172,6 +198,7 @@ class CommandServer(
             while (true) {
                 attempt++
                 try {
+                    publishCurrentDefaultInterface(currentHandle)
                     SingBoxNative.nativeReload(currentHandle, effective)
                     break
                 } catch (error: Exception) {

@@ -99,6 +99,8 @@ class _SbrHomePageState extends State<SbrHomePage> {
     unawaited(_bridge.getThemeSettings().then((settings) {
       final accent = settings['accentIndex'] as int?;
       if (accent != null) sbrAccentIndex.value = accent;
+      sbrColorStyle.value =
+          sbrColorStyleFromName(settings['colorStyle'] as String?);
     }).catchError((_) {}));
     unawaited(_loadTraffic(_trafficPeriod));
   }
