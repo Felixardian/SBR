@@ -107,15 +107,25 @@ class SbrApp extends StatelessWidget {
       theme: ThemeData(colorScheme: seededColorScheme(
         seedColor: seed, brightness: Brightness.light, style: style,
       ).copyWith(
-        surfaceBright: const Color(0xE0FFFFFF),
-        surfaceContainer: const Color(0xFFDDEFF5),
-        surfaceContainerHigh: const Color(0xFFD2E9EC),
-        surfaceContainerHighest: const Color(0xFFC4DFE6),
-        outline: const Color(0xFFA9CBD6),
-        outlineVariant: const Color(0xFFC9E2E8),
+        // Opaque white cards: 88% white melted into the pale
+        // gradient on device (.45); inset blocks deepened a step
+        // so card > block > inset stays readable on every page.
+        surfaceBright: const Color(0xFFFFFFFF),
+        surfaceContainer: const Color(0xFFD8EDF3),
+        surfaceContainerHigh: const Color(0xFFCBE6EC),
+        surfaceContainerHighest: const Color(0xFFBCDCE6),
+        outline: const Color(0xFF8FB8C6),
+        outlineVariant: const Color(0xFFB9D6DF),
       )),
       darkTheme: ThemeData(colorScheme: seededColorScheme(
-        seedColor: seed, brightness: Brightness.dark, style: style)),
+        seedColor: seed, brightness: Brightness.dark, style: style,
+      ).copyWith(
+        surface: const Color(0xFF000000),
+        surfaceBright: const Color(0xFF262D33),
+        surfaceContainer: const Color(0xFF1C2126),
+        surfaceContainerHigh: const Color(0xFF262D33),
+        surfaceContainerHighest: const Color(0xFF30383F),
+      )),
       // Null would draw no glass at all; standard enables the
       // liquid-glass treatment (dock lens, switches) at the
       // cheaper quality tier.
