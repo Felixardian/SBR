@@ -28,10 +28,10 @@ class _TestUiLocalizations extends prism.UiLocalizations {
   @override String get submit => 'submit';
 }
 
-class _TestUiDelegate extends LocalizationsDelegate<prism.UiLocalizations> {
+class _TestUiDelegate extends material.LocalizationsDelegate<prism.UiLocalizations> {
   const _TestUiDelegate();
-  @override bool isSupported(Locale locale) => true;
-  @override Future<prism.UiLocalizations> load(Locale locale) async =>
+  @override bool isSupported(material.Locale locale) => true;
+  @override Future<prism.UiLocalizations> load(material.Locale locale) async =>
       _TestUiLocalizations();
   @override bool shouldReload(_TestUiDelegate old) => false;
 }
