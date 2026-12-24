@@ -41,6 +41,26 @@ internal class FlutterDashboardBridge(
         }
     }
 
+    /**
+     * Dual exit IPs (domestic/foreign by routing rules). Only meaningful
+     * while the service runs; the Dart side hides the rows when stopped
+     * and re-queries on start, selector change, and tap. A row that
+     * fails every endpoint comes back null rather than erroring.
+     */
+    fun handleExitInfo(result: MethodChannel.Result) {
+        scope.launch {
+            runCatching { FlutterExitInfo.snapshot() }
+                .onSuccess { payload ->
+                    withContext(Dispatchers.Main.immediate) { result.success(payload) }
+                }
+                .onFailure { error ->
+                    withContext(Dispatchers.Main.immediate) {
+                        result.error("exit_info_failed", error.message ?: "Unable to query exit IP", null)
+                    }
+                }
+        }
+    }
+
     fun handleTrafficSnapshot(call: MethodCall, result: MethodChannel.Result) {
         scope.launch {
             val period = runCatching { FlutterWireFormat.trafficPeriodFromWire(call.argument("period")) }

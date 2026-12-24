@@ -49,6 +49,28 @@ internal class FlutterRuntimeMethodBridge(
                     }
                 }
             }
+            "groups.urlTest" -> scope.launch {
+                runCatching {
+                    val group = requireNotNull(call.argument<String>("group")) { "Proxy group is required" }
+                    require(group.isNotBlank()) { "Proxy group is required" }
+                    // The runtime group list is authoritative; testing a
+                    // stale tag would silently probe nothing in the kernel.
+                    check(groupsViewModel.uiState.value.groups.any { it.tag == group }) {
+                        "Proxy group no longer exists; refresh and retry"
+                    }
+                    withContext(Dispatchers.IO) {
+                        // Blocking in the kernel until probes finish;
+                        // delays land in the groups snapshot stream.
+                        CommandTarget.standaloneClient().urlTest(group)
+                    }
+                }.onSuccess {
+                    withContext(Dispatchers.Main.immediate) { result.success(true) }
+                }.onFailure { error ->
+                    withContext(Dispatchers.Main.immediate) {
+                        result.error("group_url_test_failed", error.message ?: "Unable to test proxy group", null)
+                    }
+                }
+            }
             "connections.start" -> {
                 subscriptions.startConnections()
                 result.success(true)

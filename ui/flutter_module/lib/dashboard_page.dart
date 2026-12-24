@@ -1,10 +1,190 @@
 // ignore_for_file: invalid_use_of_protected_member
 part of 'main.dart';
 
+// Dual exit-IP state lives outside _SbrHomePageState (main.dart is not
+// part of this change). Rows are shown only while the service runs;
+// stopping clears them so a stale exit never lingers.
+SbrExitInfo? _exitDomestic;
+SbrExitInfo? _exitForeign;
+bool _exitLoading = false;
+bool _exitFailed = false;
+String? _exitRequestedKey;
+int _exitGeneration = 0;
+
 extension _SbrDashboardPage on _SbrHomePageState {
+    /// Signature of everything that can change the routed exit: the
+    /// selected profile plus the 国内/国外 selector choices (compose
+    /// re-queried on exactly those). Null while not running.
+    String? _exitKey(SbrHomeSnapshot? snapshot, SbrProfileSummary? profile) {
+      if (snapshot?.runtimeStatus != 'Started') return null;
+      String? selected(String marker) => snapshot!.groups.groups
+          .where((group) => group.tag.contains(marker))
+          .map((group) => group.selected)
+          .firstOrNull;
+      return '${profile?.id}|${selected('国内')}|${selected('国外')}';
+    }
+
+    /// Called from build: schedules (never runs) a query when the exit
+    /// signature changed, and clears the rows when stopped.
+    void _syncExitInfo(SbrHomeSnapshot? snapshot, SbrProfileSummary? profile) {
+      final key = _exitKey(snapshot, profile);
+      if (key == null) {
+        if (_exitRequestedKey != null) {
+          _exitRequestedKey = null;
+          _exitGeneration++;
+          _exitDomestic = null;
+          _exitForeign = null;
+          _exitLoading = false;
+          _exitFailed = false;
+        }
+        return;
+      }
+      if (key == _exitRequestedKey) return;
+      _exitRequestedKey = key;
+      scheduleMicrotask(() => unawaited(_refreshExitInfo()));
+    }
+
+    Future<void> _refreshExitInfo() async {
+      if (_snapshot?.runtimeStatus != 'Started') return;
+      final generation = ++_exitGeneration;
+      if (mounted) {
+        setState(() {
+          _exitLoading = true;
+          _exitFailed = false;
+        });
+      }
+      SbrExitSnapshot? result;
+      try {
+        result = await _bridge.getExitInfo();
+      } catch (_) {
+        result = null;
+      }
+      // Drop stale answers: stopped or superseded while querying.
+      if (!mounted ||
+          generation != _exitGeneration ||
+          _snapshot?.runtimeStatus != 'Started') {
+        return;
+      }
+      setState(() {
+        _exitDomestic = result?.domestic;
+        _exitForeign = result?.foreign;
+        _exitLoading = false;
+        _exitFailed = result?.domestic == null || result?.foreign == null;
+      });
+    }
+
+    Widget _exitRow(String label, SbrExitInfo? info) {
+      const ink = Color(0xFFF2F6FF);
+      const muted = Color(0xFF9BAAC2);
+      const mint = Color(0xFF54D6C5);
+      final detail = <String>[
+        label,
+        if (info != null)
+          [info.country, info.city].where((v) => v.isNotEmpty).join(' · '),
+        if (info != null && info.org.isNotEmpty) info.org,
+      ].where((v) => v.isNotEmpty).join(' · ');
+      Widget badge(String text, Color color) => Container(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+            decoration: BoxDecoration(
+              color: color.withValues(alpha: .14),
+              borderRadius: BorderRadius.circular(999),
+            ),
+            child: Text(text,
+                style: TextStyle(
+                    color: color, fontSize: 10, fontWeight: FontWeight.w600)),
+          );
+      return Row(
+        children: [
+          Container(
+            width: 40, height: 40,
+            decoration: BoxDecoration(
+              color: material.Colors.white.withValues(alpha: .08),
+              shape: BoxShape.circle,
+            ),
+            alignment: Alignment.center,
+            child: Text(info?.flagEmoji ?? '🌐',
+                style: const TextStyle(fontSize: 20)),
+          ),
+          const SizedBox(width: 11),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  info?.ip ?? (_exitLoading ? '查询中…' : '查询失败'),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                      color: ink, fontSize: 17, fontWeight: FontWeight.w700),
+                ),
+                const SizedBox(height: 2),
+                Text(detail,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(color: muted, fontSize: 11)),
+              ],
+            ),
+          ),
+          if (info != null)
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [
+                badge(info.typeLabel, muted),
+                const SizedBox(height: 4),
+                badge(
+                  info.qualityLabel,
+                  switch (info.qualityLabel) {
+                    '优' => mint,
+                    '良' => const Color(0xFF6CA9FF),
+                    '差' => const Color(0xFFFF929A),
+                    _ => muted,
+                  },
+                ),
+              ],
+            )
+          else if (_exitLoading)
+            const SizedBox(
+              width: 16, height: 16,
+              child: material.CircularProgressIndicator(strokeWidth: 2),
+            ),
+        ],
+      );
+    }
+
+    Widget _exitPanel() {
+      return GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        // Tap to re-query, matching the compose status card.
+        onTap: _exitLoading ? null : () => unawaited(_refreshExitInfo()),
+        child: Container(
+          padding: const EdgeInsets.all(12),
+          decoration: BoxDecoration(
+            color: material.Colors.white.withValues(alpha: .05),
+            borderRadius: BorderRadius.circular(AppCorner.md),
+            border: Border.all(
+                color: material.Colors.white.withValues(alpha: .09)),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              _exitRow('国内', _exitDomestic),
+              const SizedBox(height: 12),
+              _exitRow('国外', _exitForeign),
+              if (_exitFailed && !_exitLoading) ...[
+                const SizedBox(height: 9),
+                const Text('出口查询失败，点按重试',
+                    style: TextStyle(color: Color(0xFF9BAAC2), fontSize: 11)),
+              ],
+            ],
+          ),
+        ),
+      );
+    }
+
     Widget _buildHome(dynamic colors, SbrHomeSnapshot? snapshot,
         SbrProfileSummary? selectedProfile) {
       final running = snapshot?.runtimeStatus == 'Started';
+      _syncExitInfo(snapshot, selectedProfile);
       final busy = _serviceActionBusy || snapshot?.runtimeStatus == 'Starting' ||
           snapshot?.runtimeStatus == 'Stopping';
       final total = (_traffic?.totalUp ?? 0) + (_traffic?.totalDown ?? 0);
@@ -16,14 +196,14 @@ extension _SbrDashboardPage on _SbrHomePageState {
 
       return ListView(
         key: const PageStorageKey('home'),
-        padding: const EdgeInsets.fromLTRB(18, 8, 18, 30),
+        padding: const EdgeInsets.fromLTRB(16, 8, 16, 30),
         children: [
           // Connection control: Stash-inspired hierarchy with a restrained
           // liquid-glass treatment rather than a stack of opaque cards.
           Container(
-            padding: const EdgeInsets.fromLTRB(20, 20, 20, 18),
+            padding: const EdgeInsets.all(16),
             decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(28),
+              borderRadius: BorderRadius.circular(AppCorner.xl),
               gradient: const LinearGradient(
                 begin: Alignment.topLeft,
                 end: Alignment.bottomRight,
@@ -111,6 +291,11 @@ extension _SbrDashboardPage on _SbrHomePageState {
                   snapshot == null ? '正在获取运行状态' : (running ? '网络流量正在受到代理规则保护' : '启动服务以接管设备网络流量'),
                   style: const TextStyle(color: muted, fontSize: 12),
                 ),
+                // Dual exit IPs only while running; stopped hides both.
+                if (running) ...[
+                  const SizedBox(height: 14),
+                  _exitPanel(),
+                ],
                 const SizedBox(height: 18),
                 SizedBox(
                   width: double.infinity,
@@ -122,7 +307,7 @@ extension _SbrDashboardPage on _SbrHomePageState {
                       disabledBackgroundColor: const Color(0xFF35445A),
                       disabledForegroundColor: const Color(0xFF9BAAC2),
                       padding: const EdgeInsets.symmetric(vertical: 14),
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(AppCorner.md)),
                     ),
                     icon: Icon(running ? material.Icons.stop_rounded : material.Icons.play_arrow_rounded, size: 19),
                     label: Text(
@@ -156,7 +341,8 @@ extension _SbrDashboardPage on _SbrHomePageState {
                         unawaited(_loadTraffic(entry.$1));
                       },
                       child: AnimatedContainer(
-                        duration: const Duration(milliseconds: 180),
+                        duration: const Duration(milliseconds: 200),
+                        curve: Curves.easeOutCubic,
                         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
                         decoration: BoxDecoration(
                           color: _trafficPeriod == entry.$1 ? const Color(0xFF2B4A70) : material.Colors.transparent,
@@ -172,10 +358,10 @@ extension _SbrDashboardPage on _SbrHomePageState {
           ),
           const SizedBox(height: 11),
           Container(
-            padding: const EdgeInsets.all(18),
+            padding: const EdgeInsets.all(16),
             decoration: BoxDecoration(
               color: panel,
-              borderRadius: BorderRadius.circular(24),
+              borderRadius: BorderRadius.circular(AppCorner.xl),
               border: Border.all(color: const Color(0xFF34445B).withValues(alpha: .8)),
               gradient: const LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight,
                 colors: [Color(0xFF1B2A40), Color(0xFF121C2B)]),
@@ -192,7 +378,7 @@ extension _SbrDashboardPage on _SbrHomePageState {
                       const Text('累计流量', style: TextStyle(color: muted, fontSize: 11, fontWeight: FontWeight.w600)),
                       const SizedBox(height: 5),
                       Text(_formatBytes(total), style: const TextStyle(
-                        color: ink, fontSize: 32, fontWeight: FontWeight.w800, letterSpacing: -1.1)),
+                        color: ink, fontSize: 40, fontWeight: FontWeight.w800, letterSpacing: -1.1)),
                       const SizedBox(height: 8),
                       Row(children: [
                         const Icon(material.Icons.arrow_upward_rounded, size: 14, color: blue),
@@ -230,10 +416,10 @@ extension _SbrDashboardPage on _SbrHomePageState {
             behavior: HitTestBehavior.opaque,
             onTap: () => setState(() => _selectedTab = 2),
             child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 15),
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
               decoration: BoxDecoration(
                 color: panel,
-                borderRadius: BorderRadius.circular(20),
+                borderRadius: BorderRadius.circular(AppCorner.lg),
                 border: Border.all(color: const Color(0xFF34445B)),
               ),
               child: Row(children: [
@@ -254,9 +440,9 @@ extension _SbrDashboardPage on _SbrHomePageState {
           if (_error != null) ...[
             const SizedBox(height: 14),
             Container(
-              padding: const EdgeInsets.all(14),
+              padding: const EdgeInsets.all(12),
               decoration: BoxDecoration(color: const Color(0xFF3A202A),
-                borderRadius: BorderRadius.circular(16), border: Border.all(color: const Color(0xFF75414C))),
+                borderRadius: BorderRadius.circular(AppCorner.md), border: Border.all(color: const Color(0xFF75414C))),
               child: Row(children: [
                 const Icon(material.Icons.error_outline_rounded, color: Color(0xFFFF929A), size: 19),
                 const SizedBox(width: 9),

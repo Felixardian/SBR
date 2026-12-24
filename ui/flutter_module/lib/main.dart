@@ -9,6 +9,9 @@ import 'package:flutter_localizations/flutter_localizations.dart';
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart' as material;
 import 'package:prism_ui/prism_ui.dart';
+// NavigationDock destinations take a Glyph; prism_ui.dart does not
+// re-export the icons library in 0.1.3.
+import 'package:prism_ui/icons/icons.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 import 'package:sbr_flutter_ui/bridge/sbr_bridge.dart';
 import 'package:sbr_flutter_ui/dns_editor.dart';
@@ -252,11 +255,75 @@ class _SbrHomePageState extends State<SbrHomePage> {
         : snapshot.profiles.profiles
             .where((profile) => profile.id == snapshot.profiles.selectedProfileId)
             .firstOrNull;
+    // prism NavigationDock metrics are built in (62 high, 21 edge
+    // margin, 28 icon, 10 label); destinations only carry glyph+label.
+    // prism_ui ships no home/document/swap glyph, so those are drawn
+    // on the same 24 grid: body shapes fill when selected, details
+    // become cutouts, lines gain weight.
     const destinations = [
-      ('首页', '⌂'),
-      ('配置', '▤'),
-      ('代理', '⇄'),
-      ('更多', '•••'),
+      NavigationDockDestination(
+        label: '首页',
+        glyph: Glyph([
+          GlyphPolyline([
+            GlyphVertex(12, 4, 1),
+            GlyphVertex(19, 10.5, 1),
+            GlyphVertex(19, 20, 1.5),
+            GlyphVertex(5, 20, 1.5),
+            GlyphVertex(5, 10.5, 1),
+          ], closed: true),
+          GlyphPolyline([
+            GlyphVertex(10, 20),
+            GlyphVertex(10, 14.5, 1),
+            GlyphVertex(14, 14.5, 1),
+            GlyphVertex(14, 20),
+          ], role: GlyphRole.detail),
+        ]),
+      ),
+      NavigationDockDestination(
+        label: '配置',
+        glyph: Glyph([
+          GlyphBox(6, 3.5, 18, 20.5, 2.5),
+          GlyphPolyline([
+            GlyphVertex(9, 9),
+            GlyphVertex(15, 9),
+          ], role: GlyphRole.detail),
+          GlyphPolyline([
+            GlyphVertex(9, 13),
+            GlyphVertex(15, 13),
+          ], role: GlyphRole.detail),
+        ]),
+      ),
+      NavigationDockDestination(
+        label: '代理',
+        glyph: Glyph([
+          GlyphPolyline([
+            GlyphVertex(4, 8),
+            GlyphVertex(17, 8),
+          ], role: GlyphRole.line),
+          GlyphPolyline([
+            GlyphVertex(14, 5),
+            GlyphVertex(17.5, 8, 0.4),
+            GlyphVertex(14, 11),
+          ], role: GlyphRole.line),
+          GlyphPolyline([
+            GlyphVertex(20, 16),
+            GlyphVertex(7, 16),
+          ], role: GlyphRole.line),
+          GlyphPolyline([
+            GlyphVertex(10, 13),
+            GlyphVertex(6.5, 16, 0.4),
+            GlyphVertex(10, 19),
+          ], role: GlyphRole.line),
+        ]),
+      ),
+      NavigationDockDestination(
+        label: '更多',
+        glyph: Glyph([
+          GlyphCircle(5, 12, 1.65, role: GlyphRole.line, solid: true),
+          GlyphCircle(12, 12, 1.65, role: GlyphRole.line, solid: true),
+          GlyphCircle(19, 12, 1.65, role: GlyphRole.line, solid: true),
+        ]),
+      ),
     ];
 
     return PopScope<Object?>(
@@ -284,11 +351,10 @@ class _SbrHomePageState extends State<SbrHomePage> {
                           (_routeRulesEditorMode ? '路由规则' : (_dnsRulesEditorMode ? 'DNS 规则' : (_dnsEditorMode ? 'DNS' : (_generalEditorMode ? '通用设置' : _editingProfile?.name)))) ??
                               (_selectedTab == 3 && _moreRoute != null
                                   ? (_moreRoute == 'connections' ? '连接管理' : (_moreRoute == 'logs' ? '运行日志' : (_moreRoute == 'providers' ? '节点订阅' : '规则集')))
-                                  : destinations[_selectedTab].$1),
+                                  : destinations[_selectedTab].label),
                           style: const TextStyle(
-                            fontSize: 30,
+                            fontSize: 28,
                             fontWeight: FontWeight.w700,
-                            letterSpacing: -0.8,
                           ),
                         ),
                         const SizedBox(height: 3),
@@ -323,6 +389,8 @@ class _SbrHomePageState extends State<SbrHomePage> {
             Expanded(
               child: AnimatedSwitcher(
                 duration: const Duration(milliseconds: 220),
+                switchInCurve: Curves.easeInOut,
+                switchOutCurve: Curves.easeInOut,
                 child: KeyedSubtree(
                   key: ValueKey('$_selectedTab:$_moreRoute'),
                   child: _editingProfile != null
@@ -338,60 +406,17 @@ class _SbrHomePageState extends State<SbrHomePage> {
               ),
             ),
             if (_editingProfile == null)
-            Container(
-              margin: const EdgeInsets.fromLTRB(14, 5, 14, 8),
-              padding: const EdgeInsets.fromLTRB(8, 8, 8, 7),
-              decoration: BoxDecoration(
-                color: colors.surface.withValues(alpha: .82),
-                borderRadius: BorderRadius.circular(26),
-                border: Border.all(color: colors.outlineVariant.withValues(alpha: .48)),
-                boxShadow: [
-                  BoxShadow(color: const Color(0xFF397FE8).withValues(alpha: .10),
-                    blurRadius: 24, offset: const Offset(0, 8)),
-                ],
+              NavigationDock(
+                destinations: destinations,
+                selectedIndex: _selectedTab,
+                onSelected: (i) {
+                  if (i != 3 && _moreRoute != null) {
+                    unawaited(_SbrMorePage(this)._stopMoreRoute(_moreRoute!));
+                    _moreRoute = null;
+                  }
+                  setState(() => _selectedTab = i);
+                },
               ),
-              child: Row(
-                children: [
-                  for (var i = 0; i < destinations.length; i++)
-                    Expanded(
-                      child: GestureDetector(
-                        behavior: HitTestBehavior.opaque,
-                        onTap: () { if (i != 3 && _moreRoute != null) { unawaited(_SbrMorePage(this)._stopMoreRoute(_moreRoute!)); _moreRoute = null; } setState(() => _selectedTab = i); },
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(vertical: 5),
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Text(
-                                destinations[i].$2,
-                                style: TextStyle(
-                                  fontSize: 21,
-                                  color: _selectedTab == i
-                                      ? colors.primary
-                                      : colors.onSurfaceVariant,
-                                ),
-                              ),
-                              const SizedBox(height: 3),
-                              Text(
-                                destinations[i].$1,
-                                style: TextStyle(
-                                  fontSize: 11,
-                                  fontWeight: _selectedTab == i
-                                      ? FontWeight.w700
-                                      : FontWeight.normal,
-                                  color: _selectedTab == i
-                                      ? colors.primary
-                                      : colors.onSurfaceVariant,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ),
-                ],
-              ),
-            ),
           ],
         ),
       ),

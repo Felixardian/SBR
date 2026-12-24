@@ -84,6 +84,10 @@ class SbrApp extends StatelessWidget {
       title: 'Singbox R',
       theme: lightTheme,
       darkTheme: darkTheme,
+      // Null would draw no glass at all; standard enables the
+      // liquid-glass treatment (dock lens, switches) at the
+      // cheaper quality tier.
+      liquidGlass: LiquidGlassQuality.standard,
       // ignore: deprecated_member_use
       localizationsDelegates: const [GlobalMaterialLocalizations.delegate, GlobalWidgetsLocalizations.delegate, GlobalCupertinoLocalizations.delegate, SbrUiLocalizations.delegate],
       supportedLocales: const [Locale('zh', 'CN'), Locale('en', 'US')],

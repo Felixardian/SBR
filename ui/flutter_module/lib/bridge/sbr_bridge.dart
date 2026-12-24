@@ -488,6 +488,62 @@ class SbrLogsSnapshot {
   }
 }
 
+/// One exit-IP row (domestic or foreign, resolved by routing rules on
+/// the host). A null row in [SbrExitSnapshot] means every endpoint for
+/// that side failed; the UI shows 查询失败 and offers tap-to-retry.
+class SbrExitInfo {
+  const SbrExitInfo({
+    required this.ip,
+    required this.country,
+    required this.city,
+    required this.org,
+    required this.flagEmoji,
+    required this.typeLabel,
+    required this.qualityLabel,
+  });
+
+  final String ip;
+  final String country;
+  final String city;
+  final String org;
+  final String flagEmoji;
+  final String typeLabel;
+  final String qualityLabel;
+
+  factory SbrExitInfo.fromWire(Object? value) {
+    final map = _wireMap(value, 'exit info');
+    return SbrExitInfo(
+      ip: _string(map['ip'], 'exit.ip'),
+      country: _string(map['country'], 'exit.country'),
+      city: _string(map['city'], 'exit.city'),
+      org: _string(map['org'], 'exit.org'),
+      flagEmoji: _string(map['flagEmoji'], 'exit.flagEmoji'),
+      typeLabel: _string(map['typeLabel'], 'exit.typeLabel'),
+      qualityLabel: _string(map['qualityLabel'], 'exit.qualityLabel'),
+    );
+  }
+}
+
+class SbrExitSnapshot {
+  const SbrExitSnapshot({required this.domestic, required this.foreign});
+
+  final SbrExitInfo? domestic;
+  final SbrExitInfo? foreign;
+
+  factory SbrExitSnapshot.fromWire(Object? value) {
+    final map = _wireMap(value, 'exit snapshot');
+    _checkSchema(map);
+    return SbrExitSnapshot(
+      domestic: map['domestic'] == null
+          ? null
+          : SbrExitInfo.fromWire(map['domestic']),
+      foreign: map['foreign'] == null
+          ? null
+          : SbrExitInfo.fromWire(map['foreign']),
+    );
+  }
+}
+
 class SbrBridgeEvent {
   const SbrBridgeEvent({
     required this.sequence,
@@ -970,6 +1026,24 @@ class SbrBridgeClient {
       {'group': group, 'outbound': outbound},
     );
   }
+  /// Runs the kernel URL test for one proxy group. Completes only when
+  /// the probes finish; per-node delays arrive via the groups snapshot.
+  Future<void> urlTestGroup(String group) async {
+    if (group.trim().isEmpty) {
+      throw ArgumentError('Proxy group must not be empty');
+    }
+    await _methods.invokeMethod<bool>('groups.urlTest', {'group': group});
+  }
+
+  /// Dual exit IPs by actual routing rules (domestic/foreign). Only
+  /// meaningful while the service is running.
+  Future<SbrExitSnapshot> getExitInfo() async {
+    final result = await _methods.invokeMapMethod<String, Object?>(
+      'dashboard.exitInfo',
+    );
+    return SbrExitSnapshot.fromWire(result);
+  }
+
   Future<void> startService() async {
     await _methods.invokeMethod<bool>('service.start');
   }
