@@ -647,29 +647,4 @@ extension _SbrProxyPage on _SbrHomePageState {
     );
   }
 
-  Future<void> _updateThemeSetting(String key, Object value) async {
-    final current = _themeSettings;
-    if (current == null) return;
-    setState(() {
-      _themeSettings = {...current, key: value};
-      _error = null;
-    });
-    try {
-      await _bridge.updateThemeSettings({key: value});
-      final fresh = await _bridge.getThemeSettings();
-      if (mounted) {
-        setState(() {
-          _themeSettings = fresh;
-          _toolsThemeMode = fresh['mode'] as String?;
-        });
-      }
-    } catch (error) {
-      if (mounted) {
-        setState(() {
-          _themeSettings = current;
-          _error = error;
-        });
-      }
-    }
-  }
 }
