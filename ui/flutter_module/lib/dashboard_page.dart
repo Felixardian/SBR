@@ -25,6 +25,7 @@ Timer? _uptimeTimer;
 int? _uptimeStartedAt;
 // Pressed state for the liquid-glass glow on the top corners.
 bool _capsulePressed = false;
+bool _modeSwitchBusy = false;
 
 extension _SbrDashboardPage on _SbrHomePageState {
   /// Signature of everything that can change the routed exit: the
@@ -197,8 +198,6 @@ extension _SbrDashboardPage on _SbrHomePageState {
       // on the profiles page, not as a home banner.
     }
   }
-
-  bool _modeSwitchBusy = false;
 
   Future<void> _switchMode(
     String mode,
@@ -539,7 +538,7 @@ extension _SbrDashboardPage on _SbrHomePageState {
                       pressed: _capsulePressed,
                       child: GestureDetector(
                         behavior: HitTestBehavior.opaque,
-                        onPressed: () => setState(() => _selectedTab = 1),
+                        onTap: () => setState(() => _selectedTab = 1),
                         child: IntrinsicWidth(
                           child: Container(
                           height: 40,
@@ -729,7 +728,7 @@ extension _SbrDashboardPage on _SbrHomePageState {
               '代理',
               firstGroup?.selected ??
                   '${_homeStats['groups'] ?? groups.length} 个策略组',
-              onPressed: () => setState(() => _selectedTab = 2),
+              onTap: () => setState(() => _selectedTab = 2),
             ),
             _SbrMorePage(this)._formRow(
               colors,
@@ -840,7 +839,7 @@ extension _SbrDashboardPage on _SbrHomePageState {
       padding: const EdgeInsets.fromLTRB(16, 4, 16, 28),
       children: [
         GestureDetector(
-          onPressed: () => setState(() {
+          onTap: () => setState(() {
             _moreRoute = null;
             _selectedTab = _moreReturnTab;
             _moreReturnTab = 3;
@@ -1155,7 +1154,7 @@ extension _SbrDashboardPage on _SbrHomePageState {
                 Expanded(
                   child: GestureDetector(
                     behavior: HitTestBehavior.opaque,
-                    onPressed: () => setState(() => _trafficRankTab = i),
+                    onTap: () => setState(() => _trafficRankTab = i),
                     child: Padding(
                       padding: const EdgeInsets.symmetric(vertical: 8),
                       child: Center(
