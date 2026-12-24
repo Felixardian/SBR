@@ -8,7 +8,7 @@ import 'package:sbr_flutter_ui/prism_editor_kit.dart';
 void main() {
   test('card lighter than page gradient, inset darker than card', () {
     final scheme = prism.seededColorScheme(
-      seedColor: const Color(0xFF0066CC),
+      seedColor: const Color(0xFF0066CC), brightness: Brightness.light,
     ).copyWith(surfaceBright: const Color(0xFFFFFFFF));
     for (var i = 0; i < sbrAccentNames.length; i++) {
       sbrAccentIndex.value = i;
