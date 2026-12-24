@@ -156,7 +156,7 @@ class SbrApp extends StatelessWidget {
           ),
         );
       },
-      home: const SbrHomePage(),
+      home: const BannerHost(stacked: false, topInset: 8, child: SbrHomePage()),
           );
         },
       ),

@@ -1008,6 +1008,18 @@ extension _SbrDashboardPage on _SbrHomePageState {
           ),
           const SizedBox(height: 12),
           SizedBox(
+            height: 64,
+            child: Semantics(label: '流量趋势图', child: LineChart(
+              values: [for (final b in buckets) (b.proxy + b.direct).toDouble()],
+              revision: buckets.length,
+              capacity: buckets.length < 2 ? 2 : buckets.length,
+              minScale: 1,
+              color: colors.primary,
+              baselineRatio: 0.9,
+            )),
+          ),
+          const SizedBox(height: 8),
+          SizedBox(
             height: 72,
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.stretch,

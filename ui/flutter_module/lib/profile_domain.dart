@@ -3,18 +3,11 @@ part of 'main.dart';
 
 extension _SbrProfileDomain on _SbrHomePageState {
     Future<String?> _askProfileText(String title, String initial) async {
-      final controller = TextEditingController(text: initial);
-      try {
-        final ok = await showEditorFormDialog(
-          context,
-          title: title,
-          confirmLabel: '确定',
-          builder: (_) => EditorTextRow(label: title, controller: controller),
-        );
-        return ok ? controller.text.trim() : null;
-      } finally {
-        controller.dispose();
-      }
+      final result = await showFloatingDialog<String>(
+        context: context,
+        child: InputDialog(title: title, value: initial, selectAll: true),
+      );
+      return result?.trim();
     }
   
     Future<void> _runProfileAction(

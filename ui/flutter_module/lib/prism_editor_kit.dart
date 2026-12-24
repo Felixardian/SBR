@@ -152,7 +152,7 @@ Future<T?> showFullScreenEditor<T>({
       builder: sheetBody,
     );
   }
-  return prism.showSheet<T>(context: context, builder: sheetBody);
+  return prism.showFormSheet<T>(context: context, builder: sheetBody);
 }
 
 /// Glass circular back button (left), optional glass action (right).
@@ -587,15 +587,20 @@ class EditorTextRow extends StatelessWidget {
             style: TextStyle(color: colors.onSurfaceVariant, fontSize: 13),
           ),
           const SizedBox(height: 6),
-          prism.TextField(
-            controller: controller,
-            keyboardType: keyboardType,
-            onChanged: onChanged,
-            obscureText: obscureText,
-            maxLines: maxLines,
-            enabled: enabled,
-            decoration: prism.InputDecoration(hintText: hint, isDense: true),
-          ),
+          if (obscureText)
+            prism.SecretTextFormField(
+              controller: controller,
+              decoration: prism.InputDecoration(hintText: hint, isDense: true),
+            )
+          else
+            prism.TextField(
+              controller: controller,
+              keyboardType: keyboardType,
+              onChanged: onChanged,
+              maxLines: maxLines,
+              enabled: enabled,
+              decoration: prism.InputDecoration(hintText: hint, isDense: true),
+            ),
         ],
       ),
     );
@@ -696,7 +701,7 @@ Future<bool> showEditorConfirm(
   String confirmLabel = '确定',
   bool destructive = false,
 }) async {
-  final result = await showFullScreenEditor<bool>(
+  final result = await prism.showFloatingDialog<bool>(
     context: context,
     child: prism.AlertDialog(
       title: title,

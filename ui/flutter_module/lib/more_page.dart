@@ -200,7 +200,7 @@ extension _SbrMorePage on _SbrHomePageState {
   Widget _buildThemeSettings(dynamic colors) {
     final settings = _themeSettings;
     if (settings == null) {
-      return const Center(child: material.CircularProgressIndicator());
+      return const Padding(padding: EdgeInsets.all(20), child: Column(children: [SkeletonText(width: 180), SizedBox(height: 12), SkeletonPill(width: 320, height: 52), SizedBox(height: 12), SkeletonPill(width: 320, height: 52)]));
     }
     Widget selectRow(String title, String key, Map<String, String> options) {
       final selected = settings[key] as String? ?? options.keys.first;
@@ -572,7 +572,7 @@ extension _SbrMorePage on _SbrHomePageState {
           const SizedBox(height: 12),
           Text('活动连接（${filtered.length} / ${items.length}）'),
           if (_connections?.isLoading == true) const Text('正在更新连接…'),
-          if (_connections != null && filtered.isEmpty) const Text('暂无匹配连接'),
+          if (_connections != null && filtered.isEmpty) const SizedBox(height: 320, child: NullStatus(label: '暂无连接', description: '运行服务后连接会显示在这里', illustration: Illustration.search)),
           for (final item in filtered)
             Padding(
               padding: const EdgeInsets.symmetric(vertical: 5),
@@ -720,6 +720,7 @@ extension _SbrMorePage on _SbrHomePageState {
                       .join('\n');
                   if (action == '复制') {
                     await Clipboard.setData(ClipboardData(text: text));
+                    if (mounted) BannerHost.maybeOf(context)?.show('日志已复制', level: BannerLevel.success);
                   } else if (action == '分享') {
                     await const MethodChannel('sbr/navigation')
                         .invokeMethod('shareText', {'text': text});
@@ -755,8 +756,8 @@ extension _SbrMorePage on _SbrHomePageState {
                 ),
               ),
           ]),
-          if (_logs == null) const Text('正在读取日志…'),
-          if (_logs != null && filtered.isEmpty) const Text('暂无匹配日志'),
+          if (_logs == null) const Column(children: [SkeletonText(width: 160), SizedBox(height: 12), SkeletonPill(width: 320, height: 44)]),
+          if (_logs != null && filtered.isEmpty) const SizedBox(height: 320, child: NullStatus(label: '暂无日志', description: '调整级别或搜索词', illustration: Illustration.search)),
           for (final item in filtered)
             ListRow(
               title: Text(
@@ -880,10 +881,21 @@ extension _SbrMorePage on _SbrHomePageState {
     final profile = _snapshot?.profiles.profiles
         .where((p) => p.id == _snapshot?.profiles.selectedProfileId)
         .firstOrNull;
-    return ListView(
+    const advancedEntries = [
+      ('endpoints', '端点', material.Icons.hub_rounded),
+      ('http_clients', 'HTTP 客户端', material.Icons.http_rounded),
+      ('ntp', 'NTP', material.Icons.schedule_rounded),
+      ('certificate', '证书', material.Icons.verified_user_rounded),
+      ('certificate_providers', '证书提供商', material.Icons.workspace_premium_rounded),
+      ('services', '服务', material.Icons.dns_rounded),
+      ('network_namespaces', '网络命名空间', material.Icons.account_tree_rounded),
+    ];
+    return CustomScrollView(
       key: const PageStorageKey('editor-hub'),
-      padding: const EdgeInsets.fromLTRB(16, 4, 16, 28),
-      children: [
+      slivers: [
+        SliverPadding(
+          padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
+          sliver: SliverList.list(children: [
         _backRow(colors),
         _groupTitle(colors, '通用'),
         _groupCard(
@@ -1006,28 +1018,18 @@ extension _SbrMorePage on _SbrHomePageState {
             style: TextStyle(color: colors.onSurfaceVariant, fontSize: 13),
           ),
         ),
-        _groupTitle(colors, '高级'),
-        _groupCard(
-          hairlineInset: 58,
-          rows: [
-            for (final entry in const [
-              ('endpoints', '端点', material.Icons.hub_rounded),
-              ('http_clients', 'HTTP 客户端', material.Icons.http_rounded),
-              ('ntp', 'NTP', material.Icons.schedule_rounded),
-              ('certificate', '证书', material.Icons.verified_user_rounded),
-              (
-                'certificate_providers',
-                '证书提供商',
-                material.Icons.workspace_premium_rounded,
-              ),
-              ('services', '服务', material.Icons.dns_rounded),
-              (
-                'network_namespaces',
-                '网络命名空间',
-                material.Icons.account_tree_rounded,
-              ),
-            ])
-              _iconRow(
+          ]),
+        ),
+        SliverPadding(
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 28),
+          sliver: SliverCollapsibleGroups(
+            initiallyExpanded: true,
+            groups: const [
+              CollapsibleGroup(key: 'advanced', label: '高级', itemCount: 7),
+            ],
+            itemBuilder: (context, group, index) {
+              final entry = advancedEntries[index];
+              return _iconRow(
                 colors,
                 entry.$3,
                 const Color(0xFF636366),
@@ -1035,14 +1037,8 @@ extension _SbrMorePage on _SbrHomePageState {
                 onTap: () => unawaited(
                   _SbrProfileDomain(this)._openSectionEditor(entry.$1),
                 ),
-              ),
-          ],
-        ),
-        Padding(
-          padding: const EdgeInsets.only(left: 4, top: 6),
-          child: Text(
-            '端点、HTTP 客户端、NTP、证书与证书提供商、服务、网络命名空间。',
-            style: TextStyle(color: colors.onSurfaceVariant, fontSize: 13),
+              );
+            },
           ),
         ),
       ],
