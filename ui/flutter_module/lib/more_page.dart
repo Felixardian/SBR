@@ -276,34 +276,6 @@ extension _SbrMorePage on _SbrHomePageState {
             ),
           ),
         ),
-        _groupTitle(colors, '渐变背景'),
-        _groupCard(
-          rows: [
-            toggleRow('渐变底', 'gradientEnabled', subtitle: '页面背景使用渐变色'),
-          ],
-        ),
-        Card(
-          inert: true,
-          radius: 16,
-          padding: EdgeInsets.zero,
-          child: Padding(
-            padding: const EdgeInsets.all(12),
-            child: Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: [
-                for (var i = 0; i < 7; i++)
-                  Chip(
-                    label: ['蓝', 'iOS 蓝', '紫', '绿', '橙', '红', '青'][i],
-                    selected: settings['gradientIndex'] == i,
-                    onPressed: () => unawaited(
-                      _SbrProxyPage(this)._updateThemeSetting('gradientIndex', i),
-                    ),
-                  ),
-              ],
-            ),
-          ),
-        ),
         _groupTitle(colors, '玻璃栏'),
         _groupCard(
           rows: [

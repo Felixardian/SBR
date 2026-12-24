@@ -101,10 +101,6 @@ class _SbrHomePageState extends State<SbrHomePage> {
       if (style != null) sbrColorStyle.value = style;
       final accent = settings['accentIndex'] as int?;
       if (accent != null) sbrAccentIndex.value = accent;
-      final gradient = settings['gradientEnabled'] as bool?;
-      if (gradient != null) sbrGradientEnabled.value = gradient;
-      final gradientIndex = settings['gradientIndex'] as int?;
-      if (gradientIndex != null) sbrGradientIndex.value = gradientIndex;
     }).catchError((_) {}));
     unawaited(_loadTraffic(_trafficPeriod));
   }
@@ -374,14 +370,30 @@ class _SbrHomePageState extends State<SbrHomePage> {
         // surfaceBright cards (98); colors.surface equals the card
         // colour in seeded schemes, so cards vanished (.43).
         color: SurfaceLevel.page.colorOf(colors),
-        child: ValueListenableBuilder<bool>(
-          valueListenable: sbrGradientEnabled,
-          builder: (context, _, _) => ValueListenableBuilder<int>(
-            valueListenable: sbrGradientIndex,
-            builder: (context, _, _) => DecoratedBox(
-              decoration: sbrPageDecoration(colors),
-              child: Stack(
+        child: DecoratedBox(
+          decoration: sbrPageDecoration(colors),
+          child: Stack(
           children: [
+            // Reference glow (light): blue-teal at
+            // the top right, as in .35-.42.
+            if (sbrGradientGlowColor(colors) != null)
+              Positioned(
+                top: -140,
+                right: -100,
+                width: 360,
+                height: 360,
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    gradient: RadialGradient(
+                      colors: [
+                        sbrGradientGlowColor(colors)!,
+                        sbrGradientGlowColor(colors)!.withValues(alpha: 0),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
             SafeArea(
               child: Column(
                 children: [
@@ -548,8 +560,6 @@ class _SbrHomePageState extends State<SbrHomePage> {
               ),
             ),
           ],
-              ),
-            ),
           ),
         ),
       ),

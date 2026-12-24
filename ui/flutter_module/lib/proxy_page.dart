@@ -632,10 +632,6 @@ extension _SbrProxyPage on _SbrHomePageState {
       _themeSettings = {...current, key: value};
       if (key == 'colorStyle') sbrColorStyle.value = value as String;
       if (key == 'accentIndex') sbrAccentIndex.value = value as int;
-      if (key == 'gradientEnabled') {
-        sbrGradientEnabled.value = value as bool;
-      }
-      if (key == 'gradientIndex') sbrGradientIndex.value = value as int;
       _error = null;
     });
     try {

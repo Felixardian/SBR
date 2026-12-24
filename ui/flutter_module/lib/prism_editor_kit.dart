@@ -11,7 +11,7 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter/material.dart' as material;
 import 'package:prism_ui/prism_ui.dart' as prism;
 
-/// Accent/gradient seed palette (theme page chips), persisted
+/// Accent seed palette (theme page chips), persisted
 /// host-side by index.
 const sbrAccentSeeds = [
   Color(0xFF0066CC), Color(0xFF0066CC), Color(0xFF8E2FB8),
@@ -19,33 +19,31 @@ const sbrAccentSeeds = [
   Color(0xFF007A75),
 ];
 
-/// Gradient page backdrop: theme-page toggle + colour, persisted
-/// host-side. Off = FlClash page-level solid colour.
-final sbrGradientEnabled = ValueNotifier<bool>(false);
-final sbrGradientIndex = ValueNotifier<int>(0);
-
-/// Page backdrop decoration: gradient in the chosen colour when
-/// enabled, else the page-level solid. Gradient stops stay well
-/// away from the card colour so cards keep their edge.
+/// Fixed page backdrop: the pre-.43 reference gradient restored
+/// verbatim (light blue to mint, three stops, .35-.42). No theme
+/// toggle/colour choice (.44 options removed at user direction).
+/// Dark keeps the page-level solid, as before .43.
 BoxDecoration sbrPageDecoration(prism.ColorScheme colors) {
-  final page = prism.SurfaceLevel.page.colorOf(colors);
-  if (!sbrGradientEnabled.value) return BoxDecoration(color: page);
-  final seed = sbrAccentSeeds[sbrGradientIndex.value.clamp(0, 6)];
-  final dark = colors.brightness == Brightness.dark;
-  final start = dark
-      ? Color.lerp(seed, const Color(0xFF000000), 0.72)!
-      : Color.lerp(seed, const Color(0xFFFFFFFF), 0.52)!;
-  final end = dark
-      ? Color.lerp(seed, const Color(0xFF000000), 0.90)!
-      : Color.lerp(seed, const Color(0xFFFFFFFF), 0.80)!;
-  return BoxDecoration(
+  if (colors.brightness == Brightness.dark) {
+    return BoxDecoration(
+      color: prism.SurfaceLevel.page.colorOf(colors),
+    );
+  }
+  return const BoxDecoration(
     gradient: LinearGradient(
       begin: Alignment.topLeft,
       end: Alignment.bottomRight,
-      colors: [start, end],
+      colors: [Color(0xFFDFF2F7), Color(0xFFE6F5F1), Color(0xFFEAF7EE)],
     ),
   );
 }
+
+/// Top-right glow over the gradient (main page only, .35-.42);
+/// null in dark.
+Color? sbrGradientGlowColor(prism.ColorScheme colors) =>
+    colors.brightness == Brightness.dark
+        ? null
+        : const Color(0x6638B6C9);
 
 /// Host for secondary pages. Back navigation is owned solely by
 /// the Android system back gesture/button: left-edge left-to-right
@@ -110,14 +108,10 @@ class EditorFullScreenPage extends StatelessWidget {
 
     return EdgeSwipeBack(
       onBack: back,
-      child: ValueListenableBuilder<bool>(
-        valueListenable: sbrGradientEnabled,
-        builder: (context, _, _) => ValueListenableBuilder<int>(
-          valueListenable: sbrGradientIndex,
-          builder: (context, _, _) => DecoratedBox(
-            // Page level (FlClash) or chosen gradient; never
-            // colors.surface, which equals the card colour (.43).
-            decoration: sbrPageDecoration(colors),
+      child: DecoratedBox(
+        // Fixed reference gradient (light) / page solid (dark);
+        // never colors.surface, which equals the card colour (.43).
+        decoration: sbrPageDecoration(colors),
         child: SafeArea(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -142,8 +136,6 @@ class EditorFullScreenPage extends StatelessWidget {
                   ),
                 ),
             ],
-          ),
-        ),
           ),
         ),
       ),

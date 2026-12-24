@@ -76,7 +76,7 @@ void main() {
 /// theme page updates these and the app rebuilds seeded schemes.
 final sbrColorStyle = ValueNotifier<String>('vivid');
 final sbrAccentIndex = ValueNotifier<int>(0);
-// sbrAccentSeeds + gradient notifiers live in prism_editor_kit.
+// sbrAccentSeeds lives in prism_editor_kit.
 
 class SbrApp extends StatelessWidget {
   const SbrApp({super.key});
