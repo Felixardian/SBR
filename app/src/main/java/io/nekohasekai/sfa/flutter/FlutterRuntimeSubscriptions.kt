@@ -35,9 +35,20 @@ internal class FlutterRuntimeSubscriptions(
         groupsJob?.cancel()
         statusJob = scope.launch {
             host.serviceStatus.collect { status ->
+                // GroupsViewModel only connects its command client once
+                // it learns the service Started; without this the proxy
+                // page stayed empty while running (.34 device report).
+                groupsViewModel.updateServiceStatus(status)
                 connectionsViewModel.updateServiceStatus(status)
                 logViewModel.updateServiceStatus(status)
-                emitEvent("runtime.status", mapOf("status" to status.name))
+                emitEvent(
+                    "runtime.status",
+                    mapOf(
+                        "status" to status.name,
+                        "startedAtSeconds" to FlutterRuntimeInfo.startedAtSeconds(status),
+                        "networkType" to FlutterRuntimeInfo.networkType(host),
+                    ),
+                )
             }
         }
         groupsJob = scope.launch {

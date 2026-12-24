@@ -197,7 +197,17 @@ class _SbrHomePageState extends State<SbrHomePage> {
                   .contains(status)) {
             throw FormatException('Invalid runtime.status event payload');
           }
-          setState(() => _snapshot = current.copyWith(runtimeStatus: status));
+          setState(
+            () => _snapshot = current.copyWith(
+              runtimeStatus: status,
+              startedAtSeconds: event.payload['startedAtSeconds'] is int
+                  ? event.payload['startedAtSeconds'] as int
+                  : current.startedAtSeconds,
+              networkType: event.payload['networkType'] is String
+                  ? event.payload['networkType'] as String
+                  : current.networkType,
+            ),
+          );
           break;
         case 'groups.snapshot':
           final groups = SbrGroupsSnapshot.fromWire(event.payload);
@@ -238,6 +248,9 @@ class _SbrHomePageState extends State<SbrHomePage> {
 
   @override
   void dispose() {
+    _uptimeTimer?.cancel();
+    _uptimeTimer = null;
+    _uptimeStartedAt = null;
     unawaited(_events?.cancel());
     _profileEditorController?.dispose();
     super.dispose();

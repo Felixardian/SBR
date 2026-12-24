@@ -243,6 +243,8 @@ class SbrHomeSnapshot {
     required this.runtimeStatus,
     required this.groups,
     required this.profiles,
+    this.startedAtSeconds = 0,
+    this.networkType = '',
   });
 
   final int sequence;
@@ -250,17 +252,27 @@ class SbrHomeSnapshot {
   final SbrGroupsSnapshot groups;
   final SbrProfilesSnapshot profiles;
 
+  /// Unix seconds the service started (0 when not running).
+  final int startedAtSeconds;
+
+  /// Underlying transport: wifi / cellular / ethernet / other / none.
+  final String networkType;
+
   SbrHomeSnapshot copyWith({
     int? sequence,
     String? runtimeStatus,
     SbrGroupsSnapshot? groups,
     SbrProfilesSnapshot? profiles,
+    int? startedAtSeconds,
+    String? networkType,
   }) =>
       SbrHomeSnapshot(
         sequence: sequence ?? this.sequence,
         runtimeStatus: runtimeStatus ?? this.runtimeStatus,
         groups: groups ?? this.groups,
         profiles: profiles ?? this.profiles,
+        startedAtSeconds: startedAtSeconds ?? this.startedAtSeconds,
+        networkType: networkType ?? this.networkType,
       );
 
   factory SbrHomeSnapshot.fromWire(Object? value) {
@@ -275,6 +287,12 @@ class SbrHomeSnapshot {
       runtimeStatus: status,
       groups: SbrGroupsSnapshot.fromWire(map['groups']),
       profiles: SbrProfilesSnapshot.fromWire(map['profiles']),
+      startedAtSeconds: map['startedAtSeconds'] is int
+          ? map['startedAtSeconds'] as int
+          : 0,
+      networkType: map['networkType'] is String
+          ? map['networkType'] as String
+          : '',
     );
   }
 }

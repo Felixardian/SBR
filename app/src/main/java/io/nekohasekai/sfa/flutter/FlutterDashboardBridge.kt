@@ -28,6 +28,8 @@ internal class FlutterDashboardBridge(
                     "schemaVersion" to FlutterReadOnlyBridge.SCHEMA_VERSION,
                     "sequence" to sequence(),
                     "runtimeStatus" to host.serviceStatus.value.name,
+                    "startedAtSeconds" to FlutterRuntimeInfo.startedAtSeconds(host.serviceStatus.value),
+                    "networkType" to FlutterRuntimeInfo.networkType(context),
                     "groups" to FlutterWireFormat.groupsToWire(groupState.groups, groupState.isLoading),
                     "profiles" to profileSnapshot.toWire(),
                 )

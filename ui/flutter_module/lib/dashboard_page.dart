@@ -20,6 +20,9 @@ Map<String, int> _homeStats = const {};
 List<Map<String, Object?>> _configGroups = const [];
 String? _configDocumentRevision;
 String? _configDocumentContent;
+// 1s ticker so the uptime row counts while the service runs.
+Timer? _uptimeTimer;
+int? _uptimeStartedAt;
 
 extension _SbrDashboardPage on _SbrHomePageState {
   /// Signature of everything that can change the routed exit: the
@@ -318,6 +321,51 @@ extension _SbrDashboardPage on _SbrHomePageState {
     );
   }
 
+  /// Keeps a 1s rebuild ticking while running so 运行时间 counts up
+  /// from the host-provided startedAt (rust-core did the same loop).
+  void _syncUptime(SbrHomeSnapshot? snapshot) {
+    final startedAt = snapshot?.runtimeStatus == 'Started'
+        ? snapshot!.startedAtSeconds
+        : 0;
+    if (startedAt <= 0) {
+      _uptimeTimer?.cancel();
+      _uptimeTimer = null;
+      _uptimeStartedAt = null;
+      return;
+    }
+    if (_uptimeStartedAt == startedAt && _uptimeTimer != null) return;
+    _uptimeStartedAt = startedAt;
+    _uptimeTimer?.cancel();
+    _uptimeTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (mounted) setState(() {});
+    });
+  }
+
+  String _uptimeLabel(SbrHomeSnapshot? snapshot) {
+    final startedAt = snapshot?.startedAtSeconds ?? 0;
+    if (startedAt <= 0) return '—';
+    final total =
+        (DateTime.now().millisecondsSinceEpoch ~/ 1000 - startedAt).clamp(
+          0,
+          1 << 62,
+        );
+    final h = total ~/ 3600;
+    final m = (total % 3600) ~/ 60;
+    final s = total % 60;
+    String two(int v) => v.toString().padLeft(2, '0');
+    return h > 0 ? '$h:${two(m)}:${two(s)}' : '${two(m)}:${two(s)}';
+  }
+
+  String _networkLabel(SbrHomeSnapshot? snapshot) =>
+      switch (snapshot?.networkType) {
+        'wifi' => 'Wi-Fi',
+        'cellular' => '蜂窝数据',
+        'ethernet' => '以太网',
+        'other' => '已连接',
+        'none' => '无网络',
+        _ => '检测中',
+      };
+
   Widget _buildHome(
     dynamic colors,
     SbrHomeSnapshot? snapshot,
@@ -326,6 +374,7 @@ extension _SbrDashboardPage on _SbrHomePageState {
     final running = snapshot?.runtimeStatus == 'Started';
     _syncExitInfo(snapshot, selectedProfile);
     _syncModes(selectedProfile);
+    _syncUptime(snapshot);
     final busy =
         _serviceActionBusy ||
         snapshot?.runtimeStatus == 'Starting' ||
@@ -512,10 +561,8 @@ extension _SbrDashboardPage on _SbrHomePageState {
                       ),
                     ),
                     const SizedBox(height: 4),
-                    // No startedAt in home.snapshot yet; do not
-                    // fabricate an uptime from app-open time.
                     Text(
-                      '—（宿主未提供）',
+                      _uptimeLabel(snapshot),
                       style: TextStyle(
                         color: colors.onSurface,
                         fontSize: 16,
@@ -543,6 +590,10 @@ extension _SbrDashboardPage on _SbrHomePageState {
                       child: Text(
                         firstGroup != null
                             ? '${firstGroup.tag} → ${firstGroup.selected}'
+                            : running
+                            ? '正在加载代理组…'
+                            : snapshot?.runtimeStatus == 'Starting'
+                            ? '启动中…'
                             : '轻点右上角开关连接',
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
@@ -608,8 +659,7 @@ extension _SbrDashboardPage on _SbrHomePageState {
             _SbrMorePage(this)._formRow(
               colors,
               '网络',
-              // No network-type field in home.snapshot yet.
-              '未提供${running ? ' · 运行中' : ''}',
+              '${_networkLabel(snapshot)}${running ? ' · 运行中' : ''}',
               onTap: () {
                 _moreReturnTab = 0;
                 setState(() => _selectedTab = 3);

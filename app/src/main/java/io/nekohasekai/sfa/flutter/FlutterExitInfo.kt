@@ -162,7 +162,42 @@ internal object FlutterExitInfo {
                 ExitInfo(ip, "", "", "", "🌐", "类型未知", "质量未知")
             }
         }
-        val info = base ?: throw (lastError ?: IllegalStateException("exit query failed"))
+        var info = base ?: throw (lastError ?: IllegalStateException("exit query failed"))
+        // Domestic echo services (ipip/pconline) answer in GBK; the
+        // kernel fetch decodes lossily, so Chinese region/ISP text
+        // arrives as replacement characters (.34 device report:
+        // 国内 · �交? · ??????). Never show that: when a text field
+        // is garbled or empty, look the IP up on a UTF-8 JSON service
+        // instead. The lookup is by IP, so which exit carries it
+        // does not change the answer.
+        fun garbled(value: String) = value.contains('\uFFFD')
+        if (garbled(info.country) || garbled(info.city) || garbled(info.org) ||
+            (info.country.isEmpty() && info.city.isEmpty())
+        ) {
+            runCatching {
+                val root = JSONObject(fetch("https://ipwho.is/${info.ip}"))
+                check(root.optBoolean("success", true)) { "ipwho.is lookup failed" }
+                fun clean(value: String) = if (garbled(value)) "" else value
+                info = info.copy(
+                    country = root.optString("country").ifEmpty { clean(info.country) },
+                    city = root.optString("city").ifEmpty { clean(info.city) },
+                    org = root.optJSONObject("connection")?.optString("org")
+                        ?.ifEmpty { clean(info.org) } ?: clean(info.org),
+                    flagEmoji = if (info.flagEmoji == "🌐") {
+                        flagOf(root.optString("country_code"))
+                    } else {
+                        info.flagEmoji
+                    },
+                )
+            }.onFailure {
+                Log.w("ExitInfo", "exit lookup fallback failed: ${it.message}")
+                info = info.copy(
+                    country = if (garbled(info.country)) "" else info.country,
+                    city = if (garbled(info.city)) "" else info.city,
+                    org = if (garbled(info.org)) "" else info.org,
+                )
+            }
+        }
         var typeLabel = info.typeLabel
         var qualityLabel = info.qualityLabel
         runCatching {
