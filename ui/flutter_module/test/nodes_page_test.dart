@@ -8,6 +8,7 @@ import 'package:prism_ui/prism_ui.dart' as prism;
 import 'package:sbr_flutter_ui/bridge/sbr_bridge.dart';
 import 'package:sbr_flutter_ui/main.dart' show SbrUiLocalizations;
 import 'package:sbr_flutter_ui/nodes_page.dart';
+import 'package:sbr_flutter_ui/prism_editor_kit.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -113,7 +114,7 @@ void main() {
     expect(find.text('基础信息'), findsOneWidget);
     expect(find.text('认证'), findsOneWidget);
     expect(find.text('选项'), findsOneWidget);
-    final fields = find.byType(prism.TextField);
+    final fields = find.descendant(of: find.byType(EditorFullScreenPage), matching: find.byType(prism.TextField));
     await tester.enterText(fields.at(0), 'node-b');
     await tester.enterText(fields.at(1), 'b.example');
     await tester.tap(find.text('保存').last);
@@ -146,7 +147,7 @@ void main() {
     await tester.tap(find.text('添加'));
     await tester.pumpAndSettle();
     await tester.pump(const Duration(milliseconds: 700));
-    final fields = find.byType(prism.TextField);
+    final fields = find.descendant(of: find.byType(EditorFullScreenPage), matching: find.byType(prism.TextField));
     await tester.enterText(fields.at(0), 'node-a');
     await tester.enterText(fields.at(1), 'duplicate.example');
     await tester.tap(find.text('保存').last);
