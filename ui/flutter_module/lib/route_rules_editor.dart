@@ -235,8 +235,12 @@ class _RouteRulesEditorState extends State<RouteRulesEditor> {
         ),
       ),
     );
-    controller.dispose();
-    remarkController.dispose();
+    // Dispose after the pop animation: the exiting page still
+    // builds with these controllers for a few frames.
+    Future<void>.delayed(const Duration(milliseconds: 600), () {
+      controller.dispose();
+      remarkController.dispose();
+    });
     return accepted;
   }
 

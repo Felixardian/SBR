@@ -522,9 +522,11 @@ class _NodeManagementPageState extends State<NodeManagementPage> {
         ),
       ),
     );
-    for (final controller in controllers.values) {
-      controller.dispose();
-    }
+    Future<void>.delayed(const Duration(milliseconds: 600), () {
+      for (final controller in controllers.values) {
+        controller.dispose();
+      }
+    });
     if (result == null || !mounted) return;
 
     final doc = document;
