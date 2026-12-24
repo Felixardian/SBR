@@ -1319,10 +1319,13 @@ extension _SbrDashboardPage on _SbrHomePageState {
     );
   }
 
-  // Memory detail: RSS / PSS / native heap / Java heap of the UI process.
+  // Memory detail: RSS kinds / PSS / native heap / Java heap, whole process.
   Widget _buildMemoryPage(dynamic colors) {
     final rows = <(String, String, int, String)>[
-      ('RSS', '常驻内存', _memoryBytes('rss'), '进程实际占用的物理内存'),
+      ('RSS', '常驻内存', _memoryBytes('rss'), '整个进程实际占用的物理内存（含内核）'),
+      ('RssAnon', '匿名页', _memoryBytes('rssAnon'), '堆、栈等独占内存，内核主要在这块'),
+      ('RssFile', '文件映射', _memoryBytes('rssFile'), '库与文件映射，紧张时可回收'),
+      ('RssShmem', '共享内存', _memoryBytes('rssShmem'), '与其他进程共享的页'),
       ('PSS', '比例占用', _memoryBytes('pss'), '共享页按比例分摊后的占用'),
       (
         '原生堆',
@@ -1487,7 +1490,7 @@ extension _SbrDashboardPage on _SbrHomePageState {
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 4),
           child: Text(
-            '界面进程内存；内核服务进程不在内。',
+            '整个 App 进程内存，含同进程的内核；Rust 无 Go 式堆栈统计。',
             style: TextStyle(color: colors.onSurfaceVariant, fontSize: 12),
           ),
         ),

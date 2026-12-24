@@ -159,20 +159,27 @@ internal object AppIconCache {
     }
 }
 
-/** UI-process memory: RSS / PSS / native heap / Java heap, bytes. */
+/** Whole app process memory (UI + in-process kernel .so): RSS kinds / PSS / heaps, bytes. */
 internal object AppMemoryInfo {
     fun read(): Map<String, Any?> {
-        val rss = runCatching {
+        val status = runCatching {
             java.io.File("/proc/self/status").useLines { lines ->
-                lines.firstOrNull { it.startsWith("VmRSS:") }
-                    ?.filter { it.isDigit() }?.toLongOrNull()?.times(1024)
+                lines.mapNotNull { line ->
+                    val key = line.substringBefore(':')
+                    if (key in setOf("VmRSS", "RssAnon", "RssFile", "RssShmem")) {
+                        key to (line.filter { it.isDigit() }.toLongOrNull()?.times(1024) ?: 0L)
+                    } else null
+                }.toMap()
             }
-        }.getOrNull() ?: 0L
+        }.getOrNull() ?: emptyMap()
         val memoryInfo = android.os.Debug.MemoryInfo()
         android.os.Debug.getMemoryInfo(memoryInfo)
         val runtime = Runtime.getRuntime()
         return mapOf(
-            "rss" to rss,
+            "rss" to (status["VmRSS"] ?: 0L),
+            "rssAnon" to (status["RssAnon"] ?: 0L),
+            "rssFile" to (status["RssFile"] ?: 0L),
+            "rssShmem" to (status["RssShmem"] ?: 0L),
             "pss" to memoryInfo.totalPss.toLong() * 1024,
             "nativeHeap" to android.os.Debug.getNativeHeapAllocatedSize(),
             "nativeHeapTotal" to android.os.Debug.getNativeHeapSize(),

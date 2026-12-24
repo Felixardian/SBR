@@ -1114,7 +1114,7 @@ class SbrBridgeClient {
     }
   }
 
-  /// UI-process memory in bytes: rss / pss / nativeHeap / javaHeap (+totals).
+  /// Whole-process memory in bytes: rss/rssAnon/rssFile/rssShmem/pss/heaps.
   Future<WireMap> getAppMemory() async {
     final map = await _methods.invokeMapMethod<String, Object?>('app.memory');
     return map ?? const {};
