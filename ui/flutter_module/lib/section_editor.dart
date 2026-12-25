@@ -372,20 +372,15 @@ Map<String, List<_Field>> _schemas(String section) => switch (section) {
             _c('advertise_routes', '广播路由（逗号分隔）'),
             _b('advertise_exit_node', '广播为出口'),
             _c('advertise_tags', '广播标签（逗号分隔）'),
-            _j('derp_dialer', 'DERP Dial（JSON）'),
-            _n('derp_region', 'DERP 区域'),
-            _j('derp_servers', 'DERP 服务器（JSON 数组）'),
-            _b('disable_control_derp_servers', '忽略控制面 DERP'),
-            _j('wireguard_dialer', 'WireGuard Dial（JSON）'),
+            // derp_*/wireguard_dialer/system_interface*/
+            // ssh_server/taildrop_directory are explicit kernel
+            // start errors (tsnet sidecar has no such hooks), so
+            // they are not offered here; existing values are
+            // flagged with a warning + clear action instead.
             _n('listen_port', '监听端口'),
             _t('udp_timeout', 'UDP 超时'),
             _n('relay_server_port', '中继端口'),
             _c('relay_server_static_endpoints', '中继静态端点（逗号分隔）'),
-            _b('system_interface', '系统接口'),
-            _t('system_interface_name', '系统接口名'),
-            _n('system_interface_mtu', '系统接口 MTU'),
-            _j('ssh_server', 'SSH 服务器（JSON）'),
-            _t('taildrop_directory', 'Taildrop 目录'),
             _b('on_demand', '按需断开 on_demand'), ..._dial(),
           ],
           'openconnect': _server(),
@@ -488,6 +483,39 @@ Map<String, List<_Field>> _schemas(String section) => switch (section) {
       _ => {'': [_t('tag', '名称 tag')]},
     };
 
+/// Tailscale endpoint fields the kernel rejects at start with
+/// an explicit error (the tsnet sidecar has no system-interface,
+/// SSH-server, Taildrop, custom-DERP or DERP/WireGuard-dialer
+/// hooks). They are not offered in the form; this lists the ones
+/// actually present with a value the kernel would reject,
+/// mirroring the kernel's own checks (empty dialer objects and
+/// disabled ssh_server are accepted there).
+List<String> unsupportedTailscaleFieldsPresent(Map<String, dynamic> item) {
+  bool nonEmpty(Object? v) =>
+      v != null &&
+      v != false &&
+      v != 0 &&
+      v != '' &&
+      !(v is List && v.isEmpty) &&
+      !(v is Map && v.isEmpty);
+  final ssh = item['ssh_server'];
+  final sshEnabled = ssh == true || (ssh is Map && ssh['enabled'] == true);
+  return [
+    if (item['system_interface'] == true) 'system_interface',
+    if (nonEmpty(item['system_interface_name'])) 'system_interface_name',
+    if (nonEmpty(item['system_interface_mtu'])) 'system_interface_mtu',
+    if (item['system_interface_gso'] == true) 'system_interface_gso',
+    if (sshEnabled) 'ssh_server',
+    if (nonEmpty(item['taildrop_directory'])) 'taildrop_directory',
+    if (nonEmpty(item['derp_region'])) 'derp_region',
+    if (nonEmpty(item['derp_servers'])) 'derp_servers',
+    if (item['disable_control_derp_servers'] == true)
+      'disable_control_derp_servers',
+    if (nonEmpty(item['derp_dialer'])) 'derp_dialer',
+    if (nonEmpty(item['wireguard_dialer'])) 'wireguard_dialer',
+  ];
+}
+
 class _SectionFormPage extends StatefulWidget {
   const _SectionFormPage({
     required this.section,
@@ -513,7 +541,16 @@ class _SectionFormPageState extends State<_SectionFormPage> {
   String? _error;
 
   Map<String, List<_Field>> get _types => _schemas(widget.section);
-  List<_Field> get _fields => _types[_type] ?? _types.values.first;
+
+  /// Typeless object sections (ntp/certificate/http_clients)
+  /// have a single '' schema; typed list sections key by type.
+  bool get _typeless => _types.length == 1 && _types.keys.first.isEmpty;
+  bool get _knownType => _typeless || _types.containsKey(_type);
+
+  /// Unknown types get a tag-only form: the original type and
+  /// every other field are preserved verbatim on save instead
+  /// of being coerced to the first known type.
+  List<_Field> get _fields => _types[_type] ?? [_t('tag', '名称 tag')];
 
   @override
   void initState() {
@@ -524,7 +561,10 @@ class _SectionFormPageState extends State<_SectionFormPage> {
   void _load(Map<String, dynamic> value) {
     _base = Map<String, dynamic>.from(value);
     final rawType = value['type']?.toString() ?? '';
-    _type = _types.containsKey(rawType) ? rawType : _types.keys.first;
+    // Keep an unknown type as-is (tag-only form, preserved on
+    // save); only typeless sections and brand-new items fall
+    // back to the first schema type.
+    _type = _typeless ? '' : (rawType.isEmpty ? _types.keys.first : rawType);
     for (final c in _controllers.values) {
       c.dispose();
     }
@@ -626,6 +666,10 @@ class _SectionFormPageState extends State<_SectionFormPage> {
   @override
   Widget build(BuildContext context) {
     final colors = prism.Theme.of(context).colorScheme;
+    final unsupportedTailscale =
+        widget.section == 'endpoints' && _type == 'tailscale'
+            ? unsupportedTailscaleFieldsPresent(_base)
+            : const <String>[];
     return EditorFullScreenPage(
       title: widget.title,
       actions: [
@@ -667,7 +711,12 @@ class _SectionFormPageState extends State<_SectionFormPage> {
                 EditorSelectRow(
                   title: 'type',
                   value: _type,
-                  options: _types.keys.toList(),
+                  // Current type stays listed even when unknown,
+                  // so opening the editor never rewrites it.
+                  options: [
+                    ..._types.keys,
+                    if (!_types.containsKey(_type)) _type,
+                  ],
                   onChanged: (value) => setState(() {
                     final current = _collect();
                     current['type'] = value;
@@ -676,6 +725,37 @@ class _SectionFormPageState extends State<_SectionFormPage> {
                 ),
               ],
             ),
+          if (!_knownType)
+            Padding(
+              padding: const EdgeInsets.only(top: 12),
+              child: Text(
+                '未知类型「$_type」：此编辑器不认识该类型，只能改名称；'
+                '原类型与全部字段保存时原样保留，深层修改请用 JSON 编辑。',
+                style: TextStyle(color: colors.error, fontSize: 13),
+              ),
+            ),
+          if (unsupportedTailscale.isNotEmpty) ...[
+            Padding(
+              padding: const EdgeInsets.only(top: 12),
+              child: Text(
+                '含内核不支持的字段 ${unsupportedTailscale.join('、')}：'
+                '内核启动会明确报错。这些字段不在表单里提供，保存时原样保留；'
+                '可点下方按钮清除，或用 JSON 编辑处理。',
+                style: TextStyle(color: colors.error, fontSize: 13),
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: prism.OutlinedButton(
+                onPressed: () => setState(() {
+                  for (final key in unsupportedTailscale) {
+                    _base.remove(key);
+                  }
+                }),
+                child: const Text('清除这些不支持字段'),
+              ),
+            ),
+          ],
           EditorGroup(
             title: '字段',
             rows: [

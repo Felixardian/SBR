@@ -37,7 +37,140 @@ class _TestUiDelegate extends material.LocalizationsDelegate<prism.UiLocalizatio
   @override bool shouldReload(_TestUiDelegate old) => false;
 }
 
+Future<void> _pumpEndpoints(
+  WidgetTester tester,
+  String content,
+  void Function(String) onSave,
+) async {
+  await tester.pumpWidget(
+    prism.Theme(
+      data: prism.ThemeData(),
+      child: material.MaterialApp(
+        localizationsDelegates: const [GlobalMaterialLocalizations.delegate, GlobalWidgetsLocalizations.delegate, GlobalCupertinoLocalizations.delegate, _TestUiDelegate()],
+        home: material.Scaffold(
+          body: TopLevelSectionEditor(
+            content: content,
+            saving: false,
+            section: 'endpoints',
+            title: '端点',
+            isList: true,
+            onSave: (value) async => onSave(value),
+          ),
+        ),
+      ),
+    ),
+  );
+  await tester.pumpAndSettle();
+}
+
 void main() {
+  test('unsupported tailscale fields mirror kernel rejection', () {
+    expect(
+      unsupportedTailscaleFieldsPresent({
+        'type': 'tailscale',
+        'tag': 'ts',
+        'ssh_server': {'enabled': true},
+        'taildrop_directory': '/tmp/drop',
+        'derp_region': 5,
+        'derp_servers': [
+          {'server': 'derp.example'},
+        ],
+        'disable_control_derp_servers': true,
+        'derp_dialer': {'detour': 'front'},
+        'wireguard_dialer': {'detour': 'front'},
+        'system_interface': true,
+        'system_interface_name': 'ts0',
+        'system_interface_mtu': 1280,
+        'system_interface_gso': true,
+      }),
+      [
+        'system_interface',
+        'system_interface_name',
+        'system_interface_mtu',
+        'system_interface_gso',
+        'ssh_server',
+        'taildrop_directory',
+        'derp_region',
+        'derp_servers',
+        'disable_control_derp_servers',
+        'derp_dialer',
+        'wireguard_dialer',
+      ],
+    );
+    // Values the kernel accepts are not flagged.
+    expect(
+      unsupportedTailscaleFieldsPresent({
+        'type': 'tailscale',
+        'tag': 'ts',
+        'ssh_server': {'enabled': false},
+        'derp_dialer': <String, dynamic>{},
+        'wireguard_dialer': <String, dynamic>{},
+        'derp_region': 0,
+        'system_interface': false,
+      }),
+      isEmpty,
+    );
+  });
+
+  testWidgets('unknown endpoint type preserved, only tag editable', (
+    tester,
+  ) async {
+    String? saved;
+    await _pumpEndpoints(
+      tester,
+      '{"endpoints":[{"type":"future-ep","tag":"ep1","deep":{"x":1}}]}',
+      (v) => saved = v,
+    );
+    await tester.tap(find.text('ep1'));
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(milliseconds: 700));
+    expect(find.textContaining('未知类型'), findsOneWidget);
+    await tester.enterText(find.byType(prism.TextField).first, 'ep2');
+    await tester.tap(find.text('应用'));
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(milliseconds: 700));
+    final item = (jsonDecode(saved!) as Map)['endpoints'][0] as Map;
+    expect(item['type'], 'future-ep');
+    expect(item['tag'], 'ep2');
+    expect(item['deep'], {'x': 1});
+  });
+
+  testWidgets('tailscale unsupported fields warned and clearable', (
+    tester,
+  ) async {
+    String? saved;
+    await _pumpEndpoints(
+      tester,
+      '{"endpoints":[{"type":"tailscale","tag":"ts","hostname":"h",'
+          '"ssh_server":{"enabled":true},"derp_region":5}]}',
+      (v) => saved = v,
+    );
+    await tester.tap(find.text('ts'));
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(milliseconds: 700));
+    expect(find.textContaining('内核不支持的字段'), findsOneWidget);
+    // Saving without clearing preserves them verbatim.
+    await tester.tap(find.text('应用'));
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(milliseconds: 700));
+    var item = (jsonDecode(saved!) as Map)['endpoints'][0] as Map;
+    expect(item['ssh_server'], {'enabled': true});
+    expect(item['derp_region'], 5);
+    // Explicit clear removes only those fields.
+    await tester.tap(find.text('ts'));
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(milliseconds: 700));
+    await tester.tap(find.text('清除这些不支持字段'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('应用'));
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(milliseconds: 700));
+    item = (jsonDecode(saved!) as Map)['endpoints'][0] as Map;
+    expect(item.containsKey('ssh_server'), isFalse);
+    expect(item.containsKey('derp_region'), isFalse);
+    expect(item['hostname'], 'h');
+  });
+
   testWidgets('list section edits item, unknown fields kept', (tester) async {
     String? saved;
     await tester.pumpWidget(
