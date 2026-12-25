@@ -26,6 +26,7 @@ class _SystemSettingsPageState extends State<SystemSettingsPage> {
   WireMap? _settings;
   Object? _error;
   bool _saving = false;
+  bool? _batteryIgnored;
 
   @override
   void initState() {
@@ -36,6 +37,8 @@ class _SystemSettingsPageState extends State<SystemSettingsPage> {
   Future<void> _load() async {
     try {
       final value = await widget.bridge.getSystemSettings();
+      final battery = await widget.bridge.batteryOptimizationIgnored();
+      if (mounted) setState(() => _batteryIgnored = battery);
       if (mounted)
         setState(() {
           _settings = value;
@@ -128,6 +131,24 @@ class _SystemSettingsPageState extends State<SystemSettingsPage> {
                       const SizedBox(height: 16),
                       EditorGroup(
                         rows: [
+                          EditorRow(
+                            title: '忽略电池优化',
+                            subtitle: _batteryIgnored == true
+                                ? '已豁免，息屏保活正常。三星另需电池设为不受限制、关闭深度睡眠。'
+                                : '未豁免，息屏可能被系统停止（VPN 图标在但已断开）。点按前往系统设置允许；三星另需电池设为不受限制、关闭深度睡眠。',
+                            value: _batteryIgnored == null
+                                ? '检测中'
+                                : _batteryIgnored!
+                                ? '已豁免'
+                                : '未豁免',
+                            chevron: true,
+                            onTap: () => unawaited(_requestBattery()),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 16),
+                      EditorGroup(
+                        rows: [
                           _switch(
                             '动态通知',
                             'dynamicNotification',
@@ -188,6 +209,15 @@ class _SystemSettingsPageState extends State<SystemSettingsPage> {
         ],
       ),
     );
+  }
+
+  Future<void> _requestBattery() async {
+    await widget.bridge.requestBatteryOptimizationExemption();
+    // The system page returns without a result; re-read status
+    // after a short delay so the row reflects the user's choice.
+    await Future<void>.delayed(const Duration(milliseconds: 600));
+    final battery = await widget.bridge.batteryOptimizationIgnored();
+    if (mounted) setState(() => _batteryIgnored = battery);
   }
 
   Widget _switch(String title, String key, String subtitle, WireMap settings) =>

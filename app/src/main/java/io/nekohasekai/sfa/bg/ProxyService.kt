@@ -13,6 +13,8 @@ class ProxyService :
 
     override fun onBind(intent: Intent) = service.onBind()
 
+    override fun onTaskRemoved(rootIntent: Intent?) = service.onTaskRemoved()
+
     override fun onDestroy() = service.onDestroy()
 
     override fun sendNotification(notification: Notification) = service.sendNotification(notification)

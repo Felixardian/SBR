@@ -1127,6 +1127,12 @@ class SbrBridgeClient {
     return map ?? const {};
   }
 
+  Future<bool> batteryOptimizationIgnored() async =>
+      await _methods.invokeMethod<bool>('app.batteryStatus') ?? false;
+
+  Future<bool> requestBatteryOptimizationExemption() async =>
+      await _methods.invokeMethod<bool>('app.batteryRequest') ?? false;
+
   Future<void> startLogs() async {
     await _methods.invokeMethod<bool>('logs.start');
   }

@@ -8,6 +8,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.pm.ServiceInfo
 import android.os.Build
 import android.util.Log
 import androidx.annotation.StringRes
@@ -90,7 +91,21 @@ class ServiceNotification(private val status: MutableLiveData<Status>, private v
             }
     }
 
-    fun show(lastProfileName: String, @StringRes contentTextId: Int) {
+    @Volatile var foregroundPromoted: Boolean = false
+        private set
+    @Volatile var foregroundError: String? = null
+        private set
+
+    /**
+     * Promote to foreground with an explicit FGS type. Returns
+     * whether promotion succeeded; failures are recorded in
+     * [foregroundError] instead of only being swallowed in logcat
+     * (a silently unpromoted service is what screen-off power
+     * management kills first, leaving a fake-alive VPN icon).
+     * VPN tries specialUse (subtype vpn, like other VPN clients)
+     * first, then systemExempted; proxy is specialUse only.
+     */
+    fun show(lastProfileName: String, @StringRes contentTextId: Int): Boolean {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             Application.notification.createNotificationChannel(
                 NotificationChannel(
@@ -100,18 +115,42 @@ class ServiceNotification(private val status: MutableLiveData<Status>, private v
                 ),
             )
         }
-        // Notifications being disabled must not fail the whole start:
-        // startForeground still has to be attempted for the foreground
-        // service contract, but a failure here is logged and the core
-        // start proceeds without a visible notification.
-        runCatching {
-            service.startForeground(
-                notificationId,
-                notificationBuilder
-                    .setContentTitle(lastProfileName.takeIf { it.isNotBlank() } ?: "sing-box")
-                    .setContentText(service.getString(contentTextId)).build(),
-            )
-        }.onFailure { Log.w("ServiceNotification", "Unable to show foreground notification", it) }
+        val notification = notificationBuilder
+            .setContentTitle(lastProfileName.takeIf { it.isNotBlank() } ?: "sing-box")
+            .setContentText(service.getString(contentTextId)).build()
+        val types = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            if (service is VPNService) {
+                intArrayOf(
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE,
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_SYSTEM_EXEMPTED,
+                )
+            } else {
+                intArrayOf(ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+            }
+        } else {
+            intArrayOf(0)
+        }
+        var lastError: Throwable? = null
+        for (type in types) {
+            val result = runCatching {
+                if (type == 0) {
+                    service.startForeground(notificationId, notification)
+                } else {
+                    ServiceCompat.startForeground(service, notificationId, notification, type)
+                }
+            }
+            if (result.isSuccess) {
+                foregroundPromoted = true
+                foregroundError = null
+                return true
+            }
+            lastError = result.exceptionOrNull()
+            Log.w("ServiceNotification", "startForeground type=$type failed", lastError)
+        }
+        foregroundPromoted = false
+        foregroundError = lastError?.message ?: lastError?.toString()
+        Log.e("ServiceNotification", "Unable to promote to foreground service", lastError)
+        return false
     }
 
     suspend fun start() {
@@ -157,6 +196,7 @@ class ServiceNotification(private val status: MutableLiveData<Status>, private v
     }
 
     fun close() {
+        foregroundPromoted = false
         commandClient.disconnect()
         runCatching { ServiceCompat.stopForeground(service, ServiceCompat.STOP_FOREGROUND_REMOVE) }
             .onFailure { Log.w("ServiceNotification", "Unable to stop foreground state", it) }

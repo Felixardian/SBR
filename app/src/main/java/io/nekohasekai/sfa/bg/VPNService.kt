@@ -39,6 +39,8 @@ class VPNService :
         return service.onBind()
     }
 
+    override fun onTaskRemoved(rootIntent: Intent?) = service.onTaskRemoved()
+
     override fun onDestroy() {
         service.onDestroy()
     }

@@ -8,6 +8,7 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.net.VpnService
 import android.os.Build
+import android.os.PowerManager
 import android.provider.OpenableColumns
 import android.util.Log
 import androidx.core.content.ContextCompat
@@ -164,6 +165,7 @@ internal class BoxHost(
         if (visible) {
             preparingExit = false
             resumeBridge()
+            reconcileServiceState()
         }
         AppLifecycleObserver.updateUiForeground(foregroundKey, visible)
         registry.currentState = if (visible) Lifecycle.State.RESUMED else Lifecycle.State.CREATED
@@ -205,8 +207,15 @@ internal class BoxHost(
         requestUi("activity.start", IpcPayload.marshalIntent(intent))
     }
 
-    suspend fun requestIgnoreBatteryOptimization() {
-        requestUi("permission.battery", null)
+    fun isIgnoringBatteryOptimizations(): Boolean {
+        val power = getSystemService(PowerManager::class.java) ?: return false
+        return power.isIgnoringBatteryOptimizations(packageName)
+    }
+
+    suspend fun requestIgnoreBatteryOptimization(): Boolean {
+        if (isIgnoringBatteryOptimizations()) return true
+        withContext(Dispatchers.Main) { requestUi("permission.battery", null) }
+        return isIgnoringBatteryOptimizations()
     }
 
     suspend fun pickDocument(saveName: String? = null, mimeType: String = "*/*"): Uri? =
@@ -277,6 +286,53 @@ internal class BoxHost(
     } catch (error: Exception) {
         Log.w("BoxHost", "Unable to pre-check Wi-Fi rules for location permission", error)
         false
+    }
+
+    /**
+     * State reconciliation on returning to foreground: screen-off
+     * power management can kill/freeze the service while the VPN
+     * icon (TUN fd) or startedByUser survives, leaving a fake-alive
+     * state where the UI says disconnected but routes are captured.
+     * If the user had it running and the real service is Stopped,
+     * restart it automatically and say so; if it is Started but
+     * foreground promotion failed, surface that instead of hiding it.
+     */
+    private fun reconcileServiceState() {
+        if (closing || closeInitiated) return
+        lifecycleScope.launch(Dispatchers.IO) {
+            runCatching {
+                initialize()
+                Settings.dataStore.initialize()
+                val real = BoxService.currentStatus
+                if (real == Status.Started && !BoxService.foregroundPromoted) {
+                    withContext(Dispatchers.Main) {
+                        reportError("前台服务提升失败，息屏可能被系统停止：${BoxService.foregroundError ?: "未知原因"}。请在系统设置中将电池设为不受限制")
+                    }
+                }
+                if (Settings.startedByUser &&
+                    serviceStatus.value == Status.Stopped &&
+                    real == Status.Stopped &&
+                    startJob?.isActive != true
+                ) {
+                    withContext(Dispatchers.Main) {
+                        reportError(
+                            if (BoxService.hasLiveTunFd) {
+                                "检测到息屏后服务已停止但 VPN 接口残留，正在自动恢复"
+                            } else {
+                                "检测到息屏后服务被系统停止，正在自动恢复"
+                            },
+                        )
+                        startService()
+                    }
+                } else if (real != serviceStatus.value &&
+                    serviceStatus.value !in setOf(Status.Starting, Status.Stopping)
+                ) {
+                    // UI drifted from the real service (e.g. host
+                    // recreated after process death): trust reality.
+                    serviceStatus.value = real
+                }
+            }.onFailure { Log.w("BoxHost", "Service state reconcile failed", it) }
+        }
     }
 
     fun startService() {
@@ -375,6 +431,19 @@ internal class BoxHost(
                 serviceLaunched = true
                 ContextCompat.startForegroundService(this@BoxHost, Intent(this@BoxHost, Settings.serviceClass()))
                 Settings.startedByUser = true
+                // Keep-alive guidance: without a battery-optimization
+                // exemption Samsung freezes the service screen-off.
+                // Guide once on first start; the settings page keeps
+                // a permanent entry with live status.
+                if (!isIgnoringBatteryOptimizations()) {
+                    if (!Settings.batteryGuideShown) {
+                        Settings.batteryGuideShown = true
+                        reportError("息屏保活需要忽略电池优化：请在接下来的系统页面允许；三星还需在 设置>电池 中将本应用设为不受限制并关闭深度睡眠")
+                        requestIgnoreBatteryOptimization()
+                    } else {
+                        reportError("电池优化未豁免，息屏可能被系统停止：可在 系统设置>忽略电池优化 中开启，三星另设电池为不受限制")
+                    }
+                }
                 // Second-layer watchdog (the service has its own 180s
                 // one). A slow first start downloading providers/
                 // rule-sets is legitimate: warn at 60s without stopping,
@@ -408,6 +477,7 @@ internal class BoxHost(
     }
 
     fun stopService() {
+        Settings.startedByUser = false
         if (serviceStatus.value == Status.Stopping) {
             reportError("服务正在停止，请稍候")
         }
@@ -519,6 +589,10 @@ internal class BoxHost(
     }
 
     private fun failStart(message: String) {
+        // A failed start must not be auto-recovered on every
+        // foreground return; only a service that reached Started
+        // and was later killed screen-off keeps startedByUser.
+        if (serviceStatus.value != Status.Started) Settings.startedByUser = false
         serviceLaunched = false
         // A failed start must not leave the UI stuck in Starting; a
         // service that already reached Started keeps its live status.

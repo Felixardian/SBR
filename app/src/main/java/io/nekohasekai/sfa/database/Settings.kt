@@ -48,6 +48,7 @@ object Settings {
     var defaultProfileDeleted by dataStore.boolean(SettingsKey.DEFAULT_PROFILE_DELETED)
     var serviceMode by dataStore.string(SettingsKey.SERVICE_MODE) { ServiceMode.NORMAL }
     var startedByUser by dataStore.boolean(SettingsKey.STARTED_BY_USER)
+    var batteryGuideShown by dataStore.boolean(SettingsKey.BATTERY_GUIDE_SHOWN)
 
     var dynamicNotification by dataStore.boolean(SettingsKey.DYNAMIC_NOTIFICATION) { true }
     var disableDeprecatedWarnings by dataStore.boolean(SettingsKey.DISABLE_DEPRECATED_WARNINGS) { true }

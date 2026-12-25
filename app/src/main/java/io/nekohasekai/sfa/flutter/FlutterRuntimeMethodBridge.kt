@@ -104,6 +104,11 @@ internal class FlutterRuntimeMethodBridge(
                 val info = withContext(Dispatchers.IO) { AppMemoryInfo.read() }
                 withContext(Dispatchers.Main.immediate) { result.success(info) }
             }
+            "app.batteryStatus" -> result.success(host.isIgnoringBatteryOptimizations())
+            "app.batteryRequest" -> scope.launch {
+                val granted = host.requestIgnoreBatteryOptimization()
+                withContext(Dispatchers.Main.immediate) { result.success(granted) }
+            }
             "app.memoryClear" -> scope.launch {
                 val cleared = withContext(Dispatchers.IO) { AppMemoryInfo.clearCaches() }
                 withContext(Dispatchers.Main.immediate) { result.success(cleared) }

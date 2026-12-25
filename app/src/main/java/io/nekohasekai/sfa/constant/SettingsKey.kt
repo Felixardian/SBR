@@ -45,4 +45,5 @@ object SettingsKey {
 
     // cache
     const val STARTED_BY_USER = "started_by_user"
+    const val BATTERY_GUIDE_SHOWN = "battery_guide_shown"
 }

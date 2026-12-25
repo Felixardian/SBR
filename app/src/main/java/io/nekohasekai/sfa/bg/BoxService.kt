@@ -65,6 +65,10 @@ class BoxService(private val service: Service, private val platformInterface: Pl
     companion object {
         @Volatile private var activeService: BoxService? = null
         internal val currentStatus: Status get() = activeService?.lastStatus ?: Status.Stopped
+        /** TUN fd held while status says Stopped = fake-alive icon. */
+        internal val hasLiveTunFd: Boolean get() = activeService?.fileDescriptor != null
+        internal val foregroundPromoted: Boolean get() = activeService?.notification?.foregroundPromoted == true
+        internal val foregroundError: String? get() = activeService?.notification?.foregroundError
         internal val isApplyingProfile: Boolean get() = (activeService?.profileApplications?.get() ?: 0) != 0
         @Volatile internal var dashboardServer: CommandServer? = null
             private set
@@ -238,7 +242,7 @@ class BoxService(private val service: Service, private val platformInterface: Pl
         }
     }
     private val binder = ServiceBinder(status)
-    private val notification = ServiceNotification(status, service)
+    internal val notification = ServiceNotification(status, service)
     private lateinit var commandServer: CommandServer
     // Always-on traffic accounting for the running core; see TrafficLedger.kt.
     private val trafficRecorder = TrafficRecorder(service)
@@ -383,7 +387,14 @@ class BoxService(private val service: Service, private val platformInterface: Pl
 
             withContext(Dispatchers.Main) {
                 if (stopRequested || generation != serviceGeneration) return@withContext
-                notification.show(lastProfileName, R.string.status_started)
+                if (!notification.show(lastProfileName, R.string.status_started)) {
+                    // One immediate retry now the VPN is active
+                    // (systemExempted eligibility is judged at
+                    // promotion time); persistent failure stays
+                    // visible via foregroundError for UI reconcile.
+                    Log.e(TAG, "Foreground promotion failed at Started, retrying: ${notification.foregroundError}")
+                    notification.show(lastProfileName, R.string.status_started)
+                }
                 notification.start()
                 if (!stopRequested) {
                     updateStatus(Status.Started)
@@ -729,9 +740,9 @@ class BoxService(private val service: Service, private val platformInterface: Pl
             // Queue instead of dropping: teardown runs this
             // start once Stopped settles (see stopService).
             pendingStart = true
-            return Service.START_NOT_STICKY
+            return Service.START_STICKY
         }
-        if (status.value != Status.Stopped) return Service.START_NOT_STICKY
+        if (status.value != Status.Stopped) return Service.START_STICKY
         val generation = ++serviceGeneration
         // stopRequested is reset in the startup coroutine
         // AFTER joining the previous generation's tail:
@@ -813,10 +824,24 @@ class BoxService(private val service: Service, private val platformInterface: Pl
                 )
             }
         }
-        return Service.START_NOT_STICKY
+        return Service.START_STICKY
     }
 
     internal fun onBind(): IBinder = binder
+
+    /**
+     * Task swiped away: on Samsung this often precedes process
+     * freeze/kill. If the user had the service running, keep it
+     * (START_STICKY covers process death) and, if it already
+     * settled Stopped while startedByUser is still set, restart
+     * it instead of leaving a fake-alive VPN icon behind.
+     */
+    internal fun onTaskRemoved() {
+        Log.w(TAG, "onTaskRemoved status=$lastStatus startedByUser=${Settings.startedByUser}")
+        if (Settings.startedByUser && lastStatus == Status.Stopped) {
+            start()
+        }
+    }
 
     internal fun onDestroy() {
         // If the system destroys the service without the teardown
