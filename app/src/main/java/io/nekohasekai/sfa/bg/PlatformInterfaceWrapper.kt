@@ -1,52 +1,27 @@
 package io.nekohasekai.sfa.bg
 
 import android.annotation.SuppressLint
-import android.content.Intent
 import android.net.NetworkCapabilities
 import android.os.Build
-import android.os.DeadObjectException
-import android.os.IBinder
-import android.os.ParcelFileDescriptor
-import android.os.Process
 import android.provider.Settings
 import android.system.OsConstants
 import android.util.Log
-import io.nekohasekai.libbox.AutoRedirectHandler
-import io.nekohasekai.libbox.AutoRedirectSession
-import io.nekohasekai.libbox.BridgeOptions
-import io.nekohasekai.libbox.BridgeSession
 import io.nekohasekai.libbox.ConnectionOwner
 import io.nekohasekai.libbox.InterfaceUpdateListener
 import io.nekohasekai.libbox.Libbox
 import io.nekohasekai.libbox.LocalDNSTransport
-import io.nekohasekai.libbox.NeighborEntryIterator
-import io.nekohasekai.libbox.NeighborUpdateListener
 import io.nekohasekai.libbox.NetworkInterfaceIterator
 import io.nekohasekai.libbox.PlatformInterface
-import io.nekohasekai.libbox.PlatformUser
-import io.nekohasekai.libbox.ShellSession
 import io.nekohasekai.libbox.StringIterator
 import io.nekohasekai.libbox.TunOptions
 import io.nekohasekai.libbox.WIFIState
 import io.nekohasekai.sfa.Application
-import io.nekohasekai.sfa.constant.Action
-import io.nekohasekai.sfa.ktx.toList
-import io.nekohasekai.sfa.ktx.toStringIterator
 import io.nekohasekai.sfa.vendor.PackageQueryManager
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.runBlocking
-import java.io.File
 import java.net.Inet6Address
 import java.net.InetSocketAddress
 import java.net.InterfaceAddress
 import java.net.NetworkInterface
-import java.security.KeyStore
-import kotlin.io.encoding.Base64
-import kotlin.io.encoding.ExperimentalEncodingApi
-import io.nekohasekai.libbox.NeighborEntry as LibboxNeighborEntry
 import io.nekohasekai.libbox.NetworkInterface as LibboxNetworkInterface
-
-private var neighborCallback: INeighborTableCallback.Stub? = null
 
 interface PlatformInterfaceWrapper : PlatformInterface {
     override fun usePlatformAutoDetectInterfaceControl(): Boolean = true
@@ -217,108 +192,8 @@ interface PlatformInterfaceWrapper : PlatformInterface {
 
     override fun localDNSTransport(): LocalDNSTransport? = LocalResolver
 
-    override fun startNeighborMonitor(listener: NeighborUpdateListener?) {
-        if (listener == null) return
-        val callback = object : INeighborTableCallback.Stub() {
-            override fun onNeighborTableUpdated(entries: ParceledListSlice<*>?) {
-                if (entries == null) return
-                @Suppress("UNCHECKED_CAST")
-                val list = entries.list as List<NeighborEntry>
-                listener.updateNeighborTable(
-                    NeighborEntryArray(
-                        list.map { entry ->
-                            LibboxNeighborEntry().apply {
-                                address = entry.address
-                                macAddress = entry.macAddress
-                                hostname = entry.hostname
-                            }
-                        }.iterator(),
-                    ),
-                )
-            }
-        }
-        neighborCallback = callback
-        runBlocking(Dispatchers.IO) {
-            RootClient.registerNeighborTableCallback(callback)
-        }
-    }
-
-    override fun usePlatformShell(): Boolean = true
-
-    override fun checkPlatformShell() {
-        val available = RootClient.rootAvailable.value ?: runBlocking(Dispatchers.IO) {
-            RootClient.checkRootAvailable()
-        }
-        if (!available) {
-            error("missing root permission")
-        }
-    }
-
-    override fun openShellSession(
-        user: PlatformUser?,
-        command: String?,
-        environ: StringIterator?,
-        term: String?,
-        rows: Int,
-        cols: Int,
-    ): ShellSession {
-        user!!
-        val envList = environ?.toList().orEmpty()
-        if (user.uid == Process.myUid()) {
-            val resolved = ResolvedUser(user.username, user.uid, user.gid, user.homeDir)
-            val shell = UserResolver.findShell(resolved)
-            val shellEnv = buildBasicEnvironment(envList.toTypedArray(), shell, resolved.homeDir, term)
-            val args = if (command.isNullOrEmpty()) {
-                arrayOf("-" + File(shell).name)
-            } else {
-                arrayOf(File(shell).name, "-c", command)
-            }
-            val argsIter = args.asIterable().toStringIterator()
-            val envIter = shellEnv.asIterable().toStringIterator()
-            return if (term.isNullOrEmpty()) {
-                Libbox.openNativePipeSession(
-                    shell,
-                    resolved.homeDir,
-                    argsIter,
-                    envIter,
-                    -1,
-                    -1,
-                    null,
-                )
-            } else {
-                Libbox.openNativeShellSession(
-                    shell,
-                    resolved.homeDir,
-                    argsIter,
-                    envIter,
-                    term,
-                    rows,
-                    cols,
-                    -1,
-                    -1,
-                    null,
-                )
-            }
-        }
-        val rootSession = runBlocking(Dispatchers.IO) {
-            RootClient.openShellSession(
-                user.username,
-                command,
-                envList.toTypedArray(),
-                term,
-                rows,
-                cols,
-            )
-        }
-        return RootShellSessionWrapper(rootSession)
-    }
-
     override fun readSystemSSHHostKey(): String {
         error("not supported")
-    }
-
-    override fun lookupSFTPServer(): String = runBlocking(Dispatchers.IO) {
-        RootClient.lookupSFTPServer()
     }
 
     override fun tailscaleHostname(): String = Settings.Global.getString(
@@ -326,170 +201,6 @@ interface PlatformInterfaceWrapper : PlatformInterface {
         Settings.Global.DEVICE_NAME,
     )?.takeIf { it.isNotBlank() }
         ?: "${Build.MANUFACTURER} ${Build.MODEL}"
-
-    override fun usePlatformBridge(): Boolean = RootClient.rootAvailable.value ?: runBlocking(Dispatchers.IO) {
-        RootClient.checkRootAvailable()
-    }
-
-    override fun createBridge(options: BridgeOptions?): BridgeSession {
-        options!!
-        val session = runBlocking(Dispatchers.IO) {
-            RootClient.openBridge(
-                options.bridgeName,
-                options.mtu,
-                options.inet4Port,
-                options.inet6Port,
-                options.ruleIndex,
-                options.routeTable,
-            )
-        }
-        return RootBridgeSessionWrapper(session)
-    }
-
-    override fun usePlatformAutoRedirect(): Boolean = runBlocking(Dispatchers.IO) {
-        RootClient.checkRootAvailable()
-    }
-
-    override fun createAutoRedirectListener(inet6: Boolean): Int = runBlocking(Dispatchers.IO) {
-        RootClient.createAutoRedirectListener(inet6).detachFd()
-    }
-
-    override fun createAutoRedirect(options: ByteArray?, handler: AutoRedirectHandler?): AutoRedirectSession {
-        options!!
-        handler!!
-        val binderHandler = object : IAutoRedirectHandler.Stub() {
-            override fun writeLog(level: Int, message: String?) {
-                handler.writeLog(level, message)
-            }
-
-            // Binder only marshals a handful of exception types; a Go error escaping here
-            // reaches the root service as a bare failure without the message, so it is
-            // converted to IllegalStateException.
-            override fun getJudgeFlowSocket(): ParcelFileDescriptor = try {
-                ParcelFileDescriptor.adoptFd(handler.judgeFlowFileDescriptor())
-            } catch (e: Exception) {
-                throw IllegalStateException(e.message ?: e.toString())
-            }
-
-            override fun getRedirectListener(): ParcelFileDescriptor = try {
-                ParcelFileDescriptor.adoptFd(handler.redirectListenerFileDescriptor())
-            } catch (e: Exception) {
-                throw IllegalStateException(e.message ?: e.toString())
-            }
-
-            override fun getRouteAddressSet(): ParcelFileDescriptor = try {
-                ParcelFileDescriptor.adoptFd(handler.routeAddressSetFileDescriptor())
-            } catch (e: Exception) {
-                throw IllegalStateException(e.message ?: e.toString())
-            }
-        }
-        val session = runBlocking(Dispatchers.IO) {
-            RootClient.startAutoRedirect(options, binderHandler)
-        }
-        return RootAutoRedirectSessionWrapper(session)
-    }
-
-    // Without a bypass flag on the queue rules, a root process dying while the
-    // VPN is up leaves every new flow of VPN apps dropped in the kernel, so the
-    // service is stopped instead of running with a dead network.
-    private class RootAutoRedirectSessionWrapper(
-        private val session: IAutoRedirectSession,
-    ) : AutoRedirectSession,
-        IBinder.DeathRecipient {
-        init {
-            session.asBinder().linkToDeath(this, 0)
-        }
-
-        override fun binderDied() {
-            Log.e("PlatformInterface", "auto-redirect root service died, stopping service")
-            Application.application.sendBroadcast(
-                Intent(Action.SERVICE_CLOSE).setPackage(Application.application.packageName),
-            )
-        }
-
-        override fun close() {
-            try {
-                session.asBinder().unlinkToDeath(this, 0)
-            } catch (_: NoSuchElementException) {
-            }
-            try {
-                session.close()
-            } catch (_: DeadObjectException) {
-            }
-        }
-
-        override fun updateRouteAddressSet() {
-            session.updateRouteAddressSet()
-        }
-    }
-
-    override fun lookupUser(username: String?): io.nekohasekai.libbox.PlatformUser {
-        val resolved = UserResolver.resolve(username!!, PackageQueryManager::getApplicationInfo)
-        val platformUser = io.nekohasekai.libbox.PlatformUser()
-        platformUser.username = resolved.packageName
-        platformUser.uid = resolved.uid
-        platformUser.gid = resolved.gid
-        platformUser.homeDir = resolved.homeDir
-        return platformUser
-    }
-
-    override fun registerMyInterface(name: String?) {
-    }
-
-    override fun closeNeighborMonitor(listener: NeighborUpdateListener?) {
-        val callback = neighborCallback ?: return
-        neighborCallback = null
-        runBlocking(Dispatchers.IO) {
-            RootClient.unregisterNeighborTableCallback(callback)
-        }
-    }
-
-    private class RootBridgeSessionWrapper(
-        private val session: IBridgeSession,
-    ) : BridgeSession {
-        override fun fileDescriptor(): Int = session.fileDescriptor.detachFd()
-
-        override fun name(): String = session.name
-
-        override fun inet6Active(): Boolean = session.isInet6Active
-
-        override fun setEgress(interfaceName: String?) {
-            session.setEgress(interfaceName ?: "")
-        }
-
-        override fun close() {
-            session.close()
-        }
-    }
-
-    private class RootShellSessionWrapper(
-        private val rootSession: IRootShellSession,
-    ) : ShellSession {
-        private val masterPfd: ParcelFileDescriptor = rootSession.masterFD
-
-        override fun masterFD(): Int = masterPfd.fd
-
-        override fun resize(rows: Int, cols: Int) {
-            rootSession.resize(rows, cols)
-        }
-
-        override fun signal(signal: Int) {
-            rootSession.signal(signal)
-        }
-
-        override fun waitExit(): Int = rootSession.waitFor()
-
-        override fun close() {
-            masterPfd.close()
-            rootSession.close()
-        }
-    }
-
-    private class NeighborEntryArray(private val iterator: Iterator<LibboxNeighborEntry>) : NeighborEntryIterator {
-        override fun hasNext(): Boolean = iterator.hasNext()
-
-        override fun next(): LibboxNeighborEntry = iterator.next()
-    }
 
     private class InterfaceArray(private val iterator: Iterator<LibboxNetworkInterface>) : NetworkInterfaceIterator {
         override fun hasNext(): Boolean = iterator.hasNext()

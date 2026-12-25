@@ -1,8 +1,7 @@
 // ignore_for_file: invalid_use_of_protected_member
 part of 'main.dart';
 
-// Tools-page values (theme mode, app version) loaded lazily once.
-String? _toolsThemeMode;
+// Tools-page values (app version) loaded lazily once.
 String? _toolsAppVersion;
 bool _toolsValuesLoading = false;
 
@@ -163,18 +162,11 @@ extension _SbrMorePage on _SbrHomePageState {
 
   void _syncToolsValues() {
     if (_toolsValuesLoading ||
-        (_toolsThemeMode != null && _toolsAppVersion != null)) {
+        _toolsAppVersion != null) {
       return;
     }
     _toolsValuesLoading = true;
     scheduleMicrotask(() async {
-      try {
-        final settings = await _bridge.getThemeSettings();
-        _toolsThemeMode = settings['mode'] as String? ?? 'system';
-        _themeSettings ??= settings;
-      } catch (_) {
-        _toolsThemeMode = 'system';
-      }
       try {
         final about = await _bridge.getAboutSnapshot();
         _toolsAppVersion = about['appVersion']?.toString() ?? '';

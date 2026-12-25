@@ -31,20 +31,17 @@ void main() {
         .setMockMethodCallHandler(channel, (call) async {
       calls.add(call);
       if (call.method == 'theme.snapshot') {
-        return {'mode': 'system', 'accentIndex': 0, 'monet': false,
-          'pureBlack': true, 'haptic': 1, 'blurEnabled': true,
-          'topBarStyle': 'liquid', 'bottomBarStyle': 'liquid',
-          'switchStyle': 'liquid'};
+        return {'accentIndex': 0, 'colorStyle': 'vivid'};
       }
       return null;
     });
     try {
       final bridge = SbrBridgeClient(methods: channel);
       final settings = await bridge.getThemeSettings();
-      expect(settings['mode'], 'system');
-      await bridge.updateThemeSettings({'mode': 'dark', 'accentIndex': 1});
+      expect(settings['accentIndex'], 0);
+      await bridge.updateThemeSettings({'colorStyle': 'soft', 'accentIndex': 1});
       expect(calls.map((call) => call.method), ['theme.snapshot', 'theme.update']);
-      expect(calls.last.arguments, {'values': {'mode': 'dark', 'accentIndex': 1}});
+      expect(calls.last.arguments, {'values': {'colorStyle': 'soft', 'accentIndex': 1}});
     } finally {
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
           .setMockMethodCallHandler(channel, null);

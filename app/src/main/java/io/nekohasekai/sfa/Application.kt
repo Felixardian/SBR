@@ -17,8 +17,6 @@ import io.nekohasekai.libbox.Libbox
 import io.nekohasekai.libbox.SetupOptions
 import io.nekohasekai.sfa.bg.AppChangeReceiver
 import io.nekohasekai.sfa.bg.CrashReportManager
-import io.nekohasekai.sfa.bg.OOMReportManager
-import io.nekohasekai.sfa.bg.PowerReportManager
 import io.nekohasekai.sfa.bg.UpdateProfileWork
 import io.nekohasekai.sfa.constant.Bugs
 import io.nekohasekai.sfa.database.Settings
@@ -104,8 +102,6 @@ class Application : Application() {
         val dir = getExternalFilesDir(null) ?: return null
         dir.mkdirs()
         CrashReportManager.install(dir, filesDir)
-        OOMReportManager.install(dir)
-        PowerReportManager.install(dir)
         workingDir = dir
         return dir
     }
@@ -132,10 +128,6 @@ class Application : Application() {
         it.crashReportSource = "Application"
         it.appVersion = BuildConfig.VERSION_CODE.toString()
         it.appMarketingVersion = BuildConfig.VERSION_NAME
-        it.oomKillerEnabled = Settings.oomKillerEnabled
-        it.oomKillerDisabled = Settings.oomKillerDisabled
-        it.oomMemoryLimit = Settings.oomMemoryLimitMB.toLong() * 1024L * 1024L
-        it.powerReportEnabled = Settings.powerReportEnabled
         it.platformMetadata = JSONObject().apply {
             put("os", "Android " + Build.VERSION.RELEASE)
             put("sdk", Build.VERSION.SDK_INT)

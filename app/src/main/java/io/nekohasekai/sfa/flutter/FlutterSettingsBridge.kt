@@ -33,59 +33,26 @@ internal object FlutterSettingsBridge {
             }
         }
     
+        // Only accentIndex/colorStyle are consumed by the Flutter UI;
+        // the former mode/monet/pureBlack/haptic/blur/top/bottom-bar/
+        // switch keys were sent but never read, so they are gone.
         internal fun themeToWire(): Map<String, Any> = mapOf(
-            "mode" to ThemeState.mode,
             "accentIndex" to ThemeState.accentIndex,
-            "monet" to ThemeState.monet,
-            "pureBlack" to ThemeState.pureBlack,
-            "haptic" to ThemeState.haptic,
-            "blurEnabled" to ThemeState.blurEnabled,
-            "topBarStyle" to ThemeState.topBarStyle,
-            "bottomBarStyle" to ThemeState.bottomBarStyle,
-            "switchStyle" to ThemeState.switchStyle,
             "colorStyle" to ThemeState.colorStyle,
         )
     
         internal fun applyThemeUpdate(values: Map<String, Any?>) {
             values.forEach { (key, value) ->
                 when (key) {
-                    "mode" -> {
-                        val mode = value as? String ?: error("mode must be a string")
-                        require(mode in setOf("system", "light", "dark")) { "Unsupported theme mode" }
-                        ThemeState.updateMode(mode)
-                    }
                     "accentIndex" -> {
                         val index = value as? Int ?: error("accentIndex must be an integer")
                         require(index in 0..6) { "Unsupported accent index" }
                         ThemeState.setAccent(index)
                     }
-                    "monet" -> ThemeState.updateMonet(value as? Boolean ?: error("monet must be boolean"))
-                    "pureBlack" -> ThemeState.updatePureBlack(value as? Boolean ?: error("pureBlack must be boolean"))
-                    "haptic" -> {
-                        val level = value as? Int ?: error("haptic must be an integer")
-                        require(level in 0..2) { "Unsupported haptic level" }
-                        ThemeState.updateHaptic(level)
-                    }
-                    "blurEnabled" -> ThemeState.updateBlurEnabled(value as? Boolean ?: error("blurEnabled must be boolean"))
-                    "topBarStyle" -> {
-                        val style = value as? String ?: error("topBarStyle must be a string")
-                        require(style in setOf("liquid", "opaque")) { "Unsupported top bar style" }
-                        ThemeState.updateTopBarStyle(style)
-                    }
-                    "bottomBarStyle" -> {
-                        val style = value as? String ?: error("bottomBarStyle must be a string")
-                        require(style in setOf("liquid", "floating", "edge")) { "Unsupported bottom bar style" }
-                        ThemeState.updateBottomBarStyle(style)
-                    }
                     "colorStyle" -> {
                         val style = value as? String ?: error("colorStyle must be a string")
                         require(style in setOf("vivid", "tinted", "soft", "monochrome")) { "Unsupported color style" }
                         ThemeState.updateColorStyle(style)
-                    }
-                    "switchStyle" -> {
-                        val style = value as? String ?: error("switchStyle must be a string")
-                        require(style in setOf("normal", "liquid")) { "Unsupported switch style" }
-                        ThemeState.updateSwitchStyle(style)
                     }
                     else -> error("Unknown theme setting: $key")
                 }

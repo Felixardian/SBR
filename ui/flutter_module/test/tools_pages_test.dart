@@ -50,7 +50,7 @@ void main() {
         case 'settings.snapshot':
           return {'schemaVersion': 1, 'settings': {}};
         case 'theme.snapshot':
-          return {'mode': 'system', 'monet': false, 'pureBlack': false, 'accentIndex': 0, 'blurEnabled': true, 'topBarStyle': 'liquid', 'bottomBarStyle': 'liquid', 'switchStyle': 'normal', 'haptic': 1};
+          return {'accentIndex': 0, 'colorStyle': 'vivid'};
         case 'connections.start':
         case 'connections.stop':
         case 'logs.start':

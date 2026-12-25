@@ -7,8 +7,6 @@ import org.json.JSONObject
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
-import java.util.zip.ZipEntry
-import java.util.zip.ZipOutputStream
 
 /**
  * libbox entry points shimmed over the Rust kernel.
@@ -136,13 +134,7 @@ object Libbox {
         return root.toString()
     }
 
-    fun promoteOOMDraft() {
-        Log.d(TAG, "promoteOOMDraft: Rust 测试包无 OOM 报告草稿，忽略")
-    }
 
-    fun discardPowerReportDraft() {
-        Log.d(TAG, "discardPowerReportDraft: Rust 测试包无功耗报告草稿，忽略")
-    }
 
     fun formatBytes(bytes: Long): String {
         if (bytes < 1024) return "$bytes B"
@@ -202,21 +194,6 @@ object Libbox {
         2 -> "地址相关"
         3 -> "地址与端口相关"
         else -> "未知($code)"
-    }
-
-    fun createZipArchive(sourceDir: String, destination: String, useAgeEncryption: Boolean) {
-        if (useAgeEncryption) unsupported("报告 age 加密打包（可改用未加密 zip）")
-        val source = File(sourceDir)
-        val target = File(destination)
-        target.parentFile?.mkdirs()
-        ZipOutputStream(target.outputStream().buffered()).use { zip ->
-            source.walkTopDown().filter { it.isFile }.forEach { file ->
-                val name = file.relativeTo(source).path
-                zip.putNextEntry(ZipEntry(name))
-                file.inputStream().use { it.copyTo(zip) }
-                zip.closeEntry()
-            }
-        }
     }
 
     /**
@@ -410,39 +387,6 @@ object Libbox {
         destinationPort: Int,
     ): ConnectionOwner = unsupported("旧版 Android 连接归属查询（findConnectionOwner）")
 
-    fun openNativePipeSession(
-        shell: String,
-        homeDir: String,
-        args: StringIterator,
-        environ: StringIterator,
-        uid: Int,
-        gid: Int,
-        groups: Int32Iterator?,
-    ): ShellSession = unsupported("原生 shell 会话（openNativePipeSession）")
-
-    fun openNativeShellSession(
-        shell: String,
-        homeDir: String,
-        args: StringIterator,
-        environ: StringIterator,
-        term: String?,
-        rows: Int,
-        cols: Int,
-        uid: Int,
-        gid: Int,
-        groups: Int32Iterator?,
-    ): ShellSession = unsupported("原生 shell 会话（openNativeShellSession）")
-
-    fun subscribeNeighborTable(listener: NeighborUpdateListener): NeighborSubscription =
-        unsupported("邻居表订阅（subscribeNeighborTable）")
-
-    fun newBridgeService(options: BridgeOptions): BridgeSession =
-        unsupported("bridge 服务（newBridgeService）")
-
-    fun newAutoRedirectService(options: ByteArray, handler: AutoRedirectHandler): AutoRedirectSession =
-        unsupported("auto-redirect 服务（newAutoRedirectService）")
-
-    /** Strips // and /* */ JSONC comments outside string literals. */
     internal fun stripJsonComments(input: String): String {
         val out = StringBuilder(input.length)
         var i = 0

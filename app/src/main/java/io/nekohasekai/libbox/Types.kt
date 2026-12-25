@@ -61,10 +61,6 @@ interface NetworkInterfaceIterator {
     fun next(): NetworkInterface
 }
 
-interface NeighborEntryIterator {
-    fun hasNext(): Boolean
-    fun next(): NeighborEntry
-}
 
 interface RoutePrefixIterator {
     fun hasNext(): Boolean
@@ -112,10 +108,6 @@ class SetupOptions {
     var crashReportSource: String = ""
     var appVersion: String = ""
     var appMarketingVersion: String = ""
-    var oomKillerEnabled: Boolean = false
-    var oomKillerDisabled: Boolean = false
-    var oomMemoryLimit: Long = 0
-    var powerReportEnabled: Boolean = false
     var platformMetadata: String = ""
 }
 
@@ -171,12 +163,6 @@ class ConnectionOwner {
     fun androidPackageNames(): List<String> = packageNames
 }
 
-class PlatformUser {
-    var username: String = ""
-    var uid: Int = 0
-    var gid: Int = 0
-    var homeDir: String = ""
-}
 
 class NetworkInterface {
     var index: Int = 0
@@ -191,11 +177,6 @@ class NetworkInterface {
     var metered: Boolean = false
 }
 
-class NeighborEntry {
-    var address: String = ""
-    var macAddress: String = ""
-    var hostname: String = ""
-}
 
 class RoutePrefix internal constructor(private val address: String, private val prefix: Int) {
     fun address(): String = address
@@ -248,14 +229,6 @@ class TunOptions internal constructor(
     }
 }
 
-class BridgeOptions {
-    var bridgeName: String = ""
-    var mtu: Int = 0
-    var inet4Port: String = ""
-    var inet6Port: String = ""
-    var ruleIndex: Int = 0
-    var routeTable: Int = 0
-}
 
 // ------------------------------------------------------------------
 // Command stream model types
@@ -378,13 +351,7 @@ interface InterfaceUpdateListener {
     fun updateDefaultInterface(interfaceName: String, interfaceIndex: Int, isExpensive: Boolean, isConstrained: Boolean)
 }
 
-interface NeighborUpdateListener {
-    fun updateNeighborTable(entries: NeighborEntryIterator?)
-}
 
-interface NeighborSubscription {
-    fun close()
-}
 
 interface ExchangeContext {
     fun onCancel(handler: () -> Unit)
@@ -400,39 +367,15 @@ interface LocalDNSTransport {
     fun lookup(ctx: ExchangeContext, network: String, domain: String)
 }
 
-interface ShellSession {
-    fun masterFD(): Int
-    fun resize(rows: Int, cols: Int)
-    fun signal(signal: Int)
-    fun waitExit(): Int
-    fun close()
-}
 
-interface BridgeSession {
-    fun fileDescriptor(): Int
-    fun name(): String
-    fun inet6Active(): Boolean
-    fun setEgress(interfaceName: String?)
-    fun close()
-}
 
-interface AutoRedirectHandler {
-    fun judgeFlowFileDescriptor(): Int
-    fun writeLog(level: Int, message: String?)
-    fun redirectListenerFileDescriptor(): Int
-    fun routeAddressSetFileDescriptor(): Int
-}
 
-interface AutoRedirectSession {
-    fun close()
-    fun updateRouteAddressSet()
-}
 
 /**
  * The client's platform implementation (VPNService/ProxyService via
  * PlatformInterfaceWrapper). Only the subset the Rust kernel calls
- * through PlatformCallbacks is wired; the rest keeps compiling and
- * is never invoked by the shim.
+ * through PlatformCallbacks is declared; the former shell/bridge/
+ * auto-redirect/neighbor surface was removed (kernel never called it).
  */
 interface PlatformInterface {
     fun usePlatformAutoDetectInterfaceControl(): Boolean
@@ -455,29 +398,8 @@ interface PlatformInterface {
     fun clearDNSCache()
     fun readWIFIState(): WIFIState?
     fun localDNSTransport(): LocalDNSTransport?
-    fun startNeighborMonitor(listener: NeighborUpdateListener?)
-    fun closeNeighborMonitor(listener: NeighborUpdateListener?)
-    fun usePlatformShell(): Boolean
-    fun checkPlatformShell()
-    fun openShellSession(
-        user: PlatformUser?,
-        command: String?,
-        environ: StringIterator?,
-        term: String?,
-        rows: Int,
-        cols: Int,
-    ): ShellSession
-
     fun readSystemSSHHostKey(): String
-    fun lookupSFTPServer(): String
     fun tailscaleHostname(): String
-    fun usePlatformBridge(): Boolean
-    fun createBridge(options: BridgeOptions?): BridgeSession
-    fun usePlatformAutoRedirect(): Boolean
-    fun createAutoRedirectListener(inet6: Boolean): Int
-    fun createAutoRedirect(options: ByteArray?, handler: AutoRedirectHandler?): AutoRedirectSession
-    fun lookupUser(username: String?): PlatformUser
-    fun registerMyInterface(name: String?)
     fun sendNotification(notification: Notification)
     fun cancelNotification(identifier: String, typeID: Int)
 }

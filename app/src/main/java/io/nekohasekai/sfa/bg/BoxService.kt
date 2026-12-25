@@ -19,7 +19,6 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.MutableLiveData
 import io.nekohasekai.libbox.CommandServer
 import io.nekohasekai.libbox.CommandServerHandler
-import io.nekohasekai.libbox.Libbox
 import io.nekohasekai.libbox.Notification
 import io.nekohasekai.libbox.OverrideOptions
 import io.nekohasekai.libbox.PlatformInterface
@@ -287,8 +286,6 @@ class BoxService(private val service: Service, private val platformInterface: Pl
         }
 
     private fun startCommandServer() {
-        Libbox.promoteOOMDraft()
-        Libbox.discardPowerReportDraft()
         val commandServer = CommandServer(this, platformInterface)
         commandServer.start()
         this.commandServer = commandServer
@@ -667,8 +664,6 @@ class BoxService(private val service: Service, private val platformInterface: Pl
                     }
                 }
             }
-            runCatching { Libbox.discardPowerReportDraft() }
-            runCatching { PowerReportManager.refresh() }
             Settings.startedByUser = false
             runCatching { Settings.dataStore.flush() }.onFailure { Log.e(TAG, "Unable to persist stopped state", it) }
             } catch (error: Throwable) {

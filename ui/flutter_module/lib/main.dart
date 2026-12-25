@@ -100,7 +100,6 @@ class _SbrHomePageState extends State<SbrHomePage>
   bool _profileDocumentSaving = false;
   Object? _profileDocumentError;
   WireMap? _routeRuleMetadata;
-  WireMap? _themeSettings;
   WireMap? _dnsRuleMetadata;
   List<SbrLogSummary> _visibleLogs = const [];
 

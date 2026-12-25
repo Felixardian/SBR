@@ -1,6 +1,7 @@
 package io.nekohasekai.sfa.flutter
 
 import android.content.Context
+import io.nekohasekai.sfa.bg.CrashReportManager
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -72,6 +73,9 @@ object ClientLog {
                     if (text.isNotBlank()) out.add(mapOf("name" to report.name, "text" to text))
                 }
         }
+        // Viewing the list counts as reading: clear the unread gate
+        // that otherwise skips boot auto-start forever.
+        CrashReportManager.markAllAsRead()
         // Pending native/JVM crash files not yet archived.
         for (name in listOf("crash.log", "CrashReport-JVM.log")) {
             val f = File(context.filesDir, name)
