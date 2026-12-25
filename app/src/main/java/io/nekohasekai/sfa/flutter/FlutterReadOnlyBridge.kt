@@ -7,6 +7,8 @@ import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import io.nekohasekai.libbox.Libbox
+import io.nekohasekai.sfa.backend.base.GlobalEventBus
+import io.nekohasekai.sfa.backend.base.UiEvent
 import io.nekohasekai.sfa.backend.dashboard.groups.GroupsViewModel
 import io.nekohasekai.sfa.backend.connections.ConnectionsViewModel
 import io.nekohasekai.sfa.backend.log.LogViewModel
@@ -60,6 +62,11 @@ internal class FlutterReadOnlyBridge(
     private val sequence = AtomicLong(0)
     @Volatile private var eventSink: EventChannel.EventSink? = null
     private val pendingExternalEvents = mutableListOf<Map<String, String?>>()
+    // Backend errors (GlobalEventBus) that arrived before the
+    // Dart side subscribed; flushed on listen so they are not
+    // lost like they were when the bus had zero collectors.
+    private val pendingGlobalErrors = mutableListOf<String>()
+    private var globalErrorJob: Job? = null
     private val warpProfiles = BoxWarpProfiles(applySelected = { recover -> host.applyProfile(recover = recover) })
     private val warp = BoxWarp(prepare = warpProfiles::prepare, commit = warpProfiles::commit)
     private val ruleMetadata = FlutterRuleMetadata(context, profiles)
@@ -90,12 +97,39 @@ internal class FlutterReadOnlyBridge(
 
     init {
         methods.setMethodCallHandler(::handleMethodCall)
+        // GlobalEventBus previously had zero collectors: STUN,
+        // Tailscale and remote-control failures emitted into it
+        // and vanished. Forward every error to Dart as a
+        // global.error event (shown as a SnackBar there),
+        // queueing while no Dart listener is attached.
+        globalErrorJob = scope.launch {
+            GlobalEventBus.events.collect { event ->
+                when (event) {
+                    is UiEvent.ErrorMessage -> {
+                        val message = event.message.trim()
+                        if (message.isEmpty()) return@collect
+                        if (eventSink == null) {
+                            synchronized(pendingGlobalErrors) {
+                                if (pendingGlobalErrors.size < MAX_PENDING_GLOBAL_ERRORS) {
+                                    pendingGlobalErrors.add(message)
+                                }
+                            }
+                        } else {
+                            emitEvent("global.error", mapOf("message" to message))
+                        }
+                    }
+                }
+            }
+        }
         events.setStreamHandler(object : EventChannel.StreamHandler {
             override fun onListen(arguments: Any?, sink: EventChannel.EventSink) {
                 eventSink = sink
                 (pendingExternalImports() + synchronized(pendingExternalEvents) {
                     pendingExternalEvents.toList().also { pendingExternalEvents.clear() }
                 }).forEach(::enqueueExternalImport)
+                synchronized(pendingGlobalErrors) {
+                    pendingGlobalErrors.toList().also { pendingGlobalErrors.clear() }
+                }.forEach { message -> emitEvent("global.error", mapOf("message" to message)) }
                 runtimeSubscriptions.onListen()
             }
 
@@ -254,6 +288,8 @@ internal class FlutterReadOnlyBridge(
     }
 
     override fun close() {
+        globalErrorJob?.cancel()
+        globalErrorJob = null
         eventSink = null
         runtimeSubscriptions.close()
         remoteBridge.close()
@@ -266,6 +302,7 @@ internal class FlutterReadOnlyBridge(
     }
 
     companion object {
+        private const val MAX_PENDING_GLOBAL_ERRORS = 10
         const val SCHEMA_VERSION = FlutterWireFormat.SCHEMA_VERSION
         const val METHOD_CHANNEL = "sbr/host.v1"
         const val EVENT_CHANNEL = "sbr/events.v1"

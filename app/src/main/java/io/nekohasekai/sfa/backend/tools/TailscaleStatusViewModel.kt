@@ -109,11 +109,14 @@ class TailscaleStatusViewModel : BaseViewModel<TailscaleStatusState>() {
                         }
                     })
                 statusSubscription.store(token, session)
-            } catch (_: Exception) {
+            } catch (error: Exception) {
+                // Was silently swallowed: the page just went empty.
+                // Surface it through the (now collected) global bus.
                 viewModelScope.launch {
                     updateState {
                         copy(endpoints = emptyList(), isSubscribed = false, hasUpdate = false, supportsReauthenticate = false)
                     }
+                    sendError(error)
                 }
             }
         }

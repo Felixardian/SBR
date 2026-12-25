@@ -394,6 +394,17 @@ class _SbrHomePageState extends State<SbrHomePage>
 
   void _applyEvent(SbrBridgeEvent event) {
     if (!_sequenceGate.accept(event) || !mounted) return;
+    // Backend errors (STUN/Tailscale/remote via GlobalEventBus)
+    // must show even before the first home snapshot lands.
+    if (event.name == 'global.error') {
+      final message = event.payload['message'];
+      if (message is String && message.trim().isNotEmpty) {
+        material.ScaffoldMessenger.of(context).showSnackBar(
+          material.SnackBar(content: Text(message.trim())),
+        );
+      }
+      return;
+    }
     final current = _snapshot;
     if (current == null) return;
     try {

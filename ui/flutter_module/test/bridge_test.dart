@@ -686,7 +686,7 @@ void main() {
       }),
       throwsFormatException,
     );
-    for (final name in ['remote.snapshot', 'stun.snapshot', 'tailscale.snapshot']) {
+    for (final name in ['remote.snapshot', 'stun.snapshot', 'tailscale.snapshot', 'global.error']) {
       final event = SbrBridgeEvent.fromWire({
         'schemaVersion': 1, 'sequence': 2, 'event': name,
         'payload': <String, Object?>{'schemaVersion': 1},

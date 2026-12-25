@@ -6,6 +6,10 @@ import kotlinx.coroutines.flow.asSharedFlow
 
 /**
  * Backend errors observed by the Flutter host.
+ *
+ * Collected by FlutterReadOnlyBridge and forwarded to Dart as
+ * `global.error` events (SnackBar). Emitters: BaseViewModel
+ * sendError (STUN/Tailscale) and RemoteControlManager.
  */
 object GlobalEventBus {
     private val _events =

@@ -582,7 +582,7 @@ class SbrBridgeEvent {
     final map = _wireMap(value, 'event');
     _checkSchema(map);
     final name = _string(map['event'], 'event');
-    if (!const {'runtime.status', 'groups.snapshot', 'profile.selection', 'connections.snapshot', 'logs.snapshot', 'remote.snapshot', 'stun.snapshot', 'tailscale.snapshot', 'external.import'}
+    if (!const {'runtime.status', 'groups.snapshot', 'profile.selection', 'connections.snapshot', 'logs.snapshot', 'remote.snapshot', 'stun.snapshot', 'tailscale.snapshot', 'external.import', 'global.error'}
         .contains(name)) {
       throw FormatException('Unknown bridge event: $name');
     }
