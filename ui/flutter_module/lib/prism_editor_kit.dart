@@ -37,6 +37,74 @@ prism.ColorStyle sbrColorStyleFromName(String? name) => switch (name) {
       _ => prism.ColorStyle.vivid,
     };
 
+/// Design tokens: the single source for spacing/type/radius/motion.
+/// Pages reference these instead of scattering literals, so the
+/// whole app stays on one rhythm (4pt spacing grid, one type scale).
+abstract final class SbrTokens {
+  // Spacing (4pt grid)
+  static const double space4 = 4;
+  static const double space8 = 8;
+  static const double space12 = 12;
+  static const double space16 = 16;
+  static const double space20 = 20;
+  static const double space24 = 24;
+  static const double space28 = 28;
+  static const double pageMargin = 16;
+  // Type scale
+  static const double typeDisplay = 34;
+  static const double typePageTitle = 24;
+  static const double typeGroupTitle = 17;
+  static const double typeRowTitle = 16;
+  static const double typeBody = 15;
+  static const double typeSecondary = 13;
+  static const double typeCaption = 12;
+  static const double typeMicro = 11;
+  static const FontWeight weightRegular = FontWeight.w400;
+  static const FontWeight weightSemibold = FontWeight.w600;
+  static const FontWeight weightBold = FontWeight.w700;
+  // Radius
+  static const double radiusCard = 16;
+  static const double radiusInset = 12;
+  static const double radiusIcon = 8;
+  static const double radiusPill = 999;
+  // Icon sizes
+  static const double iconRow = 18;
+  static const double iconHeader = 20;
+  static const double iconFeature = 22;
+  // Motion
+  static const Duration motionFast = Duration(milliseconds: 200);
+  static const Curve motionCurve = Curves.easeOut;
+}
+
+/// Semantic palette (icon blocks, status): named colours with dark
+/// variants, resolved through the active colour style so
+/// monochrome greys them and dark mode lightens them. Pages pass
+/// the base colour; never scatter raw hex for semantics.
+abstract final class SbrSemantic {
+  static const Color blue = Color(0xFF0066CC);
+  static const Color purple = Color(0xFF8E2FB8);
+  static const Color green = Color(0xFF1E7A34);
+  static const Color orange = Color(0xFFB25E00);
+  static const Color red = Color(0xFFD70015);
+  static const Color teal = Color(0xFF007A75);
+  static const Color grey = Color(0xFF636366);
+
+  static Color resolve(Color base, Brightness brightness) {
+    var color = base;
+    if (sbrColorStyle.value == prism.ColorStyle.monochrome) {
+      final l = color.computeLuminance();
+      final v = (90 + l * 110).round().clamp(0, 255);
+      color = Color.fromARGB(255, v, v, v);
+    } else if (sbrColorStyle.value == prism.ColorStyle.soft) {
+      color = Color.lerp(color, const Color(0xFF808080), 0.30)!;
+    }
+    if (brightness == Brightness.dark) {
+      color = Color.lerp(color, const Color(0xFFFFFFFF), 0.22)!;
+    }
+    return color;
+  }
+}
+
 /// Seed adjusted per style: soft desaturates, monochrome greys.
 Color _sbrStyleSeed(Color seed, prism.ColorStyle style) => switch (style) {
       prism.ColorStyle.soft => Color.lerp(seed, const Color(0xFF808080), 0.45)!,
