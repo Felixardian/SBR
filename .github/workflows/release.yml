@@ -107,7 +107,7 @@ jobs:
           apk=$(find app/build/outputs/apk -name "*arm64-v8a*.apk" | head -1); test -n "$apk"
           echo "APK: $apk"
           case "$version" in *rusttest*) ;; *) echo "::error::version $version is not a rusttest version; refusing to publish"; exit 1;; esac
-          gh release create "v$version" "$apk" --repo "$GITHUB_REPOSITORY" --title "SBR Rust 测试 $version" --draft --notes "Prism UI 版 $version（applicationId com.sbr.box.rusttest，可覆盖旧版，同签名）。内核 netlab-core @24fcedb。.52 紧急修复 .51 打不开：main() 在 binding 初始化前访问 PaintingBinding.instance 崩溃，改 ensureInitialized 后再封顶 ImageCache，加启动回归测试。图形内存治理：ImageCache封顶16MB/128、图标96px解码+双LRU、内存压力清缓存、MLKit懒初始化。内存信息页照FlClash重做（总计+红曲线+诊断展开+脚本与网络/进程内存分组，内核真实统计，估算标注，未提供显式），扫帚清理真功能（图标/ImageCache/日志/内核可释放缓存，前后对比）。连接页应用图标修复（内核导出四元组+包名，宿主UID解析）。流量排行修复（应用排行真数据）、时段图只留柱状+稀疏横轴、返回按钮不被状态栏裁切。draft 需登录 GitHub 下载。" || gh release upload "v$version" "$apk" --repo "$GITHUB_REPOSITORY" --clobber
+          gh release create "v$version" "$apk" --repo "$GITHUB_REPOSITORY" --title "SBR Rust 测试 $version" --draft --notes "Prism UI 版 $version（applicationId com.sbr.box.rusttest，可覆盖旧版，同签名）。内核 netlab-core @8eef00b：官方 1.15.0-beta.6 + reF1nd 扩展对齐、uTLS 指纹目录、FakeIP durable lease（group commit+所有权+恢复屏障）、cache_file P1（目录 fsync/meta 回退/Go bbolt 互读）、tor 数据阶段修复、实现细节 6 处修复。重要：配置 match_only 必须改 route_only（行为不变，旧写法严格报错）。客户端：单 Flutter 引擎修复 Graphics 冷启动 300+MB、启动闪退修复、保活（电池豁免引导/START_STICKY 自恢复/状态对账）、节点可视化编辑（添加设置项模式）、UI 一致性打磨 5 批。draft 需登录 GitHub 下载。" || gh release upload "v$version" "$apk" --repo "$GITHUB_REPOSITORY" --clobber
       - name: Remove signing key
         if: always()
         run: rm -f app/release.keystore
