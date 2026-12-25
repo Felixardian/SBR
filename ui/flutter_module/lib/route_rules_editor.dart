@@ -380,7 +380,7 @@ class _RouteRulesEditorState extends State<RouteRulesEditor> {
     final colors = prism.Theme.of(context).colorScheme;
     final objectCount = _rules.whereType<Map>().length;
     return ListView(
-      padding: const EdgeInsets.fromLTRB(18, 4, 18, 28),
+      padding: const EdgeInsets.fromLTRB(16, 4, 16, 28),
       children: [
         Row(
           children: [

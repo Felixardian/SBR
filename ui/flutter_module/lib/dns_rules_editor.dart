@@ -359,7 +359,7 @@ class _DnsRulesEditorState extends State<DnsRulesEditor> {
   Widget build(BuildContext context) {
     final entries = objectRules;
     return ListView(
-      padding: const EdgeInsets.fromLTRB(18, 4, 18, 28),
+      padding: const EdgeInsets.fromLTRB(16, 4, 16, 28),
       children: [
         Row(
           children: [

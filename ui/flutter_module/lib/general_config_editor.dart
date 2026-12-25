@@ -110,7 +110,7 @@ class _GeneralConfigEditorState extends State<GeneralConfigEditor> {
     if (currentMode.isNotEmpty) modes.add(currentMode);
     return ListView(
       key: const PageStorageKey('prism-general-editor'),
-      padding: const EdgeInsets.fromLTRB(18, 6, 18, 28),
+      padding: const EdgeInsets.fromLTRB(16, 6, 16, 28),
       children: [
         EditorGroup(title: '日志', rows: [
           enumField('日志级别', 'log.level', const ['panic', 'fatal', 'error', 'warn', 'info', 'debug', 'trace']),

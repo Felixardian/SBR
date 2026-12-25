@@ -203,7 +203,7 @@ class _TopLevelSectionEditorState extends State<TopLevelSectionEditor> {
     if (!widget.isList) {
       final value = _root[widget.section];
       return ListView(
-        padding: const EdgeInsets.fromLTRB(18, 4, 18, 28),
+        padding: const EdgeInsets.fromLTRB(16, 4, 16, 28),
         children: [
           EditorGroup(
             title: widget.title,
@@ -258,7 +258,7 @@ class _TopLevelSectionEditorState extends State<TopLevelSectionEditor> {
     }
     final items = _items;
     return ListView(
-      padding: const EdgeInsets.fromLTRB(18, 4, 18, 28),
+      padding: const EdgeInsets.fromLTRB(16, 4, 16, 28),
       children: [
         Row(
           children: [

@@ -64,7 +64,6 @@ extension _SbrMorePage on _SbrHomePageState {
     return _PressRow(onTap: onTap, child: row);
   }
 
-  /// Icon row: 30dp coloured squircle icon, label, right value.
   Widget _iconRow(
     dynamic colors,
     IconData icon,
@@ -73,91 +72,22 @@ extension _SbrMorePage on _SbrHomePageState {
     String value = '',
     bool blueLabel = false,
     VoidCallback? onTap,
-  }) {
-    final row = ListRow(
-      padding: const EdgeInsets.symmetric(horizontal: 16),
-      minHeight: 52,
-      minVerticalPadding: 11,
-      leading: Container(
-        width: 30,
-        height: 30,
-        decoration: BoxDecoration(
-          color: tint,
-          borderRadius: BorderRadius.circular(8),
-        ),
-        child: Icon(icon, color: material.Colors.white, size: 18),
-      ),
-      horizontalTitleGap: 12,
-      title: Text(
-        label,
-        maxLines: 1,
-        overflow: TextOverflow.ellipsis,
-        style: TextStyle(
-          color: blueLabel ? colors.primary : colors.onSurface,
-          fontSize: 16,
-        ),
-      ),
-      trailing: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          if (value.isNotEmpty)
-            Flexible(
-              child: Text(
-                value,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                textAlign: TextAlign.end,
-                style: TextStyle(color: colors.onSurfaceVariant, fontSize: 16),
-              ),
-            ),
-          Text(
-            ' ›',
-            style: TextStyle(color: colors.onSurfaceVariant, fontSize: 18),
-          ),
-        ],
-      ),
-    );
-    return _PressRow(onTap: onTap, child: row);
-  }
+  }) =>
+      SbrIconRow(
+        icon: icon,
+        tint: tint,
+        label: label,
+        value: value,
+        blueLabel: blueLabel,
+        onTap: onTap,
+      );
 
   /// Grouped card built row by row from prism Cards: each row is a
   /// real press surface (ink highlight, 200ms fastOutSlowIn like
   /// FlClash/prism motion) with squircle corners only on the outer
   /// edges, hairlines between. No hand-drawn container/ink.
-  Widget _groupCard({double hairlineInset = 16, required List<Widget> rows}) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        for (var i = 0; i < rows.length; i++) ...[
-          if (i > 0)
-            // Not a Card: its 40dp minimum would band the group.
-            Builder(
-              builder: (context) => Container(
-                color: Theme.of(context).colorScheme.surfaceBright,
-                child: _hairline(hairlineInset),
-              ),
-            ),
-          Builder(
-            builder: (context) {
-              final row = rows[i];
-              final onTap = row is _PressRow ? row.onTap : null;
-              final child = row is _PressRow ? row.child : row;
-              return Card(
-                inert: onTap == null,
-                onPressed: onTap,
-                shape: AppShape.vertical(
-                  top: i == 0 ? 16 : 0,
-                  bottom: i == rows.length - 1 ? 16 : 0,
-                ),
-                padding: EdgeInsets.zero,
-                child: child,
-              );
-            },
-          ),
-        ],
-      ],
-    );
-  }
+  Widget _groupCard({double hairlineInset = 16, required List<Widget> rows}) =>
+      SbrGroupCard(hairlineInset: hairlineInset, rows: rows);
 
   Widget _backRow(dynamic colors, {VoidCallback? onTap}) => Align(
     alignment: Alignment.centerLeft,
@@ -1184,21 +1114,9 @@ extension _SbrMorePage on _SbrHomePageState {
     );
   }
 
-  Widget _emptyPanel(String message, dynamic colors) => Card(
-    inert: true,
-    radius: 16,
-    padding: const EdgeInsets.all(18),
-    child: Text(message, style: TextStyle(color: colors.onSurfaceVariant)),
-  );
+  Widget _emptyPanel(String message, dynamic colors) =>
+      SbrEmptyPanel(message: message);
 
 }
 
-/// Marks a grouped row's press action; _groupCard turns it into a
-/// prism Card press surface with the right outer corners.
-class _PressRow extends StatelessWidget {
-  const _PressRow({required this.onTap, required this.child});
-  final VoidCallback? onTap;
-  final Widget child;
-  @override
-  Widget build(BuildContext context) => child;
-}
+typedef _PressRow = SbrPressRow;

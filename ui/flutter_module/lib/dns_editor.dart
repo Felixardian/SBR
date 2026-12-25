@@ -364,7 +364,7 @@ class _DnsConfigEditorState extends State<DnsConfigEditor> {
         .where((tag) => tag.isNotEmpty)
         .toList();
     return ListView(
-      padding: const EdgeInsets.fromLTRB(18, 8, 18, 28),
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 28),
       children: [
         EditorGroup(
           title: 'DNS 服务器',

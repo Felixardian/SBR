@@ -1097,7 +1097,7 @@ class _InboundsEditorState extends State<InboundsEditor> {
     ];
     final colors = prism.Theme.of(context).colorScheme;
     return ListView(
-      padding: const EdgeInsets.fromLTRB(18, 4, 18, 28),
+      padding: const EdgeInsets.fromLTRB(16, 4, 16, 28),
       children: [
         Row(
           children: [

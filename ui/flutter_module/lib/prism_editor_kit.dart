@@ -270,13 +270,13 @@ class EditorFullScreenPage extends StatelessWidget {
               PrismPageHeader(title: title, onBack: back),
               Expanded(
                 child: SingleChildScrollView(
-                  padding: const EdgeInsets.fromLTRB(18, 6, 18, 18),
+                  padding: const EdgeInsets.fromLTRB(16, 6, 16, 18),
                   child: body ?? const SizedBox.shrink(),
                 ),
               ),
               if (actions != null && actions!.isNotEmpty)
                 Padding(
-                  padding: const EdgeInsets.fromLTRB(18, 8, 18, 16),
+                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
                   child: Row(
                     children: [
                       for (var i = 0; i < actions!.length; i++) ...[
@@ -408,6 +408,143 @@ class PrismPageHeader extends StatelessWidget {
           if (trailing != null) trailing!,
         ],
       ),
+    );
+  }
+}
+
+
+/// Marks a grouped row's press action; [SbrGroupCard] turns it into
+/// a prism Card press surface with the right outer corners.
+class SbrPressRow extends StatelessWidget {
+  const SbrPressRow({super.key, required this.onTap, required this.child});
+  final VoidCallback? onTap;
+  final Widget child;
+  @override
+  Widget build(BuildContext context) => child;
+}
+
+/// Pressable grouped card (home/tools/profiles/proxy): each row is
+/// a real prism Card press surface, squircle corners only on outer
+/// edges, hairlines between. Editor pages use [EditorGroup] (inert
+/// cards, rows own taps); both share tokens so they read as one set.
+class SbrGroupCard extends StatelessWidget {
+  const SbrGroupCard({super.key, this.hairlineInset = 16, required this.rows});
+  final double hairlineInset;
+  final List<Widget> rows;
+  @override
+  Widget build(BuildContext context) {
+    final colors = prism.Theme.of(context).colorScheme;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        for (var i = 0; i < rows.length; i++) ...[
+          if (i > 0)
+            Container(
+              color: colors.surfaceBright,
+              child: Padding(
+                padding: EdgeInsets.only(left: hairlineInset),
+                child: const prism.Divider(height: 1),
+              ),
+            ),
+          Builder(builder: (context) {
+            final row = rows[i];
+            final onTap = row is SbrPressRow ? row.onTap : null;
+            final child = row is SbrPressRow ? row.child : row;
+            return prism.Card(
+              inert: onTap == null,
+              onPressed: onTap,
+              shape: prism.AppShape.vertical(
+                top: i == 0 ? SbrTokens.radiusCard : 0,
+                bottom: i == rows.length - 1 ? SbrTokens.radiusCard : 0,
+              ),
+              padding: EdgeInsets.zero,
+              child: child,
+            );
+          }),
+        ],
+      ],
+    );
+  }
+}
+
+/// Icon row: 30dp semantic squircle icon, label, right value,
+/// chevron. Tint resolves through [SbrSemantic] (dark/monochrome).
+class SbrIconRow extends StatelessWidget {
+  const SbrIconRow({
+    super.key,
+    required this.icon,
+    required this.tint,
+    required this.label,
+    this.value = '',
+    this.blueLabel = false,
+    this.onTap,
+  });
+  final IconData icon;
+  final Color tint;
+  final String label;
+  final String value;
+  final bool blueLabel;
+  final VoidCallback? onTap;
+  @override
+  Widget build(BuildContext context) {
+    final colors = prism.Theme.of(context).colorScheme;
+    final row = prism.ListRow(
+      padding: const EdgeInsets.symmetric(horizontal: SbrTokens.pageMargin),
+      minHeight: 52,
+      minVerticalPadding: 11,
+      leading: Container(
+        width: 30,
+        height: 30,
+        decoration: BoxDecoration(
+          color: SbrSemantic.resolve(tint, colors.brightness),
+          borderRadius: BorderRadius.circular(SbrTokens.radiusIcon),
+        ),
+        child: Icon(icon,
+            color: const Color(0xFFFFFFFF), size: SbrTokens.iconRow),
+      ),
+      horizontalTitleGap: SbrTokens.space12,
+      title: Text(label,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(
+              color: blueLabel ? colors.primary : colors.onSurface,
+              fontSize: SbrTokens.typeRowTitle)),
+      trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+        if (value.isNotEmpty)
+          Flexible(
+            child: Text(value,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                textAlign: TextAlign.end,
+                style: TextStyle(
+                    color: colors.onSurfaceVariant,
+                    fontSize: SbrTokens.typeRowTitle)),
+          ),
+        Text(' ›',
+            style: TextStyle(
+                color: colors.onSurfaceVariant,
+                fontSize: SbrTokens.typeGroupTitle)),
+      ]),
+    );
+    return SbrPressRow(onTap: onTap, child: row);
+  }
+}
+
+/// Unified empty/loading panel: one card, body type, page margin.
+class SbrEmptyPanel extends StatelessWidget {
+  const SbrEmptyPanel({super.key, required this.message});
+  final String message;
+  @override
+  Widget build(BuildContext context) {
+    final colors = prism.Theme.of(context).colorScheme;
+    return prism.Card(
+      inert: true,
+      radius: SbrTokens.radiusCard,
+      padding: const EdgeInsets.all(SbrTokens.pageMargin),
+      child: Text(message,
+          style: TextStyle(
+              color: colors.onSurfaceVariant,
+              fontSize: SbrTokens.typeBody)),
     );
   }
 }
