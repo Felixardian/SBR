@@ -224,11 +224,14 @@ List<_F> _tlsFields({String family = 'tcp'}) {
       ),
     if (!quic && !shadow)
       _b(_tlsG, 'tls.disable_sni', '不发送 SNI', adv: true, when: _tlsOn),
+    // TLS 1.0/1.1 were removed from the kernel (explicit start
+    // error); only offer 1.2/1.3. An existing 1.0/1.1 value is
+    // shown as-is with a warning, never silently rewritten.
     _s(
       _tlsG,
       'tls.min_version',
       '最低版本',
-      const ['', '1.0', '1.1', '1.2', '1.3'],
+      const ['', '1.2', '1.3'],
       adv: true,
       when: _tlsOn,
     ),
@@ -236,7 +239,7 @@ List<_F> _tlsFields({String family = 'tcp'}) {
       _tlsG,
       'tls.max_version',
       '最高版本',
-      const ['', '1.0', '1.1', '1.2', '1.3'],
+      const ['', '1.2', '1.3'],
       adv: true,
       when: _tlsOn,
     ),
@@ -452,7 +455,13 @@ List<_F> _udpOverTcp() => [
   ], numeric: true),
 ];
 
-/// All node/group types the visual editor supports.
+/// Node types offered when creating a node. Only types the
+/// kernel actually runs on Android: `dns`/`wireguard` outbounds
+/// were removed in sing-box 1.13 (kernel errors explicitly, use
+/// rule actions / a WireGuard endpoint), `bridge` has no Android
+/// backend (explicit start error), and `shadowsocksr` was
+/// removed in sing-box 1.6 — none of them are offered for new
+/// nodes. `pass` (kernel: type+tag only) is offered.
 const nodeEditorTypes = [
   'socks',
   'http',
@@ -468,16 +477,32 @@ const nodeEditorTypes = [
   'shadowtls',
   'snell',
   'cns',
-  'wireguard',
   'ssh',
   'tor',
   'tailcat',
   'direct',
-  'bridge',
   'block',
-  'dns',
+  'pass',
 ];
 const groupEditorTypes = ['selector', 'urltest', 'loadbalance'];
+
+/// Removed/unsupported outbound types that may still exist in a
+/// hand-written config. Their schemas stay so existing entries
+/// remain viewable/editable (with a warning banner), but they
+/// are not offered for new nodes.
+const legacyNodeEditorTypes = ['dns', 'wireguard', 'bridge'];
+
+const _legacyTypeWarnings = {
+  'dns': 'dns 出站已在 sing-box 1.13 移除，内核启动会报错；请改用路由规则 action，或删除此节点。',
+  'wireguard':
+      'wireguard 出站已在 sing-box 1.13 移除，内核启动会报错；请改用 WireGuard endpoint（高级设置 → endpoints）。',
+  'bridge': 'bridge 出站在 Android 没有后端，内核启动会报错；请删除此节点或改用其他类型。',
+};
+
+bool _isKnownNodeType(String type) =>
+    nodeEditorTypes.contains(type) ||
+    groupEditorTypes.contains(type) ||
+    legacyNodeEditorTypes.contains(type);
 
 List<_F> _schemaFor(String type) {
   final base = [_t(_basic, 'tag', '名称')];
@@ -500,7 +525,9 @@ List<_F> _schemaFor(String type) {
         const _F(_dialG, 'domain_resolver', '域名解析器', _Kind.ref),
       ];
     case 'block':
+    case 'pass':
     case 'dns':
+      // Kernel accepts only type+tag for block/pass.
       return base;
     case 'selector':
       return [
@@ -907,7 +934,10 @@ List<_F> _schemaFor(String type) {
         _c(_opt, 'reserved', 'Reserved（逗号分隔数字）', adv: true),
       ];
     default:
-      return [...base, ..._serverFields(), ..._dialFields()];
+      // Unknown type: no visual fields beyond the tag. The
+      // original type and every other field are preserved
+      // verbatim on save; deep editing goes through raw JSON.
+      return base;
   }
 }
 
@@ -918,6 +948,15 @@ List<String> nodeEditorFieldPaths(String type, {bool advanced = false}) =>
     _schemaFor(
       type,
     ).where((f) => f.advanced == advanced).map((f) => f.path).toList();
+
+/// Select options offered for [path] in [type]'s schema
+/// (test-visible), empty when the field is not a select.
+List<String> nodeEditorFieldOptions(String type, String path) {
+  for (final f in _schemaFor(type)) {
+    if (f.path == path) return f.options;
+  }
+  return const [];
+}
 
 Object? _getPath(Map<String, dynamic> map, String path) {
   Object? current = map;
@@ -984,7 +1023,11 @@ Map<String, dynamic> applyNodeFieldValues({
   final schema = _schemaFor(type);
   final schemaPaths = schema.map((f) => f.path).toSet();
   if (original['type'] != type) {
-    for (final other in [...nodeEditorTypes, ...groupEditorTypes]) {
+    for (final other in [
+      ...nodeEditorTypes,
+      ...groupEditorTypes,
+      ...legacyNodeEditorTypes,
+    ]) {
       if (other == type) continue;
       for (final f in _schemaFor(other)) {
         if (!schemaPaths.contains(f.path) && f.path != 'tag') {
@@ -1112,7 +1155,7 @@ Set<String> _requiredPaths(String type) {
   // include tls.enabled.
   return switch (type) {
     'selector' || 'urltest' || 'loadbalance' => {'tag', 'outbounds'},
-    'direct' || 'bridge' || 'block' || 'dns' || 'tor' => {'tag'},
+    'direct' || 'bridge' || 'block' || 'pass' || 'dns' || 'tor' => {'tag'},
     'tailcat' => {'tag', 'server_public_key', 'server_disco_key'},
     'vmess' || 'vless' => {'tag', ...server, 'uuid'},
     'tuic' => {'tag', ...server, 'uuid', 'tls.enabled'},
@@ -1126,7 +1169,8 @@ Set<String> _requiredPaths(String type) {
     'hysteria2' => {'tag', ...server, 'password', 'tls.enabled'},
     'cns' => {'tag', ...server, 'password'},
     'ssh' => {'tag', ...server, 'user', 'password'},
-    _ => {'tag', ...server},
+    // Unknown types: only the tag is visually editable.
+    _ => _isKnownNodeType(type) ? {'tag', ...server} : {'tag'},
   };
 }
 
@@ -1167,8 +1211,12 @@ class _NodeEditorPageState extends State<NodeEditorPage> {
   void initState() {
     super.initState();
     _draft = _deepCopy(widget.initial);
-    _type = _draft['type']?.toString() ?? widget.types.first;
-    if (!widget.types.contains(_type)) _type = widget.types.first;
+    // Keep the original type even when it is not offered for new
+    // nodes (removed dns/wireguard/bridge, or a type this editor
+    // does not know): coercing it to the first picker entry
+    // would silently rewrite the node on save.
+    final initialType = _draft['type']?.toString() ?? '';
+    _type = initialType.isEmpty ? widget.types.first : initialType;
     for (final f in _schemaFor(_type)) {
       if (_hasPath(_draft, f.path)) _added.add(f.path);
     }
@@ -1314,10 +1362,18 @@ class _NodeEditorPageState extends State<NodeEditorPage> {
           }),
         );
       case _Kind.select:
+        final current = _getPath(_draft, field.path)?.toString() ?? '';
         return EditorSelectRow(
           title: field.label,
-          value: _getPath(_draft, field.path)?.toString() ?? '',
-          options: field.options,
+          value: current,
+          // A legacy value no longer offered (e.g. TLS 1.0) stays
+          // visible/selectable as the current value instead of
+          // being silently dropped; saving keeps it unless the
+          // user picks another option.
+          options: [
+            ...field.options,
+            if (current.isNotEmpty && !field.options.contains(current)) current,
+          ],
           onChanged: (v) => setState(() {
             _setPath(
               _draft,
@@ -1564,6 +1620,17 @@ class _NodeEditorPageState extends State<NodeEditorPage> {
     final options = schema
         .where((f) => f.group != _basic && f.group != _auth)
         .toList();
+    final knownType = _isKnownNodeType(_type);
+    final legacyWarning = _legacyTypeWarnings[_type];
+    final tls = _draft['tls'];
+    final legacyTlsVersion =
+        tls is Map &&
+        (const {'1.0', '1.1'}.contains(tls['min_version']?.toString()) ||
+            const {'1.0', '1.1'}.contains(tls['max_version']?.toString()));
+    Widget warning(String message) => Padding(
+      padding: const EdgeInsets.only(top: 12),
+      child: Text(message, style: TextStyle(color: colors.error, fontSize: 13)),
+    );
     return EditorFullScreenPage(
       title: widget.title,
       actions: [
@@ -1582,7 +1649,13 @@ class _NodeEditorPageState extends State<NodeEditorPage> {
               EditorSelectRow(
                 title: '类型',
                 value: _type,
-                options: widget.types,
+                // Current type stays listed even when it is not
+                // offered for new nodes (legacy/unknown), so
+                // opening the editor never rewrites it.
+                options: [
+                  ...widget.types,
+                  if (!widget.types.contains(_type)) _type,
+                ],
                 onChanged: (v) => setState(() {
                   try {
                     _draft = applyNodeFieldValues(
@@ -1606,6 +1679,17 @@ class _NodeEditorPageState extends State<NodeEditorPage> {
               for (final f in basic) _removable(f),
             ],
           ),
+          if (!knownType)
+            warning(
+              '未知类型「$_type」：此编辑器不认识该类型，只能改名称；'
+              '原类型与全部字段保存时原样保留，深层修改请用原始 JSON 编辑。',
+            ),
+          if (legacyWarning != null) warning(legacyWarning),
+          if (legacyTlsVersion)
+            warning(
+              'TLS 最低/最高版本含 1.0/1.1：内核已删除 TLS 1.0/1.1，启动会报错。'
+              '保存不会自动改写，请手动改为 1.2/1.3 或清空。',
+            ),
           if (auth.isNotEmpty)
             EditorGroup(
               title: _auth,
@@ -1615,17 +1699,18 @@ class _NodeEditorPageState extends State<NodeEditorPage> {
             title: _opt,
             rows: [
               for (final f in options) _removable(f),
-              EditorRow(
-                title: '添加设置项',
-                titleColor: colors.primary,
-                subtitle: '传输 / TLS / 链式 detour / 拨号 / 协议专有等可选字段',
-                leading: Icon(
-                  material.Icons.add_circle_outline_rounded,
-                  color: colors.primary,
+              if (knownType)
+                EditorRow(
+                  title: '添加设置项',
+                  titleColor: colors.primary,
+                  subtitle: '传输 / TLS / 链式 detour / 拨号 / 协议专有等可选字段',
+                  leading: Icon(
+                    material.Icons.add_circle_outline_rounded,
+                    color: colors.primary,
+                  ),
+                  chevron: true,
+                  onTap: _pickSetting,
                 ),
-                chevron: true,
-                onTap: _pickSetting,
-              ),
             ],
           ),
           if (_error != null)

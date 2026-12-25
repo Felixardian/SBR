@@ -213,4 +213,75 @@ void main() {
     expect(all('loadbalance'), isNot(contains('tolerance')));
     expect(all('wireguard'), isNot(contains('detour')));
   });
+
+  test('new-node picker drops removed types, offers pass', () {
+    // dns/wireguard outbounds removed in sing-box 1.13, bridge
+    // has no Android backend, shadowsocksr removed in 1.6: the
+    // kernel errors on all of them, so none are offered.
+    for (final t in ['dns', 'wireguard', 'bridge', 'shadowsocksr']) {
+      expect(nodeEditorTypes, isNot(contains(t)), reason: t);
+    }
+    expect(nodeEditorTypes, contains('pass'));
+    // pass is type+tag only in the kernel.
+    expect(nodeEditorFieldPaths('pass'), ['tag']);
+    expect(nodeEditorFieldPaths('pass', advanced: true), isEmpty);
+    final out = applyNodeFieldValues(
+      original: {'type': 'pass', 'tag': 'p'},
+      type: 'pass',
+      values: {'tag': 'p2'},
+    );
+    expect(out, {'type': 'pass', 'tag': 'p2'});
+  });
+
+  test('TLS version options exclude removed 1.0/1.1', () {
+    for (final t in ['vless', 'trojan', 'hysteria2']) {
+      for (final path in ['tls.min_version', 'tls.max_version']) {
+        final options = nodeEditorFieldOptions(t, path);
+        expect(options, containsAll(['1.2', '1.3']), reason: '$t $path');
+        expect(options, isNot(contains('1.0')), reason: '$t $path');
+        expect(options, isNot(contains('1.1')), reason: '$t $path');
+      }
+    }
+    // An existing legacy value is preserved verbatim on save,
+    // not silently rewritten to 1.2.
+    final out = applyNodeFieldValues(
+      original: {
+        'type': 'trojan',
+        'tag': 't',
+        'server': 'x.example',
+        'server_port': 443,
+        'password': 'pw',
+        'tls': {'enabled': true, 'min_version': '1.0'},
+      },
+      type: 'trojan',
+      values: {
+        'tag': 't',
+        'server': 'x.example',
+        'server_port': '443',
+        'password': 'pw',
+        'tls.enabled': true,
+        'tls.min_version': '1.0',
+      },
+    );
+    expect((out['tls'] as Map)['min_version'], '1.0');
+  });
+
+  test('unknown type keeps type and all fields, only tag editable', () {
+    expect(nodeEditorFieldPaths('shadowsocksr'), ['tag']);
+    final original = {
+      'type': 'shadowsocksr',
+      'tag': 'old',
+      'server': 'x.example',
+      'server_port': 8388,
+      'method': 'aes-256-cfb',
+      'protocol': 'auth_sha1_v4',
+      'nested': {'keep': true},
+    };
+    final out = applyNodeFieldValues(
+      original: original,
+      type: 'shadowsocksr',
+      values: {'tag': 'renamed'},
+    );
+    expect(out, {...original, 'tag': 'renamed'});
+  });
 }
