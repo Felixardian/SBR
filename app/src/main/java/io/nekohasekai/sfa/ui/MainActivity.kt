@@ -154,11 +154,20 @@ class MainActivity : FlutterFragmentActivity() {
         // must be visible; without this the power button looked dead.
         host.reportError = { message ->
             ClientLog.append("error", message)
-            android.widget.Toast.makeText(
-                this,
-                friendlyError(IllegalStateException(message), "启动失败"),
-                android.widget.Toast.LENGTH_LONG,
-            ).show()
+            // Callers run on IO (start path battery guidance,
+            // failStart): Toast on a thread without a Looper throws
+            // and, re-thrown from failStart's own report, crashed
+            // the Activity on every .54 start while the sticky
+            // service survived. Always hop to the main thread.
+            runOnUiThread {
+                if (!isFinishing && !isDestroyed) {
+                    android.widget.Toast.makeText(
+                        this,
+                        friendlyError(IllegalStateException(message), "启动失败"),
+                        android.widget.Toast.LENGTH_LONG,
+                    ).show()
+                }
+            }
         }
         host.updateForeground(true)
         ThemeState.load(applicationContext)

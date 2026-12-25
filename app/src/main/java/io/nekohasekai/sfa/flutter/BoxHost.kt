@@ -438,8 +438,12 @@ internal class BoxHost(
                 if (!isIgnoringBatteryOptimizations()) {
                     if (!Settings.batteryGuideShown) {
                         Settings.batteryGuideShown = true
-                        reportError("息屏保活需要忽略电池优化：请在接下来的系统页面允许；三星还需在 设置>电池 中将本应用设为不受限制并关闭深度睡眠")
-                        requestIgnoreBatteryOptimization()
+                        // Do not jump to the system battery page in
+                        // the middle of starting: it looks exactly
+                        // like the app flashed away to the desktop.
+                        // Guide to the settings entry instead; the
+                        // user opens the system page from there.
+                        reportError("息屏保活需要忽略电池优化：请到 系统设置>忽略电池优化 中开启；三星还需在 设置>电池 中将本应用设为不受限制并关闭深度睡眠")
                     } else {
                         reportError("电池优化未豁免，息屏可能被系统停止：可在 系统设置>忽略电池优化 中开启，三星另设电池为不受限制")
                     }
