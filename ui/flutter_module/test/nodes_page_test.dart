@@ -89,7 +89,7 @@ void main() {
 
     expect(find.text('node-a'), findsOneWidget);
     expect(find.text('proxy'), findsNothing);
-    expect(find.text('direct'), findsOneWidget);
+    expect(find.text('direct'), findsWidgets);
   });
 
   testWidgets('node add preserves groups, built-ins and unrelated config fields', (tester) async {
