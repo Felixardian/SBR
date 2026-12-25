@@ -8,6 +8,7 @@ import 'package:prism_ui/prism_ui.dart' as prism;
 import 'package:sbr_flutter_ui/bridge/sbr_bridge.dart';
 import 'package:sbr_flutter_ui/main.dart' show SbrUiLocalizations;
 import 'package:sbr_flutter_ui/groups_page.dart';
+import 'package:sbr_flutter_ui/prism_editor_kit.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -101,7 +102,11 @@ void main() {
     await tester.tap(find.text('添加'));
     await tester.pumpAndSettle();
     // Visual form: tag text field + member checkbox selector.
-    await tester.enterText(find.byType(prism.TextField).first, 'backup');
+    await tester.enterText(
+      find.descendant(
+          of: find.byType(EditorFullScreenPage),
+          matching: find.byType(prism.TextField)).first,
+      'backup');
     await tester.tap(find.text('node-a').last);
     await tester.pumpAndSettle();
     await tester.tap(find.text('保存').last);
