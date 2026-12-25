@@ -394,6 +394,33 @@ object SingBoxNative {
             JSONObject().put("data_base64", Base64.encodeToString(data, Base64.NO_WRAP))
         )
 
+    // Dashboard diagnostics against the running service (hub
+    // ui.* methods; request JSON shapes are the kernel's:
+    // testRouteMatch/probeEndpoint take {target,...}, queryDns
+    // takes {domain,...}; results are JSON strings).
+
+    fun nativeUiTestRouteMatch(handle: Long, requestJson: String): String =
+        callString(
+            "ui.testRouteMatch",
+            serviceParams(handle).put("request", requestJson),
+        )
+
+    fun nativeUiProbeEndpoint(handle: Long, requestJson: String): String =
+        callString(
+            "ui.probeEndpoint",
+            serviceParams(handle).put("request", requestJson),
+        )
+
+    fun nativeUiQueryDns(handle: Long, requestJson: String): String =
+        callString(
+            "ui.queryDns",
+            serviceParams(handle).put("request", requestJson),
+        )
+
+    /** Clear the kernel DNS cache of the running service. */
+    fun nativeUiClearDnsCache(handle: Long) =
+        callVoid("ui.clearDnsCache", serviceParams(handle))
+
     fun nativeUiWarpTaskCreate(): Long =
         (request("warpTask.create", JSONObject()) as JSONObject).optLong("task")
 

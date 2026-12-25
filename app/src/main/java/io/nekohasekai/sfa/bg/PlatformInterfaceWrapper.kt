@@ -188,6 +188,17 @@ interface PlatformInterfaceWrapper : PlatformInterface {
     override fun includeAllNetworks(): Boolean = false
 
     override fun clearDNSCache() {
+        // Android has no public API to clear the system/app DNS
+        // cache, so there is nothing real to do host-side. Say so
+        // in the log instead of silently pretending: the actual
+        // DNS cache that matters (the kernel's) is cleared via
+        // the hub ui.clearDnsCache method in
+        // CommandServer.clearUIDNSCache, which is what the
+        // diagnostics page reports on.
+        Log.w(
+            "PlatformInterface",
+            "clearDNSCache: Android 无系统 DNS 缓存清理 API，宿主侧无可清（内核缓存走 ui.clearDnsCache）",
+        )
     }
 
     override fun readWIFIState(): WIFIState? {

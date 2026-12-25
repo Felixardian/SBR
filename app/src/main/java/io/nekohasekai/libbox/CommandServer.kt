@@ -513,14 +513,30 @@ class CommandServer(
 
     fun newUIWARPRegistrationTask(): UIWARPRegistrationTask = unsupported("WARP 注册")
 
-    fun testUIRouteMatch(request: String): String = unsupported("路由匹配诊断")
-    fun probeUIEndpoint(request: String): String = unsupported("端点探测诊断")
-    fun queryUIDNS(request: String): String = unsupported("DNS 查询诊断")
+    // Diagnostics run against the running kernel via the hub
+    // ui.* methods; request JSON is forwarded verbatim (the
+    // kernel validates {target,...} / {domain,...}) and the
+    // kernel's JSON string result is returned as-is. Blocking:
+    // callers already run these on IO threads.
+    fun testUIRouteMatch(request: String): String =
+        SingBoxNative.nativeUiTestRouteMatch(requireRunningHandle(), request)
+
+    fun probeUIEndpoint(request: String): String =
+        SingBoxNative.nativeUiProbeEndpoint(requireRunningHandle(), request)
+
+    fun queryUIDNS(request: String): String =
+        SingBoxNative.nativeUiQueryDns(requireRunningHandle(), request)
 
     fun clearUIDNSCache() {
-        // Kernel DNS cache clears on clash-mode change; the host
-        // side cache clear is the platform callback.
-        platform.clearDNSCache()
+        // Real clear: the kernel DNS cache via ui.clearDnsCache.
+        // Throws when the service is not running instead of the
+        // old fake success (empty platform callback only). The
+        // platform callback afterwards is best-effort host-side
+        // cleanup; Android exposes no system DNS-cache clear, so
+        // it must not gate the kernel result.
+        SingBoxNative.nativeUiClearDnsCache(requireRunningHandle())
+        runCatching { platform.clearDNSCache() }
+            .onFailure { Log.w(TAG, "platform clearDNSCache failed", it) }
     }
 
     /** Standalone client serviceReload: BoxService re-reads the profile. */
