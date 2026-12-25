@@ -265,6 +265,10 @@ object SingBoxNative {
     fun nativeMemoryStats(handle: Long): String =
         callString("service.memoryStats", serviceParams(handle))
 
+    /** Tailscale endpoint status snapshot JSON (hub service.tailscaleStatus). */
+    fun nativeTailscaleStatus(handle: Long): String =
+        callString("service.tailscaleStatus", serviceParams(handle))
+
     /** Clear releasable kernel caches; returns JSON describing what was freed. */
     fun nativeClearMemoryCaches(handle: Long): String =
         callString("service.clearMemoryCaches", serviceParams(handle))

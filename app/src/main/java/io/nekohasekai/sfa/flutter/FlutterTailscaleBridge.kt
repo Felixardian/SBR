@@ -104,7 +104,7 @@ internal class FlutterTailscaleBridge(
             }
         } else {
             val allowed = setOf(
-                "detour", "hostname", "ephemeral", "accept_routes",
+                "detour", "hostname", "ephemeral", "accept_routes", "exit_node",
                 "exit_node_allow_lan_access", "advertise_exit_node", "control_url", "auth_key",
             )
             require(field in allowed) { "Unsupported Tailscale field" }

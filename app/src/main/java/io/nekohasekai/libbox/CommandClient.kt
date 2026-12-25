@@ -2,6 +2,7 @@ package io.nekohasekai.libbox
 
 import android.util.Log
 import com.sbr.box.core.SingBoxNative
+import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledExecutorService
@@ -323,8 +324,105 @@ class CommandClient internal constructor(
     fun startSTUNTest(server: String, outboundTag: String, handler: STUNTestHandler): STUNTestSession =
         unsupported("STUN 测试")
 
-    fun subscribeTailscaleStatus(handler: TailscaleStatusHandler): TailscaleStatusSubscription =
-        unsupported("Tailscale 状态")
+    /**
+     * Poll the kernel hub snapshot once a second while the page
+     * is visible (the kernel exposes a pull snapshot, not a
+     * stream). Errors are reported once and stop the poll;
+     * the ViewModel clears state on error.
+     */
+    fun subscribeTailscaleStatus(handler: TailscaleStatusHandler): TailscaleStatusSubscription {
+        check(remote == null) { "Rust 测试包暂不支持远程控制（remote command client），等 ui_* 补齐" }
+        val closed = AtomicBoolean(false)
+        val executor = Executors.newSingleThreadScheduledExecutor { runnable ->
+            Thread(runnable, "tailscale-status-poll").apply { isDaemon = true }
+        }
+        executor.scheduleWithFixedDelay(
+            {
+                if (closed.get()) return@scheduleWithFixedDelay
+                try {
+                    val json = SingBoxNative.nativeTailscaleStatus(localHandle())
+                    if (!closed.get()) handler.onStatusUpdate(parseTailscaleStatus(json))
+                } catch (error: Exception) {
+                    if (closed.compareAndSet(false, true)) {
+                        executor.shutdownNow()
+                        handler.onError(error.message ?: "Tailscale 状态读取失败")
+                    }
+                }
+            },
+            0L,
+            POLL_INTERVAL_MS,
+            TimeUnit.MILLISECONDS,
+        )
+        return object : TailscaleStatusSubscription {
+            override fun close() {
+                if (closed.compareAndSet(false, true)) executor.shutdownNow()
+            }
+        }
+    }
+
+    private fun parseTailscaleStatus(json: String): TailscaleStatusUpdate {
+        val root = JSONObject(json)
+        val array = root.optJSONArray("endpoints") ?: JSONArray()
+        val endpoints = (0 until array.length()).mapNotNull { index ->
+            array.optJSONObject(index)?.let(::parseTailscaleEndpoint)
+        }
+        return TailscaleStatusUpdate(endpoints)
+    }
+
+    private fun parseTailscaleEndpoint(item: JSONObject): TailscaleEndpointStatus {
+        fun peer(value: JSONObject?): TailscalePeer? = value?.let {
+            TailscalePeer().apply {
+                stableID = it.optString("stable_id")
+                hostName = it.optString("hostname")
+                dnsName = it.optString("dns_name")
+                osName = it.optString("os")
+                ips = it.optJSONArray("ips").toStringList()
+                online = it.optBoolean("online")
+                exitNode = it.optBoolean("exit_node")
+                exitNodeOption = it.optBoolean("exit_node_option")
+                canReceiveFiles = it.optBoolean("can_receive_files")
+            }
+        }
+        val peers = (item.optJSONArray("peers") ?: JSONArray()).let { array ->
+            (0 until array.length()).mapNotNull { peer(array.optJSONObject(it)) }
+        }
+        val state = item.optString("state")
+        val authURL = item.optString("auth_url")
+        return TailscaleEndpointStatus().apply {
+            endpointTag = item.optString("tag")
+            backendState = state
+            stateText = tailscaleStateText(state, authURL, item.optBoolean("started"))
+            this.authURL = authURL
+            networkName = item.optString("dns_name")
+            magicDNSSuffix = item.optString("magic_dns_suffix")
+            selfPeer = peer(item.optJSONObject("self_peer"))
+            exitNode = peers.firstOrNull { it.exitNode }
+            canShareFiles = item.optBoolean("can_share_files")
+            groups = if (peers.isEmpty()) {
+                emptyList()
+            } else {
+                listOf(TailscaleUserGroup().apply { peerList = peers })
+            }
+        }
+    }
+
+    private fun JSONArray?.toStringList(): List<String> {
+        if (this == null) return emptyList()
+        return (0 until length()).mapNotNull { optString(it).takeIf(String::isNotEmpty) }
+    }
+
+    private fun tailscaleStateText(state: String, authURL: String, started: Boolean): String =
+        when {
+            !started -> "未启动（重启服务后生效）"
+            state == "Running" -> "已连接"
+            state == "NeedsLogin" && authURL.isNotEmpty() -> "等待浏览器授权"
+            state == "NeedsLogin" -> "需要登录"
+            state == "NeedsMachineAuth" -> "等待管理员批准"
+            state == "Starting" -> "连接中"
+            state == "Stopped" -> "已停止"
+            state.isEmpty() -> "连接中"
+            else -> state
+        }
 
     companion object {
         private const val TAG = "CommandClient"

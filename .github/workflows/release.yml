@@ -27,7 +27,9 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: libsingbox-ffi-arm64
-          path: app/src/main/jniLibs/arm64-v8a/libsingbox_ffi.so
+          path: |
+            app/src/main/jniLibs/arm64-v8a/libsingbox_ffi.so
+            app/src/main/jniLibs/arm64-v8a/libsbtsnet.so
           compression-level: 0
           retention-days: 1
   build:
@@ -107,7 +109,7 @@ jobs:
           apk=$(find app/build/outputs/apk -name "*arm64-v8a*.apk" | head -1); test -n "$apk"
           echo "APK: $apk"
           case "$version" in *rusttest*) ;; *) echo "::error::version $version is not a rusttest version; refusing to publish"; exit 1;; esac
-          gh release create "v$version" "$apk" --repo "$GITHUB_REPOSITORY" --title "SBR Rust 测试 $version" --draft --notes "Prism UI 版 $version（applicationId com.sbr.box.rusttest，可覆盖旧版，同签名）。内核 netlab-core @8eef00b：官方 1.15.0-beta.6 + reF1nd 扩展对齐、uTLS 指纹目录、FakeIP durable lease（group commit+所有权+恢复屏障）、cache_file P1（目录 fsync/meta 回退/Go bbolt 互读）、tor 数据阶段修复、实现细节 6 处修复。重要：配置 match_only 必须改 route_only（行为不变，旧写法严格报错）。客户端：单 Flutter 引擎修复 Graphics 冷启动 300+MB、启动闪退修复、保活（电池豁免引导/START_STICKY 自恢复/状态对账）、节点可视化编辑（添加设置项模式）、UI 一致性打磨 5 批。draft 需登录 GitHub 下载。" || gh release upload "v$version" "$apk" --repo "$GITHUB_REPOSITORY" --clobber
+          gh release create "v$version" "$apk" --repo "$GITHUB_REPOSITORY" --title "SBR Rust 测试 $version" --draft --notes "Prism UI 版 $version（applicationId com.sbr.box.rusttest，可覆盖旧版，同签名）。Tailscale 实装：打包 tsnet sidecar、内核状态快照接口、客户端轮询接通、页面按 FlClash 结构重排（状态/出口节点选择/在线离线设备）、启用自动注入 tailnet 路由规则（100.64.0.0/10、fd7a:115c:a1e0::/48、ts.net）停用只撤注入规则。内核 netlab-core @9850198。draft 需登录 GitHub 下载。" || gh release upload "v$version" "$apk" --repo "$GITHUB_REPOSITORY" --clobber
       - name: Remove signing key
         if: always()
         run: rm -f app/release.keystore

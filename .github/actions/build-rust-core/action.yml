@@ -1,7 +1,9 @@
 name: Build Rust core (sing-box-rust ffi)
 description: >
   Check out the Felixardian/netlab-core kernel at a pinned
-  SHA and build libsingbox_ffi.so for the requested ABI (default arm64-v8a). Requires the
+  SHA and build libsingbox_ffi.so plus the tsnet sidecar
+  libsbtsnet.so (Tailscale endpoint) for the requested ABI
+  (default arm64-v8a). Requires the
   SING_BOX_RUST_TOKEN secret (fine-grained PAT, read-only Contents
   on Felixardian/netlab-core only). Only ever used from
   workflow_dispatch / push workflows on the rust-core branch, never
@@ -33,7 +35,7 @@ runs:
       with:
         repository: Felixardian/netlab-core
         # Pinned kernel commit; bump deliberately, not by branch.
-        ref: 8eef00b02d46e1dfea77803dce6167abc1863ec3
+        ref: 98501985ab01ef6dbceeee608eeeccd683ee62e5
         path: rust-core
         token: ${{ inputs.token }}
         persist-credentials: false
@@ -51,10 +53,10 @@ runs:
           /home/runner/.cargo/registry
           /home/runner/.cargo/git
           /home/runner/work/SBR/SBR/rust-core/target
-        key: cargo-rustcore-${{ runner.os }}-8eef00b-${{ inputs.abi }}-${{ hashFiles('rust-core/Cargo.lock') }}
+        key: cargo-rustcore-${{ runner.os }}-9850198-${{ inputs.abi }}-${{ hashFiles('rust-core/Cargo.lock') }}
         restore-keys: |
-          cargo-rustcore-${{ runner.os }}-8eef00b-${{ inputs.abi }}-
-          cargo-rustcore-${{ runner.os }}-8eef00b-
+          cargo-rustcore-${{ runner.os }}-9850198-${{ inputs.abi }}-
+          cargo-rustcore-${{ runner.os }}-9850198-
           cargo-rustcore-${{ runner.os }}-
     - name: Build libsingbox_ffi.so (release, ${{ inputs.abi }})
       shell: bash
@@ -101,3 +103,37 @@ runs:
         mkdir -p "../app/src/main/jniLibs/$ABI"
         cp "$SO" "../app/src/main/jniLibs/$ABI/libsingbox_ffi.so"
         ls -l "../app/src/main/jniLibs/$ABI/libsingbox_ffi.so"
+
+    - uses: actions/setup-go@v5
+      with:
+        go-version-file: rust-core/crates/endpoint/tsnet-go/go.mod
+        cache: false
+    - name: Cache Go modules and build cache (tsnet sidecar)
+      uses: actions/cache@v4
+      with:
+        path: |
+          /home/runner/go/pkg/mod
+          /home/runner/.cache/go-build
+        key: go-tsnet-${{ runner.os }}-${{ inputs.abi }}-${{ hashFiles('rust-core/crates/endpoint/tsnet-go/go.sum') }}
+        restore-keys: |
+          go-tsnet-${{ runner.os }}-${{ inputs.abi }}-
+          go-tsnet-${{ runner.os }}-
+    - name: Build libsbtsnet.so (tsnet sidecar, ${{ inputs.abi }})
+      shell: bash
+      working-directory: rust-core/crates/endpoint/tsnet-go
+      env:
+        ABI: ${{ inputs.abi }}
+      run: |
+        case "$ABI" in
+          arm64-v8a) TARGET=aarch64-linux-android; GOARCH=arm64 ;;
+          x86_64) TARGET=x86_64-linux-android; GOARCH=amd64 ;;
+          *) echo "::error::unsupported abi '$ABI'"; exit 1 ;;
+        esac
+        NDK_BIN="$ANDROID_SDK_ROOT/ndk/26.3.11579264/toolchains/llvm/prebuilt/linux-x86_64/bin"
+        export GOOS=android GOARCH="$GOARCH" CGO_ENABLED=1
+        export CC="$NDK_BIN/${TARGET}21-clang"
+        go build -trimpath -buildmode=c-shared -ldflags="-s -w" -o libsbtsnet.so .
+        test -f libsbtsnet.so
+        mkdir -p "../../../../app/src/main/jniLibs/$ABI"
+        cp libsbtsnet.so "../../../../app/src/main/jniLibs/$ABI/libsbtsnet.so"
+        ls -l "../../../../app/src/main/jniLibs/$ABI/libsbtsnet.so"

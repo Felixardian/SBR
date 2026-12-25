@@ -29,6 +29,7 @@ internal object FlutterWireFormat {
     internal fun tailscalePeerToWire(peer: io.nekohasekai.sfa.backend.tools.TailscalePeerData): Map<String, Any?> = mapOf(
         "id" to peer.id, "hostName" to peer.hostName, "dnsName" to peer.dnsName, "os" to peer.os,
         "tailscaleIPs" to peer.tailscaleIPs, "online" to peer.online, "exitNode" to peer.exitNode,
+        "exitNodeOption" to peer.exitNodeOption, "stableID" to peer.stableID,
     )
     
     internal fun tailscaleToWire(state: TailscaleStatusState): Map<String, Any?> = mapOf(

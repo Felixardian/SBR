@@ -163,40 +163,77 @@ class _TailscalePageState extends State<TailscalePage> {
         ],
       );
 
+  String _peerName(Map peer) {
+    final dns = (peer['dnsName'] ?? '').toString();
+    final host = (peer['hostName'] ?? '').toString();
+    if (dns.isNotEmpty) return dns.split('.').first;
+    return host.isEmpty ? 'Peer' : host;
+  }
+
+  String _exitValue(Map peer) {
+    final stable = (peer['stableID'] ?? '').toString();
+    if (stable.isNotEmpty) return stable;
+    final ips = peer['tailscaleIPs'] as List? ?? const [];
+    return ips.isEmpty ? '' : ips.first.toString();
+  }
+
+  // Layout follows the FlClash Tailscale settings structure
+  // (enable+status, proxy, this device, routing, sign-in,
+  // then runtime status with exit-node picker and grouped
+  // devices), rendered with SBR full-screen prism cards.
   Widget _tailscaleBody() {
     final data = _data ?? const <String, Object?>{};
     final endpoint = _decodedEndpoint();
+    final enabled = data['enabled'] == true;
     final runtimeEndpoints = (_runtime?['endpoints'] as List? ?? const []).whereType<Map>().toList();
-    final peers = runtimeEndpoints.expand((item) => (item['peers'] as List? ?? const []).whereType<Map>()).toList();
+    final runtime = runtimeEndpoints.isEmpty ? null : runtimeEndpoints.first;
+    final peers = runtimeEndpoints.expand((item) => (item['peers'] as List? ?? const []).whereType<Map>()).toList()
+      ..sort((a, b) => _peerName(a).toLowerCase().compareTo(_peerName(b).toLowerCase()));
+    final online = peers.where((peer) => peer['online'] == true).toList();
+    final offline = peers.where((peer) => peer['online'] != true).toList();
+    final exitCandidates = peers.where((peer) => peer['exitNodeOption'] == true).toList();
+    final savedExit = (endpoint['exit_node'] ?? '').toString();
+    final authURL = (runtime?['authURL'] as String? ?? '');
+    final stateText = (runtime?['stateText'] ?? runtime?['backendState'] ?? '').toString();
+
+    Widget peerRow(Map peer) {
+      final badge = peer['exitNode'] == true
+          ? '当前出口'
+          : peer['exitNodeOption'] == true
+              ? '可作出口'
+              : peer['online'] == true
+                  ? '在线'
+                  : '离线';
+      final ips = (peer['tailscaleIPs'] as List? ?? const []);
+      return EditorRow(
+        title: _peerName(peer),
+        subtitle: [
+          if (ips.isNotEmpty) ips.first.toString(),
+          (peer['os'] ?? '').toString(),
+        ].where((item) => item.isNotEmpty).join(' · '),
+        value: badge,
+      );
+    }
+
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      ToolSection(title: '配置', children: [
+      ToolSection(title: 'Tailscale', children: [
         EditorSwitchRow(
-          value: data['enabled'] == true,
+          value: enabled,
           onChanged: _busy ? null : (value) => _update(enabled: value),
           title: '启用 Tailscale',
-          subtitle: '修改当前配置的 Tailscale endpoint；重启服务后生效。',
+          subtitle: '写入当前配置并注入 tailnet 路由规则；停用时只撤注入的规则。重启服务后生效。',
         ),
-        EditorRow(title: '前置代理', subtitle: (endpoint['detour'] ?? '直连').toString()),
-        for (final entry in [('hostname', '设备名称'), ('control_url', '控制服务器')])
-          _textEditor(entry.$1, entry.$2),
-        for (final entry in [
-          ('ephemeral', '临时设备'),
-          ('accept_routes', '接受子网路由'),
-          ('exit_node_allow_lan_access', '出口节点允许访问局域网'),
-          ('advertise_exit_node', '宣告为出口节点'),
-        ])
-          EditorSwitchRow(
-            value: endpoint[entry.$1] == true,
-            onChanged: _busy || data['enabled'] != true
-                ? null
-                : (value) => _update(field: entry.$1, value: value),
-            title: entry.$2,
-          ),
-        _textEditor('detour', '前置代理（tag）'),
-        _textEditor(
-          'auth_key',
-          data['hasAuthKey'] == true ? '认证密钥（已设置，输入新值可替换）' : '认证密钥（留空使用浏览器登录）',
-          secret: true,
+        EditorRow(
+          title: '状态',
+          subtitle: [
+            (runtime?['networkName'] ?? '').toString(),
+            (runtime?['magicDNSSuffix'] ?? '').toString(),
+          ].where((item) => item.isNotEmpty).join(' · '),
+          value: !enabled
+              ? '未启用'
+              : stateText.isEmpty
+                  ? '暂无状态'
+                  : stateText,
         ),
         if ((data['extraEndpointCount'] as num? ?? 0) > 0)
           const Padding(
@@ -204,55 +241,117 @@ class _TailscalePageState extends State<TailscalePage> {
             child: Text('配置中还有其他 Tailscale endpoint，本页只管理第一个。'),
           ),
       ]),
-      ToolSection(title: '运行状态', children: [
-        if (runtimeEndpoints.isEmpty)
-          const EditorRow(
-            title: '暂无运行时状态',
-            subtitle: '服务停止、未启用或正在等待内核状态。',
-          ),
-        for (final runtime in runtimeEndpoints) ...[
-          EditorRow(
-            title: (runtime['endpointTag'] ?? 'tailscale').toString(),
-            subtitle: [
-              (runtime['stateText'] ?? runtime['backendState'] ?? '').toString(),
-              (runtime['networkName'] ?? '').toString(),
-              (runtime['magicDNSSuffix'] ?? '').toString(),
-            ].where((item) => item.isNotEmpty).join(' · '),
-          ),
-          if (runtime['selfPeer'] is Map)
-            EditorRow(title: '本机', subtitle: _peerText(runtime['selfPeer'] as Map)),
-          if ((runtime['authURL'] as String? ?? '').isNotEmpty)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 12, 8, 8),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const Text('浏览器授权链接', style: TextStyle(fontSize: 16)),
-                  const SizedBox(height: 4),
-                  prism.SelectableText(runtime['authURL'] as String),
-                  Row(mainAxisAlignment: MainAxisAlignment.end, children: [
-                    prism.TextButton(
-                      onPressed: () => _openAuth(runtime['authURL'] as String),
-                      child: const Text('打开'),
-                    ),
-                    prism.IconButton(
-                      tooltip: '复制链接',
-                      icon: const Icon(material.Icons.copy_rounded),
-                      onPressed: () => Clipboard.setData(ClipboardData(text: runtime['authURL'] as String)),
-                    ),
-                  ]),
-                ],
-              ),
+      if (authURL.isNotEmpty)
+        ToolSection(title: '需要登录', children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 12, 8, 8),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text('在浏览器完成授权后会自动连接', style: TextStyle(fontSize: 16)),
+                const SizedBox(height: 4),
+                prism.SelectableText(authURL),
+                Row(mainAxisAlignment: MainAxisAlignment.end, children: [
+                  prism.TextButton(
+                    onPressed: () => _openAuth(authURL),
+                    child: const Text('打开授权链接'),
+                  ),
+                  prism.IconButton(
+                    tooltip: '复制链接',
+                    icon: const Icon(material.Icons.copy_rounded),
+                    onPressed: () => Clipboard.setData(ClipboardData(text: authURL)),
+                  ),
+                ]),
+              ],
             ),
-        ],
-        if (peers.isNotEmpty) const EditorRow(title: '网络设备'),
-        for (final peer in peers)
+          ),
+        ]),
+      ToolSection(title: '前置代理', children: [
+        EditorRow(title: '当前', subtitle: (endpoint['detour'] ?? '直连').toString()),
+        _textEditor('detour', '前置代理（tag，留空直连）'),
+      ]),
+      ToolSection(title: '本机', children: [
+        _textEditor('hostname', '设备名称'),
+        EditorSwitchRow(
+          value: endpoint['ephemeral'] == true,
+          onChanged: _busy || !enabled
+              ? null
+              : (value) => _update(field: 'ephemeral', value: value),
+          title: '临时设备',
+        ),
+        if (runtime?['selfPeer'] is Map)
           EditorRow(
-            title: (peer['dnsName'] ?? peer['hostName'] ?? 'Peer').toString(),
-            subtitle: _peerText(peer),
-            value: peer['online'] == true ? '在线' : '离线',
+            title: _peerName(runtime!['selfPeer'] as Map),
+            subtitle: _peerText(runtime['selfPeer'] as Map),
+            value: '本机',
           ),
       ]),
+      ToolSection(title: '路由', children: [
+        for (final entry in [
+          ('accept_routes', '接受子网路由'),
+          ('exit_node_allow_lan_access', '出口节点允许访问局域网'),
+          ('advertise_exit_node', '宣告为出口节点'),
+        ])
+          EditorSwitchRow(
+            value: endpoint[entry.$1] == true,
+            onChanged: _busy || !enabled
+                ? null
+                : (value) => _update(field: entry.$1, value: value),
+            title: entry.$2,
+          ),
+      ]),
+      ToolSection(title: '出口节点', children: [
+        EditorRow(
+          title: '不使用出口节点',
+          value: savedExit.isEmpty ? '当前' : null,
+          onTap: _busy || !enabled || savedExit.isEmpty
+              ? null
+              : () => _update(field: 'exit_node', value: ''),
+        ),
+        if (exitCandidates.isEmpty)
+          EditorRow(
+            title: savedExit.isEmpty ? '暂无可作出口的设备' : '已保存：$savedExit',
+            subtitle: '设备上线并宣告为出口后可在这里选择；选择后重启服务生效。',
+          ),
+        for (final peer in exitCandidates)
+          EditorRow(
+            title: _peerName(peer),
+            subtitle: _peerText(peer),
+            value: peer['exitNode'] == true || savedExit == _exitValue(peer)
+                ? '当前'
+                : peer['online'] == true
+                    ? '在线'
+                    : '离线',
+            onTap: _busy || !enabled
+                ? null
+                : () => _update(field: 'exit_node', value: _exitValue(peer)),
+          ),
+      ]),
+      ToolSection(title: '登录', children: [
+        _textEditor('control_url', '控制服务器（留空用官方）'),
+        _textEditor(
+          'auth_key',
+          data['hasAuthKey'] == true ? '认证密钥（已设置，输入新值可替换）' : '认证密钥（留空使用浏览器登录）',
+          secret: true,
+        ),
+      ]),
+      if (online.isNotEmpty)
+        ToolSection(
+          title: '在线设备（${online.length}）',
+          children: [for (final peer in online) peerRow(peer)],
+        ),
+      if (offline.isNotEmpty)
+        ToolSection(
+          title: '离线设备（${offline.length}）',
+          children: [for (final peer in offline) peerRow(peer)],
+        ),
+      if (enabled && peers.isEmpty && authURL.isEmpty)
+        const ToolSection(title: '网络设备', children: [
+          EditorRow(
+            title: '暂无设备',
+            subtitle: '服务停止、未登录或正在等待内核状态。',
+          ),
+        ]),
     ]);
   }
 

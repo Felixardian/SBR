@@ -136,8 +136,9 @@ void main() {
 
     expect(find.text('Tailscale 设置'), findsOneWidget);
     expect(find.text('启用 Tailscale'), findsOneWidget);
-    expect(find.text('运行状态'), findsOneWidget);
-    expect(find.text('暂无运行时状态'), findsOneWidget);
+    expect(find.text('状态'), findsOneWidget);
+    expect(find.text('未启用'), findsOneWidget);
+    expect(find.text('出口节点'), findsOneWidget);
   });
 
   testWidgets('WARP route renders supported registration transports', (tester) async {

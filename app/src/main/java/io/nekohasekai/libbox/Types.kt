@@ -504,7 +504,8 @@ interface CommandClientHandler {
 }
 
 // ------------------------------------------------------------------
-// STUN / Tailscale (no Rust JNI surface yet; explicit degradation)
+// STUN (no Rust surface yet; explicit degradation) / Tailscale
+// (hub service.tailscaleStatus snapshot, polled by CommandClient)
 // ------------------------------------------------------------------
 
 interface STUNTestHandler {
@@ -562,8 +563,16 @@ interface TailscalePeerIterator {
     fun next(): TailscalePeer
 }
 
-class TailscaleStatusUpdate {
-    fun endpoints(): TailscaleEndpointStatusIterator = unsupported("Tailscale 状态")
+class TailscaleStatusUpdate(
+    private val endpointList: List<TailscaleEndpointStatus> = emptyList(),
+) {
+    fun endpoints(): TailscaleEndpointStatusIterator {
+        val delegate = endpointList.iterator()
+        return object : TailscaleEndpointStatusIterator {
+            override fun hasNext(): Boolean = delegate.hasNext()
+            override fun next(): TailscaleEndpointStatus = delegate.next()
+        }
+    }
 }
 
 class TailscaleEndpointStatus {
@@ -579,8 +588,16 @@ class TailscaleEndpointStatus {
     var waitingFileCount: Int = 0
     var receivingFileCount: Int = 0
     var unreadFileCount: Int = 0
-    fun userGroups(): TailscaleUserGroupIterator = unsupported("Tailscale 状态")
-    fun getSelf(): TailscalePeer? = null
+    var selfPeer: TailscalePeer? = null
+    var groups: List<TailscaleUserGroup> = emptyList()
+    fun userGroups(): TailscaleUserGroupIterator {
+        val delegate = groups.iterator()
+        return object : TailscaleUserGroupIterator {
+            override fun hasNext(): Boolean = delegate.hasNext()
+            override fun next(): TailscaleUserGroup = delegate.next()
+        }
+    }
+    fun getSelf(): TailscalePeer? = selfPeer
 }
 
 class TailscaleUserGroup {
@@ -588,12 +605,23 @@ class TailscaleUserGroup {
     var loginName: String = ""
     var displayName: String = ""
     var profilePicURL: String = ""
-    fun peers(): TailscalePeerIterator = unsupported("Tailscale 状态")
+    var peerList: List<TailscalePeer> = emptyList()
+    fun peers(): TailscalePeerIterator {
+        val delegate = peerList.iterator()
+        return object : TailscalePeerIterator {
+            override fun hasNext(): Boolean = delegate.hasNext()
+            override fun next(): TailscalePeer = delegate.next()
+        }
+    }
 }
 
 class TailscalePeer {
     var stableID: String = ""
     var hostName: String = ""
+    var dnsName: String = ""
+    var osName: String = ""
+    var ips: List<String> = emptyList()
+    var sshKeys: List<String> = emptyList()
     var online: Boolean = false
     var exitNode: Boolean = false
     var exitNodeOption: Boolean = false
@@ -605,10 +633,10 @@ class TailscalePeer {
     var keyExpiry: Long = 0
     var lastSeen: Long = 0
     var canReceiveFiles: Boolean = false
-    fun tailscaleIPs(): StringIterator = ListStringIterator(emptyList())
-    fun sshHostKeys(): StringIterator = ListStringIterator(emptyList())
-    fun getDNSName(): String = ""
-    fun getOS(): String = ""
+    fun tailscaleIPs(): StringIterator = ListStringIterator(ips)
+    fun sshHostKeys(): StringIterator = ListStringIterator(sshKeys)
+    fun getDNSName(): String = dnsName
+    fun getOS(): String = osName
 }
 
 // ------------------------------------------------------------------
