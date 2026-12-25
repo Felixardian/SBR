@@ -88,7 +88,7 @@ class _TopLevelSectionEditorState extends State<TopLevelSectionEditor> {
               ),
               if (error != null)
                 Padding(
-                  padding: const EdgeInsets.only(top: 10),
+                  padding: const EdgeInsets.only(top: 12),
                   child: Text(
                     error!,
                     style: TextStyle(
@@ -275,7 +275,7 @@ class _TopLevelSectionEditorState extends State<TopLevelSectionEditor> {
             ),
           ],
         ),
-        const SizedBox(height: 10),
+        const SizedBox(height: 12),
         EditorGroup(
           rows: [
             if (items.isEmpty)
@@ -711,14 +711,14 @@ class _SectionFormPageState extends State<_SectionFormPage> {
           ),
           if (_error != null)
             Padding(
-              padding: const EdgeInsets.only(top: 10),
+              padding: const EdgeInsets.only(top: 12),
               child: Text(
                 _error!,
                 style: TextStyle(color: colors.error, fontSize: 13),
               ),
             ),
           Padding(
-            padding: const EdgeInsets.only(top: 10),
+            padding: const EdgeInsets.only(top: 12),
             child: Text(
               '空白字段不写入；深层与未知字段保留，可用 JSON 编辑兜底。',
               style: TextStyle(color: colors.onSurfaceVariant, fontSize: 12),

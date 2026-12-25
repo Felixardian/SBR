@@ -177,7 +177,7 @@ class _RouteRulesEditorState extends State<RouteRulesEditor> {
               ),
               if (error != null)
                 Padding(
-                  padding: const EdgeInsets.only(top: 10),
+                  padding: const EdgeInsets.only(top: 12),
                   child: Text(
                     error!,
                     style: TextStyle(
@@ -402,7 +402,7 @@ class _RouteRulesEditorState extends State<RouteRulesEditor> {
             ),
           ],
         ),
-        const SizedBox(height: 10),
+        const SizedBox(height: 12),
         EditorGroup(
           rows: [
             if (_rules.isEmpty)

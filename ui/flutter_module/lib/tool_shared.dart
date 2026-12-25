@@ -79,10 +79,10 @@ class ToolErrorPanel extends StatelessWidget {
   Widget build(BuildContext context) {
     final colors = prism.Theme.of(context).colorScheme;
     return Padding(
-      padding: const EdgeInsets.only(top: 14),
+      padding: const EdgeInsets.only(top: 16),
       child: EditorGroup(rows: [
         Padding(
-          padding: const EdgeInsets.all(14),
+          padding: const EdgeInsets.all(16),
           child: Text(message, style: TextStyle(color: colors.error)),
         ),
       ]),

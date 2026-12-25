@@ -511,7 +511,7 @@ class _InboundsEditorState extends State<InboundsEditor> {
             if (field.kind == 'list') {
               final colors = prism.Theme.of(context).colorScheme;
               return Padding(
-                padding: const EdgeInsets.fromLTRB(16, 10, 16, 12),
+                padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
@@ -690,7 +690,7 @@ class _InboundsEditorState extends State<InboundsEditor> {
                             Padding(
                               padding: const EdgeInsets.fromLTRB(
                                 16,
-                                10,
+                                12,
                                 16,
                                 12,
                               ),
@@ -1114,7 +1114,7 @@ class _InboundsEditorState extends State<InboundsEditor> {
             ),
           ],
         ),
-        const SizedBox(height: 10),
+        const SizedBox(height: 12),
         EditorGroup(
           rows: [
             if (inbounds.isEmpty)

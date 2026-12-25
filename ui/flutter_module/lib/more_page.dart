@@ -9,7 +9,7 @@ bool _toolsValuesLoading = false;
 extension _SbrMorePage on _SbrHomePageState {
   // ---- rust-core Stash primitives on prism components ----
   Widget _groupTitle(dynamic colors, String label) => Padding(
-    padding: const EdgeInsets.only(left: 4, top: 18, bottom: 6),
+    padding: const EdgeInsets.only(left: 4, top: 16, bottom: 8),
     child: Text(
       label,
       style: TextStyle(color: colors.onSurfaceVariant, fontSize: 13),
@@ -56,7 +56,7 @@ extension _SbrMorePage on _SbrHomePageState {
           if (chevron)
             Text(
               ' ›',
-              style: TextStyle(color: const Color(0xFFC7C7CC), fontSize: 18),
+              style: TextStyle(color: const Color(0xFFC7C7CC), fontSize: 17),
             ),
         ],
       ),
@@ -438,7 +438,7 @@ extension _SbrMorePage on _SbrHomePageState {
           behavior: HitTestBehavior.opaque,
           onTap: onTap,
           child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
             decoration: BoxDecoration(
               color: colors.surfaceBright,
               borderRadius: BorderRadius.circular(999),
@@ -447,7 +447,7 @@ extension _SbrMorePage on _SbrHomePageState {
               label,
               style: TextStyle(
                 color: accent ? colors.primary : colors.onSurface,
-                fontSize: 14,
+                fontSize: 15,
                 fontWeight: FontWeight.w600,
               ),
             ),
@@ -476,13 +476,13 @@ extension _SbrMorePage on _SbrHomePageState {
                 '连接',
                 style: TextStyle(
                   color: colors.onSurface,
-                  fontSize: 20,
+                  fontSize: 17,
                   fontWeight: FontWeight.w700,
                 ),
               ),
             ],
           ),
-          const SizedBox(height: 14),
+          const SizedBox(height: 16),
           SearchField(
             fill: colors.surfaceBright,
             onChanged: (value) => setState(() => _connectionQuery = value),
@@ -492,7 +492,7 @@ extension _SbrMorePage on _SbrHomePageState {
           Row(
             children: [
               filterChip('活动 ${filtered.length}', () {}, accent: true),
-              const SizedBox(width: 10),
+              const SizedBox(width: 12),
               filterChip(
                 _connectionNetwork == 'all'
                     ? '全部网络'
@@ -505,7 +505,7 @@ extension _SbrMorePage on _SbrHomePageState {
                   setState(() => _connectionNetwork = next);
                 },
               ),
-              const SizedBox(width: 10),
+              const SizedBox(width: 12),
               filterChip(
                 _connectionSortDesc ? '时间 ↓' : '时间 ↑',
                 () =>
@@ -531,7 +531,7 @@ extension _SbrMorePage on _SbrHomePageState {
             ),
           for (final entry in groups.entries) ...[
             Padding(
-              padding: const EdgeInsets.fromLTRB(4, 18, 4, 8),
+              padding: const EdgeInsets.fromLTRB(4, 16, 4, 8),
               child: Text(
                 '${entry.key}  ${entry.value.length}',
                 style: TextStyle(
@@ -569,7 +569,7 @@ extension _SbrMorePage on _SbrHomePageState {
                                       .first
                                       .toUpperCase(),
                           ),
-                          const SizedBox(width: 14),
+                          const SizedBox(width: 16),
                           Expanded(
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
@@ -611,7 +611,7 @@ extension _SbrMorePage on _SbrHomePageState {
                               ],
                             ),
                           ),
-                          const SizedBox(width: 10),
+                          const SizedBox(width: 12),
                           Column(
                             crossAxisAlignment: CrossAxisAlignment.end,
                             children: [
@@ -621,7 +621,7 @@ extension _SbrMorePage on _SbrHomePageState {
                                 ),
                                 style: TextStyle(
                                   color: colors.onSurface,
-                                  fontSize: 14,
+                                  fontSize: 15,
                                   fontWeight: FontWeight.w700,
                                 ),
                               ),
@@ -739,7 +739,7 @@ extension _SbrMorePage on _SbrHomePageState {
                 }),
                 child: Container(
                   margin: const EdgeInsets.only(left: 8),
-                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
                   decoration: BoxDecoration(
                     color: colors.surfaceBright,
                     borderRadius: BorderRadius.circular(999),
@@ -770,7 +770,7 @@ extension _SbrMorePage on _SbrHomePageState {
                 },
                 child: Container(
                   margin: const EdgeInsets.only(left: 8),
-                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
                   decoration: BoxDecoration(
                     color: colors.surfaceBright,
                     borderRadius: BorderRadius.circular(999),
@@ -823,7 +823,7 @@ extension _SbrMorePage on _SbrHomePageState {
                   }
                 },
                 child: Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 10),
+                  padding: const EdgeInsets.symmetric(vertical: 12),
                   child: Text(action,
                       style: TextStyle(color: colors.primary, fontSize: 15)),
                 ),
@@ -991,7 +991,7 @@ extension _SbrMorePage on _SbrHomePageState {
           ],
         ),
         Padding(
-          padding: const EdgeInsets.only(left: 4, top: 6),
+          padding: const EdgeInsets.only(left: 4, top: 8),
           child: Text(
             '日志级别和 DNS 设置。',
             style: TextStyle(color: colors.onSurfaceVariant, fontSize: 13),
@@ -1028,7 +1028,7 @@ extension _SbrMorePage on _SbrHomePageState {
           ],
         ),
         Padding(
-          padding: const EdgeInsets.only(left: 4, top: 6),
+          padding: const EdgeInsets.only(left: 4, top: 8),
           child: Text(
             '策略组与代理集。',
             style: TextStyle(color: colors.onSurfaceVariant, fontSize: 13),
@@ -1058,7 +1058,7 @@ extension _SbrMorePage on _SbrHomePageState {
           ],
         ),
         Padding(
-          padding: const EdgeInsets.only(left: 4, top: 6),
+          padding: const EdgeInsets.only(left: 4, top: 8),
           child: Text(
             '路由规则与规则集。',
             style: TextStyle(color: colors.onSurfaceVariant, fontSize: 13),
@@ -1080,7 +1080,7 @@ extension _SbrMorePage on _SbrHomePageState {
           ],
         ),
         Padding(
-          padding: const EdgeInsets.only(left: 4, top: 6),
+          padding: const EdgeInsets.only(left: 4, top: 8),
           child: Text(
             '入站接收本机或局域网连接，如 TUN、混合端口、SOCKS、HTTP。',
             style: TextStyle(color: colors.onSurfaceVariant, fontSize: 13),

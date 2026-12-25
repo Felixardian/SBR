@@ -270,7 +270,7 @@ class EditorFullScreenPage extends StatelessWidget {
               PrismPageHeader(title: title, onBack: back),
               Expanded(
                 child: SingleChildScrollView(
-                  padding: const EdgeInsets.fromLTRB(16, 6, 16, 18),
+                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
                   child: body ?? const SizedBox.shrink(),
                 ),
               ),
@@ -571,7 +571,7 @@ class EditorGroup extends StatelessWidget {
       children: [
         if (title != null)
           Padding(
-            padding: const EdgeInsets.only(left: 4, top: 18, bottom: 8),
+            padding: const EdgeInsets.only(left: 4, top: 16, bottom: 8),
             child: Row(
               children: [
                 Expanded(
@@ -698,7 +698,7 @@ class EditorRow extends StatelessWidget {
           if (chevron)
             Text(
               ' ›',
-              style: TextStyle(color: colors.onSurfaceVariant, fontSize: 18),
+              style: TextStyle(color: colors.onSurfaceVariant, fontSize: 17),
             ),
         ],
       ),
@@ -906,7 +906,7 @@ class EditorTextRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final colors = prism.Theme.of(context).colorScheme;
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 10, 16, 12),
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -1145,7 +1145,7 @@ class EditorEmptyRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final colors = prism.Theme.of(context).colorScheme;
     return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 18),
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
       child: Text(
         message,
         style: TextStyle(color: colors.onSurfaceVariant, fontSize: 15),
@@ -1229,7 +1229,7 @@ class EditorValueTextRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final colors = prism.Theme.of(context).colorScheme;
     return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
       child: Row(
         children: [
           SizedBox(
@@ -1522,7 +1522,7 @@ class _JsonCodeEditorState extends State<JsonCodeEditor> {
                 );
                 final current = _currentLine;
                 return Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 14),
+                  padding: const EdgeInsets.symmetric(vertical: 16),
                   child: Row(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
@@ -1543,7 +1543,7 @@ class _JsonCodeEditorState extends State<JsonCodeEditor> {
                                       ? colors.primary
                                       : colors.onSurfaceVariant,
                                   fontWeight: index == current
-                                      ? FontWeight.bold
+                                      ? FontWeight.w700
                                       : null,
                                 ),
                               ),
@@ -1551,7 +1551,7 @@ class _JsonCodeEditorState extends State<JsonCodeEditor> {
                           ),
                         ),
                       ),
-                      const SizedBox(width: 10),
+                      const SizedBox(width: 12),
                       Expanded(
                         child: prism.TextField(
                           controller: widget.controller,

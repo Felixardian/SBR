@@ -855,7 +855,7 @@ extension _SbrProfileDomain on _SbrHomePageState {
               ),
             if (_profileDocumentError != null)
               Padding(
-                padding: const EdgeInsets.fromLTRB(8, 6, 8, 10),
+                padding: const EdgeInsets.fromLTRB(8, 8, 8, 12),
                 child: Text('配置操作失败：$_profileDocumentError',
                     style: TextStyle(color: colors.error, fontSize: 12)),
               ),

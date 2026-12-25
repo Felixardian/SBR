@@ -443,7 +443,7 @@ class _DnsConfigEditorState extends State<DnsConfigEditor> {
             ),
           ],
         ),
-        const SizedBox(height: 18),
+        const SizedBox(height: 16),
         EditorActionButton(
           label: '保存 DNS 选项',
           busy: widget.saving,
@@ -451,7 +451,7 @@ class _DnsConfigEditorState extends State<DnsConfigEditor> {
               ? null
               : () => widget.onSaveOptions(Map<String, Object?>.from(changes)),
         ),
-        const SizedBox(height: 10),
+        const SizedBox(height: 12),
         if (widget.onOpenRules != null)
           EditorGroup(
             rows: [
@@ -462,7 +462,7 @@ class _DnsConfigEditorState extends State<DnsConfigEditor> {
               ),
             ],
           ),
-        const SizedBox(height: 10),
+        const SizedBox(height: 12),
         Text(
           '删除服务器可撤销。',
           style: TextStyle(color: colors.onSurfaceVariant, fontSize: 12),

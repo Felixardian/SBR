@@ -202,7 +202,7 @@ class _ConditionNodeState extends State<_ConditionNode> {
         ? List<dynamic>.from(n['rules'] as List)
         : <dynamic>[];
     return Padding(
-      padding: EdgeInsets.only(left: widget.depth == 0 ? 0 : 14, bottom: 10),
+      padding: EdgeInsets.only(left: widget.depth == 0 ? 0 : 16, bottom: 12),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [

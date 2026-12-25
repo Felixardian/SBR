@@ -50,7 +50,7 @@ class _QrScannerPageState extends material.State<_QrScannerPage> {
       const Positioned(left: 24, right: 24, bottom: 32, child: SafeArea(
         child: Text('将二维码放入取景框内，识别后会自动处理配置或节点链接。',
           textAlign: TextAlign.center,
-          style: TextStyle(color: material.Colors.white, fontSize: 14,
+          style: TextStyle(color: material.Colors.white, fontSize: 15,
             shadows: [Shadow(blurRadius: 8, color: material.Colors.black)]),
         ),
       )),

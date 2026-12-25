@@ -273,7 +273,7 @@ extension _SbrDashboardPage on _SbrHomePageState {
           alignment: Alignment.center,
           child: Text(
             info != null && info.flagEmoji.isNotEmpty ? info.flagEmoji : '🌐',
-            style: const TextStyle(fontSize: 26),
+            style: const TextStyle(fontSize: 24),
           ),
         ),
         const SizedBox(width: 12),
@@ -287,7 +287,7 @@ extension _SbrDashboardPage on _SbrHomePageState {
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(
                   color: colors.onSurface,
-                  fontSize: 20,
+                  fontSize: 17,
                   fontWeight: FontWeight.w700,
                 ),
               ),
@@ -580,7 +580,7 @@ extension _SbrDashboardPage on _SbrHomePageState {
             ),
           ],
         ),
-        const SizedBox(height: 14),
+        const SizedBox(height: 16),
         // Status card: badge, dual exit IPs, uptime, outbound row.
         _card(
           colors,
@@ -610,7 +610,7 @@ extension _SbrDashboardPage on _SbrHomePageState {
                     '状态',
                     style: TextStyle(
                       color: colors.onSurface,
-                      fontSize: 18,
+                      fontSize: 17,
                       fontWeight: FontWeight.w700,
                     ),
                   ),
@@ -619,7 +619,7 @@ extension _SbrDashboardPage on _SbrHomePageState {
                 ],
               ),
               if (running) ...[
-                const SizedBox(height: 14),
+                const SizedBox(height: 16),
                 _exitRow(colors, '国内', _exitDomestic),
                 const SizedBox(height: 12),
                 _exitRow(colors, '国外', _exitForeign),
@@ -659,14 +659,14 @@ extension _SbrDashboardPage on _SbrHomePageState {
               const SizedBox(height: 12),
               _SbrMorePage(this)._hairline(0),
               Padding(
-                padding: const EdgeInsets.symmetric(vertical: 10),
+                padding: const EdgeInsets.symmetric(vertical: 12),
                 child: Row(
                   children: [
                     Text(
                       '出站',
                       style: TextStyle(
                         color: colors.onSurfaceVariant,
-                        fontSize: 14,
+                        fontSize: 15,
                       ),
                     ),
                     const SizedBox(width: 16),
@@ -682,7 +682,7 @@ extension _SbrDashboardPage on _SbrHomePageState {
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         textAlign: TextAlign.end,
-                        style: TextStyle(color: colors.onSurface, fontSize: 14),
+                        style: TextStyle(color: colors.onSurface, fontSize: 15),
                       ),
                     ),
                   ],
@@ -691,7 +691,7 @@ extension _SbrDashboardPage on _SbrHomePageState {
             ],
           ),
         ),
-        const SizedBox(height: 14),
+        const SizedBox(height: 16),
         // Outbound mode card: exactly the clash_mode values the
         // config defines (Rule first); nothing is injected.
         _card(
@@ -719,7 +719,7 @@ extension _SbrDashboardPage on _SbrHomePageState {
             ],
           ),
         ),
-        const SizedBox(height: 14),
+        const SizedBox(height: 16),
         // 代理 / 本地节点 / 网络 list card, values right-aligned.
         _SbrMorePage(this)._groupCard(
           rows: [
@@ -752,7 +752,7 @@ extension _SbrDashboardPage on _SbrHomePageState {
             ),
           ],
         ),
-        const SizedBox(height: 14),
+        const SizedBox(height: 16),
         Row(
           children: [
             Expanded(
@@ -764,7 +764,7 @@ extension _SbrDashboardPage on _SbrHomePageState {
                     unawaited(_SbrProfileDomain(this)._openRouteRulesEditor()),
               ),
             ),
-            const SizedBox(width: 14),
+            const SizedBox(width: 16),
             Expanded(
               child: _infoTile(
                 colors,
@@ -775,7 +775,7 @@ extension _SbrDashboardPage on _SbrHomePageState {
             ),
           ],
         ),
-        const SizedBox(height: 14),
+        const SizedBox(height: 16),
         Row(
           children: [
             Expanded(
@@ -790,7 +790,7 @@ extension _SbrDashboardPage on _SbrHomePageState {
                 },
               ),
             ),
-            const SizedBox(width: 14),
+            const SizedBox(width: 16),
             Expanded(
               child: _infoTile(colors, '日志', '查看', () {
                 _moreReturnTab = 0;
@@ -800,7 +800,7 @@ extension _SbrDashboardPage on _SbrHomePageState {
             ),
           ],
         ),
-        const SizedBox(height: 14),
+        const SizedBox(height: 16),
         _card(
           colors,
           Row(
@@ -818,7 +818,7 @@ extension _SbrDashboardPage on _SbrHomePageState {
                   color: colors.primary,
                 ),
               ),
-              const SizedBox(width: 14),
+              const SizedBox(width: 16),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -878,7 +878,7 @@ extension _SbrDashboardPage on _SbrHomePageState {
               ),
             ],
           ),
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
           onPressed: () {
             _moreReturnTab = 0;
             setState(() => _selectedTab = 3);
@@ -887,7 +887,7 @@ extension _SbrDashboardPage on _SbrHomePageState {
           },
         ),
         if (_error != null) ...[
-          const SizedBox(height: 14),
+          const SizedBox(height: 16),
           _card(
             colors,
             Row(
@@ -907,7 +907,7 @@ extension _SbrDashboardPage on _SbrHomePageState {
                 TextButton(onPressed: _connect, child: const Text('重试')),
               ],
             ),
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
           ),
         ],
       ],
@@ -957,7 +957,7 @@ extension _SbrDashboardPage on _SbrHomePageState {
               '流量统计',
               style: TextStyle(
                 color: colors.onSurface,
-                fontSize: 20,
+                fontSize: 17,
                 fontWeight: FontWeight.w700,
               ),
             ),
@@ -973,7 +973,7 @@ extension _SbrDashboardPage on _SbrHomePageState {
             unawaited(_loadTraffic(value));
           },
         ),
-        const SizedBox(height: 14),
+        const SizedBox(height: 16),
         if (_trafficLoading)
           const SizedBox(
             height: 160,
@@ -994,7 +994,7 @@ extension _SbrDashboardPage on _SbrHomePageState {
             colors,
             const Center(
               child: Padding(
-                padding: EdgeInsets.symmetric(vertical: 18),
+                padding: EdgeInsets.symmetric(vertical: 16),
                 child: Text('暂无流量记录，运行服务后开始统计'),
               ),
             ),
@@ -1019,11 +1019,11 @@ extension _SbrDashboardPage on _SbrHomePageState {
                   style: TextStyle(
                     color: colors.onSurface,
                     fontSize: 34,
-                    fontWeight: FontWeight.w800,
+                    fontWeight: FontWeight.w700,
                     letterSpacing: -1,
                   ),
                 ),
-                const SizedBox(height: 10),
+                const SizedBox(height: 12),
                 Wrap(
                   spacing: 6,
                   runSpacing: 6,
@@ -1051,7 +1051,7 @@ extension _SbrDashboardPage on _SbrHomePageState {
               ],
             ),
           ),
-          const SizedBox(height: 14),
+          const SizedBox(height: 16),
           _trafficDetails(colors),
         ],
       ],
@@ -1171,7 +1171,7 @@ extension _SbrDashboardPage on _SbrHomePageState {
               ],
             ),
           ),
-          const SizedBox(height: 14),
+          const SizedBox(height: 16),
         ],
         Text(
           '流量排行',
@@ -1181,7 +1181,7 @@ extension _SbrDashboardPage on _SbrHomePageState {
             fontWeight: FontWeight.w700,
           ),
         ),
-        const SizedBox(height: 10),
+        const SizedBox(height: 12),
         SegmentedControl<int>(
           segments: const [(0, '应用'), (1, '域名'), (2, '节点')],
           value: _trafficRankTab,
@@ -1193,7 +1193,7 @@ extension _SbrDashboardPage on _SbrHomePageState {
             colors,
             Center(
               child: Padding(
-                padding: const EdgeInsets.symmetric(vertical: 14),
+                padding: const EdgeInsets.symmetric(vertical: 16),
                 child: Text(
                   '暂无排行数据',
                   style: TextStyle(
@@ -1230,7 +1230,7 @@ extension _SbrDashboardPage on _SbrHomePageState {
                               .toUpperCase(),
                           activeDot: false,
                         ),
-                        const SizedBox(width: 14),
+                        const SizedBox(width: 16),
                         Expanded(
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
@@ -1292,7 +1292,7 @@ extension _SbrDashboardPage on _SbrHomePageState {
                             ],
                           ),
                         ),
-                        const SizedBox(width: 10),
+                        const SizedBox(width: 12),
                         Column(
                           crossAxisAlignment: CrossAxisAlignment.end,
                           children: [
@@ -1300,7 +1300,7 @@ extension _SbrDashboardPage on _SbrHomePageState {
                               _formatBytes(rows[i].up + rows[i].down),
                               style: TextStyle(
                                 color: colors.onSurface,
-                                fontSize: 14,
+                                fontSize: 15,
                                 fontWeight: FontWeight.w700,
                               ),
                             ),
@@ -1336,7 +1336,7 @@ extension _SbrDashboardPage on _SbrHomePageState {
 
   Widget _memoryRow(dynamic colors, String label, String value) {
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 14),
+      padding: const EdgeInsets.symmetric(vertical: 16),
       child: Row(
         children: [
           Expanded(
@@ -1367,7 +1367,7 @@ extension _SbrDashboardPage on _SbrHomePageState {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Padding(
-          padding: const EdgeInsets.fromLTRB(4, 20, 4, 10),
+          padding: const EdgeInsets.fromLTRB(4, 20, 4, 12),
           child: Text(
             title,
             style: TextStyle(
@@ -1380,7 +1380,7 @@ extension _SbrDashboardPage on _SbrHomePageState {
         Card(
           inert: true,
           radius: 24,
-          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 2),
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 2),
           child: Column(
             children: [
               for (var i = 0; i < rows.length; i++) ...[
@@ -1485,15 +1485,15 @@ extension _SbrDashboardPage on _SbrHomePageState {
                 text: rssMb.toStringAsFixed(1),
                 style: TextStyle(
                   color: colors.onSurface,
-                  fontSize: 42,
-                  fontWeight: FontWeight.w800,
+                  fontSize: 34,
+                  fontWeight: FontWeight.w700,
                 ),
               ),
               TextSpan(
                 text: ' MB',
                 style: TextStyle(
                   color: colors.onSurfaceVariant,
-                  fontSize: 18,
+                  fontSize: 17,
                   fontWeight: FontWeight.w600,
                 ),
               ),
@@ -1519,7 +1519,7 @@ extension _SbrDashboardPage on _SbrHomePageState {
         Card(
           inert: true,
           radius: 24,
-          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 6),
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
           child: Column(
             children: [
               _memoryIconRow(
@@ -1581,7 +1581,7 @@ extension _SbrDashboardPage on _SbrHomePageState {
             ),
             child: Icon(icon, size: 22, color: const Color(0xFFFFFFFF)),
           ),
-          const SizedBox(width: 14),
+          const SizedBox(width: 16),
           Expanded(
             child: Text(
               label,

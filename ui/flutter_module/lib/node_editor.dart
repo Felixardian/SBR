@@ -920,7 +920,7 @@ class _NodeEditorPageState extends State<NodeEditorPage> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Padding(
-              padding: const EdgeInsets.fromLTRB(16, 10, 16, 2),
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 2),
               child: Text(field.label,
                   style: const TextStyle(fontSize: 13)),
             ),

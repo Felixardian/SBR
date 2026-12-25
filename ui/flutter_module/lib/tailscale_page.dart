@@ -151,7 +151,7 @@ class _TailscalePageState extends State<TailscalePage> {
             enabled: !_busy && (_data?['enabled'] == true),
           )),
           Padding(
-            padding: const EdgeInsets.only(right: 8, bottom: 6),
+            padding: const EdgeInsets.only(right: 8, bottom: 8),
             child: prism.IconButton(
               tooltip: '保存',
               onPressed: _busy || _data?['enabled'] != true

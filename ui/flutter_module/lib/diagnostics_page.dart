@@ -156,7 +156,7 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
       if (_output != null)
         ToolSection(title: '诊断输出', children: [
           Padding(
-            padding: const EdgeInsets.all(14),
+            padding: const EdgeInsets.all(16),
             child: prism.SelectableText(_output!, style: const TextStyle(fontFamily: 'monospace')),
           ),
         ]),

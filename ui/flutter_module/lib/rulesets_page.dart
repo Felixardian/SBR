@@ -161,7 +161,7 @@ class _RuleSetsManagementPageState extends State<RuleSetsManagementPage> {
                   ),
                   if (dialogError != null)
                     Padding(
-                      padding: const EdgeInsets.only(top: 10),
+                      padding: const EdgeInsets.only(top: 12),
                       child: Text(
                         dialogError!,
                         style: TextStyle(

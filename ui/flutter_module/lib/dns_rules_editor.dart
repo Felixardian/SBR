@@ -210,7 +210,7 @@ class _DnsRulesEditorState extends State<DnsRulesEditor> {
                   ),
                   if (error != null)
                     Padding(
-                      padding: const EdgeInsets.fromLTRB(16, 10, 16, 12),
+                      padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
                       child: Text(
                         error!,
                         style: TextStyle(
@@ -376,7 +376,7 @@ class _DnsRulesEditorState extends State<DnsRulesEditor> {
             ),
           ],
         ),
-        const SizedBox(height: 10),
+        const SizedBox(height: 12),
         EditorGroup(
           rows: [
             if (rules.isEmpty)

@@ -57,7 +57,7 @@ extension _SbrProfilesPage on _SbrHomePageState {
         onPressed: onTap,
         inert: onTap == null,
         radius: 999,
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
         child: child,
       ),
     );
@@ -194,7 +194,7 @@ extension _SbrProfilesPage on _SbrHomePageState {
                               '✓',
                               style: TextStyle(
                                 color: Color(0xFF0066CC),
-                                fontSize: 20,
+                                fontSize: 17,
                                 fontWeight: FontWeight.w700,
                               ),
                             ),
@@ -207,7 +207,7 @@ extension _SbrProfilesPage on _SbrHomePageState {
           ),
         if (snapshot != null &&
             snapshot.profiles.selectionState == 'missing') ...[
-          const SizedBox(height: 10),
+          const SizedBox(height: 12),
           Text(
             '当前选择的配置不存在。请切换到列表中的有效配置。',
             style: TextStyle(color: colors.error, fontSize: 12),

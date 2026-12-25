@@ -188,7 +188,7 @@ class _ProviderManagementPageState extends State<ProviderManagementPage> {
                       ),
                     if (dialogError != null)
                       Padding(
-                        padding: const EdgeInsets.only(top: 10),
+                        padding: const EdgeInsets.only(top: 12),
                         child: Text(
                           dialogError!,
                           style: TextStyle(
@@ -520,7 +520,7 @@ class _ProviderManagementPageState extends State<ProviderManagementPage> {
                       ),
                       if (p.url.isNotEmpty)
                         Padding(
-                          padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
+                          padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
                           child: Text(
                             p.url,
                             maxLines: 2,
@@ -528,7 +528,7 @@ class _ProviderManagementPageState extends State<ProviderManagementPage> {
                           ),
                         ),
                       Padding(
-                        padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
+                        padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
                         child: Wrap(
                           spacing: 12,
                           children: [
@@ -568,7 +568,7 @@ class _ProviderManagementPageState extends State<ProviderManagementPage> {
                       ],
                       if (p.fields['hasSubscriptionInfo'] == true)
                         Padding(
-                          padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
+                          padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
                           child: Text(
                             '上传 ${p.fields['upload']} · 下载 ${p.fields['download']} · 总量 ${p.fields['total']} · 到期 ${p.fields['expire']}',
                           ),

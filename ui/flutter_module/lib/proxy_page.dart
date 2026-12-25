@@ -175,7 +175,7 @@ extension _SbrProxyPage on _SbrHomePageState {
         onTap: onTap,
         child: Container(
           margin: const EdgeInsets.fromLTRB(12, 4, 12, 4),
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
           decoration: BoxDecoration(
             color: selected
                 ? colors.primaryContainer
@@ -252,12 +252,12 @@ extension _SbrProxyPage on _SbrHomePageState {
       return _PressRow(
         onTap: onToggle,
         child: Padding(
-          padding: const EdgeInsets.fromLTRB(16, 6, 8, 6),
+          padding: const EdgeInsets.fromLTRB(16, 8, 8, 8),
           child: Row(
             children: [
               Expanded(
                 child: Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 7),
+                  padding: const EdgeInsets.symmetric(vertical: 8),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
@@ -287,7 +287,7 @@ extension _SbrProxyPage on _SbrHomePageState {
                 ),
               TextButton(
                 onPressed: onEdit,
-                child: const Text('⋯', style: TextStyle(fontSize: 18)),
+                child: const Text('⋯', style: TextStyle(fontSize: 17)),
               ),
             ],
           ),
@@ -316,7 +316,7 @@ extension _SbrProxyPage on _SbrHomePageState {
           fontWeight: FontWeight.w700,
         ),
       ),
-      const SizedBox(height: 10),
+      const SizedBox(height: 12),
       SegmentedControl<bool>(
         segments: const [(false, '代理'), (true, '提供商')],
         value: _providerTab,
@@ -340,7 +340,7 @@ extension _SbrProxyPage on _SbrHomePageState {
                   style: TextStyle(color: colors.onSurface, fontSize: 16),
                 ),
                 Padding(
-                  padding: const EdgeInsets.only(top: 6),
+                  padding: const EdgeInsets.only(top: 8),
                   child: Text(
                     snapshot?.groups.isLoading == true || starting
                         ? '内核启动后自动显示'
@@ -351,13 +351,13 @@ extension _SbrProxyPage on _SbrHomePageState {
                     ),
                   ),
                 ),
-                const SizedBox(height: 10),
+                const SizedBox(height: 12),
                 ElasticPress(
                   child: Card(
                     onPressed: _connect,
                     radius: 999,
                     padding: const EdgeInsets.symmetric(
-                      horizontal: 14,
+                      horizontal: 16,
                       vertical: 8,
                     ),
                     child: Text(
@@ -595,7 +595,7 @@ extension _SbrProxyPage on _SbrHomePageState {
                       ),
                       TextButton(
                         onPressed: openProvidersEditor,
-                        child: const Text('⋯', style: TextStyle(fontSize: 18)),
+                        child: const Text('⋯', style: TextStyle(fontSize: 17)),
                       ),
                     ],
                   ),

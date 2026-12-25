@@ -110,7 +110,7 @@ class _GeneralConfigEditorState extends State<GeneralConfigEditor> {
     if (currentMode.isNotEmpty) modes.add(currentMode);
     return ListView(
       key: const PageStorageKey('prism-general-editor'),
-      padding: const EdgeInsets.fromLTRB(16, 6, 16, 28),
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 28),
       children: [
         EditorGroup(title: '日志', rows: [
           enumField('日志级别', 'log.level', const ['panic', 'fatal', 'error', 'warn', 'info', 'debug', 'trace']),
@@ -150,10 +150,10 @@ class _GeneralConfigEditorState extends State<GeneralConfigEditor> {
           textField('缓存路径', 'experimental.cache_file.path'),
           textField('缓存 ID', 'experimental.cache_file.cache_id'),
         ]),
-        const SizedBox(height: 18),
+        const SizedBox(height: 16),
         Text('只保存本页修改的字段，未展示字段保持不变。',
             style: TextStyle(color: colors.onSurfaceVariant, fontSize: 12)),
-        const SizedBox(height: 14),
+        const SizedBox(height: 16),
         EditorActionButton(
           label: '保存修改',
           busy: widget.saving,
