@@ -23,6 +23,7 @@ import io.nekohasekai.sfa.bg.UpdateProfileWork
 import io.nekohasekai.sfa.constant.Bugs
 import io.nekohasekai.sfa.database.Settings
 import io.nekohasekai.sfa.utils.AppLifecycleObserver
+import io.nekohasekai.sfa.utils.RemoteControlManager
 import io.nekohasekai.sfa.vendor.PackageQueryManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.GlobalScope
@@ -70,6 +71,7 @@ class Application : Application() {
             // housekeeping must never crash the UI before the first frame.
             runCatching {
                 Settings.dataStore.initialize()
+                RemoteControlManager.restore()
                 PackageQueryManager.registerListeners()
                 WorkManager.getInstance(this@Application).cancelUniqueWork("AutoUpdate")
                 WorkManager.getInstance(this@Application).cancelUniqueWork("UpdateNodes")

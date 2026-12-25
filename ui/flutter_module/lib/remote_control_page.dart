@@ -149,18 +149,6 @@ class _RemoteControlPageState extends State<RemoteControlPage> {
     }
   }
 
-  Future<void> _connectRemote(int id) async {
-    setState(() { _busy = true; _error = null; });
-    try {
-      final value = await widget.bridge.connectRemoteServer(id);
-      if (mounted) setState(() => _data = value);
-    } catch (error) {
-      if (mounted) setState(() => _error = error.toString());
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
-  }
-
   Future<void> _disconnectRemote() async {
     try {
       final value = await widget.bridge.disconnectRemoteServer();
@@ -177,7 +165,32 @@ class _RemoteControlPageState extends State<RemoteControlPage> {
         .toList();
     final activeId = (_data?['activeId'] as num?)?.toInt() ?? 0;
     final connected = _data?['connected'] == true;
+    final connectSupported = _data?['connectSupported'] == true;
+    final notice = _data?['error']?.toString();
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      if (!connectSupported)
+        Padding(
+          padding: const EdgeInsets.fromLTRB(4, 0, 4, 12),
+          child: Text(
+            '远程连接尚未实装：内核暂无远程 command client，目前只能保存和编辑服务器记录，'
+            '不能连接控制。实装后这里会出现连接入口。',
+            style: TextStyle(
+              fontSize: 13,
+              color: prism.Theme.of(context).colorScheme.error,
+            ),
+          ),
+        ),
+      if (notice != null && notice.isNotEmpty)
+        Padding(
+          padding: const EdgeInsets.fromLTRB(4, 0, 4, 12),
+          child: Text(
+            notice,
+            style: TextStyle(
+              fontSize: 13,
+              color: prism.Theme.of(context).colorScheme.onSurfaceVariant,
+            ),
+          ),
+        ),
       ToolSection(title: '服务器', children: [
         if (servers.isEmpty) const EditorEmptyRow(message: '暂无远程服务器'),
         for (final server in servers) ...[
@@ -191,17 +204,14 @@ class _RemoteControlPageState extends State<RemoteControlPage> {
             chevron: true,
             onTap: () => _editRemote(server),
           ),
+          // No connect entry until the kernel grows a remote command
+          // client; disconnect stays so a legacy active session can
+          // always be exited explicitly.
           if (activeId == (server['id'] as num).toInt())
             EditorRow(
               leading: const Icon(material.Icons.link_off_rounded),
               title: '断开远程控制',
               onTap: _busy ? null : _disconnectRemote,
-            )
-          else
-            EditorRow(
-              leading: const Icon(material.Icons.link_rounded),
-              title: '连接此服务器',
-              onTap: _busy ? null : () => _connectRemote((server['id'] as num).toInt()),
             ),
           EditorRow(
             leading: Icon(
@@ -251,7 +261,7 @@ class _RemoteControlPageState extends State<RemoteControlPage> {
       Padding(
         padding: const EdgeInsets.fromLTRB(4, 12, 4, 0),
         child: Text(
-          '远程控制期间，节点选择和测速作用于远程服务器；本机配置编辑仍受宿主保护。',
+          '连接实装后，节点选择和测速将作用于远程服务器；现在保存的记录届时可直接使用。',
           style: TextStyle(
             fontSize: 12,
             color: prism.Theme.of(context).colorScheme.onSurfaceVariant,

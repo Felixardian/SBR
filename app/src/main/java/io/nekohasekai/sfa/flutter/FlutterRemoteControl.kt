@@ -41,6 +41,10 @@ internal class FlutterRemoteControl {
             "activeId" to (active?.id ?: 0L),
             "connected" to RemoteControlManager.isConnected.value,
             "startedAt" to (RemoteControlManager.startedAt.value ?: 0L),
+            // Remote connect is not implemented yet (no kernel remote
+            // command client); the page labels this and hides connect.
+            "connectSupported" to false,
+            "error" to RemoteControlManager.lastError.value,
         )
     }
 
@@ -51,7 +55,8 @@ internal class FlutterRemoteControl {
         combine(
             RemoteControlManager.remoteServer,
             RemoteControlManager.isConnected,
-        ) { _, _ -> Unit }.collect {
+            RemoteControlManager.lastError,
+        ) { _, _, _ -> Unit }.collect {
             runCatching { snapshot() }.onSuccess(onSnapshot)
         }
     }

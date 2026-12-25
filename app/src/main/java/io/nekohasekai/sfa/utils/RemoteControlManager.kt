@@ -1,22 +1,29 @@
 package io.nekohasekai.sfa.utils
 
-import io.nekohasekai.sfa.Application
-import com.sbr.box.R
-import io.nekohasekai.sfa.backend.base.GlobalEventBus
-import io.nekohasekai.sfa.backend.base.UiEvent
 import io.nekohasekai.sfa.database.RemoteServer
-import io.nekohasekai.sfa.database.RemoteServerManager
 import io.nekohasekai.sfa.database.Settings
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-object RemoteControlManager : CommandClient.Handler {
+/**
+ * Remote-control session state.
+ *
+ * Connecting is NOT implemented: official libbox remote control speaks
+ * gRPC to the remote CommandServer, and the Rust kernel only exposes
+ * local in-process snapshots (no remote command client in hub/FFI).
+ * Until the kernel grows that client, [enterRemoteControl] fails
+ * explicitly instead of entering a session whose monitor dies
+ * silently (the old path emitted the error to GlobalEventBus, which
+ * has no collectors, and quietly fell back to local control).
+ *
+ * Server records (CRUD) stay fully usable; only connecting is gated.
+ */
+object RemoteControlManager {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     private val _remoteServer = MutableStateFlow<RemoteServer?>(null)
@@ -28,9 +35,10 @@ object RemoteControlManager : CommandClient.Handler {
     private val _startedAt = MutableStateFlow<Long?>(null)
     val startedAt = _startedAt.asStateFlow()
 
-    private val monitorClient = CommandClient(scope, CommandClient.ConnectionType.Status, this)
+    /** Last remote-control failure/notice, surfaced in the Flutter snapshot. */
+    private val _lastError = MutableStateFlow<String?>(null)
+    val lastError = _lastError.asStateFlow()
 
-    private var sessionHadConnected = false
     private var restored = false
 
     fun restore() {
@@ -39,45 +47,28 @@ object RemoteControlManager : CommandClient.Handler {
         }
         restored = true
         scope.launch {
-            val server =
-                withContext(Dispatchers.IO) {
-                    val serverId = Settings.activeRemoteServerId
-                    if (serverId == 0L) {
-                        return@withContext null
-                    }
-                    val storedServer = runCatching { RemoteServerManager.get(serverId) }.getOrNull()
-                    if (storedServer == null) {
-                        Settings.activeRemoteServerId = 0L
-                    }
-                    storedServer
-                }
-            if (server != null && _remoteServer.value == null) {
-                enterRemoteControl(server)
+            val serverId = withContext(Dispatchers.IO) {
+                Settings.dataStore.initialize()
+                Settings.activeRemoteServerId
             }
-            // The initial state was already handled by enterRemoteControl.
-            AppLifecycleObserver.isForeground.drop(1).collect { foreground ->
-                if (_remoteServer.value == null) {
-                    return@collect
+            if (serverId != 0L) {
+                // A persisted session from an older build can never
+                // connect; clear it and say so instead of resurrecting
+                // it into a silent failure on every launch.
+                withContext(Dispatchers.IO) {
+                    Settings.activeRemoteServerId = 0L
                 }
-                if (foreground) {
-                    monitorClient.connect()
-                } else {
-                    monitorClient.disconnect()
-                }
+                _lastError.value =
+                    "已清除旧版本保存的远程控制会话：远程连接尚未实装，服务器记录已保留"
             }
         }
     }
 
-    suspend fun enterRemoteControl(server: RemoteServer) {
-        CommandTarget.setRemoteServer(server)
-        resetSessionState()
-        _remoteServer.value = server
-        if (AppLifecycleObserver.isForeground.value) {
-            monitorClient.connect()
-        }
-        scope.launch(Dispatchers.IO) {
-            Settings.activeRemoteServerId = server.id
-        }
+    suspend fun enterRemoteControl(server: RemoteServer): Nothing {
+        throw IllegalStateException(
+            "远程控制连接尚未实装：内核暂无远程 command client，" +
+                "无法连接 ${server.displayName}；服务器记录已保留，可继续编辑",
+        )
     }
 
     fun exitRemoteControl() {
@@ -85,62 +76,11 @@ object RemoteControlManager : CommandClient.Handler {
             return
         }
         CommandTarget.setRemoteServer(null)
-        resetSessionState()
         _remoteServer.value = null
-        monitorClient.disconnect()
+        _isConnected.value = false
+        _startedAt.value = null
         scope.launch(Dispatchers.IO) {
             Settings.activeRemoteServerId = 0L
         }
-    }
-
-    private fun resetSessionState() {
-        sessionHadConnected = false
-        _isConnected.value = false
-        _startedAt.value = null
-    }
-
-    override fun onConnected() {
-        scope.launch {
-            if (_remoteServer.value == null) {
-                return@launch
-            }
-            sessionHadConnected = true
-            _isConnected.value = true
-            val serviceStartedAt =
-                withContext(Dispatchers.IO) {
-                    runCatching { CommandTarget.standaloneClient().startedAt }.getOrNull()
-                }
-            if (_isConnected.value) {
-                _startedAt.value = serviceStartedAt?.takeIf { it > 0 }
-            }
-        }
-    }
-
-    override fun onDisconnected() {
-        scope.launch {
-            _isConnected.value = false
-            _startedAt.value = null
-        }
-    }
-
-    override fun onConnectionError(message: String) {
-        scope.launch {
-            handleConnectionError(message)
-        }
-    }
-
-    private suspend fun handleConnectionError(message: String) {
-        val server = _remoteServer.value ?: return
-        if (!AppLifecycleObserver.isForeground.value) {
-            return
-        }
-        val description =
-            if (sessionHadConnected) {
-                Application.application.getString(R.string.remote_disconnected_from, server.displayName)
-            } else {
-                Application.application.getString(R.string.remote_connect_failed, server.displayName)
-            }
-        exitRemoteControl()
-        GlobalEventBus.emit(UiEvent.ErrorMessage("$description\n$message"))
     }
 }
