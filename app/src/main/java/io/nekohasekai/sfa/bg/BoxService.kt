@@ -220,7 +220,16 @@ class BoxService(private val service: Service, private val platformInterface: Pl
 
     private val status = MutableLiveData(Status.Stopped)
     @Volatile private var lastStatus = Status.Stopped
-    private fun updateStatus(value: Status) { lastStatus = value; status.value = value }
+    private fun updateStatus(value: Status) {
+        lastStatus = value
+        status.value = value
+        // The home-screen widget has no status subscription; push
+        // every transition here so starts/stops from the app, tile,
+        // shortcut, or boot do not leave it stale until the next
+        // periodic widget update. refreshAll swallows its own
+        // failures, so this cannot break the lifecycle.
+        ServiceWidgetProvider.refreshAll(Application.application, value)
+    }
 
     /**
      * R5 fail-closed protect gate reporting. VPN mode tracks
@@ -417,6 +426,9 @@ class BoxService(private val service: Service, private val platformInterface: Pl
         notification.close()
         lastStatus = Status.Starting
         status.postValue(Status.Starting)
+        // Bypasses updateStatus (may run off the main thread);
+        // refresh the widget explicitly like updateStatus does.
+        ServiceWidgetProvider.refreshAll(Application.application, Status.Starting)
         closeVpnFd()
         // TUN fd closed: routes withdrawn, reload re-establishes.
         reportVpnLifecycle(RustCore.VpnLifecycle.STARTING, true)
@@ -849,6 +861,11 @@ class BoxService(private val service: Service, private val platformInterface: Pl
         closeVpnFd()
         if (activeService === this) {
             reportVpnLifecycle(RustCore.VpnLifecycle.STOPPED, true)
+            // Destroyed without teardown settling Stopped (revoke /
+            // system kill): currentStatus falls back to Stopped once
+            // activeService clears below, so push that to the widget
+            // instead of leaving it showing Started.
+            ServiceWidgetProvider.refreshAll(Application.application, Status.Stopped)
         }
         // Final flush; the pending batch is bounded by the flush interval.
         runCatching { trafficRecorder.stop() }

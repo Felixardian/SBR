@@ -39,15 +39,19 @@ class ServiceWidgetProvider : AppWidgetProvider() {
 
         /** 把所有已放置的小组件按当前（或指定的乐观）状态刷新一遍。 */
         fun refreshAll(context: Context, optimisticStatus: Status? = null) {
-            val manager = AppWidgetManager.getInstance(context)
-            val ids = manager.getAppWidgetIds(
-                ComponentName(context, ServiceWidgetProvider::class.java),
-            )
-            if (ids.isEmpty()) return
-            val status = optimisticStatus ?: BoxService.currentStatus
-            for (id in ids) {
-                manager.updateAppWidget(id, buildViews(context, status))
-            }
+            // Called from BoxService status transitions; a widget
+            // failure must never break the service lifecycle.
+            runCatching {
+                val manager = AppWidgetManager.getInstance(context)
+                val ids = manager.getAppWidgetIds(
+                    ComponentName(context, ServiceWidgetProvider::class.java),
+                )
+                if (ids.isEmpty()) return
+                val status = optimisticStatus ?: BoxService.currentStatus
+                for (id in ids) {
+                    manager.updateAppWidget(id, buildViews(context, status))
+                }
+            }.onFailure { Log.w(TAG, "Unable to refresh widgets", it) }
         }
 
         private fun buildViews(context: Context, status: Status): RemoteViews {
@@ -149,9 +153,10 @@ class ServiceWidgetProvider : AppWidgetProvider() {
     }
 
     /**
-     * 启停是异步的（状态经 Starting/Stopping 落定），而 BoxService 没有
-     * 对外广播状态变化给小组件；这里在进程存活期间轮询 currentStatus，
-     * 变化时刷新，落定（Started/Stopped）或超时后停止。
+     * 状态变化的主刷新路径在 BoxService.updateStatus（所有入口
+     * 启停都会经过）；这里的轮询是兜底：小组件自己发起的启动若在
+     * 服务创建前就失败（状态从未离开 Stopped），靠轮询把乐观的
+     * 「启动中…」刷回实际值。落定（Started/Stopped）或超时后停止。
      * 若进程在落定前被杀，小组件会停留在过渡状态，直到下一次
      * onUpdate（周期刷新/重新放置/再次点击）。
      */

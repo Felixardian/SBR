@@ -166,6 +166,20 @@
                 android:value="proxy" />
         </service>
 
+        <!-- QS tile: without this registration TileService never
+             appears in the quick-settings editor. Long-press opens
+             MainActivity via its QS_TILE_PREFERENCES filter. -->
+        <service
+            android:name="io.nekohasekai.sfa.bg.TileService"
+            android:exported="true"
+            android:icon="@drawable/ic_menu"
+            android:label="@string/app_name"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+
         <receiver
             android:name="io.nekohasekai.sfa.bg.BootReceiver"
             android:exported="true">
