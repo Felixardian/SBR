@@ -1,6 +1,8 @@
 import 'dart:convert';
 
 import 'package:flutter/widgets.dart';
+// ignore: deprecated_member_use
+import 'package:flutter/material.dart' as material;
 import 'package:prism_ui/prism_ui.dart' as prism;
 import 'package:sbr_flutter_ui/prism_editor_kit.dart';
 
@@ -694,6 +696,25 @@ Map<String, dynamic> applyNodeFieldValues({
   return out;
 }
 
+Set<String> _requiredPaths(String type) {
+  const server = {'server', 'server_port'};
+  return switch (type) {
+    'selector' || 'urltest' || 'loadbalance' => {'tag', 'outbounds'},
+    'direct' || 'bridge' || 'block' || 'dns' || 'tor' => {'tag'},
+    'tailcat' => {'tag', 'server_public_key', 'server_disco_key'},
+    'vmess' || 'vless' || 'tuic' => {'tag', ...server, 'uuid'},
+    'shadowsocks' => {'tag', ...server, 'method', 'password'},
+    'trojan' || 'anytls' => {'tag', ...server, 'password'},
+    'snell' => {'tag', ...server, 'version', 'psk'},
+    'hysteria' => {'tag', ...server, 'up_mbps', 'down_mbps'},
+    'http' || 'socks' || 'naive' =>
+      {'tag', ...server, 'username', 'password'},
+    'hysteria2' || 'cns' => {'tag', ...server, 'password'},
+    'ssh' => {'tag', ...server, 'user', 'password'},
+    _ => {'tag', ...server},
+  };
+}
+
 /// Full-screen node/group editor page. [refTags] are outbound +
 /// endpoint tags for detour/default selectors, [dnsTags] DNS
 /// server tags for domain_resolver, [memberTags] candidates for
@@ -723,6 +744,7 @@ class _NodeEditorPageState extends State<NodeEditorPage> {
   late Map<String, dynamic> _draft;
   late String _type;
   final _controllers = <String, TextEditingController>{};
+  final _added = <String>{};
   String? _error;
 
   @override
@@ -731,6 +753,9 @@ class _NodeEditorPageState extends State<NodeEditorPage> {
     _draft = _deepCopy(widget.initial);
     _type = _draft['type']?.toString() ?? widget.types.first;
     if (!widget.types.contains(_type)) _type = widget.types.first;
+    for (final f in _schemaFor(_type)) {
+      if (_hasPath(_draft, f.path)) _added.add(f.path);
+    }
     _syncControllers();
   }
 
@@ -784,6 +809,10 @@ class _NodeEditorPageState extends State<NodeEditorPage> {
   Map<String, Object?> _values() {
     final values = <String, Object?>{};
     for (final field in _schemaFor(_type)) {
+      final active = _requiredPaths(_type).contains(field.path) ||
+          _added.contains(field.path) ||
+          _hasPath(widget.initial, field.path);
+      if (!active) continue;
       switch (field.kind) {
         case _Kind.boolean:
           values[field.path] = _getPath(_draft, field.path) == true;
@@ -927,16 +956,105 @@ class _NodeEditorPageState extends State<NodeEditorPage> {
     }
   }
 
+  bool _isVisible(_F f) =>
+      _requiredPaths(_type).contains(f.path) || _added.contains(f.path);
+
+  bool _offerable(_F f) {
+    if (_isVisible(f)) return false;
+    // Conditional fields only once their parent choice exists:
+    // transport sub-fields need a transport type, TLS/multiplex
+    // sub-fields are offered directly (adding enables parent).
+    if (f.path.startsWith('transport.') && f.path != 'transport.type') {
+      return f.when == null || f.when!(_draft);
+    }
+    if ((f.path == 'obfs.min_packet_size' ||
+            f.path == 'obfs.max_packet_size') &&
+        !(f.when?.call(_draft) ?? false)) {
+      return false;
+    }
+    if ((f.path == 'obfs_mode' || f.path == 'obfs_host' || f.path == 'mode') &&
+        !(f.when?.call(_draft) ?? false)) {
+      return false;
+    }
+    return true;
+  }
+
+  Future<void> _pickSetting() async {
+    final offered = _schemaFor(_type).where(_offerable).toList();
+    final picked = await showFullScreenEditor<String>(
+      context: context,
+      child: EditorFullScreenPage(
+        title: '添加设置项',
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (offered.isEmpty)
+              const EditorGroup(
+                  rows: [EditorEmptyRow(message: '该协议的可选字段都已添加。')]),
+            for (final group in offered.map((f) => f.group).toSet())
+              EditorGroup(
+                title: group,
+                rows: [
+                  for (final f in offered.where((e) => e.group == group))
+                    EditorRow(
+                      title: f.label,
+                      subtitle: f.path,
+                      chevron: true,
+                      onTap: () => Navigator.pop(context, f.path),
+                    ),
+                ],
+              ),
+          ],
+        ),
+      ),
+    );
+    if (picked == null || !mounted) return;
+    setState(() {
+      _added.add(picked);
+      final field = _schemaFor(_type).firstWhere((f) => f.path == picked);
+      // Adding a nested field enables its parent toggle.
+      for (final parent in const ['tls', 'multiplex', 'udp_over_tcp']) {
+        if (picked.startsWith('$parent.') && picked != '$parent.enabled') {
+          _added.add('$parent.enabled');
+          _setPath(_draft, '$parent.enabled', true);
+        }
+      }
+      if (field.kind == _Kind.boolean &&
+          _getPath(_draft, picked) == null) {
+        _setPath(_draft, picked, true);
+      }
+      _syncControllers();
+    });
+  }
+
+  Widget _removable(_F field) {
+    final row = _row(field);
+    if (_requiredPaths(_type).contains(field.path)) return row;
+    return Row(
+      children: [
+        Expanded(child: row),
+        prism.IconButton(
+          tooltip: '移除 ${field.label}',
+          onPressed: () => setState(() {
+            _added.remove(field.path);
+            _setPath(_draft, field.path, null);
+            _controllers[field.path]?.text = '';
+          }),
+          icon: const Icon(material.Icons.remove_circle_outline_rounded,
+              size: 20),
+        ),
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final colors = prism.Theme.of(context).colorScheme;
-    final schema = _schemaFor(_type)
-        .where((f) => f.when == null || f.when!(_draft))
-        .toList();
-    final groups = <String, List<_F>>{};
-    for (final f in schema) {
-      groups.putIfAbsent(f.group, () => []).add(f);
-    }
+    final schema = _schemaFor(_type).where(_isVisible).toList();
+    final basic = schema.where((f) => f.group == _basic).toList();
+    final auth = schema.where((f) => f.group == _auth).toList();
+    final options =
+        schema.where((f) => f.group != _basic && f.group != _auth).toList();
     return EditorFullScreenPage(
       title: widget.title,
       actions: [
@@ -957,7 +1075,6 @@ class _NodeEditorPageState extends State<NodeEditorPage> {
                 value: _type,
                 options: widget.types,
                 onChanged: (v) => setState(() {
-                  // Fold current text edits into the draft first.
                   try {
                     _draft = applyNodeFieldValues(
                       original: _draft,
@@ -967,18 +1084,38 @@ class _NodeEditorPageState extends State<NodeEditorPage> {
                   } catch (_) {}
                   _type = v;
                   _draft['type'] = v;
+                  _added
+                    ..clear()
+                    ..addAll(_schemaFor(_type)
+                        .where((f) => _hasPath(_draft, f.path))
+                        .map((f) => f.path));
                   _syncControllers();
                 }),
               ),
-              for (final f in groups[_basic] ?? const <_F>[]) _row(f),
+              for (final f in basic) _removable(f),
             ],
           ),
-          for (final entry in groups.entries)
-            if (entry.key != _basic)
-              EditorGroup(
-                title: entry.key,
-                rows: [for (final f in entry.value) _row(f)],
+          if (auth.isNotEmpty)
+            EditorGroup(
+              title: _auth,
+              rows: [for (final f in auth) _removable(f)],
+            ),
+          EditorGroup(
+            title: _opt,
+            rows: [
+              for (final f in options) _removable(f),
+              EditorRow(
+                title: '添加设置项',
+                subtitle: '传输 / TLS / 链式 detour / 拨号 / 协议专有等可选字段',
+                leading: Icon(
+                  material.Icons.add_circle_outline_rounded,
+                  color: colors.primary,
+                ),
+                chevron: true,
+                onTap: _pickSetting,
               ),
+            ],
+          ),
           if (_error != null)
             Padding(
               padding: const EdgeInsets.only(top: 12),
@@ -986,9 +1123,9 @@ class _NodeEditorPageState extends State<NodeEditorPage> {
                   style: TextStyle(color: colors.error, fontSize: 13)),
             ),
           Padding(
-            padding: const EdgeInsets.only(top: 12),
+            padding: const EdgeInsets.only(top: 12, bottom: 24),
             child: Text(
-              '只显示该协议支持的字段；表单外的未知字段原样保留，清空的可选字段会移除。',
+              '必填与已设置字段直接显示；可选字段点「添加设置项」挑选，已添加的可移除。表单外的未知字段原样保留。',
               style:
                   TextStyle(color: colors.onSurfaceVariant, fontSize: 12),
             ),
