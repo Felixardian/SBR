@@ -78,11 +78,14 @@ void main() {
   // Never leave a release build on the blank grey ErrorWidget: show
   // the failure so a grey page is diagnosable from a screenshot.
   ErrorWidget.builder = (details) => material.Material(
-        color: const Color(0xFFF2F2F7),
+        color: WidgetsBinding.instance.platformDispatcher.platformBrightness ==
+                Brightness.dark
+            ? const Color(0xFF1C1C1E)
+            : const Color(0xFFF2F2F7),
         child: Padding(
           padding: const EdgeInsets.all(20),
           child: Text('页面出错：${details.exception}',
-              style: const TextStyle(color: Color(0xFFD70015), fontSize: 13)),
+              style: const TextStyle(color: SbrSemantic.red, fontSize: 13)),
         ),
       );
   runApp(const SbrApp());

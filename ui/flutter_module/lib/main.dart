@@ -359,7 +359,7 @@ class _SbrHomePageState extends State<SbrHomePage>
             width: 13,
             height: 13,
             decoration: BoxDecoration(
-              color: const Color(0xFF1E7A34),
+              color: SbrSemantic.green,
               shape: BoxShape.circle,
               border: Border.all(color: colors.surfaceBright, width: 2),
             ),

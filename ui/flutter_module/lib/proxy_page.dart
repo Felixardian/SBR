@@ -136,10 +136,10 @@ extension _SbrProxyPage on _SbrHomePageState {
 
   Widget _delayChip(dynamic colors, int delay) {
     final color = delay < 200
-        ? const Color(0xFF1E7A34)
+        ? SbrSemantic.green
         : delay < 500
-        ? const Color(0xFFB25E00)
-        : const Color(0xFFD70015);
+        ? SbrSemantic.orange
+        : SbrSemantic.red;
     return TonalChip(
       label: '${delay}ms',
       color: color.withValues(alpha: .15),

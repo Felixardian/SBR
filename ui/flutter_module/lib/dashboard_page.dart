@@ -308,9 +308,9 @@ extension _SbrDashboardPage on _SbrHomePageState {
               _badge(colors, info.typeLabel, colors.onSurfaceVariant),
               const SizedBox(height: 4),
               _badge(colors, info.qualityLabel, switch (info.qualityLabel) {
-                '优' => const Color(0xFF1E7A34),
-                '良' => const Color(0xFF0066CC),
-                '差' => const Color(0xFFD70015),
+                '优' => SbrSemantic.green,
+                '良' => SbrSemantic.blue,
+                '差' => SbrSemantic.red,
                 _ => colors.onSurfaceVariant,
               }, filled: info.qualityLabel == '优'),
             ],
@@ -438,8 +438,8 @@ extension _SbrDashboardPage on _SbrHomePageState {
         _serviceActionBusy ||
         snapshot?.runtimeStatus == 'Starting' ||
         snapshot?.runtimeStatus == 'Stopping';
-    const blue = Color(0xFF0066CC);
-    const green = Color(0xFF1E7A34);
+    const blue = SbrSemantic.blue;
+    const green = SbrSemantic.green;
     final groups = snapshot?.groups.groups ?? const <SbrProxyGroup>[];
     final firstGroup = groups.firstOrNull;
     final statusText = snapshot == null
@@ -453,7 +453,7 @@ extension _SbrDashboardPage on _SbrHomePageState {
     final statusColor = running
         ? green
         : busy
-        ? const Color(0xFFB25E00)
+        ? SbrSemantic.orange
         : colors.onSurfaceVariant;
     final todayTraffic =
         _trafficPeriod == 'today' && _traffic?.available == true
@@ -1525,7 +1525,7 @@ extension _SbrDashboardPage on _SbrHomePageState {
               _memoryIconRow(
                 colors,
                 material.Icons.list_alt_rounded,
-                const Color(0xFFAF52DE),
+                SbrSemantic.purple,
                 '规则程序（含主表）',
                 _statBytes('ruleProgramBytesEstimate'),
               ),
@@ -1536,7 +1536,7 @@ extension _SbrDashboardPage on _SbrHomePageState {
               _memoryIconRow(
                 colors,
                 material.Icons.memory_rounded,
-                const Color(0xFFFF3B30),
+                SbrSemantic.red,
                 '共享空闲缓冲',
                 _statBytes('sharedIdleBufferBytes'),
               ),
@@ -1631,7 +1631,7 @@ class _MemoryCurvePainter extends CustomPainter {
       return Offset(x, size.height * (1 - t));
     }
 
-    const red = Color(0xFFFF3B30);
+    const red = SbrSemantic.red;
     final peakY = point(values.indexOf(maxValue)).dy;
     final dashPaint = Paint()
       ..color = red.withValues(alpha: 0.35)
