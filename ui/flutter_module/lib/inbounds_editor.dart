@@ -85,13 +85,13 @@ const _tlsFields = <_InboundField>[
     'tls.min_version',
     '最低 TLS 版本',
     kind: 'enum',
-    options: ['1.0', '1.1', '1.2', '1.3'],
+    options: ['1.2', '1.3'],
   ),
   _InboundField(
     'tls.max_version',
     '最高 TLS 版本',
     kind: 'enum',
-    options: ['1.0', '1.1', '1.2', '1.3'],
+    options: ['1.2', '1.3'],
   ),
   _InboundField('tls.cipher_suites', 'Cipher Suites', kind: 'list'),
   _InboundField(
@@ -202,9 +202,9 @@ const _typeFields = <String, List<_InboundField>>{
     _InboundField('strict_route', '严格路由', kind: 'bool'),
     _InboundField(
       'stack',
-      '协议栈',
+      '协议栈 stack（官方 1.15 仅 go）',
       kind: 'enum',
-      options: ['system', 'gvisor', 'mixed'],
+      options: ['go'],
     ),
     _InboundField('endpoint_independent_nat', '端点无关 NAT', kind: 'bool'),
     _InboundField('route_address', '路由地址', kind: 'list'),
@@ -229,6 +229,22 @@ const _typeFields = <String, List<_InboundField>>{
     _InboundField('grace_period', '优雅关闭窗口'),
   ],
 };
+/// Stack written for a newly created TUN inbound (official
+/// 1.15 has only the go stack).
+const defaultTunStack = 'go';
+
+/// Enum options offered for an inbound field path
+/// (test-visible), empty when not an enum field.
+List<String> inboundFieldEnumOptions(String path) {
+  for (final field in [
+    ..._tlsFields,
+    ..._typeFields.values.expand((v) => v),
+  ]) {
+    if (field.path == path) return field.options;
+  }
+  return const [];
+}
+
 Object? _pathValue(Object? value, String path) {
   var current = value;
   for (final part in path.split('.')) {
@@ -678,6 +694,21 @@ class _InboundsEditorState extends State<InboundsEditor> {
                         section('监听', _listenFields),
                       if ((_typeFields[type] ?? const []).isNotEmpty)
                         section('协议选项', _typeFields[type]!),
+                      if (type == 'tun' &&
+                          const {'system', 'gvisor', 'mixed'}.contains(
+                            controllers['stack']?.text.trim(),
+                          ))
+                        Padding(
+                          padding: const EdgeInsets.only(top: 12),
+                          child: Text(
+                            '当前 stack=${controllers['stack']!.text.trim()} 是旧值：'
+                            '官方 1.15 只有 go。保存不会自动改写（内核仍接受旧值）；'
+                            '可手动改成 go，或清空（清空即默认 go）。',
+                            style: TextStyle(
+                              color: prism.Theme.of(context).colorScheme.error,
+                            ),
+                          ),
+                        ),
                       EditorGroup(
                         rows: [
                           textField(const _InboundField('detour', '前置代理')),
@@ -734,6 +765,27 @@ class _InboundsEditorState extends State<InboundsEditor> {
                           ],
                         ),
                         if (tlsEnabled) section('TLS', visibleTlsFieldsForUi),
+                        if (tlsEnabled &&
+                            (const {'1.0', '1.1'}.contains(
+                                  controllers['tls.min_version']?.text
+                                      .trim(),
+                                ) ||
+                                const {'1.0', '1.1'}.contains(
+                                  controllers['tls.max_version']?.text
+                                      .trim(),
+                                )))
+                          Padding(
+                            padding: const EdgeInsets.only(top: 12),
+                            child: Text(
+                              'TLS 最低/最高版本含 1.0/1.1：内核已删除 TLS 1.0/1.1，'
+                              '启动会报错。保存不会自动改写，请手动改为 1.2/1.3 或清空。',
+                              style: TextStyle(
+                                color: prism.Theme.of(
+                                  context,
+                                ).colorScheme.error,
+                              ),
+                            ),
+                          ),
                       ],
                       if (_transportTypes.contains(type)) ...[
                         EditorGroup(
@@ -959,7 +1011,7 @@ class _InboundsEditorState extends State<InboundsEditor> {
                       next.putIfAbsent('mtu', () => 9000);
                       next.putIfAbsent('auto_route', () => true);
                       next.putIfAbsent('strict_route', () => true);
-                      next.putIfAbsent('stack', () => 'mixed');
+                      next.putIfAbsent('stack', () => defaultTunStack);
                     }
                   }
                   Navigator.pop(context, next);
