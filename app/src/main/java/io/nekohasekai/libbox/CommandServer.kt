@@ -511,7 +511,18 @@ class CommandServer(
         }
     }
 
-    fun newUIWARPRegistrationTask(): UIWARPRegistrationTask = unsupported("WARP 注册")
+    /**
+     * WARP registration while the service is running: the task
+     * is created against this service (hub
+     * ui.serviceWarpTaskCreate) so registration traffic is
+     * routed through the running outbounds. Previously this was
+     * an unsupported stub, so registering with the VPN on always
+     * failed; the stopped path uses Libbox.newUIWARPRegistrationTask.
+     */
+    fun newUIWARPRegistrationTask(): UIWARPRegistrationTask =
+        Libbox.warpRegistrationTask(
+            SingBoxNative.nativeUiServiceWarpTaskCreate(requireRunningHandle()),
+        )
 
     // Diagnostics run against the running kernel via the hub
     // ui.* methods; request JSON is forwarded verbatim (the

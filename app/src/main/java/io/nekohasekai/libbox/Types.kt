@@ -1,5 +1,9 @@
 package io.nekohasekai.libbox
 
+import com.sbr.box.core.SingBoxNative
+import org.json.JSONObject
+import java.util.concurrent.atomic.AtomicBoolean
+
 /**
  * Kotlin shim for the gomobile libbox surface the SBR client uses.
  *
@@ -503,7 +507,7 @@ interface CommandClientHandler {
 }
 
 // ------------------------------------------------------------------
-// STUN (no Rust surface yet; explicit degradation) / Tailscale
+// STUN (hub service.stunTest) / Tailscale
 // (hub service.tailscaleStatus snapshot, polled by CommandClient)
 // ------------------------------------------------------------------
 
@@ -533,9 +537,91 @@ interface STUNTestSession {
     fun close()
 }
 
+/**
+ * Shared STUN execution over the hub `service.stunTest` method
+ * (see SingBoxNative.nativeStunTest for the assumed contract).
+ * Blocking; callers run it on IO/background threads. The hub
+ * call itself cannot be interrupted, so cancellation only
+ * suppresses the handler callbacks when it eventually returns.
+ */
+internal object StunRunner {
+    fun run(
+        handle: Long,
+        server: String,
+        outbound: String,
+        handler: STUNTestHandler,
+        cancelled: AtomicBoolean,
+    ) {
+        if (cancelled.get()) return
+        handler.onProgress(STUNTestProgress().apply { phase = 0 })
+        try {
+            val root = SingBoxNative.nativeStunTest(handle, server, outbound)
+            if (cancelled.get()) return
+            handler.onResult(parseResult(root))
+        } catch (error: Exception) {
+            if (cancelled.get()) return
+            handler.onError(error.message ?: error.toString())
+        }
+    }
+
+    private fun parseResult(root: JSONObject): STUNTestResult {
+        fun string(vararg keys: String): String =
+            keys.firstNotNullOfOrNull { key ->
+                root.optString(key).takeIf { it.isNotEmpty() }
+            }.orEmpty()
+
+        fun long(vararg keys: String): Long =
+            keys.firstNotNullOfOrNull { key ->
+                if (root.has(key)) root.optLong(key) else null
+            } ?: 0L
+
+        fun boolean(vararg keys: String): Boolean =
+            keys.any { key -> root.optBoolean(key) }
+
+        return STUNTestResult().apply {
+            externalAddr = string("external_addr", "externalAddr")
+            latencyMs = long("latency_ms", "latencyMs")
+            natMapping = long("nat_mapping", "natMapping")
+            natFiltering = long("nat_filtering", "natFiltering")
+            natTypeSupported = boolean("nat_type_supported", "natTypeSupported")
+        }
+    }
+}
+
+/**
+ * Standalone STUN test (service stopped): spins up a temporary
+ * direct-only kernel service, runs service.stunTest against it
+ * and destroys it. Blocking; the ViewModel calls this on IO.
+ */
 class STUNTest internal constructor() {
-    fun start(server: String, handler: STUNTestHandler): Unit = unsupported("STUN 测试")
-    fun cancel() {}
+    private val cancelled = AtomicBoolean(false)
+
+    fun start(server: String, handler: STUNTestHandler) {
+        cancelled.set(false)
+        var handle = 0L
+        try {
+            handle = SingBoxNative.nativeCreate(STANDALONE_CONFIG, null)
+            SingBoxNative.nativeStart(handle)
+            StunRunner.run(handle, server, "", handler, cancelled)
+        } catch (error: Exception) {
+            if (!cancelled.get()) {
+                handler.onError(error.message ?: error.toString())
+            }
+        } finally {
+            if (handle != 0L) {
+                runCatching { SingBoxNative.nativeDestroy(handle) }
+            }
+        }
+    }
+
+    fun cancel() {
+        cancelled.set(true)
+    }
+
+    private companion object {
+        const val STANDALONE_CONFIG =
+            """{"log":{"level":"warn"},"outbounds":[{"type":"direct","tag":"direct"}],"route":{"final":"direct"}}"""
+    }
 }
 
 interface TailscaleStatusHandler {

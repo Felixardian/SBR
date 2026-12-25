@@ -321,8 +321,28 @@ class CommandClient internal constructor(
         return 0L
     }
 
-    fun startSTUNTest(server: String, outboundTag: String, handler: STUNTestHandler): STUNTestSession =
-        unsupported("STUN 测试")
+    /**
+     * STUN/NAT test through the running service (hub
+     * service.stunTest; outboundTag "" = automatic). The hub
+     * call blocks, so it runs on a daemon thread and results
+     * arrive via [handler]; close() on the returned session
+     * suppresses further callbacks (the in-flight hub call
+     * itself cannot be interrupted). Throws synchronously when
+     * remote or the service is not running, which the caller
+     * surfaces as an error.
+     */
+    fun startSTUNTest(server: String, outboundTag: String, handler: STUNTestHandler): STUNTestSession {
+        val handle = localHandle()
+        val cancelled = AtomicBoolean(false)
+        Thread({
+            StunRunner.run(handle, server, outboundTag, handler, cancelled)
+        }, "rust-stun-test").apply { isDaemon = true }.start()
+        return object : STUNTestSession {
+            override fun close() {
+                cancelled.set(true)
+            }
+        }
+    }
 
     /**
      * Poll the kernel hub snapshot once a second while the page

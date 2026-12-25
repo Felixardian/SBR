@@ -21,7 +21,7 @@ internal object FlutterWireFormat {
         "schemaVersion" to SCHEMA_VERSION, "phase" to state.phase, "externalAddr" to state.externalAddr,
         "latencyMs" to state.latencyMs, "natMapping" to state.natMapping, "natFiltering" to state.natFiltering,
         "natTypeSupported" to state.natTypeSupported, "isRunning" to state.isRunning, "server" to state.server,
-        "selectedOutbound" to state.selectedOutbound,
+        "selectedOutbound" to state.selectedOutbound, "error" to state.error,
         "natMappingText" to runCatching { Libbox.formatNATMapping(state.natMapping) }.getOrDefault("-"),
         "natFilteringText" to runCatching { Libbox.formatNATFiltering(state.natFiltering) }.getOrDefault("-"),
     )

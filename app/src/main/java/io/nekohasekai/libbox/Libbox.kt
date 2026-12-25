@@ -186,8 +186,23 @@ object Libbox {
         else -> type
     }
 
-    fun formatNATMapping(code: Int): String = "未知($code)"
-    fun formatNATFiltering(code: Int): String = "未知($code)"
+    // NAT behaviour codes from the kernel STUN result
+    // (mapping 2/3/4, filtering 1/2/3; 0 = not measured yet).
+    fun formatNATMapping(code: Int): String = when (code) {
+        0 -> "—"
+        2 -> "端点独立"
+        3 -> "地址相关"
+        4 -> "地址与端口相关"
+        else -> "未知($code)"
+    }
+
+    fun formatNATFiltering(code: Int): String = when (code) {
+        0 -> "—"
+        1 -> "端点独立"
+        2 -> "地址相关"
+        3 -> "地址与端口相关"
+        else -> "未知($code)"
+    }
 
     fun createZipArchive(sourceDir: String, destination: String, useAgeEncryption: Boolean) {
         if (useAgeEncryption) unsupported("报告 age 加密打包（可改用未加密 zip）")
@@ -361,8 +376,18 @@ object Libbox {
     fun retainUISubscriptionNodes(config: String, tags: String): StringBox =
         StringBox(SingBoxNative.nativeUiRetainSubscriptionNodes(config, tags))
 
-    fun newUIWARPRegistrationTask(): UIWARPRegistrationTask {
-        val task = SingBoxNative.nativeUiWarpTaskCreate()
+    fun newUIWARPRegistrationTask(): UIWARPRegistrationTask =
+        warpRegistrationTask(SingBoxNative.nativeUiWarpTaskCreate())
+
+    /**
+     * Wrap a hub warp task id (standalone warpTask.create or
+     * running-service ui.serviceWarpTaskCreate; both register
+     * through warpTask.*). close() is idempotent at the hub
+     * level via runCatching: BoxWarp closes on cancel and again
+     * in finally.
+     */
+    internal fun warpRegistrationTask(task: Long): UIWARPRegistrationTask {
+        check(task != 0L) { "WARP registration task was not created" }
         return object : UIWARPRegistrationTask {
             override fun register(name: String, version: Int): String =
                 SingBoxNative.nativeUiWarpTaskRegister(task, name, version)

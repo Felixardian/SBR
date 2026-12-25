@@ -424,6 +424,46 @@ object SingBoxNative {
     fun nativeUiWarpTaskCreate(): Long =
         (request("warpTask.create", JSONObject()) as JSONObject).optLong("task")
 
+    /**
+     * WARP registration task routed through the running service
+     * (hub ui.serviceWarpTaskCreate): registration traffic goes
+     * through the service's outbounds instead of the device
+     * network. The returned task id is used with the same
+     * warpTask.register/registerWireGuard/close/destroy methods
+     * as the standalone task.
+     */
+    fun nativeUiServiceWarpTaskCreate(handle: Long): Long =
+        (request("ui.serviceWarpTaskCreate", serviceParams(handle)) as JSONObject)
+            .optLong("task")
+
+    /**
+     * STUN/NAT test through the running service.
+     *
+     * ASSUMED hub contract (kernel side added in parallel,
+     * agreed name): method `service.stunTest`, params
+     * `{service, server, outbound}` (outbound "" = automatic,
+     * matching service.fetchViaOutbound's `outbound` param),
+     * blocking until done. Result is either a JSON string or an
+     * object with external_addr/latency_ms/nat_mapping/
+     * nat_filtering/nat_type_supported (camelCase tolerated).
+     * If the kernel lands a different param/result shape, this
+     * is the single place to align.
+     */
+    fun nativeStunTest(handle: Long, server: String, outbound: String): JSONObject {
+        val result = request(
+            "service.stunTest",
+            serviceParams(handle).put("server", server).put("outbound", outbound),
+        )
+        val root = when (result) {
+            is JSONObject -> result
+            is String -> JSONObject(result)
+            else -> throw IllegalStateException("service.stunTest returned no result")
+        }
+        val error = root.optString("error")
+        if (error.isNotEmpty()) throw IllegalStateException(error)
+        return root
+    }
+
     fun nativeUiWarpTaskRegister(task: Long, name: String, httpVersion: Int): String =
         callString(
             "warpTask.register",

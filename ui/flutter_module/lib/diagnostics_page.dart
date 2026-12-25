@@ -113,6 +113,8 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
         EditorRow(title: '延迟', value: (stun['latencyMs'] ?? 0).toString() + ' ms'),
         EditorRow(title: 'NAT 映射', value: (stun['natMappingText'] ?? '—').toString()),
         EditorRow(title: 'NAT 过滤', value: (stun['natFilteringText'] ?? '—').toString()),
+        if ((stun['error'] as String?)?.isNotEmpty == true)
+          EditorRow(title: 'STUN 错误', value: stun['error'].toString()),
         Padding(
           padding: const EdgeInsets.all(12),
           child: EditorActionButton(

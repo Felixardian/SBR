@@ -22,6 +22,9 @@ data class STUNTestState(
     val isRunning: Boolean = false,
     val server: String = Libbox.STUNDefaultServer,
     val selectedOutbound: String = "",
+    // Last failure, shown on the diagnostics page itself (the
+    // global SnackBar alone is transient). Cleared on start.
+    val error: String = "",
 )
 
 class STUNTestViewModel : BaseViewModel<STUNTestState>() {
@@ -53,6 +56,7 @@ class STUNTestViewModel : BaseViewModel<STUNTestState>() {
                 natFiltering = 0,
                 natTypeSupported = false,
                 isRunning = true,
+                error = "",
             )
         }
 
@@ -69,7 +73,9 @@ class STUNTestViewModel : BaseViewModel<STUNTestState>() {
                 } catch (e: Exception) {
                     withContext(Dispatchers.Main) {
                         if (!currentState.isRunning) return@withContext
-                        updateState { copy(isRunning = false) }
+                        updateState {
+                            copy(isRunning = false, error = e.message ?: e.toString())
+                        }
                         stunSession = null
                         sendError(e)
                     }
@@ -88,7 +94,9 @@ class STUNTestViewModel : BaseViewModel<STUNTestState>() {
                 } catch (e: Exception) {
                     if (standaloneTest !== test || !currentState.isRunning) return@launch
                     standaloneTest = null
-                    updateState { copy(isRunning = false) }
+                    updateState {
+                        copy(isRunning = false, error = e.message ?: e.toString())
+                    }
                     sendError(e)
                 }
             }
@@ -152,7 +160,9 @@ class STUNTestViewModel : BaseViewModel<STUNTestState>() {
             override fun onError(message: String?) {
                 viewModelScope.launch {
                     if (!currentState.isRunning) return@launch
-                    updateState { copy(isRunning = false) }
+                    updateState {
+                        copy(isRunning = false, error = message ?: "STUN 测试失败")
+                    }
                     standaloneTest = null
                     stunSession = null
                     if (message != null) {
