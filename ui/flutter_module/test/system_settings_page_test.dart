@@ -17,7 +17,6 @@ void main() {
           'dynamicNotification': true,
           'systemProxyEnabled': false,
           'allowBypass': false,
-          'autoRedirect': true,
         };
       }
       throw MissingPluginException(call.method);

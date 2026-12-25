@@ -116,7 +116,6 @@ class SetupOptions {
 }
 
 class OverrideOptions {
-    var autoRedirect: Boolean = false
     var includePackage: StringIterator? = null
     var excludePackage: StringIterator? = null
 }

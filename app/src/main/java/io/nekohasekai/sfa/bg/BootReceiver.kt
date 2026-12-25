@@ -75,9 +75,12 @@ class BootReceiver : BroadcastReceiver() {
                     ),
                 )
             }
+            val text = "有未读崩溃报告，本次开机跳过自启；" +
+                "打开应用在日志页查看崩溃报告后，下次开机恢复自启"
             val notification = NotificationCompat.Builder(context, channel)
                 .setContentTitle("Singbox R 未自启")
-                .setContentText("有未读崩溃报告，本次开机跳过自启；打开应用查看后下次开机恢复自启")
+                .setContentText(text)
+                .setStyle(NotificationCompat.BigTextStyle().bigText(text))
                 .setSmallIcon(R.drawable.ic_menu)
                 .setAutoCancel(true)
                 .setContentIntent(

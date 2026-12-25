@@ -499,7 +499,6 @@ class BoxService(private val service: Service, private val platformInterface: Pl
         activeTunGeneration = generation
         val server = commandServer
         val overrides = OverrideOptions().apply {
-            autoRedirect = Settings.autoRedirect
             if (Settings.perAppProxyEnabled) {
                 val appList = Settings.getEffectivePerAppProxyList()
                 if (Settings.getEffectivePerAppProxyMode() == Settings.PER_APP_PROXY_INCLUDE) {

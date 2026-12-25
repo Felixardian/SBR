@@ -123,6 +123,13 @@ internal class FlutterRuntimeMethodBridge(
             }
             "logs.snapshot" -> result.success(subscriptions.logsSnapshot())
             "logs.crashReports" -> result.success(ClientLog.crashReports(host))
+            // Sent by the crash report dialog after it closes, i.e.
+            // after the user has seen the reports. Clearing the
+            // unread markers here is what lets BootReceiver
+            // auto-start again on the next boot.
+            "logs.markCrashReportsRead" -> result.success(
+                io.nekohasekai.sfa.bg.CrashReportManager.markAllAsRead(),
+            )
             "logs.clear" -> {
                 subscriptions.clearLogs()
                 result.success(true)

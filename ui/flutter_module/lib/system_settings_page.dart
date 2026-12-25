@@ -167,12 +167,6 @@ class _SystemSettingsPageState extends State<SystemSettingsPage> {
                             '允许应用通过 Android VPN bypass 机制绕过隧道。',
                             settings,
                           ),
-                          _switch(
-                            '自动重定向（Root）',
-                            'autoRedirect',
-                            '启用 Root 环境下的自动流量重定向。',
-                            settings,
-                          ),
                         ],
                       ),
                       if (_saving) ...[

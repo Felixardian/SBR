@@ -820,6 +820,22 @@ extension _SbrMorePage on _SbrHomePageState {
                         ],
                       ),
                     );
+                    // The dialog has been seen and closed: clear the
+                    // unread markers so boot auto-start resumes on
+                    // the next boot. Done even when the list looked
+                    // empty -- a report without log text still gates
+                    // BootReceiver until it is marked read.
+                    var marked = false;
+                    try {
+                      marked = await _bridge.markCrashReportsRead();
+                    } catch (_) {
+                      marked = false;
+                    }
+                    if (!marked && mounted) {
+                      BannerHost.maybeOf(context)?.show(
+                        '崩溃报告已读标记保存失败，下次开机仍可能跳过自启',
+                      );
+                    }
                   }
                 },
                 child: Padding(

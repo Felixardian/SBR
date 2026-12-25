@@ -117,6 +117,14 @@ object CrashReportManager {
     }
 
     suspend fun refresh() = withContext(Dispatchers.IO) {
+        // install() never ran when external storage was unavailable;
+        // there is no report directory to scan then, and BootReceiver
+        // must not lose auto-start to an uninitialized lateinit.
+        if (!::workingDir.isInitialized) {
+            _reports.value = emptyList()
+            _unreadCount.value = 0
+            return@withContext
+        }
         synchronized(archiveAccess) {
             archivePendingNativeCrashReport()
             archivePendingUiJvmCrashReports()
@@ -233,12 +241,40 @@ object CrashReportManager {
     }
 
     fun markAsRead(report: CrashReport) {
-        File(report.directory, READ_MARKER_FILE_NAME).createNewFile()
+        val marker = File(report.directory, READ_MARKER_FILE_NAME)
+        runCatching { marker.createNewFile() }
+        if (!marker.exists()) return
         val updated = _reports.value.map {
             if (it.id == report.id) it.copy(isRead = true) else it
         }
         _reports.value = updated
         _unreadCount.value = updated.count { !it.isRead }
+    }
+
+    /**
+     * Mark every archived report read; returns true when no unread
+     * report remains. Called after the user has actually viewed the
+     * crash report dialog: this is what clears the BootReceiver gate,
+     * so the next boot auto-starts again (startedByUser is kept).
+     * Reports still pending archive are deliberately not marked --
+     * the user has not seen them; they archive on the next launch
+     * and gate that boot with a notification instead.
+     */
+    fun markAllAsRead(): Boolean {
+        if (!::workingDir.isInitialized) return true
+        synchronized(archiveAccess) {
+            scanCrashReports()
+                .filter { !it.isRead }
+                .forEach { report ->
+                    runCatching {
+                        File(report.directory, READ_MARKER_FILE_NAME).createNewFile()
+                    }
+                }
+            val updated = scanCrashReports()
+            _reports.value = updated
+            _unreadCount.value = updated.count { !it.isRead }
+            return _unreadCount.value == 0
+        }
     }
 
     suspend fun delete(report: CrashReport) = withContext(Dispatchers.IO) {

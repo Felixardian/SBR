@@ -14,7 +14,6 @@ internal object FlutterSettingsBridge {
                 "dynamicNotification" to io.nekohasekai.sfa.database.Settings.dynamicNotification,
                 "systemProxyEnabled" to io.nekohasekai.sfa.database.Settings.systemProxyEnabled,
                 "allowBypass" to io.nekohasekai.sfa.database.Settings.allowBypass,
-                "autoRedirect" to io.nekohasekai.sfa.database.Settings.autoRedirect,
             )
         }
     
@@ -29,8 +28,6 @@ internal object FlutterSettingsBridge {
                         ?: error("systemProxyEnabled must be boolean")
                     "allowBypass" -> settings.allowBypass = value as? Boolean
                         ?: error("allowBypass must be boolean")
-                    "autoRedirect" -> settings.autoRedirect = value as? Boolean
-                        ?: error("autoRedirect must be boolean")
                     else -> error("Unknown setting: $key")
                 }
             }

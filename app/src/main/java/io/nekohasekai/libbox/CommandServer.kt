@@ -307,9 +307,11 @@ class CommandServer(
 
     /**
      * Per-app proxy overrides are tun inbound fields in sing-box;
-     * inject them into every tun inbound. autoRedirect is a tun
-     * field the Rust kernel rejects explicitly at start when set,
-     * which is the honest degradation (no silent ignore).
+     * inject them into every tun inbound. A tun auto_redirect left
+     * in an old profile is stripped from the runtime config (the
+     * stored profile is untouched): the Rust kernel rejects the
+     * field explicitly at start, so keeping it would make every
+     * start of such a profile fail. The strip is logged, not silent.
      */
     private fun applyOverrides(content: String, overrides: OverrideOptions?): String {
         val include = overrides?.includePackage?.drain().orEmpty()
@@ -340,6 +342,7 @@ class CommandServer(
         }
         val inbounds = root.optJSONArray("inbounds")
         if (inbounds == null) return if (changed) root.toString() else content
+        var strippedAutoRedirect = false
         for (index in 0 until inbounds.length()) {
             val inbound = inbounds.optJSONObject(index) ?: continue
             if (inbound.optString("type") != "tun") continue
@@ -351,10 +354,18 @@ class CommandServer(
                 inbound.put("exclude_package", JSONArray(mergePackages(inbound, "exclude_package", exclude)))
                 changed = true
             }
-            if (overrides?.autoRedirect == true) {
-                inbound.put("auto_redirect", true)
+            if (inbound.has("auto_redirect")) {
+                inbound.remove("auto_redirect")
                 changed = true
+                strippedAutoRedirect = true
             }
+        }
+        if (strippedAutoRedirect) {
+            RustCore.dispatchLog(
+                3,
+                "rust-core: 配置 tun 入站的 auto_redirect 已忽略：" +
+                    "当前内核不支持自动重定向，保存的配置未修改",
+            )
         }
         return if (changed) root.toString() else content
     }
