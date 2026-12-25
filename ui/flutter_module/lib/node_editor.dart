@@ -956,6 +956,14 @@ class _NodeEditorPageState extends State<NodeEditorPage> {
     }
   }
 
+  String _pickerSection(_F f) => switch (f.group) {
+        _auth => '认证',
+        _trG => '传输',
+        _tlsG => 'TLS',
+        _dialG => '连接',
+        _ => '其他',
+      };
+
   bool _isVisible(_F f) =>
       _requiredPaths(_type).contains(f.path) || _added.contains(f.path);
 
@@ -991,19 +999,21 @@ class _NodeEditorPageState extends State<NodeEditorPage> {
             if (offered.isEmpty)
               const EditorGroup(
                   rows: [EditorEmptyRow(message: '该协议的可选字段都已添加。')]),
-            for (final group in offered.map((f) => f.group).toSet())
-              EditorGroup(
-                title: group,
-                rows: [
-                  for (final f in offered.where((e) => e.group == group))
-                    EditorRow(
-                      title: f.label,
-                      subtitle: f.path,
-                      chevron: true,
-                      onTap: () => Navigator.pop(context, f.path),
-                    ),
-                ],
-              ),
+            for (final section in const ['认证', '传输', 'TLS', '其他', '连接'])
+              if (offered.any((f) => _pickerSection(f) == section))
+                EditorGroup(
+                  title: section,
+                  rows: [
+                    for (final f
+                        in offered.where((e) => _pickerSection(e) == section))
+                      EditorRow(
+                        title: f.label,
+                        subtitle: f.path,
+                        chevron: true,
+                        onTap: () => Navigator.pop(context, f.path),
+                      ),
+                  ],
+                ),
           ],
         ),
       ),
@@ -1023,6 +1033,15 @@ class _NodeEditorPageState extends State<NodeEditorPage> {
           _getPath(_draft, picked) == null) {
         _setPath(_draft, picked, true);
       }
+      if (field.kind == _Kind.select &&
+          _getPath(_draft, picked) == null) {
+        final first =
+            field.options.where((o) => o.isNotEmpty).firstOrNull;
+        if (first != null) {
+          _setPath(_draft, picked,
+              field.numericSelect ? int.tryParse(first) ?? first : first);
+        }
+      }
       _syncControllers();
     });
   }
@@ -1032,7 +1051,6 @@ class _NodeEditorPageState extends State<NodeEditorPage> {
     if (_requiredPaths(_type).contains(field.path)) return row;
     return Row(
       children: [
-        Expanded(child: row),
         prism.IconButton(
           tooltip: '移除 ${field.label}',
           onPressed: () => setState(() {
@@ -1040,9 +1058,13 @@ class _NodeEditorPageState extends State<NodeEditorPage> {
             _setPath(_draft, field.path, null);
             _controllers[field.path]?.text = '';
           }),
-          icon: const Icon(material.Icons.remove_circle_outline_rounded,
-              size: 20),
+          icon: Icon(
+            material.Icons.remove_circle_outline_rounded,
+            size: 20,
+            color: prism.Theme.of(context).colorScheme.error,
+          ),
         ),
+        Expanded(child: row),
       ],
     );
   }
@@ -1106,6 +1128,7 @@ class _NodeEditorPageState extends State<NodeEditorPage> {
               for (final f in options) _removable(f),
               EditorRow(
                 title: '添加设置项',
+                titleColor: colors.primary,
                 subtitle: '传输 / TLS / 链式 detour / 拨号 / 协议专有等可选字段',
                 leading: Icon(
                   material.Icons.add_circle_outline_rounded,
