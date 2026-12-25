@@ -72,7 +72,7 @@ void main() {
         .setMockMethodCallHandler(channel, null);
   });
 
-  testWidgets('node list excludes groups and built-in outbounds', (tester) async {
+  testWidgets('node list excludes groups, includes built-in outbounds', (tester) async {
     await tester.pumpWidget(MaterialApp(
       localizationsDelegates: const [GlobalMaterialLocalizations.delegate, GlobalWidgetsLocalizations.delegate, GlobalCupertinoLocalizations.delegate, SbrUiLocalizations.delegate],
       supportedLocales: const [Locale('zh', 'CN')],
@@ -89,7 +89,7 @@ void main() {
 
     expect(find.text('node-a'), findsOneWidget);
     expect(find.text('proxy'), findsNothing);
-    expect(find.text('direct'), findsNothing);
+    expect(find.text('direct'), findsOneWidget);
   });
 
   testWidgets('node add preserves groups, built-ins and unrelated config fields', (tester) async {

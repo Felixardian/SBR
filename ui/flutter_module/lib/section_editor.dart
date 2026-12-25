@@ -357,10 +357,11 @@ Map<String, List<_Field>> _schemas(String section) => switch (section) {
           'wireguard': [
             _t('tag', '名称 tag'), _n('mtu', 'MTU'),
             _c('address', '地址（逗号分隔）'),
-            _t('private_key', '私钥'), _j('peers', 'Peers（JSON）'),
+            _t('private_key', '私钥'), _j('peers', 'Peers（JSON 数组）'),
             _n('listen_port', '监听端口'), _b('system', '系统接口'),
             _t('name', '接口名'), _t('udp_timeout', 'UDP 超时'),
-            _n('workers', 'Workers'), ..._dial(),
+            _n('workers', 'Workers'), _b('on_demand', '按需断开 on_demand'),
+            ..._dial(),
           ],
           'tailscale': [
             _t('tag', '名称 tag'), _t('state_directory', '状态目录'),
@@ -370,8 +371,22 @@ Map<String, List<_Field>> _schemas(String section) => switch (section) {
             _b('exit_node_allow_lan_access', '出口允许局域网'),
             _c('advertise_routes', '广播路由（逗号分隔）'),
             _b('advertise_exit_node', '广播为出口'),
+            _c('advertise_tags', '广播标签（逗号分隔）'),
+            _j('derp_dialer', 'DERP Dial（JSON）'),
+            _n('derp_region', 'DERP 区域'),
+            _j('derp_servers', 'DERP 服务器（JSON 数组）'),
+            _b('disable_control_derp_servers', '忽略控制面 DERP'),
+            _j('wireguard_dialer', 'WireGuard Dial（JSON）'),
+            _n('listen_port', '监听端口'),
             _t('udp_timeout', 'UDP 超时'),
-            _n('relay_server_port', '中继端口'), ..._dial(),
+            _n('relay_server_port', '中继端口'),
+            _c('relay_server_static_endpoints', '中继静态端点（逗号分隔）'),
+            _b('system_interface', '系统接口'),
+            _t('system_interface_name', '系统接口名'),
+            _n('system_interface_mtu', '系统接口 MTU'),
+            _j('ssh_server', 'SSH 服务器（JSON）'),
+            _t('taildrop_directory', 'Taildrop 目录'),
+            _b('on_demand', '按需断开 on_demand'), ..._dial(),
           ],
           'openconnect': _server(),
           'openvpn-client': _server(),
@@ -552,7 +567,11 @@ class _SectionFormPageState extends State<_SectionFormPage> {
     for (final (key, label, kind, _) in _fields) {
       switch (kind) {
         case 'bool':
-          out[key] = _bools[key] ?? false;
+          if (_bools[key] == true) {
+            out[key] = true;
+          } else {
+            out.remove(key);
+          }
         case 'select':
           final v = _selects[key] ?? '';
           if (v.isEmpty) {

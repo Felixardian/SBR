@@ -8,6 +8,7 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter/material.dart' as material;
 import 'package:prism_ui/prism_ui.dart' as prism;
 import 'package:sbr_flutter_ui/bridge/sbr_bridge.dart';
+import 'package:sbr_flutter_ui/node_editor.dart';
 import 'package:sbr_flutter_ui/prism_editor_kit.dart';
 
 class GroupManagementPage extends StatefulWidget {
@@ -132,6 +133,20 @@ class _GroupManagementPageState extends State<GroupManagementPage> {
     }
   }
 
+  List<String> _tagsOf(String section) {
+    final doc = document;
+    if (doc == null) return const [];
+    final root = jsonDecode(doc.content) as Map<String, dynamic>;
+    final raw = root[section];
+    if (raw is! List) return const [];
+    return [
+      for (final e in raw)
+        if (e is Map && e['tag'] is String) e['tag'] as String,
+    ];
+  }
+
+  /// Visual group form: members/default are selectors over
+  /// existing outbound+endpoint tags, not hand-typed JSON.
   Future<void> edit({int? rawIndex}) async {
     final current = rawIndex == null
         ? <String, dynamic>{
@@ -141,88 +156,19 @@ class _GroupManagementPageState extends State<GroupManagementPage> {
           }
         : _groupAt(rawIndex);
     if (current == null) return;
-    final controller = TextEditingController(
-      text: const JsonEncoder.withIndent('  ').convert(current),
-    );
-    String? dialogError;
+    final members = [
+      for (final tag in [..._tagsOf('outbounds'), ..._tagsOf('endpoints')])
+        if (tag != current['tag']) tag,
+    ];
     final result = await showFullScreenEditor<Map<String, dynamic>>(
       context: context,
-      child: StatefulBuilder(
-        builder: (ctx, update) => prism.AlertDialog(
-          title: rawIndex == null ? '添加策略组' : '编辑 ${current['tag']}',
-          hasFields: true,
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxHeight: 520, minWidth: 300),
-            child: SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  prism.TextField(
-                    controller: controller,
-                    minLines: 12,
-                    maxLines: 20,
-                    style: const TextStyle(
-                      fontFamily: 'monospace',
-                      fontSize: 12,
-                    ),
-                    decoration: const prism.InputDecoration(
-                      helperText: '完整 JSON 对象；未知字段会原样保留。',
-                    ),
-                  ),
-                  if (dialogError != null)
-                    Padding(
-                      padding: const EdgeInsets.only(top: 10),
-                      child: Text(
-                        dialogError!,
-                        style: TextStyle(
-                          color: prism.Theme.of(ctx).colorScheme.error,
-                          fontSize: 13,
-                        ),
-                      ),
-                    ),
-                ],
-              ),
-            ),
-          ),
-          actions: [
-            prism.TextButton(
-              onPressed: () => Navigator.pop(ctx),
-              child: const Text('取消'),
-            ),
-            prism.FilledButton(
-              onPressed: () {
-                try {
-                  final value = jsonDecode(controller.text);
-                  if (value is! Map<String, dynamic>) {
-                    throw const FormatException('必须是 JSON 对象');
-                  }
-                  final tag = value['tag'];
-                  final type = value['type'];
-                  if (tag is! String || tag.trim().isEmpty) {
-                    throw const FormatException('tag 不能为空');
-                  }
-                  if (type is! String || !_groupTypes.contains(type)) {
-                    throw const FormatException(
-                      '策略组 type 必须是 selector、urltest 或 loadbalance',
-                    );
-                  }
-                  if (value['outbounds'] != null &&
-                      (value['outbounds'] is! List ||
-                          (value['outbounds'] as List).any(
-                            (item) => item is! String,
-                          ))) {
-                    throw const FormatException('outbounds 必须是字符串数组');
-                  }
-                  Navigator.pop(ctx, value);
-                } catch (e) {
-                  update(() => dialogError = '输入无效：$e');
-                }
-              },
-              child: const Text('保存'),
-            ),
-          ],
-        ),
+      child: NodeEditorPage(
+        title: rawIndex == null ? '添加策略组' : '编辑 ${current['tag']}',
+        initial: current,
+        types: groupEditorTypes,
+        refTags: members,
+        dnsTags: const [],
+        memberTags: members,
       ),
     );
     if (result == null || !mounted) return;
@@ -396,7 +342,7 @@ class _GroupManagementPageState extends State<GroupManagementPage> {
                               return prism.PopupMenu(
                                 items: [
                                   prism.PopupMenuItem(
-                                    label: '编辑 JSON',
+                                    label: '编辑',
                                     onPressed: () =>
                                         unawaited(edit(rawIndex: rawIndex)),
                                   ),

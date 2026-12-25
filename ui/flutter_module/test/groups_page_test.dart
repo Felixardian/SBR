@@ -100,10 +100,10 @@ void main() {
 
     await tester.tap(find.text('添加'));
     await tester.pumpAndSettle();
-    await tester.enterText(
-      find.byType(prism.TextField).last,
-      '{"type":"selector","tag":"backup","outbounds":["node-a"]}',
-    );
+    // Visual form: tag text field + member checkbox selector.
+    await tester.enterText(find.byType(prism.TextField).first, 'backup');
+    await tester.tap(find.text('node-a').last);
+    await tester.pumpAndSettle();
     await tester.tap(find.text('保存').last);
     await tester.pumpAndSettle();
 
