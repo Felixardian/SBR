@@ -392,12 +392,12 @@ class _RouteRulesEditorState extends State<RouteRulesEditor> {
             ),
             prism.TextButton.icon(
               onPressed: widget.saving ? null : _importRules,
-              icon: const Icon(material.Icons.playlist_add, size: 18),
+              icon: const Icon(material.Icons.playlist_add_rounded, size: 18),
               label: const Text('批量导入'),
             ),
             prism.FilledButton.icon(
               onPressed: widget.saving ? null : () => _mutate(null),
-              icon: const Icon(material.Icons.add, size: 18),
+              icon: const Icon(material.Icons.add_rounded, size: 18),
               label: const Text('添加'),
             ),
           ],
@@ -472,7 +472,7 @@ class _RouteRulesEditorState extends State<RouteRulesEditor> {
                                 item['ruleJson'].toString(),
                                 item['remark']?.toString() ?? '',
                               ),
-                        icon: const Icon(material.Icons.restore),
+                        icon: const Icon(material.Icons.restore_rounded),
                       ),
                     ],
                   ),

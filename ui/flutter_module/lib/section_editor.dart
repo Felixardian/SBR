@@ -270,7 +270,7 @@ class _TopLevelSectionEditorState extends State<TopLevelSectionEditor> {
             ),
             prism.FilledButton.icon(
               onPressed: widget.saving ? null : () => _mutateItem(null),
-              icon: const Icon(material.Icons.add, size: 18),
+              icon: const Icon(material.Icons.add_rounded, size: 18),
               label: const Text('添加'),
             ),
           ],

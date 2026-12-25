@@ -68,7 +68,7 @@ extension _SbrProfilesPage on _SbrHomePageState {
       children: [
         Row(
           children: [
-            capsule(Icon(material.Icons.close, size: 18, color: colors.onSurface), () => setState(() => _selectedTab = 0)),
+            capsule(Icon(material.Icons.close_rounded, size: 18, color: colors.onSurface), () => setState(() => _selectedTab = 0)),
             Expanded(
               child: Text(
                 '配置列表',
@@ -87,7 +87,7 @@ extension _SbrProfilesPage on _SbrHomePageState {
                       style: TextStyle(color: colors.onSurface, fontSize: 15),
                     )
                   : Icon(
-                      material.Icons.refresh,
+                      material.Icons.refresh_rounded,
                       size: 18,
                       color: colors.onSurface,
                     ),

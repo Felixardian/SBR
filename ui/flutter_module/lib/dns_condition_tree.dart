@@ -211,7 +211,7 @@ class _ConditionNodeState extends State<_ConditionNode> {
               alignment: Alignment.centerRight,
               child: prism.IconButton(
                 onPressed: widget.onRemove,
-                icon: const Icon(material.Icons.close),
+                icon: const Icon(material.Icons.close_rounded),
               ),
             ),
           EditorGroup(
@@ -330,7 +330,7 @@ class _AddConditionState extends State<_AddCondition> {
         ),
         prism.OutlinedButton.icon(
           onPressed: () => widget.onAdd(selected),
-          icon: const Icon(material.Icons.add, size: 18),
+          icon: const Icon(material.Icons.add_rounded, size: 18),
           label: const Text('添加'),
         ),
       ],

@@ -1104,7 +1104,7 @@ class EditorActionButton extends StatelessWidget {
             ? const SizedBox(
                 width: 18,
                 height: 18,
-                child: material.CircularProgressIndicator(strokeWidth: 2),
+                child: prism.ActivityIndicator(size: 20),
               )
             : Text(label),
       ),
@@ -1426,7 +1426,7 @@ class _JsonCodeEditorState extends State<JsonCodeEditor> {
       onPressed: onTap,
       icon: Icon(
         icon,
-        size: 19,
+        size: 18,
         color: onTap == null ? colors.onSurfaceVariant : colors.onSurface,
       ),
     );

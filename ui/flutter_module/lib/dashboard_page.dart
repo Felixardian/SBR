@@ -319,7 +319,7 @@ extension _SbrDashboardPage on _SbrHomePageState {
           const SizedBox(
             width: 16,
             height: 16,
-            child: material.CircularProgressIndicator(strokeWidth: 2),
+            child: ActivityIndicator(size: 20),
           ),
       ],
     );
@@ -602,7 +602,7 @@ extension _SbrDashboardPage on _SbrHomePageState {
                     child: const Icon(
                       material.Icons.location_on_rounded,
                       color: blue,
-                      size: 17,
+                      size: 18,
                     ),
                   ),
                   const SizedBox(width: 9),
@@ -895,7 +895,7 @@ extension _SbrDashboardPage on _SbrHomePageState {
                 Icon(
                   material.Icons.error_outline_rounded,
                   color: colors.error,
-                  size: 19,
+                  size: 18,
                 ),
                 const SizedBox(width: 9),
                 Expanded(
@@ -978,7 +978,7 @@ extension _SbrDashboardPage on _SbrHomePageState {
           const SizedBox(
             height: 160,
             child: Center(
-              child: material.CircularProgressIndicator(strokeWidth: 2),
+              child: ActivityIndicator(size: 20),
             ),
           )
         else if (_trafficError != null)
@@ -1457,7 +1457,7 @@ extension _SbrDashboardPage on _SbrHomePageState {
                 child: _memoryCleaning
                     ? const Padding(
                         padding: EdgeInsets.all(12),
-                        child: material.CircularProgressIndicator(strokeWidth: 2),
+                        child: ActivityIndicator(size: 20),
                       )
                     : Icon(
                         material.Icons.cleaning_services_rounded,

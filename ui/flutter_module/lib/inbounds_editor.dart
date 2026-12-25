@@ -1109,7 +1109,7 @@ class _InboundsEditorState extends State<InboundsEditor> {
             ),
             prism.FilledButton.icon(
               onPressed: widget.saving ? null : _add,
-              icon: const Icon(material.Icons.add, size: 18),
+              icon: const Icon(material.Icons.add_rounded, size: 18),
               label: const Text('添加'),
             ),
           ],
@@ -1132,7 +1132,7 @@ class _InboundsEditorState extends State<InboundsEditor> {
                         onPressed: widget.saving
                             ? null
                             : () => _editAt(entry.key),
-                        icon: const Icon(material.Icons.edit_outlined),
+                        icon: const Icon(material.Icons.edit_rounded),
                       ),
                     ],
                   ),

@@ -836,7 +836,7 @@ extension _SbrProfileDomain on _SbrHomePageState {
                       : _saveProfileDocument,
                   child: _profileDocumentSaving
                       ? const SizedBox(width: 16, height: 16,
-                          child: material.CircularProgressIndicator(strokeWidth: 2))
+                          child: ActivityIndicator(size: 20))
                       : const Text('保存'),
                 ),
               ],

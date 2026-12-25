@@ -104,14 +104,14 @@ class _BackupRestorePageState extends State<BackupRestorePage> {
         ToolSection(title: '当前配置', children: [
           EditorRow(title: widget.profileName, subtitle: summary),
           EditorRow(
-            leading: const Icon(material.Icons.file_upload_outlined),
+            leading: const Icon(material.Icons.file_upload_rounded),
             title: '导出当前配置 JSON',
             subtitle: '通过 Android 文件选择器选择保存位置',
             chevron: true,
             onTap: _busy ? null : _exportBackup,
           ),
           EditorRow(
-            leading: const Icon(material.Icons.file_download_outlined),
+            leading: const Icon(material.Icons.file_download_rounded),
             title: '从文件恢复为新配置',
             subtitle: '不会覆盖现有配置',
             chevron: true,

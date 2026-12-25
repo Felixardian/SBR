@@ -213,7 +213,7 @@ class _SbrHomePageState extends State<SbrHomePage>
   // Bounded LRU (was unbounded): each entry holds the icon PNG
   // bytes; 128 entries match the host cache and stay a few MB.
   Future<(Uint8List?, String)> _appIcon(String packageName) {
-    final hit = _appIcons.remove(packageName);
+    final hit = _appIcons.remove_rounded(packageName);
     if (hit != null) {
       _appIcons[packageName] = hit;
       return hit;
@@ -221,7 +221,7 @@ class _SbrHomePageState extends State<SbrHomePage>
     final future = _bridge.getAppInfo(packageName);
     _appIcons[packageName] = future;
     while (_appIcons.length > 128) {
-      _appIcons.remove(_appIcons.keys.first);
+      _appIcons.remove_rounded(_appIcons.keys.first);
     }
     return future;
   }
@@ -271,7 +271,7 @@ class _SbrHomePageState extends State<SbrHomePage>
     // Dart side: decoded bitmaps + icon bytes.
     PaintingBinding.instance.imageCache.clear();
     PaintingBinding.instance.imageCache.clearLiveImages();
-    _appIcons.clear();
+    _appIcons.clear_rounded();
     _connectionPrevTotals.clear();
     _connectionRates.clear();
     try {
@@ -489,7 +489,7 @@ class _SbrHomePageState extends State<SbrHomePage>
   void didHaveMemoryPressure() {
     PaintingBinding.instance.imageCache.clear();
     PaintingBinding.instance.imageCache.clearLiveImages();
-    _appIcons.clear();
+    _appIcons.clear_rounded();
   }
 
   @override

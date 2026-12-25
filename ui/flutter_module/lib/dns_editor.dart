@@ -370,7 +370,7 @@ class _DnsConfigEditorState extends State<DnsConfigEditor> {
           title: 'DNS 服务器',
           trailing: prism.TextButton.icon(
             onPressed: widget.saving ? null : () => editServer(null),
-            icon: const Icon(material.Icons.add, size: 18),
+            icon: const Icon(material.Icons.add_rounded, size: 18),
             label: const Text('添加'),
           ),
           rows: [

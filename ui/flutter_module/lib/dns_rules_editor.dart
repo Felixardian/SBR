@@ -371,7 +371,7 @@ class _DnsRulesEditorState extends State<DnsRulesEditor> {
             ),
             prism.FilledButton.icon(
               onPressed: widget.saving ? null : () => _mutateRule(null),
-              icon: const Icon(material.Icons.add, size: 18),
+              icon: const Icon(material.Icons.add_rounded, size: 18),
               label: const Text('添加'),
             ),
           ],
@@ -440,7 +440,7 @@ class _DnsRulesEditorState extends State<DnsRulesEditor> {
                                 item['ruleJson'].toString(),
                                 item['remark']?.toString() ?? '',
                               ),
-                        icon: const Icon(material.Icons.restore),
+                        icon: const Icon(material.Icons.restore_rounded),
                       ),
                     ],
                   ),

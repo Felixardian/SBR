@@ -157,7 +157,7 @@ class _TailscalePageState extends State<TailscalePage> {
               onPressed: _busy || _data?['enabled'] != true
                   ? null
                   : () => _update(field: key, value: _fields[key]!.text.trim()),
-              icon: const Icon(material.Icons.save_outlined),
+              icon: const Icon(material.Icons.save_rounded),
             ),
           ),
         ],
