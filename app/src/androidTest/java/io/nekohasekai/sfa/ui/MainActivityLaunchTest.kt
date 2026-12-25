@@ -19,6 +19,12 @@ class MainActivityLaunchTest {
             scenario.onActivity { activity ->
                 assertFalse(activity.isFinishing)
                 assertFalse(activity.isDestroyed)
+                // Exactly one FlutterFragment/engine: a second
+                // auto-created fragment stacked two full-screen
+                // surfaces (Graphics 300+MB at cold start).
+                val flutterFragments = activity.supportFragmentManager.fragments
+                    .filterIsInstance<io.flutter.embedding.android.FlutterFragment>()
+                assertEquals(1, flutterFragments.size)
             }
         }
     }

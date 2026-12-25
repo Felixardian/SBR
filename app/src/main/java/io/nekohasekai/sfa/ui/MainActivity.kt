@@ -9,8 +9,8 @@ import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
 import androidx.core.content.IntentCompat
 import androidx.lifecycle.lifecycleScope
+import androidx.fragment.app.FragmentActivity
 import io.flutter.embedding.android.FlutterFragment
-import io.flutter.embedding.android.FlutterFragmentActivity
 import io.flutter.embedding.engine.FlutterEngineCache
 import io.flutter.plugin.common.MethodChannel
 import io.nekohasekai.sfa.flutter.BoxHost
@@ -20,7 +20,13 @@ import io.nekohasekai.sfa.flutter.ThemeState
 import io.nekohasekai.sfa.utils.friendlyError
 import kotlinx.coroutines.launch
 
-class MainActivity : FlutterFragmentActivity() {
+// FragmentActivity, NOT FlutterFragmentActivity: the latter
+// auto-creates its own FlutterFragment (and a second engine) in
+// super.onCreate, which our manual cached-engine fragment below
+// never removed -- two engines/two full-screen surfaces stacked,
+// Graphics 300+MB at cold start. We own the single engine via
+// FlutterRootEngine and attach exactly one FlutterFragment.
+class MainActivity : FragmentActivity() {
     private companion object {
         const val TAG = "SbrBack"
     }
@@ -175,6 +181,8 @@ class MainActivity : FlutterFragmentActivity() {
         val flutterRoot: FlutterFragment = FlutterFragment.withCachedEngine(FlutterRootEngine.ENGINE_ID)
             .destroyEngineWithFragment(false)
             .build()
+        // android.R.id.content is the decor content frame; stable
+        // across recreation so FragmentManager restore finds it.
         supportFragmentManager.beginTransaction()
             .replace(android.R.id.content, flutterRoot, "sbr_flutter_root")
             .commit()
