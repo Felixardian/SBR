@@ -448,7 +448,11 @@ class SbrGroupCard extends StatelessWidget {
             ),
           Builder(builder: (context) {
             final row = rows[i];
-            final onTap = row is SbrPressRow ? row.onTap : null;
+            final onTap = switch (row) {
+              SbrPressRow r => r.onTap,
+              SbrIconRow r => r.onTap,
+              _ => null,
+            };
             final child = row is SbrPressRow ? row.child : row;
             return prism.Card(
               inert: onTap == null,
