@@ -364,9 +364,18 @@ class NodeGroupOption {
 /// Nothing is checked by default; unchecked groups are never
 /// modified by [applyGroupMembership].
 class NodeEditorResult {
-  const NodeEditorResult({required this.node, this.joinGroups = const {}});
+  const NodeEditorResult({
+    required this.node,
+    this.joinGroups = const {},
+    this.syncGroups = false,
+  });
   final Map<String, dynamic> node;
+
+  /// Groups checked in the editor. For a new node these are
+  /// groups to join; when [syncGroups] is true (editing) this
+  /// is the complete desired membership.
   final Set<String> joinGroups;
+  final bool syncGroups;
 }
 
 /// Proxy groups present in [outbounds] (selector/urltest/
@@ -413,6 +422,62 @@ List<dynamic> applyGroupMembership({
         entry,
   ];
 }
+
+/// Make group membership exactly [selectedGroupTags] for an
+/// edited node: checked groups gain [nodeTag], unchecked groups
+/// lose it (and a selector `default` pointing at it is cleared).
+/// [previousTag] handles a rename: the old tag is removed from
+/// every group first, so no dangling reference survives. Groups
+/// whose membership does not change and non-group entries are
+/// returned untouched; a non-list `outbounds` is never destroyed.
+List<dynamic> syncGroupMembership({
+  required List<dynamic> outbounds,
+  required String nodeTag,
+  required Set<String> selectedGroupTags,
+  String? previousTag,
+}) {
+  if (nodeTag.isEmpty) return List<dynamic>.of(outbounds);
+  return [
+    for (final entry in outbounds)
+      if (entry is Map &&
+          groupEditorTypes.contains(entry['type']) &&
+          entry['tag'] is String &&
+          entry['tag'] != nodeTag)
+        _syncedGroup(entry, nodeTag, previousTag, selectedGroupTags)
+      else
+        entry,
+  ];
+}
+
+Object _syncedGroup(
+  Map<dynamic, dynamic> group,
+  String nodeTag,
+  String? previousTag,
+  Set<String> selected,
+) {
+  var next = group;
+  if (previousTag != null && previousTag.isNotEmpty && previousTag != nodeTag) {
+    final stripped = _withoutMember(next, previousTag);
+    if (stripped is Map<dynamic, dynamic>) next = stripped;
+  }
+  if (selected.contains(group['tag'])) {
+    final joined = _withMember(next, nodeTag);
+    return joined;
+  }
+  return _withoutMember(next, nodeTag);
+}
+
+/// Groups [nodeTag] currently belongs to (member list only;
+/// a selector `default` alone does not count as membership).
+Set<String> groupMembershipOf(List<dynamic> outbounds, String nodeTag) => {
+  for (final entry in outbounds)
+    if (entry is Map &&
+        groupEditorTypes.contains(entry['type']) &&
+        entry['tag'] is String &&
+        entry['outbounds'] is List &&
+        (entry['outbounds'] as List).contains(nodeTag))
+      entry['tag'] as String,
+};
 
 /// Tags of proxy groups whose member list (or selector
 /// `default`) references [nodeTag], in config order.
@@ -541,7 +606,7 @@ List<_F> _schemaFor(String type) {
       return [
         ...base,
         ..._serverFields(),
-        _s(_opt, 'version', '版本', const ['', '4', '4a', '5']),
+        _s(_basic, 'version', '版本', const ['5', '4', '4a']),
         _t(_auth, 'username', '用户名'),
         _t(_auth, 'password', '密码', secret: true),
         ..._networkField(),
@@ -554,12 +619,7 @@ List<_F> _schemaFor(String type) {
         ..._serverFields(),
         _t(_auth, 'username', '用户名'),
         _t(_auth, 'password', '密码', secret: true),
-        _s(_opt, 'version', 'HTTP 版本', const [
-          '',
-          '1',
-          '2',
-          '3',
-        ], numeric: true),
+        _s(_basic, 'version', 'HTTP 版本', const ['2', '1', '3'], numeric: true),
         _t(_opt, 'path', '路径 path（仅 v1）'),
         _t(_opt, 'headers.Host', 'Host（单独显示）'),
         const _F(
@@ -577,8 +637,7 @@ List<_F> _schemaFor(String type) {
       return [
         ...base,
         ..._serverFields(),
-        _s(_auth, 'method', '加密方法', const [
-          '',
+        _s(_basic, 'method', '加密方法', const [
           'none',
           'aes-128-gcm',
           'aes-192-gcm',
@@ -606,8 +665,7 @@ List<_F> _schemaFor(String type) {
         ...base,
         ..._serverFields(),
         _t(_auth, 'uuid', 'UUID'),
-        _s(_auth, 'security', '加密 security', const [
-          '',
+        _s(_basic, 'security', '加密方式 security', const [
           'auto',
           'none',
           'zero',
@@ -615,7 +673,7 @@ List<_F> _schemaFor(String type) {
           'chacha20-poly1305',
           'aes-128-ctr',
         ]),
-        _n(_auth, 'alter_id', 'Alter ID'),
+        _n(_basic, 'alter_id', 'Alter ID'),
         _b(_opt, 'global_padding', '全局填充 global_padding', adv: true),
         _b(
           _opt,
@@ -639,7 +697,7 @@ List<_F> _schemaFor(String type) {
         ...base,
         ..._serverFields(),
         _t(_auth, 'uuid', 'UUID'),
-        _s(_auth, 'flow', 'Flow', const ['', 'xtls-rprx-vision']),
+        _s(_basic, 'flow', 'Flow', const ['', 'xtls-rprx-vision']),
         _t(_auth, 'encryption', 'Encryption（扩展）'),
         ..._networkField(),
         _s(_opt, 'packet_encoding', 'UDP 编码 packet_encoding', const [
@@ -676,7 +734,7 @@ List<_F> _schemaFor(String type) {
       return [
         ...base,
         ..._serverFields(),
-        _s(_opt, 'version', '版本', const ['', '1', '2', '3'], numeric: true),
+        _s(_basic, 'version', '版本', const ['3', '2', '1'], numeric: true),
         _t(_auth, 'password', '密码（v2/v3）', secret: true),
         ..._tlsFields(family: 'shadowtls'),
         ..._dialFields(),
@@ -687,7 +745,7 @@ List<_F> _schemaFor(String type) {
       return [
         ...base,
         ..._serverFields(),
-        _s(_opt, 'version', '版本', const ['4', '6'], numeric: true),
+        _s(_basic, 'version', '版本', const ['4', '6'], numeric: true),
         _t(_auth, 'psk', 'PSK', secret: true),
         _t(_auth, 'userkey', 'Userkey', secret: true),
         _b(_opt, 'reuse', '连接复用 reuse'),
@@ -718,7 +776,7 @@ List<_F> _schemaFor(String type) {
         _n(_opt, 'stream_receive_window', '流接收窗口', adv: true),
         _n(_opt, 'connection_receive_window', '连接接收窗口', adv: true),
         ..._udpOverTcp(),
-        _b(_opt, 'quic', '使用 QUIC'),
+        _b(_basic, 'quic', '使用 QUIC'),
         _s(_opt, 'quic_congestion_control', 'QUIC 拥塞控制', const [
           '',
           'bbr',
@@ -737,8 +795,8 @@ List<_F> _schemaFor(String type) {
         _t(_opt, 'hop_interval', '端口跳跃间隔'),
         _t(_opt, 'up', '上行带宽 up（如 100 Mbps）'),
         _t(_opt, 'down', '下行带宽 down'),
-        _n(_opt, 'up_mbps', '上行 Mbps'),
-        _n(_opt, 'down_mbps', '下行 Mbps'),
+        _n(_basic, 'up_mbps', '上行 Mbps'),
+        _n(_basic, 'down_mbps', '下行 Mbps'),
         _t(_auth, 'obfs', '混淆密码 obfs', secret: true),
         _t(_auth, 'auth', '认证 auth（base64）', secret: true),
         _t(_auth, 'auth_str', '认证 auth_str', secret: true),
@@ -754,10 +812,10 @@ List<_F> _schemaFor(String type) {
         _c(_opt, 'server_ports', '端口范围 server_ports（逗号分隔）'),
         _t(_opt, 'hop_interval', '端口跳跃间隔'),
         _t(_opt, 'hop_interval_max', '跳跃间隔上限'),
-        _n(_opt, 'up_mbps', '上行 Mbps（空=BBR）'),
-        _n(_opt, 'down_mbps', '下行 Mbps'),
+        _n(_basic, 'up_mbps', '上行 Mbps（空=BBR）'),
+        _n(_basic, 'down_mbps', '下行 Mbps'),
         _t(_auth, 'password', '密码', secret: true),
-        _s(_opt, 'obfs.type', '混淆类型 obfs.type', const [
+        _s(_basic, 'obfs.type', '混淆类型 obfs.type', const [
           '',
           'salamander',
           'gecko',
@@ -797,13 +855,13 @@ List<_F> _schemaFor(String type) {
         ..._serverFields(),
         _t(_auth, 'uuid', 'UUID'),
         _t(_auth, 'password', '密码', secret: true),
-        _s(_opt, 'congestion_control', '拥塞控制', const [
+        _s(_basic, 'congestion_control', '拥塞控制', const [
           '',
           'cubic',
           'new_reno',
           'bbr',
         ]),
-        _s(_opt, 'udp_relay_mode', 'UDP 中继模式', const ['', 'native', 'quic']),
+        _s(_basic, 'udp_relay_mode', 'UDP 中继模式', const ['', 'native', 'quic']),
         _b(_opt, 'udp_over_stream', 'UDP over stream'),
         _b(_opt, 'zero_rtt_handshake', '0-RTT 握手'),
         _t(_opt, 'heartbeat', '心跳 heartbeat'),
@@ -848,9 +906,9 @@ List<_F> _schemaFor(String type) {
       return [
         ...base,
         ..._serverFields(),
-        _t(_auth, 'key', 'Key（默认 Meng）'),
+        _t(_basic, 'key', 'Key（默认 Meng）'),
         _t(_auth, 'password', '密码', secret: true),
-        _t(_opt, 'flag', 'Flag（默认 httpUDP）'),
+        _t(_basic, 'flag', 'Flag（默认 httpUDP）'),
         _t(_opt, 'headers.Host', 'Host（单独显示）'),
         const _F(
           _opt,
@@ -1110,42 +1168,89 @@ Set<String> _requiredPaths(String type) {
   // Required fields show directly; TLS-required protocols
   // (official: trojan/anytls/shadowtls/hy/hy2/tuic/naive)
   // include tls.enabled.
+  // Protocol-defining fields (FlClash basic section: vmess
+  // cipher/Alter ID, ss method, versions, flow, bandwidth,
+  // congestion, ...) are required-visible in the basic/auth
+  // sections, never buried in the optional picker.
   return switch (type) {
     'selector' || 'urltest' || 'loadbalance' => {'tag', 'outbounds'},
     'direct' || 'bridge' || 'block' || 'pass' || 'dns' || 'tor' => {'tag'},
-    'tailcat' => {'tag', 'server_public_key', 'server_disco_key'},
-    'vmess' || 'vless' => {'tag', ...server, ...udp, 'uuid'},
-    'tuic' => {'tag', ...server, ...udp, 'uuid', 'tls.enabled'},
+    'tailcat' => {
+      'tag',
+      'private_key',
+      'server_public_key',
+      'server_disco_key',
+    },
+    'vmess' => {'tag', ...server, ...udp, 'uuid', 'security', 'alter_id'},
+    'vless' => {'tag', ...server, ...udp, 'uuid', 'flow'},
+    'tuic' => {
+      'tag',
+      ...server,
+      ...udp,
+      'uuid',
+      'password',
+      'congestion_control',
+      'udp_relay_mode',
+      'tls.enabled',
+    },
     'shadowsocks' => {'tag', ...server, ...udp, 'method', 'password'},
     'trojan' => {'tag', ...server, ...udp, 'password', 'tls.enabled'},
     'anytls' => {'tag', ...server, 'password', 'tls.enabled'},
-    'shadowtls' => {'tag', ...server, 'version', 'tls.enabled'},
-    'snell' => {'tag', ...server, ...udp, 'version', 'psk'},
+    'shadowtls' => {'tag', ...server, 'version', 'password', 'tls.enabled'},
+    'snell' => {'tag', ...server, ...udp, 'version', 'psk', 'userkey'},
     'hysteria' => {
       'tag',
       ...server,
       ...udp,
       'up_mbps',
       'down_mbps',
+      'auth_str',
       'tls.enabled',
     },
-    'socks' => {'tag', ...server, ...udp, 'username', 'password'},
-    'http' => {'tag', ...server, 'username', 'password'},
-    'naive' => {'tag', ...server, 'username', 'password', 'tls.enabled'},
-    'hysteria2' => {'tag', ...server, ...udp, 'password', 'tls.enabled'},
-    'cns' => {'tag', ...server, ...udp, 'password'},
-    'ssh' => {'tag', ...server, 'user', 'password'},
+    'socks' => {'tag', ...server, ...udp, 'version', 'username', 'password'},
+    'http' => {'tag', ...server, 'version', 'username', 'password'},
+    'naive' => {
+      'tag',
+      ...server,
+      'username',
+      'password',
+      'quic',
+      'tls.enabled',
+    },
+    'hysteria2' => {
+      'tag',
+      ...server,
+      ...udp,
+      'up_mbps',
+      'down_mbps',
+      'password',
+      'obfs.type',
+      'tls.enabled',
+    },
+    'cns' => {'tag', ...server, ...udp, 'key', 'password', 'flag'},
+    'ssh' => {'tag', ...server, 'user', 'password', 'private_key_path'},
+    'wireguard' => {
+      'tag',
+      ...server,
+      'private_key',
+      'peer_public_key',
+      'local_address',
+    },
     // Unknown types: only the tag is visually editable.
     _ => _isKnownNodeType(type) ? {'tag', ...server} : {'tag'},
   };
 }
 
+/// Required-visible field paths for [type] (test-visible).
+Set<String> nodeEditorRequiredPaths(String type) => _requiredPaths(type);
+
 /// Full-screen node/group editor page. [refTags] are outbound +
 /// endpoint tags for detour/default selectors, [dnsTags] DNS
 /// server tags for domain_resolver, [memberTags] candidates for
-/// group outbounds. [groupOptions] non-null (add-node flow) shows
-/// the join-a-proxy-group picker, all unchecked by default; null
-/// (editing, group editor) hides it.
+/// group outbounds. [groupOptions] non-null shows the
+/// join-a-proxy-group picker: unchecked by default when adding,
+/// pre-checked with [initialJoinGroups] (current membership)
+/// when editing; null (group editor) hides it.
 class NodeEditorPage extends StatefulWidget {
   const NodeEditorPage({
     super.key,
@@ -1156,6 +1261,8 @@ class NodeEditorPage extends StatefulWidget {
     required this.dnsTags,
     required this.memberTags,
     this.groupOptions,
+    this.initialJoinGroups = const {},
+    this.syncGroups = false,
   });
   final String title;
   final Map<String, dynamic> initial;
@@ -1164,9 +1271,34 @@ class NodeEditorPage extends StatefulWidget {
   final List<String> dnsTags;
   final List<String> memberTags;
   final List<NodeGroupOption>? groupOptions;
+  final Set<String> initialJoinGroups;
+  final bool syncGroups;
 
   @override
   State<NodeEditorPage> createState() => _NodeEditorPageState();
+}
+
+/// Kernel defaults for protocol-defining fields, shown in the
+/// basic section instead of a blank (vmess auto/0 like FlClash).
+/// Only fills absent fields; existing values are never rewritten.
+void _applyBasicDefaults(Map<String, dynamic> draft, String type) {
+  void fill(String path, Object value) {
+    if (_getPath(draft, path) == null) _setPath(draft, path, value);
+  }
+
+  switch (type) {
+    case 'vmess':
+      fill('security', 'auto');
+      fill('alter_id', 0);
+    case 'socks':
+      fill('version', '5');
+    case 'http':
+      fill('version', 2);
+    case 'shadowtls':
+      fill('version', 3);
+    case 'snell':
+      fill('version', 4);
+  }
 }
 
 class _NodeEditorPageState extends State<NodeEditorPage> {
@@ -1174,8 +1306,9 @@ class _NodeEditorPageState extends State<NodeEditorPage> {
   late String _type;
   final _controllers = <String, TextEditingController>{};
   final _added = <String>{};
-  // Groups to join on save; default none, user checks manually.
-  final _joinGroups = <String>{};
+  // Checked groups: none by default when adding, current
+  // membership when editing.
+  late final Set<String> _joinGroups = {...widget.initialJoinGroups};
   String? _error;
   bool _showAdvancedSettings = false;
 
@@ -1193,6 +1326,7 @@ class _NodeEditorPageState extends State<NodeEditorPage> {
       if (_hasPath(_draft, f.path)) _added.add(f.path);
     }
     _draft['udp_forward'] = _udpForwardOn(_draft);
+    _applyBasicDefaults(_draft, _type);
     _syncControllers();
   }
 
@@ -1319,7 +1453,11 @@ class _NodeEditorPageState extends State<NodeEditorPage> {
       }
       Navigator.pop(
         context,
-        NodeEditorResult(node: out, joinGroups: {..._joinGroups}),
+        NodeEditorResult(
+          node: out,
+          joinGroups: {..._joinGroups},
+          syncGroups: widget.syncGroups,
+        ),
       );
     } catch (e) {
       setState(() => _error = '输入无效：$e');
@@ -1638,6 +1776,7 @@ class _NodeEditorPageState extends State<NodeEditorPage> {
                   _type = v;
                   _draft['type'] = v;
                   _draft['udp_forward'] = _udpForwardOn(_draft);
+                  _applyBasicDefaults(_draft, _type);
                   _added
                     ..clear()
                     ..addAll(
@@ -1722,8 +1861,10 @@ class _NodeEditorPageState extends State<NodeEditorPage> {
           Padding(
             padding: const EdgeInsets.only(top: 12, bottom: 24),
             child: Text(
-              '必填与已设置字段直接显示；可选字段点「添加设置项」挑选，已添加的可移除。表单外的未知字段原样保留。'
-              '加入代理组默认不勾选，勾选的组在保存时加入本节点，未勾选的组不改动。',
+              '必填与已设置字段直接显示；可选字段点「添加设置项」挑选，已添加的可移除。表单外的未知字段原样保留。' +
+                  (widget.syncGroups
+                      ? '加入代理组已勾选当前所属组；取消勾选会在保存时移出该组。'
+                      : '加入代理组默认不勾选，勾选的组在保存时加入本节点，未勾选的组不改动。'),
               style: TextStyle(color: colors.onSurfaceVariant, fontSize: 12),
             ),
           ),

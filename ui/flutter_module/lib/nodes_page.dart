@@ -173,18 +173,18 @@ class _NodeManagementPageState extends State<NodeManagementPage> {
           }
         : _nodeAt(rawIndex);
     if (current == null) return;
-    // Adding a node offers joining proxy groups (all unchecked
-    // by default); editing an existing node does not.
-    final groupOptions = rawIndex == null
-        ? nodeGroupOptions(
-            document == null
-                ? const []
-                : (jsonDecode(document!.content)
-                              as Map<String, dynamic>)['outbounds']
-                          as List? ??
-                      const [],
-          )
-        : null;
+    // Both adding and editing offer proxy-group membership:
+    // unchecked by default when adding, pre-checked with the
+    // node's current groups when editing.
+    final allOutbounds = document == null
+        ? const <dynamic>[]
+        : (jsonDecode(document!.content) as Map<String, dynamic>)['outbounds']
+                  as List? ??
+              const <dynamic>[];
+    final groupOptions = nodeGroupOptions(allOutbounds);
+    final initialJoinGroups = rawIndex == null
+        ? const <String>{}
+        : groupMembershipOf(allOutbounds, current['tag']?.toString() ?? '');
     final result = await showFullScreenEditor<NodeEditorResult>(
       context: context,
       child: NodeEditorPage(
@@ -195,6 +195,8 @@ class _NodeManagementPageState extends State<NodeManagementPage> {
         dnsTags: _dnsTags,
         memberTags: _tagsOf('outbounds'),
         groupOptions: groupOptions,
+        initialJoinGroups: initialJoinGroups,
+        syncGroups: rawIndex != null,
       ),
     );
     if (result == null || !mounted) return;
@@ -223,7 +225,16 @@ class _NodeManagementPageState extends State<NodeManagementPage> {
       );
     } else {
       if (rawIndex < 0 || rawIndex >= raw.length) return;
+      final previousTag = (raw[rawIndex] as Map)['tag']?.toString() ?? '';
       raw[rawIndex] = node;
+      // Checked groups are the complete desired membership;
+      // a rename also strips the old tag from every group.
+      raw = syncGroupMembership(
+        outbounds: raw,
+        nodeTag: node['tag']?.toString() ?? '',
+        selectedGroupTags: result.joinGroups,
+        previousTag: previousTag,
+      );
     }
     await _saveOutbounds(raw);
   }

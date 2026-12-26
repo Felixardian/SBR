@@ -69,34 +69,7 @@ class _RouteRulesEditorState extends State<RouteRulesEditor> {
     _rules = rules is List ? List<dynamic>.from(rules) : <dynamic>[];
   }
 
-  String _summary(Map<String, dynamic> rule) {
-    const ignored = <String>{
-      'action',
-      'outbound',
-      'outbounds',
-      'server',
-      'disable_cache',
-      'rewrite_ttl',
-      'method',
-      'no_drop',
-      'sniffer',
-      'clash_mode',
-      'type',
-      'mode',
-      'rules',
-      'invert',
-    };
-    final conditions = rule.keys
-        .where((key) => !ignored.contains(key))
-        .toList();
-    final action = rule['action']?.toString();
-    final target = rule['outbound'] ?? rule['outbounds'] ?? rule['server'];
-    return [
-      if (action != null && action.isNotEmpty) action,
-      if (target != null) target.toString(),
-      if (conditions.isEmpty) '无条件' else conditions.take(3).join(' · '),
-    ].join('  ·  ');
-  }
+  String _summary(Map<String, dynamic> rule) => routeRuleSummary(rule);
 
   String _remarkFor(int rawIndex) {
     final active = widget.metadata['active'];
@@ -211,17 +184,13 @@ class _RouteRulesEditorState extends State<RouteRulesEditor> {
                     }
                     if (value['rules'] is! List ||
                         (value['rules'] as List).isEmpty) {
-                      throw const FormatException(
-                        'logical 规则必须有非空 rules 数组',
-                      );
+                      throw const FormatException('logical 规则必须有非空 rules 数组');
                     }
                   }
                   final action = value['action']?.toString();
                   if ((action == null || action == 'route') &&
                       (value['outbound']?.toString() ?? '').trim().isEmpty) {
-                    throw const FormatException(
-                      'route 动作必须填写 outbound 目标出站',
-                    );
+                    throw const FormatException('route 动作必须填写 outbound 目标出站');
                   }
                   value['_localRemark'] = remarkController.text;
                   Navigator.pop(context, value);
@@ -493,4 +462,87 @@ class _RouteRulesEditorState extends State<RouteRulesEditor> {
       ],
     );
   }
+}
+
+/// Human summary of one route rule: action, target and the
+/// actual match conditions with values. Logical rules recurse
+/// into their sub-rules; `clash_mode`/`network_type` etc. are
+/// conditions, not noise. A rule with truly no condition
+/// matches all traffic and says so instead of "无条件".
+String routeRuleSummary(Map<String, dynamic> rule) {
+  final action = rule['action']?.toString();
+  final target = rule['outbound'] ?? rule['outbounds'] ?? rule['server'];
+  final conditions = _ruleConditions(rule);
+  return [
+    if (action != null && action.isNotEmpty) action,
+    if (target != null) _conditionValue(target),
+    if (conditions.isEmpty)
+      '全部流量'
+    else
+      [
+        ...conditions.take(4),
+        if (conditions.length > 4) '+${conditions.length - 4}',
+      ].join(' · '),
+  ].join('  ·  ');
+}
+
+const _ruleActionKeys = <String>{
+  'action',
+  'outbound',
+  'outbounds',
+  'server',
+  // Action parameters, not match conditions.
+  'disable_cache',
+  'rewrite_ttl',
+  'method',
+  'no_drop',
+  'sniffer',
+  'strategy',
+  'route_only',
+  'override_address',
+  'override_port',
+  'udp_disable_domain_unmapping',
+  'udp_connect',
+  'udp_timeout',
+  'tls_fragment',
+  'tls_record_fragment',
+  'tls_spoof',
+  'tls_spoof_method',
+};
+
+List<String> _ruleConditions(Map<String, dynamic> rule) {
+  final out = <String>[];
+  if (rule['type'] == 'logical') {
+    final mode = rule['mode']?.toString() ?? 'and';
+    final subs = rule['rules'];
+    final parts = <String>[
+      if (subs is List)
+        for (final sub in subs)
+          if (sub is Map) ..._ruleConditions(Map<String, dynamic>.from(sub)),
+    ];
+    if (parts.isNotEmpty) {
+      out.add('${mode.toUpperCase()}(${parts.join(', ')})');
+    }
+  }
+  for (final entry in rule.entries) {
+    if (_ruleActionKeys.contains(entry.key)) continue;
+    if (entry.key == 'type' || entry.key == 'mode' || entry.key == 'rules') {
+      continue;
+    }
+    if (entry.key == 'invert') {
+      if (entry.value == true) out.add('取反 invert');
+      continue;
+    }
+    out.add('${entry.key}=${_conditionValue(entry.value)}');
+  }
+  return out;
+}
+
+String _conditionValue(Object? value) {
+  final text = switch (value) {
+    List list => list.map((e) => e.toString()).join('/'),
+    Map map => jsonEncode(map),
+    _ => value.toString(),
+  };
+  return text.length > 42 ? '${text.substring(0, 42)}…' : text;
 }

@@ -515,4 +515,76 @@ void main() {
     expect((out['tls'] as Map)['client_key'], 'secret');
     expect(out['del_host'], isTrue);
   });
+  test('protocol essentials are required-visible in basic section', () {
+    expect(
+      nodeEditorRequiredPaths('vmess'),
+      containsAll(['security', 'alter_id', 'uuid', 'udp_forward']),
+    );
+    expect(nodeEditorRequiredPaths('shadowsocks'), contains('method'));
+    expect(nodeEditorRequiredPaths('socks'), contains('version'));
+    expect(nodeEditorRequiredPaths('vless'), contains('flow'));
+    expect(nodeEditorRequiredPaths('shadowtls'), contains('version'));
+    expect(nodeEditorRequiredPaths('snell'), containsAll(['version', 'psk']));
+    expect(
+      nodeEditorRequiredPaths('hysteria2'),
+      containsAll(['up_mbps', 'down_mbps', 'obfs.type', 'password']),
+    );
+    expect(
+      nodeEditorRequiredPaths('tuic'),
+      containsAll(['congestion_control', 'udp_relay_mode']),
+    );
+    // Every required path is actually offered by the schema.
+    for (final type in nodeEditorTypes) {
+      final offered = {
+        ...nodeEditorFieldPaths(type),
+        ...nodeEditorFieldPaths(type, advanced: true),
+      };
+      expect(
+        nodeEditorRequiredPaths(type).difference(offered),
+        isEmpty,
+        reason: type,
+      );
+    }
+  });
+
+  test('editing syncs group membership incl. rename', () {
+    final outbounds = <dynamic>[
+      {'type': 'vmess', 'tag': 'n1'},
+      {
+        'type': 'selector',
+        'tag': 'g1',
+        'outbounds': ['n1', 'x'],
+        'default': 'n1',
+      },
+      {
+        'type': 'urltest',
+        'tag': 'g2',
+        'outbounds': ['x'],
+      },
+      {
+        'type': 'selector',
+        'tag': 'g3',
+        'outbounds': ['n1'],
+        'custom': 1,
+      },
+    ];
+    expect(groupMembershipOf(outbounds, 'n1'), {'g1', 'g3'});
+    final synced = syncGroupMembership(
+      outbounds: outbounds,
+      nodeTag: 'n1',
+      selectedGroupTags: {'g2', 'g3'},
+    );
+    expect((synced[1] as Map)['outbounds'], ['x']);
+    expect((synced[1] as Map).containsKey('default'), isFalse);
+    expect((synced[2] as Map)['outbounds'], ['x', 'n1']);
+    expect(identical(synced[3], outbounds[3]), isTrue);
+    final renamed = syncGroupMembership(
+      outbounds: outbounds,
+      nodeTag: 'n2',
+      previousTag: 'n1',
+      selectedGroupTags: {'g1'},
+    );
+    expect((renamed[1] as Map)['outbounds'], ['x', 'n2']);
+    expect((renamed[3] as Map)['outbounds'], isEmpty);
+  });
 }

@@ -65,4 +65,38 @@ void main() {
     expect((rule['future_field'] as Map)['x'], 2);
     expect(rule.containsKey('_localRemark'), isFalse);
   });
+  test('summary shows real conditions, never 无条件', () {
+    expect(
+      routeRuleSummary({
+        'action': 'route',
+        'outbound': 'direct',
+        'clash_mode': 'Direct',
+      }),
+      contains('clash_mode=Direct'),
+    );
+    expect(
+      routeRuleSummary({
+        'type': 'logical',
+        'mode': 'and',
+        'rules': [
+          {'network_type': 'wifi'},
+          {'rule_set': 'cn-ip'},
+        ],
+        'action': 'route',
+        'outbound': 'wifi代理',
+      }),
+      allOf(
+        contains('AND('),
+        contains('network_type=wifi'),
+        contains('rule_set=cn-ip'),
+      ),
+    );
+    expect(
+      routeRuleSummary({'action': 'hijack-dns', 'protocol': 'dns'}),
+      contains('protocol=dns'),
+    );
+    final sniff = routeRuleSummary({'action': 'sniff'});
+    expect(sniff, contains('全部流量'));
+    expect(sniff, isNot(contains('无条件')));
+  });
 }
