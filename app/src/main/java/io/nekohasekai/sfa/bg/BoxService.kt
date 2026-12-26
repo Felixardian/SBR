@@ -63,12 +63,37 @@ class BoxService(private val service: Service, private val platformInterface: Pl
 
     companion object {
         @Volatile private var activeService: BoxService? = null
-        internal val currentStatus: Status get() = activeService?.lastStatus ?: Status.Stopped
+        /** True in the :core process hosting the service. */
+        internal val hasActiveService: Boolean get() = activeService != null
+        // Process separation: in the UI process these statics are
+        // empty, so reads fall back to the IPC-maintained mirror.
+        internal val currentStatus: Status
+            get() = activeService?.lastStatus ?: CoreStateMirror.status
         /** TUN fd held while status says Stopped = fake-alive icon. */
-        internal val hasLiveTunFd: Boolean get() = activeService?.fileDescriptor != null
-        internal val foregroundPromoted: Boolean get() = activeService?.notification?.foregroundPromoted == true
-        internal val foregroundError: String? get() = activeService?.notification?.foregroundError
-        internal val isApplyingProfile: Boolean get() = (activeService?.profileApplications?.get() ?: 0) != 0
+        internal val hasLiveTunFd: Boolean
+            get() = activeService?.let { it.fileDescriptor != null }
+                ?: CoreStateMirror.hasLiveTunFd
+        internal val foregroundPromoted: Boolean
+            get() = activeService?.let { it.notification.foregroundPromoted }
+                ?: CoreStateMirror.foregroundPromoted
+        internal val foregroundError: String?
+            get() = activeService?.notification?.foregroundError
+                ?: CoreStateMirror.foregroundError
+        internal val isApplyingProfile: Boolean
+            get() = activeService?.let { it.profileApplications.get() != 0 }
+                ?: CoreStateMirror.isApplyingProfile
+        /**
+         * Monotonic dashboard generation: increments on every
+         * publish/clear in the core process. Cross-process
+         * replacement for object-identity (===) checks.
+         */
+        @Volatile internal var dashboardGeneration: Long = 0L
+            private set
+
+        internal fun bumpDashboardGeneration() {
+            dashboardGeneration++
+            CoreIpcServer.emitDashboardChanged(dashboardGeneration)
+        }
         @Volatile internal var dashboardServer: CommandServer? = null
             private set
         private val _dashboardConfig = MutableStateFlow<DashboardConfig?>(null)
@@ -499,6 +524,7 @@ class BoxService(private val service: Service, private val platformInterface: Pl
         check(!stopRequested && generation == serviceGeneration) { "Service stopped while applying configuration" }
         dashboardServer = commandServer
         _dashboardConfig.value = DashboardConfig(commandServer, profileId, content)
+        bumpDashboardGeneration()
     }
 
     /** Returns the command server instance used, so a start that
@@ -715,7 +741,10 @@ class BoxService(private val service: Service, private val platformInterface: Pl
     }
 
     private fun closeService(server: CommandServer) {
-        if (dashboardConfig.value?.server === server) _dashboardConfig.value = null
+        if (dashboardConfig.value?.server === server) {
+            _dashboardConfig.value = null
+            bumpDashboardGeneration()
+        }
         if (dashboardServer === server) {
             dashboardServer = null
         }
@@ -865,7 +894,10 @@ class BoxService(private val service: Service, private val platformInterface: Pl
         // Final flush; the pending batch is bounded by the flush interval.
         runCatching { trafficRecorder.stop() }
         if (activeService === this) activeService = null
-        if (::commandServer.isInitialized && dashboardConfig.value?.server === commandServer) _dashboardConfig.value = null
+        if (::commandServer.isInitialized && dashboardConfig.value?.server === commandServer) {
+            _dashboardConfig.value = null
+            bumpDashboardGeneration()
+        }
         if (::commandServer.isInitialized && dashboardServer === commandServer) {
             dashboardServer = null
         }

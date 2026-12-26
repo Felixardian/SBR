@@ -158,10 +158,29 @@ private suspend fun registerWarpNode(target: WarpProfileSnapshot, name: String, 
         withContext(Dispatchers.IO) {
             owner.ensureActive()
             CommandTarget.requireLocalSession(target.session)
+            io.nekohasekai.sfa.bg.CoreStateMirror.refreshBlocking()
             task = when (BoxService.currentStatus) {
-                Status.Started -> (BoxService.dashboardServer ?: error("The local service is not available")).newUIWARPRegistrationTask()
+                // Running: registration executes in the :core
+                // process so its traffic routes through the
+                // running outbounds; only the node JSON returns.
+                // close() cannot interrupt the core-side call.
+                Status.Started -> object : UIWARPRegistrationTask {
+                    override fun register(name: String, version: Int): String =
+                        io.nekohasekai.libbox.CoreIpcClient.executeObject(
+                            "warpRegister",
+                            org.json.JSONObject().put("name", name).put("version", version),
+                        ).optString("node")
+                    override fun registerWireGuard(name: String): String =
+                        io.nekohasekai.libbox.CoreIpcClient.executeObject(
+                            "warpRegister",
+                            org.json.JSONObject().put("name", name).put("wireGuard", true),
+                        ).optString("node")
+                    override fun close() {}
+                }
                 Status.Stopped -> {
-                    check(BoxService.dashboardServer == null) { "The local service is changing" }
+                    check(io.nekohasekai.sfa.bg.CoreStateMirror.dashboard.value == null) {
+                        "The local service is changing"
+                    }
                     Libbox.newUIWARPRegistrationTask()
                 }
                 else -> error("The local service is changing")

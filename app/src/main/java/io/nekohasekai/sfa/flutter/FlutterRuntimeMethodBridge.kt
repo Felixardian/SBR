@@ -228,7 +228,11 @@ internal object AppMemoryInfo {
 
     /** Kernel statistics merged flat; absent when the service is stopped. */
     private fun kernelStats(): Map<String, Any?> {
-        val json = io.nekohasekai.libbox.RustCore.activeServer?.memoryStats() ?: return emptyMap()
+        // Kernel stats come from the :core process; absent or
+        // stopped degrades to the host-only snapshot as before.
+        val json = runCatching {
+            io.nekohasekai.libbox.CoreIpcClient.execute("memoryStats")?.toString()
+        }.getOrNull() ?: return emptyMap()
         return runCatching {
             val obj = org.json.JSONObject(json)
             val out = mutableMapOf<String, Any?>("kernelRunning" to true)
@@ -253,8 +257,13 @@ internal object AppMemoryInfo {
      */
     fun clearCaches(): Map<String, Any?> {
         AppIconCache.clear()
-        val kernel = io.nekohasekai.libbox.RustCore.activeServer?.clearMemoryCaches()
-        io.nekohasekai.libbox.RustCore.dispatchLogsCleared()
+        val kernel = runCatching {
+            io.nekohasekai.libbox.CoreIpcClient.execute("clearMemoryCaches")?.toString()
+        }.getOrNull()
+        // Log-clear broadcast originates in the core (clearLogs op
+        // dispatches there and returns as a push event); when the
+        // service is stopped there is no core buffer to clear.
+        runCatching { io.nekohasekai.libbox.CoreIpcClient.execute("clearLogs") }
         System.gc()
         return mapOf(
             "hostIconCache" to true,

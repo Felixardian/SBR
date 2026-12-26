@@ -1,7 +1,6 @@
 package io.nekohasekai.sfa.flutter
 
 import io.nekohasekai.libbox.Libbox
-import io.nekohasekai.sfa.bg.BoxService
 import io.nekohasekai.sfa.database.Profile
 import io.nekohasekai.sfa.database.ProfileContent
 import io.nekohasekai.sfa.database.ProfileDefaultTemplate
@@ -267,9 +266,9 @@ internal class BoxNodeSubscriptions(
         val content = File(profile.typed.path).readText()
         val listed = JSONObject(Libbox.listUIConfigProviders(content))
         val runtime = if (profileId == Settings.selectedProfile) {
-            BoxService.dashboardServer?.let { server ->
-                runCatching { JSONObject(server.listUIProviders()) }.getOrNull()
-            }
+            runCatching {
+                io.nekohasekai.libbox.CoreIpcClient.executeObject("listProviders")
+            }.getOrNull()
         } else null
         val runtimeByTag = runtime?.optJSONArray("providers")?.let { array ->
             (0 until array.length()).map { array.getJSONObject(it) }.associateBy { it.optString("tag") }
@@ -345,8 +344,13 @@ internal class BoxNodeSubscriptions(
     suspend fun updateProvider(profileId: Long, tag: String): Boolean {
         Settings.dataStore.initialize()
         require(profileId == Settings.selectedProfile) { "Select this profile to refresh its providers" }
-        val server = BoxService.dashboardServer ?: error("Start the service to refresh providers")
-        server.updateUIProvider(tag)
+        if (!io.nekohasekai.libbox.CoreIpcClient.isBound) {
+            error("Start the service to refresh providers")
+        }
+        io.nekohasekai.libbox.CoreIpcClient.execute(
+            "updateProvider",
+            JSONObject().put("tag", tag),
+        )
         return true
     }
 
@@ -794,9 +798,14 @@ internal class BoxNodeSubscriptions(
     private suspend fun refreshProvider(snapshot: Snapshot, incoming: String, beforeCommit: () -> Unit): Map<String, Any> {
         require(incoming.isNotBlank()) { "Subscription content is empty" }
         if (snapshot.profileId == Settings.selectedProfile) {
-            BoxService.dashboardServer?.let { server ->
-                runCatching { server.updateUIProvider(snapshot.source.providerTag) }
-                    .onFailure { if (it.message?.contains("not running") != true) throw it }
+            runCatching {
+                io.nekohasekai.libbox.CoreIpcClient.execute(
+                    "updateProvider",
+                    JSONObject().put("tag", snapshot.source.providerTag),
+                )
+            }.onFailure {
+                val message = it.message ?: ""
+                if (!message.contains("not running") && !message.contains("not started")) throw it
             }
         }
         return ProfileContent.mutex.withLock {

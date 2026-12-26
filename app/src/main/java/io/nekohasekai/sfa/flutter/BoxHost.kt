@@ -303,6 +303,7 @@ internal class BoxHost(
             runCatching {
                 initialize()
                 Settings.dataStore.initialize()
+                io.nekohasekai.sfa.bg.CoreStateMirror.refreshBlocking()
                 val real = BoxService.currentStatus
                 if (real == Status.Started && !BoxService.foregroundPromoted) {
                     withContext(Dispatchers.Main) {

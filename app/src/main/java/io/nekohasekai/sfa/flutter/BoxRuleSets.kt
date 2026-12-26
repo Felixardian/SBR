@@ -1,7 +1,8 @@
 package io.nekohasekai.sfa.flutter
 
-import io.nekohasekai.libbox.UIRuleSetUpdateTask
+import io.nekohasekai.libbox.CoreIpcClient
 import io.nekohasekai.sfa.bg.BoxService
+import io.nekohasekai.sfa.bg.CoreStateMirror
 import io.nekohasekai.sfa.constant.Status
 import io.nekohasekai.sfa.database.ProfileContent
 import io.nekohasekai.sfa.database.ProfileManager
@@ -93,12 +94,22 @@ internal class BoxRuleSets<T>(
     }
 }
 
-internal data class RuleSetUpdateProfile(val request: RuleSetUpdateRequest, val session: Long, val config: BoxService.DashboardConfig)
+internal data class RuleSetUpdateProfile(val request: RuleSetUpdateRequest, val session: Long, val config: CoreStateMirror.DashboardSnapshot)
 
-private class LibboxRuleSetUpdateTask(private val task: UIRuleSetUpdateTask) : RuleSetUpdateTask {
-    override fun run() = task.run()
-    override fun close() = task.close()
-    override fun join() = task.join()
+/**
+ * Rule-set refresh executed in the :core process via IPC.
+ * The native refresh is one blocking call with no cancellation
+ * surface (same as before); close() only prevents a run that
+ * has not started yet, it cannot interrupt the core-side call.
+ */
+private class IpcRuleSetUpdateTask(private val tag: String) : RuleSetUpdateTask {
+    @Volatile private var closedTask = false
+    override fun run() {
+        if (closedTask) throw IllegalStateException("rule set update cancelled")
+        CoreIpcClient.execute("refreshRuleSet", org.json.JSONObject().put("tag", tag))
+    }
+    override fun close() { closedTask = true }
+    override fun join() {}
 }
 
 internal suspend fun prepareProfileRuleSetUpdate(
@@ -114,17 +125,20 @@ internal suspend fun prepareProfileRuleSetUpdate(
             kotlinx.coroutines.currentCoroutineContext().ensureActive()
             CommandTarget.requireLocalSession(session)
             require(BoxService.currentStatus == Status.Started && !BoxService.isApplyingProfile) { "Start the local profile before updating its rule set" }
-            val config = BoxService.dashboardConfig.value ?: error("The local service is not available")
+            CoreStateMirror.refreshBlocking()
+            val config = CoreStateMirror.dashboard.value ?: error("The local service is not available")
             require(request.profileId == Settings.selectedProfile && request.profileId == config.profileId) { "Update rule sets from the current local profile" }
             require(request.revision == ProfileContent.revision(config.content)) { "The running profile changed; reload it before updating its rule set" }
             val profile = ProfileManager.get(request.profileId) ?: error("The profile no longer exists")
             require(request.revision == ProfileContent.revision(File(profile.typed.path).readText())) { "Configuration changed; reload it before saving" }
-            require(BoxService.dashboardServer === config.server && BoxService.dashboardConfig.value === config && !BoxService.isApplyingProfile) {
+            CoreStateMirror.refreshBlocking()
+            require(CoreStateMirror.dashboard.value?.generation == config.generation &&
+                !BoxService.isApplyingProfile) {
                 "The local service changed while preparing its rule set update"
             }
             CommandTarget.requireLocalSession(session)
             kotlinx.coroutines.currentCoroutineContext().ensureActive()
-            val task = LibboxRuleSetUpdateTask(config.server.newUIRuleSetUpdateTask(request.tag))
+            val task = IpcRuleSetUpdateTask(request.tag)
             try {
                 created(task)
                 kotlinx.coroutines.currentCoroutineContext().ensureActive()
@@ -140,8 +154,9 @@ internal suspend fun prepareProfileRuleSetUpdate(
 internal suspend fun validateProfileRuleSetUpdate(target: RuleSetUpdateProfile) = ProfileContent.mutex.withLock {
     ProfileContent.snapshotMutex.withLock {
         CommandTarget.requireLocalSession(target.session)
+        CoreStateMirror.refreshBlocking()
         require(BoxService.currentStatus == Status.Started && !BoxService.isApplyingProfile &&
-            BoxService.dashboardConfig.value === target.config && BoxService.dashboardServer === target.config.server &&
+            CoreStateMirror.dashboard.value?.generation == target.config.generation &&
             Settings.selectedProfile == target.request.profileId) { "The local profile changed during its rule set update" }
         val profile = ProfileManager.get(target.request.profileId) ?: error("The profile no longer exists")
         require(ProfileContent.revision(File(profile.typed.path).readText()) == target.request.revision) { "Configuration changed; reload it before saving" }

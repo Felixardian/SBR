@@ -1,4 +1,4 @@
-package io.nekohasekai.sfa.bg
+package io.nekohasekai.libbox
 
 import android.os.ParcelFileDescriptor
 import android.util.Log
@@ -18,7 +18,7 @@ import java.util.concurrent.CopyOnWriteArrayList
  * off the main thread (poller/IO threads, as with the old
  * direct native calls).
  */
-internal object CoreIpcClient {
+object CoreIpcClient {
     private const val TAG = "CoreIpcClient"
 
     @Volatile

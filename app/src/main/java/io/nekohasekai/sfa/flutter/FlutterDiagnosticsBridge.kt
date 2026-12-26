@@ -1,7 +1,7 @@
 package io.nekohasekai.sfa.flutter
 
 import io.nekohasekai.sfa.backend.tools.STUNTestViewModel
-import io.nekohasekai.sfa.bg.BoxService
+import io.nekohasekai.libbox.CoreIpcClient
 import io.nekohasekai.sfa.constant.Status
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -46,28 +46,32 @@ internal class FlutterDiagnosticsBridge(
 
     fun execute(operation: String, target: String, domain: String): String =
         when (operation) {
+            // Diagnostics execute in the :core process via IPC;
+            // a stopped service surfaces the core-side error.
             "routeMatch" -> {
                 require(target.isNotEmpty()) { "Enter a domain or IP address" }
-                val server = BoxService.dashboardServer ?: error("Start the service first")
-                server.testUIRouteMatch(JSONObject().put("target", target).toString())
+                diag("diagRoute", JSONObject().put("target", target).toString())
             }
             "endpointProbe" -> {
                 require(target.isNotEmpty()) { "Enter a domain or IP address" }
-                val server = BoxService.dashboardServer ?: error("Start the service first")
-                server.probeUIEndpoint(JSONObject().put("target", target).toString())
+                diag("diagProbe", JSONObject().put("target", target).toString())
             }
             "dnsQuery" -> {
                 require(domain.isNotEmpty()) { "Enter a domain name" }
-                val server = BoxService.dashboardServer ?: error("Start the service first")
-                server.queryUIDNS(JSONObject().put("domain", domain).toString())
+                diag("diagDns", JSONObject().put("domain", domain).toString())
             }
             "dnsClear" -> {
-                val server = BoxService.dashboardServer ?: error("Start the service first")
-                server.clearUIDNSCache()
+                if (!CoreIpcClient.isBound) error("Start the service first")
+                CoreIpcClient.execute("diagClearDns")
                 "DNS cache cleared"
             }
             else -> error("Unsupported diagnostic operation")
         }
+
+    private fun diag(op: String, request: String): String {
+        if (!CoreIpcClient.isBound) error("Start the service first")
+        return CoreIpcClient.executeObject(op, JSONObject().put("request", request)).toString()
+    }
 
     fun close() {
         stunJob?.cancel()

@@ -32,6 +32,37 @@ class CommandClient internal constructor(
         this(handler, options, null)
 
     private val connected = AtomicBoolean(false)
+    // Process separation: in the UI process there is no local
+    // RustCore server; streaming and one-shot ops go through
+    // CoreIpcClient into the :core process. In the core process
+    // (notification/traffic clients) the direct path is kept.
+    @Volatile private var ipcMode = false
+
+    private fun useIpc(): Boolean =
+        RustCore.activeServer?.running != true && CoreIpcClient.isBound
+
+    private val ipcEventListener: (JSONObject) -> Unit = { event ->
+        if (connected.get()) {
+            when (event.optString("type")) {
+                "log" -> if (wants(Libbox.CommandLog)) {
+                    handler?.writeLogs(
+                        logIterator(
+                            listOf(LogEntry(event.optInt("level"), event.optString("message"))),
+                        ),
+                    )
+                }
+                "clashMode" -> if (wants(Libbox.CommandClashMode)) {
+                    handler?.updateClashMode(event.optString("mode"))
+                }
+                "select" -> if (wants(Libbox.CommandGroup)) {
+                    Thread({ pollGroups(force = true) }, "rust-command-client-select")
+                        .apply { isDaemon = true }.start()
+                }
+                "logsCleared" -> if (wants(Libbox.CommandLog)) handler?.clearLogs()
+                "serviceStopped" -> disconnectInternal(notify = true, message = "service stopped")
+            }
+        }
+    }
     private var poller: ScheduledExecutorService? = null
     private var previousStatus: StatusMessage? = null
     private var previousConnections: Map<String, Connection> = emptyMap()
@@ -75,21 +106,48 @@ class CommandClient internal constructor(
     fun connect() {
         check(remote == null) { "Rust 测试包暂不支持远程控制（remote command client），等 ui_* 补齐" }
         val server = RustCore.activeServer
-        if (server == null || !server.running) {
+        ipcMode = (server == null || !server.running) && CoreIpcClient.isBound
+        if (ipcMode) {
+            val state = CoreIpcClient.executeObject("serviceState")
+            if (!state.optBoolean("running", false)) {
+                throw IllegalStateException("service is not started")
+            }
+        } else if (server == null || !server.running) {
             throw IllegalStateException("service is not started")
         }
         if (!connected.compareAndSet(false, true)) return
-        RustCore.subscribe(subscriber)
+        if (ipcMode) {
+            CoreIpcClient.addEventListener(ipcEventListener)
+        } else {
+            RustCore.subscribe(subscriber)
+        }
         handler?.connected()
         // Initial snapshots, mirroring libbox stream setup.
         if (wants(Libbox.CommandLog)) {
-            handler?.setDefaultLogLevel(RustCore.configuredLogLevel(server.config))
-            val buffered = RustCore.bufferedLogs()
-            if (buffered.isNotEmpty()) handler?.writeLogs(logIterator(buffered))
+            if (ipcMode) {
+                runCatching {
+                    val init = CoreIpcClient.executeObject("logInit")
+                    handler?.setDefaultLogLevel(init.optInt("level"))
+                    val logs = init.optJSONArray("logs") ?: JSONArray()
+                    val buffered = (0 until logs.length()).map { index ->
+                        val item = logs.getJSONObject(index)
+                        LogEntry(item.optInt("level"), item.optString("message"))
+                    }
+                    if (buffered.isNotEmpty()) handler?.writeLogs(logIterator(buffered))
+                }.onFailure { Log.w(TAG, "logInit failed", it) }
+            } else {
+                handler?.setDefaultLogLevel(RustCore.configuredLogLevel(server!!.config))
+                val buffered = RustCore.bufferedLogs()
+                if (buffered.isNotEmpty()) handler?.writeLogs(logIterator(buffered))
+            }
         }
         if (wants(Libbox.CommandClashMode)) {
             runCatching {
-                val root = JSONObject(SingBoxNative.nativeClashMode(server.requireRunningHandle()))
+                val root = if (ipcMode) {
+                    CoreIpcClient.executeObject("clashMode")
+                } else {
+                    JSONObject(SingBoxNative.nativeClashMode(server!!.requireRunningHandle()))
+                }
                 val modes = root.optJSONArray("mode_list")
                 val modeList = if (modes == null) {
                     emptyList()
@@ -119,6 +177,7 @@ class CommandClient internal constructor(
     private fun disconnectInternal(notify: Boolean, message: String?) {
         if (!connected.compareAndSet(true, false)) return
         RustCore.unsubscribe(subscriber)
+        CoreIpcClient.removeEventListener(ipcEventListener)
         poller?.shutdownNow()
         poller = null
         previousStatus = null
@@ -131,6 +190,20 @@ class CommandClient internal constructor(
 
     private fun pollOnce() {
         if (!connected.get()) return
+        if (ipcMode) {
+            // A failed snapshot (core stopped / binder died) ends
+            // the stream exactly like the direct stop check.
+            val alive = runCatching {
+                if (wants(Libbox.CommandStatus)) pollStatusIpc()
+                if (wants(Libbox.CommandGroup)) pollGroups(force = false)
+                if (wants(Libbox.CommandOutbounds)) pollOutboundsIpc()
+                if (wants(Libbox.CommandConnections)) pollConnectionsIpc()
+            }
+            if (alive.isFailure) {
+                disconnectInternal(notify = true, message = "service stopped")
+            }
+            return
+        }
         val server = RustCore.activeServer
         if (server == null || !server.running) {
             // Never poll snapshots after stop: the kernel would
@@ -144,6 +217,32 @@ class CommandClient internal constructor(
         if (wants(Libbox.CommandConnections)) pollConnections(server)
     }
 
+    private fun pollStatusIpc() {
+        val status = Snapshots.statusFromJson(
+            CoreIpcClient.executeObject("snapshotStatus"),
+            previousStatus,
+        )
+        previousStatus = status
+        handler?.writeStatus(status)
+    }
+
+    private fun pollOutboundsIpc() {
+        val array = CoreIpcClient.execute("snapshotOutbounds") as JSONArray
+        val json = array.toString()
+        if (json == lastOutboundsJson) return
+        lastOutboundsJson = json
+        val delegate = ListIterator(Snapshots.outboundsFromJson(array))
+        handler?.writeOutbounds(object : OutboundGroupItemIterator {
+            override fun hasNext(): Boolean = delegate.hasNext()
+            override fun next(): OutboundGroupItem = delegate.next()
+        })
+    }
+
+    private fun pollConnectionsIpc() {
+        val array = CoreIpcClient.execute("snapshotConnections") as JSONArray
+        emitConnectionEvents(Snapshots.connectionsFromJson(array))
+    }
+
     private fun pollStatus(server: CommandServer) {
         runCatching {
             val status = Snapshots.status(server.requireRunningHandle(), previousStatus)
@@ -154,6 +253,21 @@ class CommandClient internal constructor(
 
     private fun pollGroups(force: Boolean) {
         if (!connected.get()) return
+        if (ipcMode) {
+            val array = CoreIpcClient.execute("snapshotGroups") as JSONArray
+            val json = array.toString()
+            if (!force && json == lastGroupsJson) return
+            lastGroupsJson = json
+            val outbounds = runCatching {
+                CoreIpcClient.execute("snapshotOutbounds") as JSONArray
+            }.getOrNull()
+            val delegate = ListIterator(Snapshots.groupsFromJson(array, outbounds))
+            handler?.writeGroups(object : OutboundGroupIterator {
+                override fun hasNext(): Boolean = delegate.hasNext()
+                override fun next(): OutboundGroup = delegate.next()
+            })
+            return
+        }
         val server = RustCore.activeServer ?: return
         if (!server.running) return
         runCatching {
@@ -187,8 +301,12 @@ class CommandClient internal constructor(
 
     private fun pollConnections(server: CommandServer) {
         runCatching {
-            val current = Snapshots.connections(server.requireRunningHandle())
-                .associateBy { it.id }
+            emitConnectionEvents(Snapshots.connections(server.requireRunningHandle()))
+        }.onFailure { Log.w(TAG, "connections poll failed", it) }
+    }
+
+    private fun emitConnectionEvents(connections: List<Connection>) {
+            val current = connections.associateBy { it.id }
             val events = mutableListOf<ConnectionEvent>()
             val reset = connectionsResetPending
             connectionsResetPending = false
@@ -237,7 +355,6 @@ class CommandClient internal constructor(
             if (events.isNotEmpty() || reset) {
                 handler?.writeConnectionEvents(ConnectionEvents(reset, events))
             }
-        }.onFailure { Log.w(TAG, "connections poll failed", it) }
     }
 
     private fun logIterator(entries: List<LogEntry>): LogIterator {
@@ -261,12 +378,22 @@ class CommandClient internal constructor(
     val startedAt: Long
         get() {
             check(remote == null) { "Rust 测试包暂不支持远程控制（remote command client），等 ui_* 补齐" }
-            val server = RustCore.activeServer ?: return 0L
-            return if (server.running) server.startedAtSeconds else 0L
+            val server = RustCore.activeServer
+            if (server != null) {
+                return if (server.running) server.startedAtSeconds else 0L
+            }
+            if (!CoreIpcClient.isBound) return 0L
+            return runCatching {
+                CoreIpcClient.executeObject("startedAt").optLong("startedAt", 0L)
+            }.getOrDefault(0L)
         }
 
     fun serviceReload() {
         check(remote == null) { "Rust 测试包暂不支持远程控制（remote command client），等 ui_* 补齐" }
+        if (useIpc()) {
+            CoreIpcClient.execute("reload")
+            return
+        }
         val server = RustCore.requireServer()
         check(server.running) { "service is not started" }
         // Reload goes through BoxService so the profile is re-read
@@ -277,42 +404,87 @@ class CommandClient internal constructor(
 
     fun serviceStop() {
         check(remote == null) { "Rust 测试包暂不支持远程控制（remote command client），等 ui_* 补齐" }
+        if (useIpc()) {
+            CoreIpcClient.execute("stop")
+            return
+        }
         RustCore.requireServer().stopFromHandler()
     }
 
     fun selectOutbound(group: String, member: String) {
+        if (useIpc()) {
+            CoreIpcClient.execute(
+                "select",
+                JSONObject().put("group", group).put("member", member),
+            )
+            return
+        }
         SingBoxNative.nativeSelectOutbound(localHandle(), group, member)
     }
 
     fun urlTest(group: String) {
         // Blocking in the kernel; callers run this on IO threads.
+        if (useIpc()) {
+            CoreIpcClient.execute("urlTest", JSONObject().put("group", group))
+            return
+        }
         SingBoxNative.nativeUrlTest(localHandle(), group)
     }
 
     fun fetchViaOutbound(outbound: String, url: String): String {
         // Blocking in the kernel; callers run this on IO threads.
+        if (useIpc()) {
+            return CoreIpcClient.executeObject(
+                "fetchVia",
+                JSONObject().put("outbound", outbound).put("url", url),
+            ).optString("body")
+        }
         return SingBoxNative.nativeFetchViaOutbound(localHandle(), outbound, url)
     }
 
     fun fetchRouted(url: String): String {
         // Blocking in the kernel; callers run this on IO threads.
+        if (useIpc()) {
+            return CoreIpcClient.executeObject(
+                "fetchRouted",
+                JSONObject().put("url", url),
+            ).optString("body")
+        }
         return SingBoxNative.nativeFetchRouted(localHandle(), url)
     }
 
     fun setClashMode(mode: String) {
+        if (useIpc()) {
+            CoreIpcClient.execute("setClashMode", JSONObject().put("mode", mode))
+            return
+        }
         SingBoxNative.nativeSetClashMode(localHandle(), mode)
     }
 
     fun clearLogs() {
+        if (useIpc()) {
+            // Core side dispatches logsCleared, which comes back
+            // as a push event to streaming clients.
+            CoreIpcClient.execute("clearLogs")
+            return
+        }
         SingBoxNative.nativeClearLogs(localHandle())
         RustCore.dispatchLogsCleared()
     }
 
     fun closeConnection(id: String) {
+        if (useIpc()) {
+            CoreIpcClient.execute("closeConnection", JSONObject().put("id", id))
+            return
+        }
         SingBoxNative.nativeCloseConnection(localHandle(), id)
     }
 
     fun closeConnections() {
+        if (useIpc()) {
+            CoreIpcClient.execute("closeConnections")
+            return
+        }
         SingBoxNative.nativeCloseConnections(localHandle())
     }
 
@@ -332,8 +504,31 @@ class CommandClient internal constructor(
      * surfaces as an error.
      */
     fun startSTUNTest(server: String, outboundTag: String, handler: STUNTestHandler): STUNTestSession {
-        val handle = localHandle()
         val cancelled = AtomicBoolean(false)
+        if (useIpc()) {
+            Thread({
+                if (!cancelled.get()) {
+                    handler.onProgress(STUNTestProgress().apply { phase = 0 })
+                    try {
+                        val root = CoreIpcClient.executeObject(
+                            "stun",
+                            JSONObject().put("server", server).put("outbound", outboundTag),
+                        )
+                        if (!cancelled.get()) handler.onResult(StunRunner.parseResult(root))
+                    } catch (error: Exception) {
+                        if (!cancelled.get()) {
+                            handler.onError(error.message ?: error.toString())
+                        }
+                    }
+                }
+            }, "rust-stun-test").apply { isDaemon = true }.start()
+            return object : STUNTestSession {
+                override fun close() {
+                    cancelled.set(true)
+                }
+            }
+        }
+        val handle = localHandle()
         Thread({
             StunRunner.run(handle, server, outboundTag, handler, cancelled)
         }, "rust-stun-test").apply { isDaemon = true }.start()
@@ -360,7 +555,11 @@ class CommandClient internal constructor(
             {
                 if (closed.get()) return@scheduleWithFixedDelay
                 try {
-                    val json = SingBoxNative.nativeTailscaleStatus(localHandle())
+                    val json = if (useIpc()) {
+                        CoreIpcClient.executeObject("tailscaleStatus").toString()
+                    } else {
+                        SingBoxNative.nativeTailscaleStatus(localHandle())
+                    }
                     if (!closed.get()) handler.onStatusUpdate(parseTailscaleStatus(json))
                 } catch (error: Exception) {
                     if (closed.compareAndSet(false, true)) {

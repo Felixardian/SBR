@@ -1,0 +1,118 @@
+package io.nekohasekai.sfa.bg
+
+import android.util.Log
+import io.nekohasekai.libbox.CoreIpcClient
+import io.nekohasekai.sfa.constant.Status
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import org.json.JSONObject
+
+/**
+ * UI-process mirror of core-process service state (process
+ * separation batch 3). BoxService statics live in :core after
+ * the manifest flip, so UI readers (status gates, fake-alive
+ * reconcile, rule-set/provider guards, log subscription) read
+ * this mirror instead. It is refreshed from the serviceState
+ * IPC op on every status callback and dashboardChanged event,
+ * and explicitly (blocking, IO thread) before critical checks.
+ *
+ * [DashboardSnapshot.generation] replaces the old object
+ * identity (===) checks: it increments in the core on every
+ * dashboard publish/clear, so a changed generation means the
+ * running service/config was swapped mid-operation.
+ */
+internal object CoreStateMirror {
+    private const val TAG = "CoreStateMirror"
+
+    data class DashboardSnapshot(
+        val profileId: Long,
+        val content: String,
+        val generation: Long,
+    )
+
+    @Volatile var status: Status = Status.Stopped
+        private set
+    @Volatile var foregroundPromoted: Boolean = false
+        private set
+    @Volatile var foregroundError: String? = null
+        private set
+    @Volatile var hasLiveTunFd: Boolean = false
+        private set
+    @Volatile var isApplyingProfile: Boolean = false
+        private set
+    @Volatile var running: Boolean = false
+        private set
+
+    private val _dashboard = MutableStateFlow<DashboardSnapshot?>(null)
+    val dashboard = _dashboard.asStateFlow()
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    /** True when this process hosts the service itself (:core). */
+    val isCoreProcess: Boolean get() = BoxService.hasActiveService
+
+    fun refreshAsync() {
+        if (isCoreProcess) return
+        scope.launch { refreshBlocking() }
+    }
+
+    /** Blocking refresh; call off the main thread. */
+    fun refreshBlocking(): Boolean {
+        if (isCoreProcess) return true
+        if (!CoreIpcClient.isBound) return false
+        return runCatching {
+            // Light refresh first: dashboard content can be a
+            // full profile, only refetch it when the generation
+            // (or profile) actually changed.
+            val light = CoreIpcClient.executeObject(
+                "serviceState",
+                JSONObject().put("includeContent", false),
+            )
+            val current = _dashboard.value
+            val generation = light.optLong("dashboardGeneration", 0L)
+            val profileId = light.optLong("dashboardProfileId", -1L)
+            if (profileId >= 0 && (current == null ||
+                    current.generation != generation || current.profileId != profileId)
+            ) {
+                apply(CoreIpcClient.executeObject("serviceState"))
+            } else {
+                apply(light, keepDashboard = profileId >= 0)
+            }
+            true
+        }.onFailure { Log.w(TAG, "serviceState refresh failed", it) }
+            .getOrDefault(false)
+    }
+
+    fun apply(state: JSONObject, keepDashboard: Boolean = false) {
+        status = Status.values().getOrElse(state.optInt("status", 0)) { Status.Stopped }
+        foregroundPromoted = state.optBoolean("foregroundPromoted", false)
+        foregroundError = state.optString("foregroundError").takeIf { it.isNotEmpty() }
+        hasLiveTunFd = state.optBoolean("hasLiveTunFd", false)
+        isApplyingProfile = state.optBoolean("isApplyingProfile", false)
+        running = state.optBoolean("running", false)
+        val profileId = state.optLong("dashboardProfileId", -1L)
+        val content = state.optString("dashboardContent")
+        _dashboard.value = when {
+            profileId >= 0 && content.isNotEmpty() ->
+                DashboardSnapshot(profileId, content, state.optLong("dashboardGeneration", 0L))
+            keepDashboard -> _dashboard.value
+            else -> null
+        }
+    }
+
+    fun onStatusChanged(newStatus: Status) {
+        if (isCoreProcess) return
+        status = newStatus
+        refreshAsync()
+    }
+
+    fun onCoreEvent(event: JSONObject) {
+        if (event.optString("type") == "dashboardChanged") {
+            refreshAsync()
+        }
+    }
+}

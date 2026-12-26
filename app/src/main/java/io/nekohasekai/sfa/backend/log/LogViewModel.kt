@@ -3,7 +3,7 @@ package io.nekohasekai.sfa.backend.log
 import androidx.lifecycle.viewModelScope
 import io.nekohasekai.libbox.LogEntry
 import io.nekohasekai.sfa.backend.base.BaseViewModel
-import io.nekohasekai.sfa.bg.BoxService
+import io.nekohasekai.sfa.bg.CoreStateMirror
 import io.nekohasekai.sfa.constant.Status
 import io.nekohasekai.sfa.utils.AppLifecycleObserver
 import io.nekohasekai.sfa.utils.CommandClient
@@ -47,7 +47,7 @@ class LogViewModel :
             val localState = combine(
                 serviceStatusFlow,
                 visibleFlow,
-                BoxService.dashboardConfig,
+                CoreStateMirror.dashboard,
             ) { status, visible, config ->
                 Triple(status, visible, config)
             }
@@ -75,7 +75,7 @@ class LogViewModel :
     private data class SessionTarget(
         val connect: Boolean,
         val remoteServerId: Long?,
-        val localConfig: BoxService.DashboardConfig?,
+        val localConfig: CoreStateMirror.DashboardSnapshot?,
     )
 
     fun updateServiceStatus(status: Status) { serviceStatusFlow.value = status }

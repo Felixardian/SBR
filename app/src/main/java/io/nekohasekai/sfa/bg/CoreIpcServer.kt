@@ -71,6 +71,14 @@ internal object CoreIpcServer {
         })
     }
 
+    fun emitDashboardChanged(generation: Long) {
+        emit(
+            JSONObject()
+                .put("type", "dashboardChanged")
+                .put("generation", generation),
+        )
+    }
+
     private fun emit(event: JSONObject) {
         runCatching { eventSink?.invoke(event.toString()) }
             .onFailure { Log.w(TAG, "event emit failed", it) }
@@ -109,7 +117,7 @@ internal object CoreIpcServer {
     private fun dispatch(request: JSONObject): Any? {
         return when (val op = request.optString("op")) {
             "ping" -> JSONObject().put("pong", true)
-            "serviceState" -> serviceState()
+            "serviceState" -> serviceState(request.optBoolean("includeContent", true))
             "startedAt" -> {
                 val active = RustCore.activeServer
                 JSONObject().put(
@@ -245,7 +253,7 @@ internal object CoreIpcServer {
      * (needed by rule-set/provider guards); it can be large,
      * which is exactly why replies stream through a pipe.
      */
-    private fun serviceState(): JSONObject {
+    private fun serviceState(includeContent: Boolean): JSONObject {
         val dashboard = BoxService.dashboardConfig.value
         return JSONObject()
             .put("status", BoxService.currentStatus.ordinal)
@@ -254,7 +262,8 @@ internal object CoreIpcServer {
             .put("hasLiveTunFd", BoxService.hasLiveTunFd)
             .put("isApplyingProfile", BoxService.isApplyingProfile)
             .put("dashboardProfileId", dashboard?.profileId ?: -1L)
-            .put("dashboardContent", dashboard?.content ?: JSONObject.NULL)
+            .put("dashboardContent", if (includeContent) dashboard?.content ?: JSONObject.NULL else JSONObject.NULL)
+            .put("dashboardGeneration", BoxService.dashboardGeneration)
             .put("running", RustCore.activeServer?.running == true)
     }
 }

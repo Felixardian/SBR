@@ -486,7 +486,7 @@ internal object StunRunner {
         }
     }
 
-    private fun parseResult(root: JSONObject): STUNTestResult {
+    internal fun parseResult(root: JSONObject): STUNTestResult {
         fun string(vararg keys: String): String =
             keys.firstNotNullOfOrNull { key ->
                 root.optString(key).takeIf { it.isNotEmpty() }

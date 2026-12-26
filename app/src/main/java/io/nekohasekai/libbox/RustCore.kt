@@ -478,15 +478,19 @@ private fun nextAddress(prefix: RoutePrefix): String? {
 
 /** Snapshot JSON helpers shared by CommandServer/CommandClient. */
 internal object Snapshots {
-    fun groups(handle: Long): List<OutboundGroup> {
-        val array = JSONArray(SingBoxNative.nativeGroups(handle))
-        val outboundsByTag = runCatching {
-            val outbounds = JSONArray(SingBoxNative.nativeOutbounds(handle))
-            (0 until outbounds.length()).associate { index ->
-                val item = outbounds.getJSONObject(index)
+    fun groups(handle: Long): List<OutboundGroup> = groupsFromJson(
+        JSONArray(SingBoxNative.nativeGroups(handle)),
+        runCatching { JSONArray(SingBoxNative.nativeOutbounds(handle)) }.getOrNull(),
+    )
+
+    /** Parse groups from snapshot JSON (direct native or core IPC). */
+    fun groupsFromJson(array: JSONArray, outbounds: JSONArray?): List<OutboundGroup> {
+        val outboundsByTag = outbounds?.let {
+            (0 until it.length()).associate { index ->
+                val item = it.getJSONObject(index)
                 item.optString("tag") to item.optString("type")
             }
-        }.getOrDefault(emptyMap())
+        } ?: emptyMap()
         return (0 until array.length()).map { index ->
             val group = array.getJSONObject(index)
             val members = group.optJSONArray("members") ?: JSONArray()
@@ -510,8 +514,10 @@ internal object Snapshots {
         }
     }
 
-    fun outbounds(handle: Long): List<OutboundGroupItem> {
-        val array = JSONArray(SingBoxNative.nativeOutbounds(handle))
+    fun outbounds(handle: Long): List<OutboundGroupItem> =
+        outboundsFromJson(JSONArray(SingBoxNative.nativeOutbounds(handle)))
+
+    fun outboundsFromJson(array: JSONArray): List<OutboundGroupItem> {
         return (0 until array.length()).map { index ->
             val item = array.getJSONObject(index)
             OutboundGroupItem().apply {
@@ -521,8 +527,10 @@ internal object Snapshots {
         }
     }
 
-    fun status(handle: Long, previous: StatusMessage?): StatusMessage {
-        val root = JSONObject(SingBoxNative.nativeStatus(handle))
+    fun status(handle: Long, previous: StatusMessage?): StatusMessage =
+        statusFromJson(JSONObject(SingBoxNative.nativeStatus(handle)), previous)
+
+    fun statusFromJson(root: JSONObject, previous: StatusMessage?): StatusMessage {
         val up = root.optLong("traffic_up", 0)
         val down = root.optLong("traffic_down", 0)
         return StatusMessage().apply {
@@ -538,8 +546,10 @@ internal object Snapshots {
         }
     }
 
-    fun connections(handle: Long): List<Connection> {
-        val array = JSONArray(SingBoxNative.nativeConnections(handle))
+    fun connections(handle: Long): List<Connection> =
+        connectionsFromJson(JSONArray(SingBoxNative.nativeConnections(handle)))
+
+    fun connectionsFromJson(array: JSONArray): List<Connection> {
         return (0 until array.length()).map { index ->
             val item = array.getJSONObject(index)
             val host = item.optString("host", "")

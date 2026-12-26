@@ -8,6 +8,7 @@ import android.os.IBinder
 import android.os.RemoteException
 import android.util.Log
 import androidx.preference.PreferenceDataStore
+import io.nekohasekai.libbox.CoreIpcClient
 import io.nekohasekai.sfa.aidl.IService
 import io.nekohasekai.sfa.aidl.IServiceCallback
 import io.nekohasekai.sfa.constant.Action
@@ -82,6 +83,7 @@ class ServiceConnection(private val context: Context, callback: Callback, privat
         // Publish for CoreIpcClient: UI kernel ops go through
         // this binder into the :core process.
         CoreIpcClient.publish(service)
+        CoreStateMirror.refreshAsync()
         try {
             if (register) service.registerCallback(callback)
             callback.onServiceStatusChanged(service.status)
@@ -115,6 +117,7 @@ class ServiceConnection(private val context: Context, callback: Callback, privat
 
     class ServiceCallback(private val callback: Callback) : IServiceCallback.Stub() {
         override fun onServiceStatusChanged(status: Int) {
+            CoreStateMirror.onStatusChanged(Status.values()[status])
             callback.onServiceStatusChanged(Status.values()[status])
         }
 
@@ -123,6 +126,8 @@ class ServiceConnection(private val context: Context, callback: Callback, privat
         }
 
         override fun onCoreEvent(eventJson: String) {
+            runCatching { org.json.JSONObject(eventJson) }
+                .getOrNull()?.let { CoreStateMirror.onCoreEvent(it) }
             CoreIpcClient.dispatchEvent(eventJson)
         }
     }
