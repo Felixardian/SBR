@@ -32,8 +32,14 @@ object CrashReportManager {
     private const val GO_LOG_FILE_NAME = "go.log"
     private const val CONFIG_FILE_NAME = "configuration.json"
     private const val READ_MARKER_FILE_NAME = ".read"
-    private const val PENDING_JVM_CRASH_FILE_NAME = "CrashReport-JVM.log"
-    private const val PENDING_JVM_METADATA_FILE_NAME = "CrashReport-JVM-metadata.json"
+    // Pending files are per-process: UI and :core crashes must
+    // not overwrite each other. Archiving happens only in the
+    // main process (see install), scanning every suffix.
+    private fun pendingCrashFile(suffix: String) = "CrashReport-JVM$suffix.log"
+    private fun pendingMetadataFile(suffix: String) = "CrashReport-JVM$suffix-metadata.json"
+    private val processSuffix: String
+        get() = if (Application.isCoreProcess) "-core" else "-main"
+    private val allSuffixes = listOf("", "-main", "-core")
 
     private val timestampFormat = SimpleDateFormat("yyyy-MM-dd'T'HH-mm-ss", Locale.US).apply {
         timeZone = TimeZone.getTimeZone("UTC")
@@ -49,9 +55,14 @@ object CrashReportManager {
     fun install(workingDir: File, baseDir: File) {
         this.workingDir = workingDir
         this.baseDir = baseDir
-        synchronized(archiveAccess) {
-            archivePendingJvmCrashReport()
-            archivePendingNativeCrashReport()
+        // Archiving copy+deletes pending files; doing it in both
+        // processes races. Only the main process archives; :core
+        // just installs its handler and writes its pending file.
+        if (!Application.isCoreProcess) {
+            synchronized(archiveAccess) {
+                archivePendingJvmCrashReport()
+                archivePendingNativeCrashReport()
+            }
         }
         val previous = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
@@ -64,13 +75,13 @@ object CrashReportManager {
         try {
             val writer = StringWriter()
             throwable.printStackTrace(PrintWriter(writer))
-            File(workingDir, PENDING_JVM_CRASH_FILE_NAME).writeText(writer.toString())
+            File(workingDir, pendingCrashFile(processSuffix)).writeText(writer.toString())
             val metadata = JSONObject().apply {
                 put("source", "Application")
                 put("crashedAt", formatTimestampISO8601(Date()))
                 put("exceptionName", throwable.javaClass.name)
                 put("exceptionReason", throwable.message ?: "")
-                put("processName", Application.application.packageName)
+                put("processName", Application.application.packageName + processSuffix)
                 put("appVersion", BuildConfig.VERSION_CODE.toString())
                 put("appMarketingVersion", BuildConfig.VERSION_NAME)
                 runCatching {
@@ -78,7 +89,7 @@ object CrashReportManager {
                     put("goVersion", Libbox.goVersion())
                 }
             }
-            File(workingDir, PENDING_JVM_METADATA_FILE_NAME).writeText(metadata.toString())
+            File(workingDir, pendingMetadataFile(processSuffix)).writeText(metadata.toString())
         } catch (_: Throwable) {
         }
     }
@@ -115,7 +126,10 @@ object CrashReportManager {
             return@withContext
         }
         synchronized(archiveAccess) {
-            archivePendingNativeCrashReport()
+            if (!Application.isCoreProcess) {
+                archivePendingJvmCrashReport()
+                archivePendingNativeCrashReport()
+            }
             val reports = scanCrashReports()
             _unreadCount.value = reports.count { !it.isRead }
         }
@@ -123,8 +137,14 @@ object CrashReportManager {
 
 
     private fun archivePendingJvmCrashReport() {
-        val crashFile = File(workingDir, PENDING_JVM_CRASH_FILE_NAME)
-        val metadataFile = File(workingDir, PENDING_JVM_METADATA_FILE_NAME)
+        for (suffix in allSuffixes) {
+            archivePendingJvmCrashReport(suffix)
+        }
+    }
+
+    private fun archivePendingJvmCrashReport(suffix: String) {
+        val crashFile = File(workingDir, pendingCrashFile(suffix))
+        val metadataFile = File(workingDir, pendingMetadataFile(suffix))
         val configFile = File(baseDir, CONFIG_FILE_NAME)
         if (!crashFile.exists()) return
         val content = crashFile.readText().trim()

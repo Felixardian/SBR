@@ -26,9 +26,9 @@ import kotlinx.coroutines.withContext
 /**
  * 桌面小组件：显示服务状态，点击切换启停。
  *
- * 状态来源与磁贴（[TileService]）一致：[BoxService.currentStatus]。
- * 服务与小组件在同一进程，进程被杀时 currentStatus 回落为 Stopped，
- * 与服务实际状态一致。
+ * 状态来源：:core 服务进程经 Binder 同步到 [CoreStateMirror] 的
+ * 镜像（[BoxService.currentStatus] 在主进程读镜像）。点击/周期
+ * 刷新前先绑定并刷新镜像，避免读到过期状态只能启不能停。
  */
 class ServiceWidgetProvider : AppWidgetProvider() {
     companion object {
@@ -77,38 +77,77 @@ class ServiceWidgetProvider : AppWidgetProvider() {
         }
     }
 
+    @OptIn(DelicateCoroutinesApi::class)
     override fun onUpdate(
         context: Context,
         appWidgetManager: AppWidgetManager,
         appWidgetIds: IntArray,
     ) {
-        val status = BoxService.currentStatus
-        for (id in appWidgetIds) {
-            appWidgetManager.updateAppWidget(id, buildViews(context, status))
+        val appContext = context.applicationContext
+        GlobalScope.launch(Dispatchers.IO) {
+            ensureBound(appContext)
+            val status = BoxService.currentStatus
+            for (id in appWidgetIds) {
+                appWidgetManager.updateAppWidget(id, buildViews(appContext, status))
+            }
         }
+    }
+
+    private var connection: ServiceConnection? = null
+
+    /** Bind the :core service so IPC + state mirror are live. */
+    private suspend fun ensureBound(context: Context) {
+        if (connection == null) {
+            connection = ServiceConnection(
+                context.applicationContext,
+                object : ServiceConnection.Callback {
+                    override fun onServiceStatusChanged(status: Status) {
+                        refreshAll(context, optimisticStatus = status)
+                    }
+                },
+            ).also { it.connect() }
+        }
+        val deadline = System.currentTimeMillis() + 10_000
+        while (!io.nekohasekai.libbox.CoreIpcClient.isBound &&
+            System.currentTimeMillis() < deadline
+        ) {
+            delay(100)
+        }
+        CoreStateMirror.refreshBlocking()
+        runCatching { Settings.dataStore.refresh() }
     }
 
     override fun onReceive(context: Context, intent: Intent) {
         super.onReceive(context, intent)
         if (intent.action == ACTION_TOGGLE) {
-            toggle(context)
+            // goAsync must be taken before onReceive returns or
+            // the process can be killed mid-toggle.
+            toggle(context, goAsync())
         }
     }
 
     @OptIn(DelicateCoroutinesApi::class)
-    private fun toggle(context: Context) {
+    private fun toggle(context: Context, pendingResult: PendingResult) {
+        val appContext = context.applicationContext
+        GlobalScope.launch(Dispatchers.IO) {
+            ensureBound(appContext)
+            withContext(Dispatchers.Main) { toggleBound(appContext, pendingResult) }
+        }
+    }
+
+    private fun toggleBound(context: Context, pendingResult: PendingResult) {
         when (BoxService.currentStatus) {
             Status.Started -> {
                 BoxService.stop()
                 refreshAll(context, optimisticStatus = Status.Stopping)
                 pollUntilSettled(context)
+                pendingResult.finish()
             }
 
             Status.Stopped -> {
                 // 先乐观显示「启动中…」，权限检查/真正启动在下面异步完成；
                 // 若最终打开主界面或启动失败，轮询会把状态刷回实际值。
                 refreshAll(context, optimisticStatus = Status.Starting)
-                val pendingResult = goAsync()
                 GlobalScope.launch(Dispatchers.IO) {
                     try {
                         // 与 BoxService.start() 内部一致：先按当前配置重算
@@ -139,7 +178,10 @@ class ServiceWidgetProvider : AppWidgetProvider() {
             }
 
             // 启动中/停止中：忽略点击，只同步一次真实状态。
-            Status.Starting, Status.Stopping -> refreshAll(context)
+            Status.Starting, Status.Stopping -> {
+                refreshAll(context)
+                pendingResult.finish()
+            }
         }
     }
 
@@ -163,12 +205,13 @@ class ServiceWidgetProvider : AppWidgetProvider() {
     @OptIn(DelicateCoroutinesApi::class)
     private fun pollUntilSettled(context: Context) {
         val appContext = context.applicationContext
-        GlobalScope.launch(Dispatchers.Main) {
+        GlobalScope.launch(Dispatchers.IO) {
             var last = BoxService.currentStatus
             // 最多等约 30 秒；启动慢（拉订阅/规则集）时可能超时，
             // 超时后靠周期 onUpdate 兜底。
             repeat(60) {
                 delay(500)
+                CoreStateMirror.refreshBlocking()
                 val current = BoxService.currentStatus
                 if (current != last) {
                     last = current
