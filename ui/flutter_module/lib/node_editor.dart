@@ -504,6 +504,83 @@ bool _isKnownNodeType(String type) =>
     groupEditorTypes.contains(type) ||
     legacyNodeEditorTypes.contains(type);
 
+/// A proxy group a newly added node can join.
+class NodeGroupOption {
+  const NodeGroupOption({required this.tag, required this.type});
+  final String tag;
+  final String type;
+}
+
+/// Editor result: the node/group object plus, for the add-node
+/// flow, the proxy groups the user explicitly checked to join.
+/// Nothing is checked by default; unchecked groups are never
+/// modified by [applyGroupMembership].
+class NodeEditorResult {
+  const NodeEditorResult({required this.node, this.joinGroups = const {}});
+  final Map<String, dynamic> node;
+  final Set<String> joinGroups;
+}
+
+/// Proxy groups present in [outbounds] (selector/urltest/
+/// loadbalance with a tag), in config order, first tag wins.
+List<NodeGroupOption> nodeGroupOptions(List<dynamic> outbounds) {
+  final seen = <String>{};
+  return [
+    for (final entry in outbounds)
+      if (entry is Map &&
+          groupEditorTypes.contains(entry['type']) &&
+          entry['tag'] is String &&
+          (entry['tag'] as String).isNotEmpty &&
+          seen.add(entry['tag'] as String))
+        NodeGroupOption(
+          tag: entry['tag'] as String,
+          type: entry['type'] as String,
+        ),
+  ];
+}
+
+/// Append [nodeTag] to the `outbounds` of exactly the groups in
+/// [selectedGroupTags]. Unchecked groups, non-group entries and
+/// unknown fields are returned untouched (same objects); a
+/// checked group keeps every other key verbatim. Already-member
+/// tags are not duplicated; a non-list `outbounds` is left as-is
+/// rather than destroyed.
+List<dynamic> applyGroupMembership({
+  required List<dynamic> outbounds,
+  required String nodeTag,
+  required Set<String> selectedGroupTags,
+}) {
+  if (nodeTag.isEmpty || selectedGroupTags.isEmpty) {
+    return List<dynamic>.of(outbounds);
+  }
+  return [
+    for (final entry in outbounds)
+      if (entry is Map &&
+          groupEditorTypes.contains(entry['type']) &&
+          entry['tag'] is String &&
+          entry['tag'] != nodeTag &&
+          selectedGroupTags.contains(entry['tag']))
+        _withMember(entry, nodeTag)
+      else
+        entry,
+  ];
+}
+
+Object _withMember(Map<dynamic, dynamic> group, String nodeTag) {
+  final members = group['outbounds'];
+  if (members == null) {
+    return {
+      ...group,
+      'outbounds': [nodeTag],
+    };
+  }
+  if (members is! List || members.contains(nodeTag)) return group;
+  return {
+    ...group,
+    'outbounds': [...members, nodeTag],
+  };
+}
+
 List<_F> _schemaFor(String type) {
   final base = [_t(_basic, 'tag', '名称')];
   switch (type) {
@@ -1177,7 +1254,9 @@ Set<String> _requiredPaths(String type) {
 /// Full-screen node/group editor page. [refTags] are outbound +
 /// endpoint tags for detour/default selectors, [dnsTags] DNS
 /// server tags for domain_resolver, [memberTags] candidates for
-/// group outbounds.
+/// group outbounds. [groupOptions] non-null (add-node flow) shows
+/// the join-a-proxy-group picker, all unchecked by default; null
+/// (editing, group editor) hides it.
 class NodeEditorPage extends StatefulWidget {
   const NodeEditorPage({
     super.key,
@@ -1187,6 +1266,7 @@ class NodeEditorPage extends StatefulWidget {
     required this.refTags,
     required this.dnsTags,
     required this.memberTags,
+    this.groupOptions,
   });
   final String title;
   final Map<String, dynamic> initial;
@@ -1194,6 +1274,7 @@ class NodeEditorPage extends StatefulWidget {
   final List<String> refTags;
   final List<String> dnsTags;
   final List<String> memberTags;
+  final List<NodeGroupOption>? groupOptions;
 
   @override
   State<NodeEditorPage> createState() => _NodeEditorPageState();
@@ -1204,6 +1285,8 @@ class _NodeEditorPageState extends State<NodeEditorPage> {
   late String _type;
   final _controllers = <String, TextEditingController>{};
   final _added = <String>{};
+  // Groups to join on save; default none, user checks manually.
+  final _joinGroups = <String>{};
   String? _error;
   bool _showAdvancedSettings = false;
 
@@ -1344,7 +1427,10 @@ class _NodeEditorPageState extends State<NodeEditorPage> {
           ((out['outbounds'] as List?)?.isEmpty ?? true)) {
         throw const FormatException('成员 outbounds 不能为空');
       }
-      Navigator.pop(context, out);
+      Navigator.pop(
+        context,
+        NodeEditorResult(node: out, joinGroups: {..._joinGroups}),
+      );
     } catch (e) {
       setState(() => _error = '输入无效：$e');
     }
@@ -1713,6 +1799,32 @@ class _NodeEditorPageState extends State<NodeEditorPage> {
                 ),
             ],
           ),
+          if (widget.groupOptions != null)
+            EditorGroup(
+              title: '加入代理组',
+              rows: [
+                if (widget.groupOptions!.isEmpty)
+                  const EditorEmptyRow(message: '当前配置没有代理组，可先在策略组管理里添加。'),
+                for (final group in widget.groupOptions!)
+                  EditorCheckboxRow(
+                    title: group.tag,
+                    subtitle: switch (group.type) {
+                      'selector' => 'selector · 手动选择',
+                      'urltest' => 'urltest · 自动测速',
+                      'loadbalance' => 'loadbalance · 负载均衡',
+                      _ => group.type,
+                    },
+                    value: _joinGroups.contains(group.tag),
+                    onChanged: (v) => setState(() {
+                      if (v == true) {
+                        _joinGroups.add(group.tag);
+                      } else {
+                        _joinGroups.remove(group.tag);
+                      }
+                    }),
+                  ),
+              ],
+            ),
           if (_error != null)
             Padding(
               padding: const EdgeInsets.only(top: 12),
@@ -1724,7 +1836,8 @@ class _NodeEditorPageState extends State<NodeEditorPage> {
           Padding(
             padding: const EdgeInsets.only(top: 12, bottom: 24),
             child: Text(
-              '必填与已设置字段直接显示；可选字段点「添加设置项」挑选，已添加的可移除。表单外的未知字段原样保留。',
+              '必填与已设置字段直接显示；可选字段点「添加设置项」挑选，已添加的可移除。表单外的未知字段原样保留。'
+              '加入代理组默认不勾选，勾选的组在保存时加入本节点，未勾选的组不改动。',
               style: TextStyle(color: colors.onSurfaceVariant, fontSize: 12),
             ),
           ),

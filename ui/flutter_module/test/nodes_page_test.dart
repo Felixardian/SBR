@@ -126,7 +126,80 @@ void main() {
     final outbounds = root['outbounds'] as List;
     expect(outbounds.whereType<Map>().map((e) => e['tag']), containsAll(['node-a', 'node-b', 'proxy', 'direct']));
     expect((outbounds.first as Map)['uuid'], 'keep-me');
+    // No group checked by default: proxy members unchanged.
+    final proxy = outbounds.whereType<Map>().firstWhere((e) => e['tag'] == 'proxy');
+    expect(proxy['outbounds'], ['node-a']);
     expect((root['route'] as Map)['final'], 'proxy');
+  });
+
+  testWidgets('add node joins only checked proxy groups', (tester) async {
+    tester.view.physicalSize = const Size(900, 1800);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    profileContent = '''
+{
+  "outbounds": [
+    {"type":"vless","tag":"node-a","server":"node.example","server_port":443,"uuid":"keep-me"},
+    {"type":"selector","tag":"proxy","outbounds":["node-a"],"unknown_group_field":7},
+    {"type":"urltest","tag":"auto","outbounds":["node-a"],"url":"https://example.com"},
+    {"type":"direct","tag":"direct"}
+  ],
+  "route":{"final":"proxy","rules":[]}
+}
+''';
+    await tester.pumpWidget(MaterialApp(
+      localizationsDelegates: const [GlobalMaterialLocalizations.delegate, GlobalWidgetsLocalizations.delegate, GlobalCupertinoLocalizations.delegate, SbrUiLocalizations.delegate],
+      supportedLocales: const [Locale('zh', 'CN')],
+      home: Scaffold(
+        body: NodeManagementPage(
+          bridge: SbrBridgeClient(methods: channel),
+          profileId: 7,
+          onBack: () {},
+        ),
+      ),
+    ));
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(milliseconds: 700));
+
+    await tester.tap(find.text('添加'));
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(milliseconds: 700));
+    // Group picker is offered, nothing checked by default.
+    await tester.ensureVisible(find.text('加入代理组'));
+    await tester.pumpAndSettle();
+    expect(find.text('加入代理组'), findsOneWidget);
+    expect(find.text('proxy'), findsOneWidget);
+    expect(find.text('auto'), findsOneWidget);
+    final checkboxes = find.descendant(
+      of: find.byType(EditorFullScreenPage),
+      matching: find.byType(prism.Checkbox),
+    );
+    expect(checkboxes, findsNWidgets(2));
+    for (final element in checkboxes.evaluate()) {
+      expect((element.widget as prism.Checkbox).value, isFalse);
+    }
+    final fields = find.descendant(of: find.byType(EditorFullScreenPage), matching: find.byType(prism.TextField));
+    await tester.ensureVisible(fields.at(0));
+    await tester.enterText(fields.at(0), 'node-b');
+    await tester.enterText(fields.at(1), 'b.example');
+    // Check only the selector group, leave urltest unchecked.
+    await tester.ensureVisible(find.text('proxy'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('proxy'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('保存').last);
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(milliseconds: 700));
+
+    expect(savedContent, isNotNull);
+    final root = jsonDecode(savedContent!) as Map<String, dynamic>;
+    final outbounds = (root['outbounds'] as List).whereType<Map>().toList();
+    Map byTag(String tag) => outbounds.firstWhere((e) => e['tag'] == tag);
+    expect(byTag('proxy')['outbounds'], ['node-a', 'node-b']);
+    expect(byTag('proxy')['unknown_group_field'], 7);
+    // Unchecked group untouched.
+    expect(byTag('auto')['outbounds'], ['node-a']);
+    expect(byTag('auto')['url'], 'https://example.com');
   });
 
   testWidgets('duplicate node tag is rejected before writing', (tester) async {

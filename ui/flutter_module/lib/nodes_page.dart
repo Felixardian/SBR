@@ -173,7 +173,19 @@ class _NodeManagementPageState extends State<NodeManagementPage> {
           }
         : _nodeAt(rawIndex);
     if (current == null) return;
-    final result = await showFullScreenEditor<Map<String, dynamic>>(
+    // Adding a node offers joining proxy groups (all unchecked
+    // by default); editing an existing node does not.
+    final groupOptions = rawIndex == null
+        ? nodeGroupOptions(
+            document == null
+                ? const []
+                : (jsonDecode(document!.content)
+                              as Map<String, dynamic>)['outbounds']
+                          as List? ??
+                      const [],
+          )
+        : null;
+    final result = await showFullScreenEditor<NodeEditorResult>(
       context: context,
       child: NodeEditorPage(
         title: rawIndex == null ? '添加本地节点' : '编辑 ${current['tag']}',
@@ -182,27 +194,36 @@ class _NodeManagementPageState extends State<NodeManagementPage> {
         refTags: [..._tagsOf('outbounds'), ..._tagsOf('endpoints')],
         dnsTags: _dnsTags,
         memberTags: _tagsOf('outbounds'),
+        groupOptions: groupOptions,
       ),
     );
     if (result == null || !mounted) return;
+    final node = result.node;
 
     final doc = document;
     if (doc == null) return;
     final root = jsonDecode(doc.content) as Map<String, dynamic>;
-    final raw = List<dynamic>.from(root['outbounds'] as List);
+    var raw = List<dynamic>.from(root['outbounds'] as List);
     final duplicate = raw.asMap().entries.any((entry) {
       if (entry.key == rawIndex || entry.value is! Map) return false;
-      return (entry.value as Map)['tag'] == result['tag'];
+      return (entry.value as Map)['tag'] == node['tag'];
     });
     if (duplicate) {
-      setState(() => error = StateError('Tag 已存在：${result['tag']}'));
+      setState(() => error = StateError('Tag 已存在：${node['tag']}'));
       return;
     }
     if (rawIndex == null) {
-      raw.add(result);
+      raw.add(node);
+      // Only the groups the user checked gain the new node;
+      // unchecked groups stay exactly as they were.
+      raw = applyGroupMembership(
+        outbounds: raw,
+        nodeTag: node['tag']?.toString() ?? '',
+        selectedGroupTags: result.joinGroups,
+      );
     } else {
       if (rawIndex < 0 || rawIndex >= raw.length) return;
-      raw[rawIndex] = result;
+      raw[rawIndex] = node;
     }
     await _saveOutbounds(raw);
   }

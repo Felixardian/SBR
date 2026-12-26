@@ -160,7 +160,7 @@ class _GroupManagementPageState extends State<GroupManagementPage> {
       for (final tag in [..._tagsOf('outbounds'), ..._tagsOf('endpoints')])
         if (tag != current['tag']) tag,
     ];
-    final result = await showFullScreenEditor<Map<String, dynamic>>(
+    final result = await showFullScreenEditor<NodeEditorResult>(
       context: context,
       child: NodeEditorPage(
         title: rawIndex == null ? '添加策略组' : '编辑 ${current['tag']}',
@@ -172,6 +172,7 @@ class _GroupManagementPageState extends State<GroupManagementPage> {
       ),
     );
     if (result == null || !mounted) return;
+    final group = result.node;
 
     final doc = document;
     if (doc == null) return;
@@ -179,17 +180,17 @@ class _GroupManagementPageState extends State<GroupManagementPage> {
     final raw = List<dynamic>.from(root['outbounds'] as List);
     final duplicate = raw.asMap().entries.any((entry) {
       if (entry.key == rawIndex || entry.value is! Map) return false;
-      return (entry.value as Map)['tag'] == result['tag'];
+      return (entry.value as Map)['tag'] == group['tag'];
     });
     if (duplicate) {
-      setState(() => error = StateError('Tag 已存在：${result['tag']}'));
+      setState(() => error = StateError('Tag 已存在：${group['tag']}'));
       return;
     }
     if (rawIndex == null) {
-      raw.add(result);
+      raw.add(group);
     } else {
       if (rawIndex < 0 || rawIndex >= raw.length) return;
-      raw[rawIndex] = result;
+      raw[rawIndex] = group;
     }
     await _saveOutbounds(raw);
   }

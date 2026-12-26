@@ -284,4 +284,85 @@ void main() {
     );
     expect(out, {...original, 'tag': 'renamed'});
   });
+
+  test('group options list only proxy groups, first tag wins', () {
+    final options = nodeGroupOptions([
+      {'type': 'vless', 'tag': 'node-a'},
+      {'type': 'selector', 'tag': 'proxy'},
+      {'type': 'urltest', 'tag': 'auto'},
+      {'type': 'loadbalance', 'tag': 'lb'},
+      {'type': 'selector', 'tag': 'proxy'},
+      {'type': 'direct', 'tag': 'direct'},
+      {'type': 'selector'},
+      'junk',
+    ]);
+    expect(options.map((o) => (o.tag, o.type)), [
+      ('proxy', 'selector'),
+      ('auto', 'urltest'),
+      ('lb', 'loadbalance'),
+    ]);
+  });
+
+  test('joining groups touches only checked groups, unknowns kept', () {
+    final unchecked = {
+      'type': 'urltest',
+      'tag': 'auto',
+      'outbounds': ['node-a'],
+      'mystery': {'keep': true},
+    };
+    final outbounds = <dynamic>[
+      {'type': 'vless', 'tag': 'node-b'},
+      {
+        'type': 'selector',
+        'tag': 'proxy',
+        'outbounds': ['node-a'],
+        'default': 'node-a',
+        'unknown': [1, 2],
+      },
+      unchecked,
+      {'type': 'direct', 'tag': 'direct'},
+    ];
+    final out = applyGroupMembership(
+      outbounds: outbounds,
+      nodeTag: 'node-b',
+      selectedGroupTags: {'proxy', 'direct', 'missing'},
+    );
+    final proxy = out[1] as Map;
+    expect(proxy['outbounds'], ['node-a', 'node-b']);
+    expect(proxy['default'], 'node-a');
+    expect(proxy['unknown'], [1, 2]);
+    // Unchecked group and non-group entries are the same objects.
+    expect(identical(out[2], unchecked), isTrue);
+    expect(identical(out[3], outbounds[3]), isTrue);
+    expect(identical(out[0], outbounds[0]), isTrue);
+  });
+
+  test('no selection, duplicate member and odd shapes are no-ops', () {
+    final outbounds = <dynamic>[
+      {
+        'type': 'selector',
+        'tag': 'proxy',
+        'outbounds': ['node-b'],
+      },
+      {'type': 'urltest', 'tag': 'auto'},
+      {'type': 'loadbalance', 'tag': 'lb', 'outbounds': 'hand-written'},
+    ];
+    // Default: nothing checked, nothing changes.
+    var out = applyGroupMembership(
+      outbounds: outbounds,
+      nodeTag: 'node-b',
+      selectedGroupTags: const {},
+    );
+    expect(out, outbounds);
+    // Already a member: not duplicated.
+    out = applyGroupMembership(
+      outbounds: outbounds,
+      nodeTag: 'node-b',
+      selectedGroupTags: {'proxy', 'auto', 'lb'},
+    );
+    expect((out[0] as Map)['outbounds'], ['node-b']);
+    // Missing member list is created; non-list is preserved.
+    expect((out[1] as Map)['outbounds'], ['node-b']);
+    expect((out[2] as Map)['outbounds'], 'hand-written');
+  });
 }
