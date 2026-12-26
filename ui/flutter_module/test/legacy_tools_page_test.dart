@@ -221,6 +221,10 @@ void main() {
     await tester.enterText(find.byType(prism.TextField).at(0), 'Home');
     await tester.enterText(find.byType(prism.TextField).at(1), 'https://remote.example');
     await tester.enterText(find.byType(prism.TextField).at(2), 'secret-value');
+    // The unimplemented-connect notice pushes the save button below
+    // the fold; scroll it into view before tapping.
+    await tester.ensureVisible(find.text('保存服务器'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('保存服务器'));
     await tester.pumpAndSettle();
 

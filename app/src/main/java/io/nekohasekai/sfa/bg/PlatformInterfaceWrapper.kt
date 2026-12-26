@@ -3,6 +3,7 @@ package io.nekohasekai.sfa.bg
 import android.annotation.SuppressLint
 import android.net.NetworkCapabilities
 import android.os.Build
+import android.os.Process
 import android.provider.Settings
 import android.system.OsConstants
 import android.util.Log
