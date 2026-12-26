@@ -219,7 +219,7 @@ class _SbrHomePageState extends State<SbrHomePage>
     }
     final future = _bridge.getAppInfo(packageName);
     _appIcons[packageName] = future;
-    while (_appIcons.length > 128) {
+    while (_appIcons.length > 64) {
       _appIcons.remove(_appIcons.keys.first);
     }
     return future;
@@ -505,8 +505,13 @@ class _SbrHomePageState extends State<SbrHomePage>
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.paused ||
-        state == AppLifecycleState.hidden) {
+        state == AppLifecycleState.hidden ||
+        state == AppLifecycleState.detached) {
+      // Background: release decoded bitmaps incl. live images and
+      // cached icon bytes; all refetch on return.
       PaintingBinding.instance.imageCache.clear();
+      PaintingBinding.instance.imageCache.clearLiveImages();
+      _appIcons.clear();
     }
   }
 
