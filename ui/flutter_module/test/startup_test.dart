@@ -10,7 +10,7 @@ void main() {
   test('graphics cache bootstrap initializes binding and caps', () {
     configureGraphicsMemoryCache();
     final cache = PaintingBinding.instance.imageCache;
-    expect(cache.maximumSize, 128);
-    expect(cache.maximumSizeBytes, 16 << 20);
+    expect(cache.maximumSize, 64);
+    expect(cache.maximumSizeBytes, 8 << 20);
   });
 }

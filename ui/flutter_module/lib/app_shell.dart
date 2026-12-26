@@ -60,7 +60,8 @@ class _QrScannerPageState extends material.State<_QrScannerPage> {
 
 /// Graphics memory governance (.51, device Graphics 371MB):
 /// the default ImageCache allows 100MB of decoded bitmaps;
-/// this UI only decodes 96px app icons, so cap it hard.
+/// this UI only decodes 96px app icons (~36KB each), so cap it
+/// hard: 64 icons / 8MB halves the retained ceiling.
 ///
 /// MUST ensureInitialized() first: .51 accessed
 /// PaintingBinding.instance before runApp() created the
@@ -69,8 +70,8 @@ class _QrScannerPageState extends material.State<_QrScannerPage> {
 void configureGraphicsMemoryCache() {
   WidgetsFlutterBinding.ensureInitialized();
   final imageCache = PaintingBinding.instance.imageCache;
-  imageCache.maximumSize = 128;
-  imageCache.maximumSizeBytes = 16 << 20;
+  imageCache.maximumSize = 64;
+  imageCache.maximumSizeBytes = 8 << 20;
 }
 
 void main() {
@@ -171,7 +172,9 @@ class SbrApp extends StatelessWidget {
                 ),
               ),
             ),
-            child: material.ScaffoldMessenger(
+            // One shared glass group: all panes share a single
+            // backdrop capture instead of one texture per pane.
+            child: LiquidGlassGroup(child: material.ScaffoldMessenger(
             // Transparent Scaffold so SnackBars (undo-delete etc.)
             // still have a host now that pages are prism, not
             // material Scaffolds.
@@ -183,6 +186,7 @@ class SbrApp extends StatelessWidget {
               ),
             ),
             ),
+          ),
           ),
         );
       },
