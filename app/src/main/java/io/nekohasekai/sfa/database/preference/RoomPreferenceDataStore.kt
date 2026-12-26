@@ -46,6 +46,26 @@ open class RoomPreferenceDataStore(createDao: () -> KeyValueEntity.Dao) : Prefer
         Unit
     }
 
+    /**
+     * Re-read committed values from the database. Process
+     * separation: the cache is per-process and loaded once, so
+     * writes from the other process (UI edits selected profile /
+     * service mode / per-app proxy; core writes startedByUser)
+     * are invisible until a refresh. Pending optimistic local
+     * writes are preserved on top of the fresh committed state.
+     * Must be called off the main thread (Room query).
+     */
+    suspend fun refresh() = withContext(Dispatchers.IO) {
+        val fresh = kvPairDao.all().associateBy { it.key }
+        val changed = synchronized(writeAccess) {
+            val current = state
+            current.committed.clear()
+            current.committed.putAll(fresh)
+            publish(current)
+        }
+        changed.forEach(::fireChangeListener)
+    }
+
     suspend fun flush() {
         val completion = CompletableDeferred<Unit>()
         synchronized(writeAccess) {

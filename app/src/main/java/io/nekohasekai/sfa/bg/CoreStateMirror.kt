@@ -65,6 +65,10 @@ internal object CoreStateMirror {
         if (isCoreProcess) return true
         if (!CoreIpcClient.isBound) return false
         return runCatching {
+            // Pick up core-process settings writes (startedByUser).
+            runCatching {
+                io.nekohasekai.sfa.database.Settings.dataStore.refresh()
+            }
             // Light refresh first: dashboard content can be a
             // full profile, only refetch it when the generation
             // (or profile) actually changed.

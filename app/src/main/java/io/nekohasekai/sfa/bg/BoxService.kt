@@ -341,6 +341,10 @@ class BoxService(private val service: Service, private val platformInterface: Pl
 
     private suspend fun startService(generation: Long) {
         try {
+            // Core process: pick up UI-process settings writes
+            // (selected profile, per-app proxy, notification).
+            runCatching { Settings.dataStore.refresh() }
+                .onFailure { Log.w(TAG, "settings refresh failed", it) }
             val snapshot = readProfile()
             if (snapshot == null) {
                 stopAndAlert(generation, Alert.EmptyConfiguration)
@@ -473,6 +477,8 @@ class BoxService(private val service: Service, private val platformInterface: Pl
     }
 
     private suspend fun reloadProfile() {
+        runCatching { Settings.dataStore.refresh() }
+            .onFailure { Log.w(TAG, "settings refresh failed", it) }
         val generation = serviceGeneration
         val snapshot = readProfile()
         if (snapshot == null) {
