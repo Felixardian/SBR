@@ -5,10 +5,12 @@ import android.content.Context
 import android.content.Intent
 import android.util.Base64
 import android.util.Log
-import com.sbr.box.core.SingBoxNative
 import io.nekohasekai.libbox.Libbox
 import io.nekohasekai.sfa.Application
+import io.nekohasekai.libbox.CoreIpcClient
 import io.nekohasekai.sfa.bg.BoxService
+import io.nekohasekai.sfa.bg.CoreStateMirror
+import io.nekohasekai.sfa.bg.ServiceConnection
 import io.nekohasekai.sfa.constant.ServiceMode
 import io.nekohasekai.sfa.constant.Status
 import io.nekohasekai.sfa.database.Profile
@@ -54,6 +56,9 @@ class EmulatorInteropReceiver : BroadcastReceiver() {
                 .put("name", name)
                 .put("action", intent.action)
             try {
+                // Process separation: service state/kernel live in
+                // :core; bind so IPC + the state mirror are live.
+                ensureBound(context)
                 when (intent.action) {
                     ACTION_APPLY -> apply(context, intent, result)
                     ACTION_STOP -> {
@@ -67,13 +72,10 @@ class EmulatorInteropReceiver : BroadcastReceiver() {
                         // Raw kernel snapshot (traffic totals,
                         // connections, tun_inbounds) for layer
                         // attribution in the harness log.
-                        val server = BoxService.dashboardServer
-                        if (server != null && server.handle != 0L) {
+                        runCatching {
                             result.put(
                                 "native_status",
-                                runCatching {
-                                    JSONObject(SingBoxNative.nativeStatus(server.handle))
-                                }.getOrElse { JSONObject().put("error", it.message) },
+                                CoreIpcClient.executeObject("snapshotStatus"),
                             )
                         }
                     }
@@ -159,10 +161,29 @@ class EmulatorInteropReceiver : BroadcastReceiver() {
         }
     }
 
+    private var connection: ServiceConnection? = null
+
+    private suspend fun ensureBound(context: Context) {
+        if (connection == null) {
+            connection = ServiceConnection(
+                context.applicationContext,
+                object : ServiceConnection.Callback {
+                    override fun onServiceStatusChanged(status: Status) {}
+                },
+            ).also { it.connect() }
+        }
+        val deadline = System.currentTimeMillis() + 15_000
+        while (!CoreIpcClient.isBound && System.currentTimeMillis() < deadline) {
+            delay(100)
+        }
+        CoreStateMirror.refreshBlocking()
+    }
+
     private suspend fun awaitStatus(target: Status, timeoutMs: Long): Status {
         val deadline = System.currentTimeMillis() + timeoutMs
         var sawStarting = false
         while (System.currentTimeMillis() < deadline) {
+            CoreStateMirror.refreshBlocking()
             val current = BoxService.currentStatus
             if (current == target) return current
             if (current == Status.Starting) sawStarting = true

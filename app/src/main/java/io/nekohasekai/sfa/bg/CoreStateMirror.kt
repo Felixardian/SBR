@@ -67,7 +67,9 @@ internal object CoreStateMirror {
         return runCatching {
             // Pick up core-process settings writes (startedByUser).
             runCatching {
-                io.nekohasekai.sfa.database.Settings.dataStore.refresh()
+                kotlinx.coroutines.runBlocking {
+                    io.nekohasekai.sfa.database.Settings.dataStore.refresh()
+                }
             }
             // Light refresh first: dashboard content can be a
             // full profile, only refetch it when the generation
