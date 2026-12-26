@@ -566,6 +566,62 @@ List<dynamic> applyGroupMembership({
   ];
 }
 
+/// Tags of proxy groups whose member list (or selector
+/// `default`) references [nodeTag], in config order.
+List<String> groupsReferencingNode(List<dynamic> outbounds, String nodeTag) {
+  if (nodeTag.isEmpty) return const [];
+  return [
+    for (final entry in outbounds)
+      if (entry is Map &&
+          groupEditorTypes.contains(entry['type']) &&
+          entry['tag'] is String &&
+          entry['tag'] != nodeTag &&
+          ((entry['outbounds'] is List &&
+                  (entry['outbounds'] as List).contains(nodeTag)) ||
+              entry['default'] == nodeTag))
+        entry['tag'] as String,
+  ];
+}
+
+/// Remove [nodeTag] from every proxy group's member list and
+/// clear a selector `default` pointing at it, so deleting a
+/// node cannot leave dangling references that fail validation
+/// ("selector member references unknown outbound"). Groups
+/// that do not reference the node, non-group entries and
+/// unknown fields are returned untouched (same objects); a
+/// non-list `outbounds` is left as-is rather than destroyed.
+List<dynamic> removeNodeFromGroups({
+  required List<dynamic> outbounds,
+  required String nodeTag,
+}) {
+  if (nodeTag.isEmpty) return List<dynamic>.of(outbounds);
+  return [
+    for (final entry in outbounds)
+      if (entry is Map &&
+          groupEditorTypes.contains(entry['type']) &&
+          entry['tag'] != nodeTag)
+        _withoutMember(entry, nodeTag)
+      else
+        entry,
+  ];
+}
+
+Object _withoutMember(Map<dynamic, dynamic> group, String nodeTag) {
+  final members = group['outbounds'];
+  final hasMember = members is List && members.contains(nodeTag);
+  final hasDefault = group['default'] == nodeTag;
+  if (!hasMember && !hasDefault) return group;
+  final next = {...group};
+  if (hasMember) {
+    next['outbounds'] = [
+      for (final member in members)
+        if (member != nodeTag) member,
+    ];
+  }
+  if (hasDefault) next.remove('default');
+  return next;
+}
+
 Object _withMember(Map<dynamic, dynamic> group, String nodeTag) {
   final members = group['outbounds'];
   if (members == null) {

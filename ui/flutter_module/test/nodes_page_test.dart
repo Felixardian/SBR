@@ -253,12 +253,17 @@ void main() {
     await tester.pumpAndSettle();
     await tester.pump(const Duration(milliseconds: 700));
     expect(find.text('删除节点'), findsOneWidget);
+    expect(find.textContaining('同步从 1 个策略组移除'), findsOneWidget);
     await tester.tap(find.text('删除').last);
     await tester.pumpAndSettle();
     await tester.pump(const Duration(milliseconds: 700));
 
     final root = jsonDecode(savedContent!) as Map<String, dynamic>;
-    final tags = (root['outbounds'] as List).whereType<Map>().map((e) => e['tag']).toList();
-    expect(tags, ['proxy', 'direct']);
+    final outbounds = (root['outbounds'] as List).whereType<Map>().toList();
+    expect(outbounds.map((e) => e['tag']), ['proxy', 'direct']);
+    // The selector must not keep referencing the deleted node,
+    // or validation blocks the save.
+    final proxy = outbounds.firstWhere((e) => e['tag'] == 'proxy');
+    expect(proxy['outbounds'], isEmpty);
   });
 }

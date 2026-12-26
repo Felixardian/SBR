@@ -232,21 +232,26 @@ class _NodeManagementPageState extends State<NodeManagementPage> {
     final node = _nodeAt(rawIndex);
     if (node == null || saving || loading) return;
     final tag = node['tag']?.toString() ?? '未命名节点';
-    final confirmed = await showEditorConfirm(
-      context,
-      title: '删除节点',
-      message: '确定删除「$tag」？引用该节点的策略组可能需要同步调整。',
-      confirmLabel: '删除',
-      destructive: true,
-    );
-    if (!confirmed || !mounted) return;
     final doc = document;
     if (doc == null) return;
     final root = jsonDecode(doc.content) as Map<String, dynamic>;
     final raw = List<dynamic>.from(root['outbounds'] as List);
     if (rawIndex < 0 || rawIndex >= raw.length) return;
+    // Deleting a node must not leave dangling group references:
+    // they fail validation and block the save entirely.
+    final referencing = groupsReferencingNode(raw, tag);
+    final confirmed = await showEditorConfirm(
+      context,
+      title: '删除节点',
+      message: referencing.isEmpty
+          ? '确定删除「$tag」？'
+          : '确定删除「$tag」？将同步从 ${referencing.length} 个策略组移除：${referencing.join('、')}。',
+      confirmLabel: '删除',
+      destructive: true,
+    );
+    if (!confirmed || !mounted) return;
     raw.removeAt(rawIndex);
-    await _saveOutbounds(raw);
+    await _saveOutbounds(removeNodeFromGroups(outbounds: raw, nodeTag: tag));
   }
 
   Future<void> _move(int rawIndex, int direction) async {
@@ -319,7 +324,7 @@ class _NodeManagementPageState extends State<NodeManagementPage> {
                   Padding(
                     padding: const EdgeInsets.only(bottom: 12),
                     child: Text(
-                      '操作失败：$error',
+                      '操作失败：${dedupeErrorMessage(error!)}',
                       style: TextStyle(color: colors.error),
                     ),
                   ),

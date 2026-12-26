@@ -6,6 +6,16 @@ import 'package:prism_ui/prism_ui.dart' as prism;
 import 'package:sbr_flutter_ui/prism_editor_kit.dart';
 
 void main() {
+  test('dedupeErrorMessage collapses repeated validation problems', () {
+    const problem = 'selector member references unknown outbound: node-a';
+    expect(dedupeErrorMessage('$problem; $problem; $problem'), problem);
+    expect(
+      dedupeErrorMessage('first problem; second problem; first problem'),
+      'first problem; second problem',
+    );
+    expect(dedupeErrorMessage('plain error'), 'plain error');
+  });
+
   test('theme-tint card lighter than gradient, every accent x style', () {
     final scheme = prism.seededColorScheme(
       seedColor: const Color(0xFF0066CC), brightness: Brightness.light,

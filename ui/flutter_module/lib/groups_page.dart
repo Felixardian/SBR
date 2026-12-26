@@ -286,7 +286,7 @@ class _GroupManagementPageState extends State<GroupManagementPage> {
                   Padding(
                     padding: const EdgeInsets.only(bottom: 12),
                     child: Text(
-                      '操作失败：$error',
+                      '操作失败：${dedupeErrorMessage(error!)}',
                       style: TextStyle(color: colors.error),
                     ),
                   ),

@@ -365,4 +365,42 @@ void main() {
     expect((out[1] as Map)['outbounds'], ['node-b']);
     expect((out[2] as Map)['outbounds'], 'hand-written');
   });
+
+  test('deleting a node removes it from every group reference', () {
+    final untouched = {
+      'type': 'urltest',
+      'tag': 'auto',
+      'outbounds': ['node-b'],
+    };
+    final outbounds = <dynamic>[
+      {'type': 'vless', 'tag': 'node-b'},
+      {
+        'type': 'selector',
+        'tag': 'proxy',
+        'outbounds': ['node-a', 'node-b'],
+        'default': 'node-a',
+        'unknown': 7,
+      },
+      {
+        'type': 'loadbalance',
+        'tag': 'lb',
+        'outbounds': ['node-a', 'node-a'],
+      },
+      untouched,
+      {'type': 'direct', 'tag': 'direct'},
+    ];
+    expect(groupsReferencingNode(outbounds, 'node-a'), ['proxy', 'lb']);
+    final out = removeNodeFromGroups(outbounds: outbounds, nodeTag: 'node-a');
+    final proxy = out[1] as Map;
+    expect(proxy['outbounds'], ['node-b']);
+    // Selector default pointing at the deleted node is cleared.
+    expect(proxy.containsKey('default'), isFalse);
+    expect(proxy['unknown'], 7);
+    expect((out[2] as Map)['outbounds'], isEmpty);
+    // Groups not referencing the node are the same objects.
+    expect(identical(out[3], untouched), isTrue);
+    expect(identical(out[4], outbounds[4]), isTrue);
+    // Empty tag is a no-op.
+    expect(removeNodeFromGroups(outbounds: outbounds, nodeTag: ''), outbounds);
+  });
 }

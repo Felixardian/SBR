@@ -11,6 +11,19 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter/material.dart' as material;
 import 'package:prism_ui/prism_ui.dart' as prism;
 
+/// Collapse repeated `; `-separated segments in an error
+/// message. Kernel validation reports one problem per
+/// reference, so the same dangling tag referenced by several
+/// groups arrives as the identical sentence repeated; show
+/// each distinct problem once, in first-seen order.
+String dedupeErrorMessage(Object error) {
+  final seen = <String>{};
+  return [
+    for (final segment in error.toString().split('; '))
+      if (seen.add(segment)) segment,
+  ].join('; ');
+}
+
 /// Theme colour: default blue-mint (index 0, the restored
 /// reference gradient); picking another colour re-tints the whole
 /// screen gradient, glow, cards and inset blocks. Cards are the
