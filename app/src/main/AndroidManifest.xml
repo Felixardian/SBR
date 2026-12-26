@@ -144,8 +144,13 @@
             </intent-filter>
         </activity>
 
+        <!-- Process separation: kernel/VPN service in :core so
+             the UI process (Flutter/Graphics) can be reclaimed
+             while the tunnel keeps running. UI talks to it via
+             the IService Binder IPC channel. -->
         <service
             android:name="io.nekohasekai.sfa.bg.VPNService"
+            android:process=":core"
             android:exported="false"
             android:foregroundServiceType="specialUse|systemExempted"
             android:permission="android.permission.BIND_VPN_SERVICE"
@@ -159,6 +164,7 @@
         </service>
         <service
             android:name="io.nekohasekai.sfa.bg.ProxyService"
+            android:process=":core"
             android:exported="false"
             android:foregroundServiceType="specialUse">
             <property

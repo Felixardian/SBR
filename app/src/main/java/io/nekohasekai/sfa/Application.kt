@@ -50,7 +50,13 @@ class Application : Application() {
         // start, including pure VPN background. The scanner
         // plugin creates its BarcodeScanning client lazily on
         // first scan, which initializes MLKit then.
-        AppLifecycleObserver.register(this)
+        // Process separation: VPN/Proxy services run in :core,
+        // everything else in the main (UI) process. UI-only
+        // init must not run in :core (WorkManager in particular
+        // is main-process only and getInstance throws elsewhere).
+        if (!isCoreProcess) {
+            AppLifecycleObserver.register(this)
+        }
 
 //        Seq.setContext(this)
         runCatching {
@@ -69,21 +75,29 @@ class Application : Application() {
             // housekeeping must never crash the UI before the first frame.
             runCatching {
                 Settings.dataStore.initialize()
-                RemoteControlManager.restore()
-                PackageQueryManager.registerListeners()
-                WorkManager.getInstance(this@Application).cancelUniqueWork("AutoUpdate")
-                WorkManager.getInstance(this@Application).cancelUniqueWork("UpdateNodes")
+                if (!isCoreProcess) {
+                    RemoteControlManager.restore()
+                    PackageQueryManager.registerListeners()
+                    WorkManager.getInstance(this@Application).cancelUniqueWork("AutoUpdate")
+                    WorkManager.getInstance(this@Application).cancelUniqueWork("UpdateNodes")
+                }
                 runCatching {
                     setupLibbox()
                 }.onFailure {
                     Log.w("Application", "setup libbox: ${it.message}")
                 }
-                UpdateProfileWork.reconfigureUpdater()
+                if (!isCoreProcess) {
+                    UpdateProfileWork.reconfigureUpdater()
+                }
             }.onFailure {
                 Log.w("Application", "startup init: ${it.message}")
             }
         }
 
+        // App-change rescans/toasts are UI-process work; the core
+        // only needs its package cache invalidated, which the
+        // next query rebuilds.
+        if (isCoreProcess) return
         val appChangeFilter = IntentFilter().apply {
             addAction(Intent.ACTION_PACKAGE_ADDED)
             addAction(Intent.ACTION_PACKAGE_REPLACED)
@@ -138,6 +152,21 @@ class Application : Application() {
 
     companion object {
         lateinit var application: BoxApplication
+
+        /** True in the :core process hosting VPN/Proxy services. */
+        val isCoreProcess: Boolean by lazy {
+            val name = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                getProcessName()
+            } else {
+                runCatching {
+                    val pid = android.os.Process.myPid()
+                    val manager = application.getSystemService<android.app.ActivityManager>()
+                    manager?.runningAppProcesses
+                        ?.firstOrNull { it.pid == pid }?.processName
+                }.getOrNull()
+            }
+            name?.endsWith(":core") == true
+        }
         val notification by lazy { application.getSystemService<NotificationManager>()!! }
         val connectivity by lazy { application.getSystemService<ConnectivityManager>()!! }
         val packageManager by lazy { application.packageManager }
