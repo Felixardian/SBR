@@ -113,7 +113,15 @@ void main() {
 
   test('hy2 obfs/realm and group members round-trip', () {
     final out = applyNodeFieldValues(
-      original: {'type': 'hysteria2', 'tag': 'hy', 'server_port': 443},
+      original: {
+        'type': 'hysteria2',
+        'tag': 'hy',
+        'server_port': 443,
+        // Cut from schema; preserved verbatim on save.
+        'realm': {
+          'stun_servers': ['stun.example:3478', 'stun2.example:3478'],
+        },
+      },
       type: 'hysteria2',
       values: {
         'tag': 'hy',
@@ -125,7 +133,6 @@ void main() {
         'bbr_profile': 'aggressive',
         'realm.server_url': 'https://realm.example',
         'realm.realm_id': 'r1',
-        'realm.stun_servers': 'stun.example:3478, stun2.example:3478',
       },
     );
     expect((out['obfs'] as Map)['type'], 'gecko');
@@ -173,11 +180,24 @@ void main() {
       nodeEditorFieldPaths('http'),
       containsAll(['tls.enabled', 'tls.server_name', 'tls.insecure', 'detour']),
     );
+    // Advanced is a short list now: http was 44, must stay small.
     expect(nodeEditorFieldPaths('http'), isNot(contains('tls.cipher_suites')));
     expect(
       nodeEditorFieldPaths('http', advanced: true),
-      contains('tls.cipher_suites'),
+      isNot(contains('tls.cipher_suites')),
     );
+    expect(
+      nodeEditorFieldPaths('http', advanced: true).length,
+      lessThanOrEqualTo(12),
+    );
+    expect(nodeEditorFieldPaths('http'), contains('del_host'));
+    for (final t in nodeEditorTypes) {
+      expect(
+        nodeEditorFieldPaths(t, advanced: true).length,
+        lessThanOrEqualTo(14),
+        reason: '$t advanced list too long',
+      );
+    }
     // QUIC protocols: no uTLS/fragment/spoof/kernel/reality.
     for (final t in ['hysteria', 'hysteria2', 'tuic']) {
       expect(all(t), isNot(contains('tls.utls.fingerprint')), reason: t);
@@ -206,9 +226,17 @@ void main() {
     }
     expect(all('anytls').where((e) => e.startsWith('transport.')), isEmpty);
     expect(all('anytls').where((e) => e.startsWith('multiplex.')), isEmpty);
-    // Dial common small; obscure dial advanced.
+    // Dial common small; obscure dial fields are not offered at
+    // all (raw JSON only, preserved on save).
     expect(nodeEditorFieldPaths('vless'), isNot(contains('netns')));
-    expect(nodeEditorFieldPaths('vless', advanced: true), contains('netns'));
+    expect(
+      nodeEditorFieldPaths('vless', advanced: true),
+      isNot(contains('netns')),
+    );
+    expect(
+      nodeEditorFieldPaths('vless', advanced: true),
+      contains('tcp_fast_open'),
+    );
     // loadbalance has no tolerance; wireguard outbound has no detour.
     expect(all('loadbalance'), isNot(contains('tolerance')));
     expect(all('wireguard'), isNot(contains('detour')));
@@ -235,7 +263,7 @@ void main() {
 
   test('TLS version options exclude removed 1.0/1.1', () {
     for (final t in ['vless', 'trojan', 'hysteria2']) {
-      for (final path in ['tls.min_version', 'tls.max_version']) {
+      for (final path in ['tls.min_version']) {
         final options = nodeEditorFieldOptions(t, path);
         expect(options, containsAll(['1.2', '1.3']), reason: '$t $path');
         expect(options, isNot(contains('1.0')), reason: '$t $path');
@@ -402,5 +430,89 @@ void main() {
     expect(identical(out[4], outbounds[4]), isTrue);
     // Empty tag is a no-op.
     expect(removeNodeFromGroups(outbounds: outbounds, nodeTag: ''), outbounds);
+  });
+
+  test('UDP switch maps to network, http has none', () {
+    for (final t in [
+      'socks',
+      'shadowsocks',
+      'vmess',
+      'vless',
+      'trojan',
+      'hysteria',
+      'hysteria2',
+      'tuic',
+      'snell',
+      'cns',
+    ]) {
+      expect(nodeEditorFieldPaths(t), contains('udp_forward'), reason: t);
+    }
+    for (final t in ['http', 'anytls', 'naive', 'ssh', 'direct']) {
+      expect(
+        nodeEditorFieldPaths(t),
+        isNot(contains('udp_forward')),
+        reason: t,
+      );
+    }
+    Map<String, dynamic> apply(Map<String, dynamic> orig, bool on) =>
+        applyNodeFieldValues(
+          original: orig,
+          type: 'vless',
+          values: {'tag': 'a', 'udp_forward': on},
+        );
+    expect(apply({'type': 'vless', 'tag': 'a'}, false)['network'], 'tcp');
+    expect(
+      apply({
+        'type': 'vless',
+        'tag': 'a',
+        'network': 'tcp',
+      }, true).containsKey('network'),
+      isFalse,
+    );
+    expect(
+      apply({
+        'type': 'vless',
+        'tag': 'a',
+        'network': ['tcp'],
+      }, true).containsKey('network'),
+      isFalse,
+    );
+    final kept = apply({'type': 'vless', 'tag': 'a', 'network': 'udp'}, true);
+    expect(kept['network'], 'udp');
+    expect(kept.containsKey('udp_forward'), isFalse);
+    final switched = applyNodeFieldValues(
+      original: {'type': 'vless', 'tag': 'a', 'network': 'tcp'},
+      type: 'http',
+      values: {'tag': 'a'},
+    );
+    expect(switched.containsKey('network'), isFalse);
+  });
+
+  test('fields cut from schema are preserved verbatim on save', () {
+    final out = applyNodeFieldValues(
+      original: {
+        'type': 'http',
+        'tag': 'h',
+        'server': 'h.example',
+        'server_port': 8080,
+        'netns': 'ns1',
+        'tls': {
+          'enabled': true,
+          'cipher_suites': ['TLS_AES_128_GCM_SHA256'],
+          'client_key': 'secret',
+        },
+      },
+      type: 'http',
+      values: {
+        'tag': 'h',
+        'server': 'h.example',
+        'server_port': '8080',
+        'del_host': true,
+      },
+    );
+    expect(out['netns'], 'ns1');
+    expect((out['tls'] as Map)['cipher_suites'], ['TLS_AES_128_GCM_SHA256']);
+    expect((out['tls'] as Map)['client_key'], 'secret');
+    expect(out['del_host'], isTrue);
   });
 }

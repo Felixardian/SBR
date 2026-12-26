@@ -85,14 +85,6 @@ _F _c(
   bool adv = false,
   bool Function(Map<String, dynamic>)? when,
 }) => _F(g, p, l, _Kind.csv, advanced: adv, when: when);
-_F _j(
-  String g,
-  String p,
-  String l, {
-  bool adv = false,
-  bool Function(Map<String, dynamic>)? when,
-}) => _F(g, p, l, _Kind.json, advanced: adv, when: when);
-
 const _basic = '基础信息';
 const _auth = '认证';
 const _opt = '选项';
@@ -115,43 +107,43 @@ List<_F> _serverFields() => [
   _n(_basic, 'server_port', '端口'),
 ];
 
-List<_F> _networkField() => [
-  _s(_opt, 'network', '网络 network', const ['', 'tcp', 'udp']),
-];
+/// UDP forwarding switch shown in the basic section (below
+/// server/port) for the nine outbound types that support the
+/// sing-box `network` field. It is a pseudo-field: on = UDP
+/// allowed (no `network`, or an existing udp/list value kept),
+/// off = `network: "tcp"`. Never written to the config itself.
+List<_F> _networkField() => [_b(_basic, 'udp_forward', 'UDP 转发')];
+
+const _udpSwitchTypes = {
+  'socks',
+  'shadowsocks',
+  'vmess',
+  'vless',
+  'trojan',
+  'hysteria',
+  'hysteria2',
+  'tuic',
+  'snell',
+  'cns',
+};
+
+bool _udpForwardOn(Map<String, dynamic> node) {
+  final network = node['network'];
+  if (network == 'tcp') return false;
+  if (network is List &&
+      network.length == 1 &&
+      network.first.toString() == 'tcp') {
+    return false;
+  }
+  return true;
+}
 
 List<_F> _dialFields() => [
   const _F(_dialG, 'detour', '前置代理 detour', _Kind.ref),
   const _F(_dialG, 'domain_resolver', '域名解析器', _Kind.ref),
   _t(_dialG, 'connect_timeout', '连接超时'),
-  _s(_dialG, 'network_strategy', '网络策略', const [
-    '',
-    'default',
-    'hybrid',
-    'fallback',
-  ]),
-  _c(_dialG, 'network_type', '网络类型（逗号分隔 wifi/cellular/ethernet/other）'),
   _t(_dialG, 'bind_interface', '绑定网卡', adv: true),
-  _t(_dialG, 'inet4_bind_address', '绑定 IPv4 源地址', adv: true),
-  _t(_dialG, 'inet6_bind_address', '绑定 IPv6 源地址', adv: true),
-  _b(_dialG, 'bind_address_no_port', '绑定地址不预留端口', adv: true),
-  _t(_dialG, 'routing_mark', '路由标记 routing_mark', adv: true),
-  _b(_dialG, 'reuse_addr', '复用监听地址 reuse_addr', adv: true),
-  _t(_dialG, 'netns', '网络命名空间 netns', adv: true),
   _b(_dialG, 'tcp_fast_open', 'TCP Fast Open', adv: true),
-  _b(_dialG, 'tcp_multi_path', '多路径 TCP', adv: true),
-  _b(_dialG, 'disable_tcp_keep_alive', '禁用 TCP keep-alive', adv: true),
-  _t(_dialG, 'tcp_keep_alive', 'keep-alive 周期', adv: true),
-  _t(_dialG, 'tcp_keep_alive_interval', 'keep-alive 间隔', adv: true),
-  _b(_dialG, 'udp_fragment', 'UDP 分片', adv: true),
-  _c(_dialG, 'fallback_network_type', '回退网络类型（逗号分隔）', adv: true),
-  _t(_dialG, 'fallback_delay', '回退等待 fallback_delay', adv: true),
-  _s(_dialG, 'domain_strategy', '域名策略（已弃用）', const [
-    '',
-    'prefer_ipv4',
-    'prefer_ipv6',
-    'ipv4_only',
-    'ipv6_only',
-  ], adv: true),
 ];
 
 /// TLS fields per protocol family: REALITY only vless/trojan,
@@ -170,17 +162,8 @@ List<_F> _tlsFields({String family = 'tcp'}) {
         adv: true,
         when: _tlsOn,
       ),
-      _t(_tlsG, 'tls.certificate_path', '证书路径', adv: true, when: _tlsOn),
       _b(_tlsG, 'tls.ech.enabled', 'ECH', adv: true, when: _tlsOn),
       _c(_tlsG, 'tls.ech.config', 'ECH 配置（逗号分隔）', adv: true, when: _tlsOn),
-      _t(_tlsG, 'tls.ech.config_path', 'ECH 配置路径', adv: true, when: _tlsOn),
-      _t(
-        _tlsG,
-        'tls.ech.query_server_name',
-        'ECH 查询域名',
-        adv: true,
-        when: _tlsOn,
-      ),
     ];
   }
   final quic = family == 'quic';
@@ -212,21 +195,15 @@ List<_F> _tlsFields({String family = 'tcp'}) {
       _t(_tlsG, 'tls.reality.public_key', 'REALITY 公钥', when: _tlsOn),
       _t(_tlsG, 'tls.reality.short_id', 'REALITY short_id', when: _tlsOn),
     ],
-    // Advanced (folded).
-    if (!quic)
-      _s(
-        _tlsG,
-        'tls.engine',
-        '引擎 engine',
-        const ['', 'go', 'apple', 'windows'],
-        adv: true,
-        when: _tlsOn,
-      ),
+    // Advanced: only the few a user plausibly tunes. Everything
+    // else (engine, cipher suites, client certs, spoof, kernel
+    // TLS, ...) stays editable via raw JSON and is preserved
+    // verbatim on save.
     if (!quic && !shadow)
       _b(_tlsG, 'tls.disable_sni', '不发送 SNI', adv: true, when: _tlsOn),
-    // TLS 1.0/1.1 were removed from the kernel (explicit start
-    // error); only offer 1.2/1.3. An existing 1.0/1.1 value is
-    // shown as-is with a warning, never silently rewritten.
+    // TLS 1.0/1.1 were removed from the kernel; only offer
+    // 1.2/1.3. An existing 1.0/1.1 value stays visible with a
+    // warning, never silently rewritten.
     _s(
       _tlsG,
       'tls.min_version',
@@ -235,24 +212,6 @@ List<_F> _tlsFields({String family = 'tcp'}) {
       adv: true,
       when: _tlsOn,
     ),
-    _s(
-      _tlsG,
-      'tls.max_version',
-      '最高版本',
-      const ['', '1.2', '1.3'],
-      adv: true,
-      when: _tlsOn,
-    ),
-    if (!quic) ...[
-      _c(_tlsG, 'tls.cipher_suites', '密码套件（逗号分隔）', adv: true, when: _tlsOn),
-      _c(
-        _tlsG,
-        'tls.curve_preferences',
-        '曲线（逗号分隔 P256/P384/P521/X25519/X25519MLKEM768）',
-        adv: true,
-        when: _tlsOn,
-      ),
-    ],
     _c(
       _tlsG,
       'tls.certificate',
@@ -260,47 +219,7 @@ List<_F> _tlsFields({String family = 'tcp'}) {
       adv: true,
       when: _tlsOn,
     ),
-    _t(_tlsG, 'tls.certificate_path', '证书路径', adv: true, when: _tlsOn),
-    _t(
-      _tlsG,
-      'tls.certificate_sha256',
-      '证书 SHA256 固定',
-      adv: true,
-      when: _tlsOn,
-    ),
-    _t(
-      _tlsG,
-      'tls.certificate_public_key_sha256',
-      '公钥 SHA256 固定',
-      adv: true,
-      when: _tlsOn,
-    ),
-    if (!shadow) ...[
-      _c(
-        _tlsG,
-        'tls.client_certificate',
-        '客户端证书（逗号分隔 PEM）',
-        adv: true,
-        when: _tlsOn,
-      ),
-      _t(
-        _tlsG,
-        'tls.client_certificate_path',
-        '客户端证书路径',
-        adv: true,
-        when: _tlsOn,
-      ),
-      _t(
-        _tlsG,
-        'tls.client_key',
-        '客户端私钥',
-        secret: true,
-        adv: true,
-        when: _tlsOn,
-      ),
-      _t(_tlsG, 'tls.client_key_path', '客户端私钥路径', adv: true, when: _tlsOn),
-    ],
-    if (!quic) ...[
+    if (!quic)
       _s(
         _tlsG,
         'tls.fragment',
@@ -309,37 +228,8 @@ List<_F> _tlsFields({String family = 'tcp'}) {
         adv: true,
         when: _tlsOn,
       ),
-      _t(
-        _tlsG,
-        'tls.fragment_fallback_delay',
-        '分片段间延迟',
-        adv: true,
-        when: _tlsOn,
-      ),
-      _t(_tlsG, 'tls.spoof', 'SNI 伪造 spoof', adv: true, when: _tlsOn),
-      _s(
-        _tlsG,
-        'tls.spoof_method',
-        '伪造方式',
-        const [
-          '',
-          'wrong-sequence',
-          'wrong-checksum',
-          'wrong-ack',
-          'wrong-md5',
-          'wrong-timestamp',
-        ],
-        adv: true,
-        when: _tlsOn,
-      ),
-      _b(_tlsG, 'tls.kernel_tx', '内核 TLS 发送', adv: true, when: _tlsOn),
-      _b(_tlsG, 'tls.kernel_rx', '内核 TLS 接收', adv: true, when: _tlsOn),
-    ],
-    _t(_tlsG, 'tls.handshake_timeout', '握手超时', adv: true, when: _tlsOn),
     _b(_tlsG, 'tls.ech.enabled', 'ECH', adv: true, when: _tlsOn),
     _c(_tlsG, 'tls.ech.config', 'ECH 配置（逗号分隔）', adv: true, when: _tlsOn),
-    _t(_tlsG, 'tls.ech.config_path', 'ECH 配置路径', adv: true, when: _tlsOn),
-    _t(_tlsG, 'tls.ech.query_server_name', 'ECH 查询域名', adv: true, when: _tlsOn),
   ];
 }
 
@@ -364,13 +254,6 @@ List<_F> _transportFields() => [
     '路径 path',
     when: (d) => const {'http', 'ws', 'httpupgrade'}.contains(_trType(d)),
   ),
-  _t(
-    _trG,
-    'transport.method',
-    '方法 method',
-    adv: true,
-    when: (d) => _trType(d) == 'http',
-  ),
   _F(
     _trG,
     'transport.headers',
@@ -380,17 +263,9 @@ List<_F> _transportFields() => [
   ),
   _t(
     _trG,
-    'transport.idle_timeout',
-    '空闲超时',
-    adv: true,
-    when: (d) => const {'http', 'grpc'}.contains(_trType(d)),
-  ),
-  _t(
-    _trG,
-    'transport.ping_timeout',
-    'Ping 超时',
-    adv: true,
-    when: (d) => const {'http', 'grpc'}.contains(_trType(d)),
+    'transport.service_name',
+    'gRPC service_name',
+    when: (d) => _trType(d) == 'grpc',
   ),
   _n(
     _trG,
@@ -398,26 +273,6 @@ List<_F> _transportFields() => [
     '最大 early data',
     adv: true,
     when: (d) => _trType(d) == 'ws',
-  ),
-  _t(
-    _trG,
-    'transport.early_data_header_name',
-    'early data 头名',
-    adv: true,
-    when: (d) => _trType(d) == 'ws',
-  ),
-  _t(
-    _trG,
-    'transport.service_name',
-    'gRPC service_name',
-    when: (d) => _trType(d) == 'grpc',
-  ),
-  _b(
-    _trG,
-    'transport.permit_without_stream',
-    '无流时 ping',
-    adv: true,
-    when: (d) => _trType(d) == 'grpc',
   ),
 ];
 
@@ -429,21 +284,14 @@ List<_F> _muxFields() => [
     'yamux',
     'h2mux',
   ], when: _muxOn),
-  _n(_muxG, 'multiplex.max_connections', '最大连接数', adv: true, when: _muxOn),
-  _n(_muxG, 'multiplex.min_streams', '最小流数', adv: true, when: _muxOn),
   _n(_muxG, 'multiplex.max_streams', '最大流数', when: _muxOn),
+  _n(_muxG, 'multiplex.max_connections', '最大连接数', adv: true, when: _muxOn),
   _b(_muxG, 'multiplex.padding', '填充 padding', adv: true, when: _muxOn),
-  _j(_muxG, 'multiplex.brutal', 'TCP Brutal（JSON）', adv: true, when: _muxOn),
 ];
 
 List<_F> _quicFields() => [
   _n(_quicG, 'stream_receive_window', '流接收窗口', adv: true),
   _n(_quicG, 'connection_receive_window', '连接接收窗口', adv: true),
-  _n(_quicG, 'max_concurrent_streams', '最大并发流', adv: true),
-  _t(_quicG, 'idle_timeout', 'QUIC/HTTP2 空闲超时', adv: true),
-  _t(_quicG, 'keep_alive_period', 'QUIC/HTTP2 keep-alive 周期', adv: true),
-  _n(_quicG, 'initial_packet_size', 'QUIC 初始包大小', adv: true),
-  _b(_quicG, 'disable_path_mtu_discovery', '禁用路径 MTU 发现', adv: true),
 ];
 
 List<_F> _udpOverTcp() => [
@@ -720,16 +568,7 @@ List<_F> _schemaFor(String type) {
           '请求头 headers（每行 键: 值，Host 除外）',
           _Kind.headers,
         ),
-        _b(_opt, 'disable_version_fallback', '禁用版本回退', adv: true),
-        _t(_opt, 'connection_rotation_interval', '连接轮换间隔', adv: true),
-        _s(_opt, 'h3_congestion_control', 'HTTP/3 拥塞控制', const [
-          '',
-          'bbr',
-          'bbr2',
-          'cubic',
-          'reno',
-        ], adv: true),
-        _b(_opt, 'udp_fast_open', 'UDP Fast Open', adv: true),
+        _b(_opt, 'del_host', '不发送 Host 头 del_host'),
         ..._tlsFields(),
         ..._quicFields(),
         ..._dialFields(),
@@ -829,11 +668,7 @@ List<_F> _schemaFor(String type) {
         ...base,
         ..._serverFields(),
         _t(_auth, 'password', '密码', secret: true),
-        _t(_opt, 'idle_session_check_interval', '空闲会话检查间隔', adv: true),
-        _t(_opt, 'idle_session_timeout', '空闲会话超时', adv: true),
-        _n(_opt, 'min_idle_session', '最小空闲会话数', adv: true),
         _b(_opt, 'disable_reuse', '禁用会话复用', adv: true),
-        _t(_opt, 'client_metadata', '客户端元数据 client_metadata', adv: true),
         ..._tlsFields(),
         ..._dialFields(),
       ];
@@ -880,9 +715,8 @@ List<_F> _schemaFor(String type) {
         _t(_auth, 'password', '密码', secret: true),
         _n(_opt, 'insecure_concurrency', '并发隧道数'),
         const _F(_opt, 'extra_headers', '额外请求头（每行 键: 值）', _Kind.headers),
-        _n(_opt, 'stream_receive_window', '流接收窗口'),
-        _n(_opt, 'connection_receive_window', '连接接收窗口'),
-        _t(_opt, 'connection_rotation_interval', '连接轮换间隔', adv: true),
+        _n(_opt, 'stream_receive_window', '流接收窗口', adv: true),
+        _n(_opt, 'connection_receive_window', '连接接收窗口', adv: true),
         ..._udpOverTcp(),
         _b(_opt, 'quic', '使用 QUIC'),
         _s(_opt, 'quic_congestion_control', 'QUIC 拥塞控制', const [
@@ -892,7 +726,6 @@ List<_F> _schemaFor(String type) {
           'cubic',
           'reno',
         ]),
-        _n(_opt, 'quic_session_receive_window', 'QUIC 会话窗口（已弃用）', adv: true),
         ..._tlsFields(family: 'naive'),
         ..._dialFields(),
       ];
@@ -910,9 +743,6 @@ List<_F> _schemaFor(String type) {
         _t(_auth, 'auth', '认证 auth（base64）', secret: true),
         _t(_auth, 'auth_str', '认证 auth_str', secret: true),
         ..._networkField(),
-        _n(_opt, 'recv_window_conn', 'recv_window_conn（已弃用）', adv: true),
-        _n(_opt, 'recv_window', 'recv_window（已弃用）', adv: true),
-        _b(_opt, 'disable_mtu_discovery', '禁用 MTU 发现（已弃用）', adv: true),
         ..._tlsFields(family: 'quic'),
         ..._quicFields(),
         ..._dialFields(),
@@ -954,24 +784,9 @@ List<_F> _schemaFor(String type) {
           'standard',
           'aggressive',
         ]),
-        _b(_opt, 'brutal_debug', 'Brutal 调试日志', adv: true),
-        _b(_opt, 'disable_chrome_parrot', '禁用 Chrome 指纹模仿', adv: true),
         _t(_opt, 'realm.server_url', 'Realm 服务 URL', adv: true),
         _t(_opt, 'realm.token', 'Realm token', secret: true, adv: true),
         _t(_opt, 'realm.realm_id', 'Realm ID', adv: true),
-        _c(_opt, 'realm.stun_servers', 'Realm STUN（逗号分隔）', adv: true),
-        _s(
-          _opt,
-          'realm.ip_version',
-          'Realm IP 版本',
-          const ['', '4', '6'],
-          numeric: true,
-          adv: true,
-        ),
-        _b(_opt, 'realm.port_mapping.enabled', 'Realm 端口映射', adv: true),
-        _t(_opt, 'realm.port_mapping.timeout', '端口映射超时', adv: true),
-        _t(_opt, 'realm.port_mapping.lifetime', '端口映射租约', adv: true),
-        _j(_opt, 'realm.http_client', 'Realm HTTP 客户端（JSON）', adv: true),
         ..._tlsFields(family: 'quic'),
         ..._quicFields(),
         ..._dialFields(),
@@ -1001,9 +816,7 @@ List<_F> _schemaFor(String type) {
       return [
         ...base,
         _t(_opt, 'executable_path', 'Tor 可执行文件路径'),
-        _c(_opt, 'extra_args', '额外参数（逗号分隔）', adv: true),
         _t(_opt, 'data_directory', '数据目录'),
-        _j(_opt, 'torrc', 'torrc（JSON 对象）', adv: true),
         ..._dialFields(),
       ];
     case 'ssh':
@@ -1018,9 +831,6 @@ List<_F> _schemaFor(String type) {
         _c(_opt, 'host_key', '主机密钥（逗号分隔）'),
         _c(_opt, 'host_key_algorithms', '主机密钥算法（逗号分隔）'),
         _t(_opt, 'client_version', '客户端版本', adv: true),
-        _c(_opt, 'cipher', '加密算法 cipher（逗号分隔）', adv: true),
-        _c(_opt, 'mac', 'MAC（逗号分隔）', adv: true),
-        _c(_opt, 'kex_algorithm', '密钥交换算法（逗号分隔）', adv: true),
         ..._dialFields(),
       ];
     case 'tailcat':
@@ -1032,8 +842,6 @@ List<_F> _schemaFor(String type) {
         _t(_auth, 'pre_shared_key', '预共享密钥', secret: true),
         _t(_opt, 'derp_map_url', 'DERP map URL', adv: true),
         _n(_opt, 'derp_region', 'DERP 区域 ID', adv: true),
-        _j(_opt, 'derp_servers', 'DERP 服务器（JSON 数组，含 tls）', adv: true),
-        _j(_opt, 'http_client', 'HTTP 客户端（JSON）', adv: true),
         ..._dialFields(),
       ];
     case 'cns':
@@ -1170,9 +978,24 @@ Map<String, dynamic> applyNodeFieldValues({
     }
     // Legacy non-official toggle from the old form.
     out.remove('udp');
+    // `network` only exists on UDP-switch types; elsewhere the
+    // kernel rejects/ignores it, so a type switch drops it.
+    if (!_udpSwitchTypes.contains(type)) out.remove('network');
   }
   out['type'] = type;
+  out.remove('udp_forward');
   for (final field in schema) {
+    if (field.path == 'udp_forward') {
+      if (!values.containsKey(field.path)) continue;
+      if (values[field.path] == true) {
+        // UDP on: clear a tcp-only restriction, keep any other
+        // existing network value (udp / list) verbatim.
+        if (!_udpForwardOn(original)) out.remove('network');
+      } else {
+        out['network'] = 'tcp';
+      }
+      continue;
+    }
     if (!values.containsKey(field.path)) continue;
     final raw = values[field.path];
     switch (field.kind) {
@@ -1283,6 +1106,7 @@ Map<String, dynamic> applyNodeFieldValues({
 
 Set<String> _requiredPaths(String type) {
   const server = {'server', 'server_port'};
+  final udp = _udpSwitchTypes.contains(type) ? {'udp_forward'} : <String>{};
   // Required fields show directly; TLS-required protocols
   // (official: trojan/anytls/shadowtls/hy/hy2/tuic/naive)
   // include tls.enabled.
@@ -1290,17 +1114,26 @@ Set<String> _requiredPaths(String type) {
     'selector' || 'urltest' || 'loadbalance' => {'tag', 'outbounds'},
     'direct' || 'bridge' || 'block' || 'pass' || 'dns' || 'tor' => {'tag'},
     'tailcat' => {'tag', 'server_public_key', 'server_disco_key'},
-    'vmess' || 'vless' => {'tag', ...server, 'uuid'},
-    'tuic' => {'tag', ...server, 'uuid', 'tls.enabled'},
-    'shadowsocks' => {'tag', ...server, 'method', 'password'},
-    'trojan' || 'anytls' => {'tag', ...server, 'password', 'tls.enabled'},
+    'vmess' || 'vless' => {'tag', ...server, ...udp, 'uuid'},
+    'tuic' => {'tag', ...server, ...udp, 'uuid', 'tls.enabled'},
+    'shadowsocks' => {'tag', ...server, ...udp, 'method', 'password'},
+    'trojan' => {'tag', ...server, ...udp, 'password', 'tls.enabled'},
+    'anytls' => {'tag', ...server, 'password', 'tls.enabled'},
     'shadowtls' => {'tag', ...server, 'version', 'tls.enabled'},
-    'snell' => {'tag', ...server, 'version', 'psk'},
-    'hysteria' => {'tag', ...server, 'up_mbps', 'down_mbps', 'tls.enabled'},
-    'http' || 'socks' => {'tag', ...server, 'username', 'password'},
+    'snell' => {'tag', ...server, ...udp, 'version', 'psk'},
+    'hysteria' => {
+      'tag',
+      ...server,
+      ...udp,
+      'up_mbps',
+      'down_mbps',
+      'tls.enabled',
+    },
+    'socks' => {'tag', ...server, ...udp, 'username', 'password'},
+    'http' => {'tag', ...server, 'username', 'password'},
     'naive' => {'tag', ...server, 'username', 'password', 'tls.enabled'},
-    'hysteria2' => {'tag', ...server, 'password', 'tls.enabled'},
-    'cns' => {'tag', ...server, 'password'},
+    'hysteria2' => {'tag', ...server, ...udp, 'password', 'tls.enabled'},
+    'cns' => {'tag', ...server, ...udp, 'password'},
     'ssh' => {'tag', ...server, 'user', 'password'},
     // Unknown types: only the tag is visually editable.
     _ => _isKnownNodeType(type) ? {'tag', ...server} : {'tag'},
@@ -1359,6 +1192,7 @@ class _NodeEditorPageState extends State<NodeEditorPage> {
     for (final f in _schemaFor(_type)) {
       if (_hasPath(_draft, f.path)) _added.add(f.path);
     }
+    _draft['udp_forward'] = _udpForwardOn(_draft);
     _syncControllers();
   }
 
@@ -1628,11 +1462,6 @@ class _NodeEditorPageState extends State<NodeEditorPage> {
         _draft['version']?.toString() != '3') {
       return false;
     }
-    if (_type == 'http' &&
-        f.path == 'h3_congestion_control' &&
-        _draft['version']?.toString() != '3') {
-      return false;
-    }
     return true;
   }
 
@@ -1808,6 +1637,7 @@ class _NodeEditorPageState extends State<NodeEditorPage> {
                   } catch (_) {}
                   _type = v;
                   _draft['type'] = v;
+                  _draft['udp_forward'] = _udpForwardOn(_draft);
                   _added
                     ..clear()
                     ..addAll(
