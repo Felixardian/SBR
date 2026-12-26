@@ -33,7 +33,40 @@ class _QrScannerPageState extends material.State<_QrScannerPage> {
   material.Widget build(material.BuildContext context) => EdgeSwipeBack(
     onBack: () => material.Navigator.of(context).pop(),
     child: Stack(fit: StackFit.expand, children: [
-      MobileScanner(controller: _controller, onDetect: _onDetect),
+      MobileScanner(
+        controller: _controller,
+        onDetect: _onDetect,
+        onDetectError: (error, stackTrace) =>
+            debugPrint('QR scanner detect error: $error'),
+        placeholderBuilder: (_) => const ColoredBox(
+          color: material.Colors.black,
+          child: Center(child: Text('正在打开相机…',
+            style: TextStyle(color: material.Colors.white, fontSize: 15))),
+        ),
+        // Default error widget is English and offers no way out;
+        // a denied camera permission looked like a dead scanner.
+        errorBuilder: (context, error) => ColoredBox(
+          color: material.Colors.black,
+          child: Center(child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
+              Text(
+                error.errorCode == MobileScannerErrorCode.permissionDenied
+                    ? '相机权限被拒绝\n请在系统设置中允许 Singbox R 使用相机，然后重试。'
+                    : '相机打开失败：${error.errorDetails?.message ?? error.errorCode.message}',
+                textAlign: TextAlign.center,
+                style: const TextStyle(
+                    color: material.Colors.white, fontSize: 15),
+              ),
+              const SizedBox(height: 16),
+              material.FilledButton(
+                onPressed: () => _controller.start(),
+                child: const Text('重试'),
+              ),
+            ]),
+          )),
+        ),
+      ),
       Positioned(top: 0, left: 0, right: 0, child: SafeArea(
         child: PrismPageHeader(
           title: '扫码导入',

@@ -54,6 +54,16 @@ internal class FlutterRootEngine(
         }
 
         val createdEngine = FlutterEngine(activity)
+        // Explicit plugin registration: this engine is created
+        // manually (cached-engine host, no FlutterActivity), so
+        // do not rely solely on the constructor's reflective
+        // auto-registration of GeneratedPluginRegistrant. If that
+        // reflection ever fails (R8/obfuscation), every pub
+        // plugin silently dies -- mobile_scanner QR scanning
+        // included. Double registration is a logged no-op in
+        // FlutterEngineConnectionRegistry.
+        io.flutter.embedding.engine.plugins.util.GeneratedPluginRegister
+            .registerGeneratedPlugins(createdEngine)
         val profilesApi = BoxProfiles(applySelected = { host.applyProfile() })
         val subscriptionsApi = BoxNodeSubscriptions(applySelected = { host.applyProfile() })
         val ruleSetsApi = BoxRuleSets<RuleSetUpdateProfile>(
