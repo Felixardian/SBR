@@ -109,7 +109,7 @@ jobs:
           apk=$(find app/build/outputs/apk -name "*arm64-v8a*.apk" | head -1); test -n "$apk"
           echo "APK: $apk"
           case "$version" in *rusttest*) ;; *) echo "::error::version $version is not a rusttest version; refusing to publish"; exit 1;; esac
-          gh release create "v$version" "$apk" --repo "$GITHUB_REPOSITORY" --title "SBR Rust 测试 $version" --draft --notes "Prism UI 版 $version（applicationId com.sbr.box.rusttest，可覆盖旧版，同签名）。未实装清单五线合并：开机自启崩溃标记可清、撤自动重定向开关（旧配置自动剥离）、QS 磁贴注册/小部件刷新/快捷方式失败提示、诊断页接内核（路由匹配/端点探测/DNS 查询与真清）、全局错误 SnackBar、WARP 运行中任务与 STUN 测试（内核 service.stunTest）、编辑器误导清理（pass 节点、TUN 只 go、TLS 1.0/1.1 不再提供、未知类型保留不强转）、远程控制撤入口标注未实装、死代码净删约 2100 行。含 .56 的 Tailscale 实装（tsnet sidecar/状态快照/出口节点/规则注入）。内核 netlab-core @bbc1f68（service.stunTest + tailscaleStatus，processing 广告摘除）。draft 需登录 GitHub 下载。" || gh release upload "v$version" "$apk" --repo "$GITHUB_REPOSITORY" --clobber
+          gh release create "v$version" "$apk" --repo "$GITHUB_REPOSITORY" --title "SBR Rust 测试 $version" --draft --notes "Prism UI 版 $version（applicationId com.sbr.box.rusttest，可覆盖旧版，同签名）。新增：添加节点时可选加入代理组（selector/urltest/loadbalance，默认不勾、只动勾选组）；删除节点同步移除各代理组引用，不再保存失败。含 .57 未实装清单修复与 .56 Tailscale 实装。内核 netlab-core @bbc1f68。draft 需登录 GitHub 下载。" || gh release upload "v$version" "$apk" --repo "$GITHUB_REPOSITORY" --clobber
       - name: Remove signing key
         if: always()
         run: rm -f app/release.keystore
