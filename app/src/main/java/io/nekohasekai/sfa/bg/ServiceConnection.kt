@@ -55,6 +55,7 @@ class ServiceConnection(private val context: Context, callback: Callback, privat
             service?.unregisterCallback(callback)
         } catch (_: RemoteException) {
         }
+        CoreIpcClient.unpublish(service)
         service = null
         try {
             context.unbindService(this)
@@ -78,6 +79,9 @@ class ServiceConnection(private val context: Context, callback: Callback, privat
     override fun onServiceConnected(name: ComponentName, binder: IBinder) {
         val service = IService.Stub.asInterface(binder)
         this.service = service
+        // Publish for CoreIpcClient: UI kernel ops go through
+        // this binder into the :core process.
+        CoreIpcClient.publish(service)
         try {
             if (register) service.registerCallback(callback)
             callback.onServiceStatusChanged(service.status)
@@ -88,6 +92,7 @@ class ServiceConnection(private val context: Context, callback: Callback, privat
     }
 
     override fun onServiceDisconnected(name: ComponentName?) {
+        CoreIpcClient.unpublish(service)
         try {
             service?.unregisterCallback(callback)
         } catch (e: RemoteException) {
@@ -115,6 +120,10 @@ class ServiceConnection(private val context: Context, callback: Callback, privat
 
         override fun onServiceAlert(type: Int, message: String?) {
             callback.onServiceAlert(Alert.values()[type], message)
+        }
+
+        override fun onCoreEvent(eventJson: String) {
+            CoreIpcClient.dispatchEvent(eventJson)
         }
     }
 }

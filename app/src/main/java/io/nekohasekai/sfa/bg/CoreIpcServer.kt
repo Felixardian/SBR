@@ -1,0 +1,260 @@
+package io.nekohasekai.sfa.bg
+
+import android.os.ParcelFileDescriptor
+import android.util.Log
+import com.sbr.box.core.SingBoxNative
+import io.nekohasekai.libbox.CommandServer
+import io.nekohasekai.libbox.LogEntry
+import io.nekohasekai.libbox.RustCore
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.FileOutputStream
+
+/**
+ * Core-side IPC executor (process separation batch 1).
+ *
+ * Runs in the service (:core) process behind [ServiceBinder]:
+ * every UI-originated kernel operation arrives as one JSON
+ * request {"op": ...} and is executed against the in-process
+ * [RustCore]/[CommandServer] exactly where the UI used to call
+ * them directly. The reply envelope is streamed through a pipe
+ * (see IService.execute) so snapshots of any size are safe.
+ *
+ * Push events (logs, clash mode, selector changes, log clear,
+ * service stop) are forwarded from [RustCore.Subscriber] to the
+ * registered UI callbacks as small JSON objects.
+ */
+internal object CoreIpcServer {
+    private const val TAG = "CoreIpcServer"
+
+    @Volatile
+    private var eventSink: ((String) -> Unit)? = null
+    private var subscribed = false
+
+    /** Called by ServiceBinder when it is created in the core process. */
+    fun attach(sink: (String) -> Unit) {
+        eventSink = sink
+        synchronized(this) {
+            if (subscribed) return
+            subscribed = true
+        }
+        RustCore.subscribe(object : RustCore.Subscriber {
+            override fun onLog(entry: LogEntry) {
+                emit(
+                    JSONObject()
+                        .put("type", "log")
+                        .put("level", entry.level)
+                        .put("message", entry.message),
+                )
+            }
+
+            override fun onClashMode(mode: String) {
+                emit(JSONObject().put("type", "clashMode").put("mode", mode))
+            }
+
+            override fun onSelect(group: String, member: String) {
+                emit(
+                    JSONObject()
+                        .put("type", "select")
+                        .put("group", group)
+                        .put("member", member),
+                )
+            }
+
+            override fun onLogsCleared() {
+                emit(JSONObject().put("type", "logsCleared"))
+            }
+
+            override fun onServiceStopped() {
+                emit(JSONObject().put("type", "serviceStopped"))
+            }
+        })
+    }
+
+    private fun emit(event: JSONObject) {
+        runCatching { eventSink?.invoke(event.toString()) }
+            .onFailure { Log.w(TAG, "event emit failed", it) }
+    }
+
+    /**
+     * Execute one request on the calling Binder thread and
+     * stream the envelope back through a pipe. Blocking ops
+     * (urlTest, fetch, reload, STUN, WARP) block this Binder
+     * thread, mirroring the old direct-call threading.
+     */
+    fun execute(requestJson: String): ParcelFileDescriptor {
+        val envelope = try {
+            val result = dispatch(JSONObject(requestJson))
+            JSONObject().put("ok", true).put("result", result ?: JSONObject.NULL)
+        } catch (error: Throwable) {
+            JSONObject()
+                .put("ok", false)
+                .put("error", error.message ?: error.toString())
+        }
+        val pipe = ParcelFileDescriptor.createPipe()
+        val bytes = envelope.toString().toByteArray(Charsets.UTF_8)
+        Thread({
+            runCatching {
+                FileOutputStream(pipe[1].fileDescriptor).use { it.write(bytes) }
+            }.onFailure { Log.w(TAG, "reply pipe write failed", it) }
+            runCatching { pipe[1].close() }
+        }, "core-ipc-reply").apply { isDaemon = true }.start()
+        return pipe[0]
+    }
+
+    private fun server(): CommandServer = RustCore.requireServer()
+
+    private fun handle(): Long = server().requireRunningHandle()
+
+    private fun dispatch(request: JSONObject): Any? {
+        return when (val op = request.optString("op")) {
+            "ping" -> JSONObject().put("pong", true)
+            "serviceState" -> serviceState()
+            "startedAt" -> {
+                val active = RustCore.activeServer
+                JSONObject().put(
+                    "startedAt",
+                    if (active != null && active.running) active.startedAtSeconds else 0L,
+                )
+            }
+            "snapshotStatus" -> JSONObject(SingBoxNative.nativeStatus(handle()))
+            "snapshotGroups" -> JSONArray(SingBoxNative.nativeGroups(handle()))
+            "snapshotOutbounds" -> JSONArray(SingBoxNative.nativeOutbounds(handle()))
+            "snapshotConnections" -> JSONArray(SingBoxNative.nativeConnections(handle()))
+            "clashMode" -> JSONObject(SingBoxNative.nativeClashMode(handle()))
+            "logInit" -> {
+                val active = server()
+                val logs = JSONArray()
+                RustCore.bufferedLogs().forEach { entry ->
+                    logs.put(
+                        JSONObject()
+                            .put("level", entry.level)
+                            .put("message", entry.message),
+                    )
+                }
+                JSONObject()
+                    .put("level", RustCore.configuredLogLevel(active.config))
+                    .put("logs", logs)
+            }
+            "select" -> {
+                SingBoxNative.nativeSelectOutbound(
+                    handle(),
+                    request.getString("group"),
+                    request.getString("member"),
+                )
+                null
+            }
+            "urlTest" -> {
+                SingBoxNative.nativeUrlTest(handle(), request.getString("group"))
+                null
+            }
+            "fetchVia" -> JSONObject().put(
+                "body",
+                SingBoxNative.nativeFetchViaOutbound(
+                    handle(),
+                    request.getString("outbound"),
+                    request.getString("url"),
+                ),
+            )
+            "fetchRouted" -> JSONObject().put(
+                "body",
+                SingBoxNative.nativeFetchRouted(handle(), request.getString("url")),
+            )
+            "setClashMode" -> {
+                SingBoxNative.nativeSetClashMode(handle(), request.getString("mode"))
+                null
+            }
+            "clearLogs" -> {
+                SingBoxNative.nativeClearLogs(handle())
+                RustCore.dispatchLogsCleared()
+                null
+            }
+            "closeConnection" -> {
+                SingBoxNative.nativeCloseConnection(handle(), request.getString("id"))
+                null
+            }
+            "closeConnections" -> {
+                SingBoxNative.nativeCloseConnections(handle())
+                null
+            }
+            "reload" -> {
+                val active = server()
+                check(active.running) { "service is not started" }
+                active.reloadFromHandler()
+                null
+            }
+            "stop" -> {
+                server().stopFromHandler()
+                null
+            }
+            "stun" -> JSONObject(
+                SingBoxNative.nativeStunTest(
+                    handle(),
+                    request.getString("server"),
+                    request.optString("outbound", ""),
+                ).toString(),
+            )
+            "tailscaleStatus" -> JSONObject(SingBoxNative.nativeTailscaleStatus(handle()))
+            "memoryStats" -> server().memoryStats()?.let { JSONObject(it) }
+            "clearMemoryCaches" -> server().clearMemoryCaches()?.let { JSONObject(it) }
+            "listProviders" -> JSONObject(server().listUIProviders())
+            "updateProvider" -> {
+                server().updateUIProvider(request.getString("tag"))
+                null
+            }
+            "refreshRuleSet" -> {
+                val task = server().newUIRuleSetUpdateTask(request.getString("tag"))
+                try {
+                    task.run()
+                } finally {
+                    task.close()
+                }
+                null
+            }
+            "diagRoute" -> JSONObject(server().testUIRouteMatch(request.getString("request")))
+            "diagProbe" -> JSONObject(server().probeUIEndpoint(request.getString("request")))
+            "diagDns" -> JSONObject(server().queryUIDNS(request.getString("request")))
+            "diagClearDns" -> {
+                server().clearUIDNSCache()
+                null
+            }
+            "warpRegister" -> {
+                // Running-service WARP registration: the task is
+                // created and executed here so its traffic routes
+                // through the running outbounds; only the resulting
+                // node JSON crosses back to the UI process.
+                val task = server().newUIWARPRegistrationTask()
+                try {
+                    val node = if (request.optBoolean("wireGuard", false)) {
+                        task.registerWireGuard(request.getString("name"))
+                    } else {
+                        task.register(request.getString("name"), request.optInt("version", 0))
+                    }
+                    JSONObject().put("node", node)
+                } finally {
+                    task.close()
+                }
+            }
+            else -> error("unknown core ipc op: $op")
+        }
+    }
+
+    /**
+     * Service-process state the UI used to read from BoxService
+     * statics. dashboardContent is the running profile content
+     * (needed by rule-set/provider guards); it can be large,
+     * which is exactly why replies stream through a pipe.
+     */
+    private fun serviceState(): JSONObject {
+        val dashboard = BoxService.dashboardConfig.value
+        return JSONObject()
+            .put("status", BoxService.currentStatus.ordinal)
+            .put("foregroundPromoted", BoxService.foregroundPromoted)
+            .put("foregroundError", BoxService.foregroundError ?: JSONObject.NULL)
+            .put("hasLiveTunFd", BoxService.hasLiveTunFd)
+            .put("isApplyingProfile", BoxService.isApplyingProfile)
+            .put("dashboardProfileId", dashboard?.profileId ?: -1L)
+            .put("dashboardContent", dashboard?.content ?: JSONObject.NULL)
+            .put("running", RustCore.activeServer?.running == true)
+    }
+}

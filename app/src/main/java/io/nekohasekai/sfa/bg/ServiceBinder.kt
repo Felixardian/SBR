@@ -1,22 +1,26 @@
 package io.nekohasekai.sfa.bg
 
+import android.os.ParcelFileDescriptor
 import android.os.RemoteCallbackList
 import androidx.lifecycle.MutableLiveData
 import io.nekohasekai.sfa.aidl.IService
 import io.nekohasekai.sfa.aidl.IServiceCallback
 import io.nekohasekai.sfa.constant.Status
-import kotlinx.coroutines.DelicateCoroutinesApi
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.GlobalScope
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 
 class ServiceBinder(private val status: MutableLiveData<Status>) : IService.Stub() {
     private val callbacks = RemoteCallbackList<IServiceCallback>()
-    private val broadcastLock = Mutex()
+    private val eventExecutor = java.util.concurrent.Executors.newSingleThreadExecutor { runnable ->
+        Thread(runnable, "core-ipc-events").apply { isDaemon = true }
+    }
 
     init {
+        // Core IPC push events fan out to the same callbacks.
+        // Log events can arrive in bursts, so they bypass the
+        // main-thread broadcast path onto a dedicated thread;
+        // onCoreEvent is oneway and never blocks the core.
+        CoreIpcServer.attach { eventJson ->
+            broadcast { callback -> callback.onCoreEvent(eventJson) }
+        }
         status.observeForever {
             broadcast { callback ->
                 callback.onServiceStatusChanged(it.ordinal)
@@ -24,21 +28,21 @@ class ServiceBinder(private val status: MutableLiveData<Status>) : IService.Stub
         }
     }
 
-    @OptIn(DelicateCoroutinesApi::class)
+    // All broadcasts serialize on eventExecutor: RemoteCallbackList
+    // allows only one beginBroadcast at a time, and core log events
+    // must not queue behind main-thread work.
     fun broadcast(work: (IServiceCallback) -> Unit) {
-        GlobalScope.launch(Dispatchers.Main) {
-            broadcastLock.withLock {
-                val count = callbacks.beginBroadcast()
-                try {
-                    repeat(count) {
-                        try {
-                            work(callbacks.getBroadcastItem(it))
-                        } catch (_: Exception) {
-                        }
+        eventExecutor.execute {
+            val count = callbacks.beginBroadcast()
+            try {
+                repeat(count) {
+                    try {
+                        work(callbacks.getBroadcastItem(it))
+                    } catch (_: Exception) {
                     }
-                } finally {
-                    callbacks.finishBroadcast()
                 }
+            } finally {
+                callbacks.finishBroadcast()
             }
         }
     }
@@ -52,6 +56,9 @@ class ServiceBinder(private val status: MutableLiveData<Status>) : IService.Stub
     override fun unregisterCallback(callback: IServiceCallback?) {
         callbacks.unregister(callback)
     }
+
+    override fun execute(requestJson: String): ParcelFileDescriptor =
+        CoreIpcServer.execute(requestJson)
 
     fun close() {
         callbacks.kill()
