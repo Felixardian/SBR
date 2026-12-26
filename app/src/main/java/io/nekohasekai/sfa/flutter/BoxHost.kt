@@ -294,7 +294,7 @@ internal class BoxHost(
      * icon (TUN fd) or startedByUser survives, leaving a fake-alive
      * state where the UI says disconnected but routes are captured.
      * If the user had it running and the real service is Stopped,
-     * restart it automatically and say so; if it is Started but
+     * restart it automatically (silently, no toast); if it is Started but
      * foreground promotion failed, surface that instead of hiding it.
      */
     private fun reconcileServiceState() {
@@ -315,13 +315,7 @@ internal class BoxHost(
                     startJob?.isActive != true
                 ) {
                     withContext(Dispatchers.Main) {
-                        reportError(
-                            if (BoxService.hasLiveTunFd) {
-                                "检测到息屏后服务已停止但 VPN 接口残留，正在自动恢复"
-                            } else {
-                                "检测到息屏后服务被系统停止，正在自动恢复"
-                            },
-                        )
+                        // Silent auto-recovery: no toast prompt.
                         startService()
                     }
                 } else if (real != serviceStatus.value &&
