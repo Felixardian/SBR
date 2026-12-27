@@ -73,6 +73,9 @@ internal class BoxHost(
     private var startWatchdogJob: Job? = null
     private var permissionJob: Job? = null
     private var serviceLaunched = false
+    private var recoveryJob: Job? = null
+    private var recoveryAttempts = 0
+    private var recoveryWindowStartMs = 0L
     private var closing = false
     private var closeInitiated = false
     private var preparingExit = false
@@ -303,21 +306,39 @@ internal class BoxHost(
             runCatching {
                 initialize()
                 Settings.dataStore.initialize()
-                io.nekohasekai.sfa.bg.CoreStateMirror.refreshBlocking()
-                val real = BoxService.currentStatus
+                val refreshed = io.nekohasekai.sfa.bg.CoreStateMirror.refreshBlocking()
+                // A failed refresh against a dead/unbound binder
+                // means :core is gone; the mirror was invalidated
+                // by markCoreDead, but never trust a stale Started
+                // when IPC cannot confirm it.
+                val real = if (refreshed) {
+                    BoxService.currentStatus
+                } else if (!io.nekohasekai.libbox.CoreIpcClient.isBound) {
+                    Status.Stopped
+                } else {
+                    BoxService.currentStatus
+                }
                 if (real == Status.Started && !BoxService.foregroundPromoted) {
                     withContext(Dispatchers.Main) {
                         reportError("前台服务提升失败，息屏可能被系统停止：${BoxService.foregroundError ?: "未知原因"}。请在系统设置中将电池设为不受限制")
                     }
                 }
                 if (Settings.startedByUser &&
-                    serviceStatus.value == Status.Stopped &&
                     real == Status.Stopped &&
+                    serviceStatus.value != Status.Stopping &&
                     startJob?.isActive != true
                 ) {
+                    // Reverse fake-alive: switch still showed
+                    // Started over a dead :core. The old guard
+                    // required the UI to already be Stopped, so
+                    // it only flipped the switch and waited for
+                    // the next foreground to recover. Settle to
+                    // Stopped and recover in the same pass.
                     withContext(Dispatchers.Main) {
-                        // Silent auto-recovery: no toast prompt.
-                        startService()
+                        if (serviceStatus.value != Status.Stopped) {
+                            serviceStatus.value = Status.Stopped
+                        }
+                        scheduleRecovery("foreground reconcile")
                     }
                 } else if (real != serviceStatus.value &&
                     serviceStatus.value !in setOf(Status.Starting, Status.Stopping)
@@ -327,6 +348,71 @@ internal class BoxHost(
                     serviceStatus.value = real
                 }
             }.onFailure { Log.w("BoxHost", "Service state reconcile failed", it) }
+        }
+    }
+
+    /**
+     * :core died while bound (binder death recipient). The
+     * switch already flipped to Stopped; if the user had it
+     * running, pull it back up with backoff instead of leaving
+     * a dead tunnel until the next manual toggle.
+     */
+    override fun onCoreProcessDied() {
+        if (closing || closeInitiated) return
+        Log.w("BoxHost", "Core process died; last exit: ${lastCoreExitReason()}")
+        lifecycleScope.launch(Dispatchers.IO) {
+            runCatching {
+                Settings.dataStore.initialize()
+                Settings.dataStore.refresh()
+                if (Settings.startedByUser) {
+                    withContext(Dispatchers.Main) { scheduleRecovery("binder death") }
+                }
+            }.onFailure { Log.w("BoxHost", "Core-death recovery check failed", it) }
+        }
+    }
+
+    /** Why the previous :core process exited (kill vs crash). */
+    private fun lastCoreExitReason(): String {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return "unknown (pre-Android 11)"
+        return runCatching {
+            val manager = getSystemService(android.app.ActivityManager::class.java)
+            val info = manager?.getHistoricalProcessExitReasons(packageName, 0, 10)
+                ?.firstOrNull { it.processName.endsWith(":core") }
+                ?: return "no :core exit record"
+            "reason=${info.reason} status=${info.status} " +
+                "importance=${info.importance} description=${info.description}"
+        }.getOrElse { "exit-reason query failed: ${it.message}" }
+    }
+
+    /**
+     * Backoff recovery shared by binder death and foreground
+     * reconcile: 2/5/15/30/60s, at most 5 attempts per
+     * 10-minute window, reset on Started. Exhaustion is
+     * surfaced explicitly and clears startedByUser so every
+     * later foreground does not retry a hopeless start.
+     */
+    private fun scheduleRecovery(source: String) {
+        if (closing || closeInitiated) return
+        if (recoveryJob?.isActive == true || startJob?.isActive == true) return
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (now - recoveryWindowStartMs > 10 * 60 * 1000L) {
+            recoveryWindowStartMs = now
+            recoveryAttempts = 0
+        }
+        if (recoveryAttempts >= 5) {
+            Settings.startedByUser = false
+            reportError("服务被系统停止且自动恢复多次失败，已停止重试。请手动重新连接；若反复出现，请检查电池不受限制与深度睡眠设置")
+            return
+        }
+        val delayMs = longArrayOf(2_000, 5_000, 15_000, 30_000, 60_000)[recoveryAttempts]
+        recoveryAttempts++
+        Log.w("BoxHost", "Scheduling recovery #$recoveryAttempts in ${delayMs}ms ($source)")
+        recoveryJob = lifecycleScope.launch {
+            delay(delayMs)
+            if (closing || closeInitiated) return@launch
+            if (serviceStatus.value == Status.Stopped && Settings.startedByUser) {
+                startService()
+            }
         }
     }
 
@@ -477,6 +563,9 @@ internal class BoxHost(
 
     fun stopService() {
         Settings.startedByUser = false
+        recoveryJob?.cancel()
+        recoveryJob = null
+        recoveryAttempts = 0
         if (serviceStatus.value == Status.Stopping) {
             reportError("服务正在停止，请稍候")
         }
@@ -537,6 +626,11 @@ internal class BoxHost(
             startWatchdogJob = null
         }
         if (status == Status.Stopped) serviceLaunched = false
+        if (status == Status.Started) {
+            recoveryAttempts = 0
+            recoveryJob?.cancel()
+            recoveryJob = null
+        }
         serviceStatus.value = status
         connected.complete(Unit)
         if (status == Status.Started) startResult.started()

@@ -47,6 +47,17 @@ class CoreStateMirrorTest {
     }
 
     @Test
+    fun markCoreDeadInvalidatesStaleStarted() {
+        CoreStateMirror.apply(state())
+        assertEquals(Status.Started, CoreStateMirror.status)
+        CoreStateMirror.markCoreDead()
+        assertEquals(Status.Stopped, CoreStateMirror.status)
+        assertFalse(CoreStateMirror.foregroundPromoted)
+        assertFalse(CoreStateMirror.hasLiveTunFd)
+        assertNull(CoreStateMirror.dashboard.value)
+    }
+
+    @Test
     fun clearedDashboardDropsSnapshot() {
         CoreStateMirror.apply(state())
         CoreStateMirror.apply(

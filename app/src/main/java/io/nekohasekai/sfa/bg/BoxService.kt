@@ -157,7 +157,7 @@ class BoxService(private val service: Service, private val platformInterface: Pl
         private const val LIFECYCLE_JOIN_TIMEOUT_MS = 30_000L
 
         @OptIn(DelicateCoroutinesApi::class)
-        fun start() = GlobalScope.launch(Dispatchers.Main.immediate) {
+        fun start(onFailure: ((Throwable) -> Unit)? = null) = GlobalScope.launch(Dispatchers.Main.immediate) {
             // Tile/boot/widget entry point: failures here (service-mode
             // detection, foreground-service start restrictions) must be
             // logged, not crash the process as an uncaught GlobalScope
@@ -172,6 +172,7 @@ class BoxService(private val service: Service, private val platformInterface: Pl
                 ContextCompat.startForegroundService(Application.application, intent)
             } catch (error: Exception) {
                 Log.e(TAG, "Unable to start service", error)
+                onFailure?.invoke(error)
             }
         }
 
@@ -247,6 +248,13 @@ class BoxService(private val service: Service, private val platformInterface: Pl
     private fun updateStatus(value: Status) {
         lastStatus = value
         status.value = value
+        // Arm/disarm the killed-:core recovery alarm with the
+        // real service state (see RecoveryWatchdog).
+        if (value == Status.Started) {
+            RecoveryWatchdog.schedule(Application.application)
+        } else if (value == Status.Stopped) {
+            RecoveryWatchdog.cancel(Application.application)
+        }
         // The home-screen widget has no status subscription; push
         // every transition here so starts/stops from the app, tile,
         // shortcut, or boot do not leave it stale until the next

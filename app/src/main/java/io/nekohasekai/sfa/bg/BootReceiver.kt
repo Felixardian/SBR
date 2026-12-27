@@ -22,8 +22,10 @@ import kotlinx.coroutines.withContext
 class BootReceiver : BroadcastReceiver() {
     @OptIn(DelicateCoroutinesApi::class)
     override fun onReceive(context: Context, intent: Intent) {
+        val watchdog = intent.action == RecoveryWatchdog.ACTION
         when (intent.action) {
-            Intent.ACTION_BOOT_COMPLETED, Intent.ACTION_MY_PACKAGE_REPLACED -> {
+            Intent.ACTION_BOOT_COMPLETED, Intent.ACTION_MY_PACKAGE_REPLACED,
+            RecoveryWatchdog.ACTION -> {
             }
 
             else -> return
@@ -33,6 +35,18 @@ class BootReceiver : BroadcastReceiver() {
             try {
                 Settings.dataStore.initialize()
                 if (Settings.startedByUser) {
+                    if (watchdog) {
+                        // Keep the chain alive while running; a
+                        // start against a live service is a no-op,
+                        // against a killed :core it is the recovery.
+                        RecoveryWatchdog.schedule(context)
+                        Log.w("BootReceiver", "Recovery watchdog: re-issuing start")
+                        BoxService.start { error ->
+                            Log.e("BootReceiver", "Watchdog recovery start failed", error)
+                            notifyRecoveryFailed(context, error)
+                        }.join()
+                        return@launch
+                    }
                     CrashReportManager.refresh()
                     if (CrashReportManager.unreadCount.value > 0) {
                         // Skip this boot only. Clearing startedByUser
@@ -61,6 +75,39 @@ class BootReceiver : BroadcastReceiver() {
                 }
             }
         }
+    }
+
+    private fun notifyRecoveryFailed(context: Context, error: Throwable) {
+        runCatching {
+            val channel = "service"
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                Application.notification.createNotificationChannel(
+                    NotificationChannel(
+                        channel,
+                        "Service Notifications",
+                        NotificationManager.IMPORTANCE_DEFAULT,
+                    ),
+                )
+            }
+            val text = "后台恢复启动失败：${error.message ?: error}。打开应用可手动重新连接"
+            val notification = NotificationCompat.Builder(context, channel)
+                .setContentTitle("Singbox R 连接已断开")
+                .setContentText(text)
+                .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+                .setSmallIcon(R.drawable.ic_menu)
+                .setAutoCancel(true)
+                .setContentIntent(
+                    PendingIntent.getActivity(
+                        context,
+                        1,
+                        Intent(context, MainActivity::class.java)
+                            .setFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT),
+                        ServiceNotification.flags,
+                    ),
+                )
+                .build()
+            Application.notification.notify("recovery-failed", 3, notification)
+        }.onFailure { Log.w("BootReceiver", "Unable to notify recovery failure", it) }
     }
 
     private fun notifySkipped(context: Context) {

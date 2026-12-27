@@ -32,6 +32,12 @@ class ServiceConnection(private val context: Context, callback: Callback, privat
 
     private val callback = ServiceCallback(callback)
     private var service: IService? = null
+    private var rawBinder: IBinder? = null
+    private var deathRecipient: IBinder.DeathRecipient? = null
+    // True while disconnect() is tearing the binding down on
+    // purpose: binder death then is expected, not a core kill,
+    // and must not trigger recovery or a Stopped callback.
+    @Volatile private var intentionalDisconnect = false
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var connectJob: Job? = null
 
@@ -49,6 +55,8 @@ class ServiceConnection(private val context: Context, callback: Callback, privat
     }
 
     fun disconnect() {
+        intentionalDisconnect = true
+        unlinkDeathRecipient()
         connectJob?.cancel()
         connectJob = null
         Settings.dataStore.unregisterChangeListener(this)
@@ -78,8 +86,19 @@ class ServiceConnection(private val context: Context, callback: Callback, privat
     }
 
     override fun onServiceConnected(name: ComponentName, binder: IBinder) {
+        intentionalDisconnect = false
         val service = IService.Stub.asInterface(binder)
         this.service = service
+        rawBinder = binder
+        // :core can be killed screen-off (Samsung/Android 17 FGS
+        // pressure) without onServiceDisconnected ever firing in
+        // a frozen UI process. A death recipient is the only
+        // reliable signal; without it the switch stayed Started
+        // over a dead tunnel (reverse fake-alive, 2026-12-27).
+        val recipient = IBinder.DeathRecipient { handleCoreDeath("binderDied") }
+        deathRecipient = recipient
+        runCatching { binder.linkToDeath(recipient, 0) }
+            .onFailure { Log.w(TAG, "linkToDeath failed", it) }
         // Publish for CoreIpcClient: UI kernel ops go through
         // this binder into the :core process.
         CoreIpcClient.publish(service)
@@ -94,13 +113,40 @@ class ServiceConnection(private val context: Context, callback: Callback, privat
     }
 
     override fun onServiceDisconnected(name: ComponentName?) {
-        CoreIpcClient.unpublish(service)
-        try {
-            service?.unregisterCallback(callback)
-        } catch (e: RemoteException) {
-            Log.e(TAG, "cleanup service connection", e)
+        handleCoreDeath("serviceDisconnected")
+    }
+
+    private fun unlinkDeathRecipient() {
+        val binder = rawBinder
+        val recipient = deathRecipient
+        rawBinder = null
+        deathRecipient = null
+        if (binder != null && recipient != null) {
+            runCatching { binder.unlinkToDeath(recipient, 0) }
         }
-        Log.d(TAG, "service disconnected")
+    }
+
+    /**
+     * The :core process died (killed or crashed) while bound.
+     * Previously this only unpublished IPC: the UI status stayed
+     * Started, the mirror kept stale Started, and reconcile
+     * trusted it, so nothing restarted until the user toggled.
+     * Now: drop the dead binder, mark the mirror dead, publish
+     * Stopped so the switch tells the truth, and let the owner
+     * decide on recovery via [Callback.onCoreProcessDied].
+     * Idempotent: death recipient and onServiceDisconnected can
+     * both fire for one death.
+     */
+    private fun handleCoreDeath(reason: String) {
+        val dead = service ?: return
+        if (intentionalDisconnect) return
+        service = null
+        unlinkDeathRecipient()
+        CoreIpcClient.unpublish(dead)
+        CoreStateMirror.markCoreDead()
+        Log.w(TAG, "core process died ($reason); publishing Stopped")
+        callback.onServiceStatusChanged(Status.Stopped.ordinal)
+        callback.onCoreProcessDied()
     }
 
     override fun onBindingDied(name: ComponentName?) {
@@ -111,6 +157,10 @@ class ServiceConnection(private val context: Context, callback: Callback, privat
     interface Callback {
         fun onServiceStatusChanged(status: Status)
 
+        /** :core died while bound; status already published Stopped. */
+        fun onCoreProcessDied() {
+        }
+
         fun onServiceAlert(type: Alert, message: String?) {
         }
     }
@@ -119,6 +169,10 @@ class ServiceConnection(private val context: Context, callback: Callback, privat
         override fun onServiceStatusChanged(status: Int) {
             CoreStateMirror.onStatusChanged(Status.values()[status])
             callback.onServiceStatusChanged(Status.values()[status])
+        }
+
+        fun onCoreProcessDied() {
+            callback.onCoreProcessDied()
         }
 
         override fun onServiceAlert(type: Int, message: String?) {

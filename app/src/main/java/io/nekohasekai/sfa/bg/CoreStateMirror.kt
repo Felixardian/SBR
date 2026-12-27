@@ -89,8 +89,20 @@ internal object CoreStateMirror {
                 apply(light, keepDashboard = profileId >= 0)
             }
             true
-        }.onFailure { Log.w(TAG, "serviceState refresh failed", it) }
-            .getOrDefault(false)
+        }.onFailure { error ->
+            Log.w(TAG, "serviceState refresh failed", error)
+            // A dead-object failure means :core is gone, not a
+            // transient IPC hiccup: invalidate the mirror so
+            // reconcile sees Stopped instead of stale Started.
+            var cause: Throwable? = error
+            while (cause != null) {
+                if (cause is android.os.DeadObjectException) {
+                    markCoreDead()
+                    break
+                }
+                cause = cause.cause
+            }
+        }.getOrDefault(false)
     }
 
     fun apply(state: JSONObject, keepDashboard: Boolean = false) {
@@ -108,6 +120,22 @@ internal object CoreStateMirror {
             keepDashboard -> _dashboard.value
             else -> null
         }
+    }
+
+    /**
+     * :core died: every mirrored field is stale from this
+     * moment. Without this, refreshBlocking() failing on the
+     * dead binder left status=Started in the mirror and the
+     * foreground reconcile trusted it (reverse fake-alive).
+     */
+    fun markCoreDead() {
+        if (isCoreProcess) return
+        status = Status.Stopped
+        foregroundPromoted = false
+        hasLiveTunFd = false
+        isApplyingProfile = false
+        running = false
+        _dashboard.value = null
     }
 
     fun onStatusChanged(newStatus: Status) {
