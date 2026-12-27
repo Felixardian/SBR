@@ -243,6 +243,29 @@ void main() {
     // Regression: filled basic fields and the group check survive.
     expect(find.text('node-b'), findsOneWidget);
     expect(find.text('b.example'), findsOneWidget);
+    // Adding another setting accumulates instead of resetting.
+    await tester.ensureVisible(find.text('添加设置项'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('添加设置项'));
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(milliseconds: 700));
+    await tester.tap(find.text('前置代理 detour'));
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(milliseconds: 700));
+    expect(find.text('node-b'), findsOneWidget);
+    expect(find.text('b.example'), findsOneWidget);
+    expect(find.text('连接超时'), findsOneWidget);
+    // Switching protocol keeps filled basic fields too.
+    await tester.ensureVisible(find.text('类型'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('类型'));
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(milliseconds: 700));
+    await tester.tap(find.text('http').last);
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(milliseconds: 700));
+    expect(find.text('node-b'), findsOneWidget);
+    expect(find.text('b.example'), findsOneWidget);
     final checkboxes = find.descendant(
       of: find.byType(EditorFullScreenPage),
       matching: find.byType(prism.Checkbox),
