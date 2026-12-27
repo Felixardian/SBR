@@ -202,6 +202,67 @@ void main() {
     expect(byTag('auto')['url'], 'https://example.com');
   });
 
+  testWidgets('adding a setting keeps filled fields and group checks', (tester) async {
+    tester.view.physicalSize = const Size(900, 2400);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(MaterialApp(
+      localizationsDelegates: const [GlobalMaterialLocalizations.delegate, GlobalWidgetsLocalizations.delegate, GlobalCupertinoLocalizations.delegate, SbrUiLocalizations.delegate],
+      supportedLocales: const [Locale('zh', 'CN')],
+      home: Scaffold(
+        body: NodeManagementPage(
+          bridge: SbrBridgeClient(methods: channel),
+          profileId: 7,
+          onBack: () {},
+        ),
+      ),
+    ));
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(milliseconds: 700));
+
+    await tester.tap(find.text('添加'));
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(milliseconds: 700));
+    final fields = find.descendant(of: find.byType(EditorFullScreenPage), matching: find.byType(prism.TextField));
+    await tester.enterText(fields.at(0), 'node-b');
+    await tester.enterText(fields.at(1), 'b.example');
+    // Check the proxy group before adding a setting.
+    await tester.ensureVisible(find.text('proxy'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('proxy'));
+    await tester.pumpAndSettle();
+    // Add an optional field via the picker and return.
+    await tester.ensureVisible(find.text('添加设置项'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('添加设置项'));
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(milliseconds: 700));
+    await tester.tap(find.text('连接超时'));
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(milliseconds: 700));
+    // Regression: filled basic fields and the group check survive.
+    expect(find.text('node-b'), findsOneWidget);
+    expect(find.text('b.example'), findsOneWidget);
+    final checkboxes = find.descendant(
+      of: find.byType(EditorFullScreenPage),
+      matching: find.byType(prism.Checkbox),
+    );
+    expect(checkboxes, findsOneWidget);
+    expect((checkboxes.evaluate().single.widget as prism.Checkbox).value, isTrue);
+    await tester.tap(find.text('保存').last);
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(milliseconds: 700));
+
+    expect(savedContent, isNotNull);
+    final root = jsonDecode(savedContent!) as Map<String, dynamic>;
+    final outbounds = (root['outbounds'] as List).whereType<Map>().toList();
+    final added = outbounds.firstWhere((e) => e['tag'] == 'node-b');
+    expect(added['server'], 'b.example');
+    expect(added.containsKey('connect_timeout'), isFalse); // blank optional removed
+    final proxy = outbounds.firstWhere((e) => e['tag'] == 'proxy');
+    expect(proxy['outbounds'], ['node-a', 'node-b']);
+  });
+
   testWidgets('duplicate node tag is rejected before writing', (tester) async {
     await tester.pumpWidget(MaterialApp(
       localizationsDelegates: const [GlobalMaterialLocalizations.delegate, GlobalWidgetsLocalizations.delegate, GlobalCupertinoLocalizations.delegate, SbrUiLocalizations.delegate],

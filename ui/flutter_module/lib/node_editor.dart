@@ -1359,7 +1359,15 @@ class _NodeEditorPageState extends State<NodeEditorPage> {
     }
   }
 
-  void _syncControllers() {
+  /// Ensure a controller exists for every text field of the
+  /// current type. Typed text lives only in the controllers
+  /// (_draft is not updated per keystroke), so an existing
+  /// controller must never be overwritten from _draft here:
+  /// doing so wiped every filled field whenever a setting was
+  /// added or a switch/select changed. [overwrite] is only for
+  /// a type switch whose draft was just rebuilt from the
+  /// controllers via _values(), where _draft is authoritative.
+  void _syncControllers({bool overwrite = false}) {
     for (final field in _schemaFor(_type)) {
       if (field.kind == _Kind.boolean ||
           field.kind == _Kind.select ||
@@ -1371,7 +1379,7 @@ class _NodeEditorPageState extends State<NodeEditorPage> {
       final text = _textOf(field);
       if (existing == null) {
         _controllers[field.path] = TextEditingController(text: text);
-      } else if (existing.text != text) {
+      } else if (overwrite && existing.text != text) {
         existing.text = text;
       }
     }
@@ -1766,12 +1774,14 @@ class _NodeEditorPageState extends State<NodeEditorPage> {
                   if (!widget.types.contains(_type)) _type,
                 ],
                 onChanged: (v) => setState(() {
+                  var applied = false;
                   try {
                     _draft = applyNodeFieldValues(
                       original: _draft,
                       type: _type,
                       values: _values(),
                     );
+                    applied = true;
                   } catch (_) {}
                   _type = v;
                   _draft['type'] = v;
@@ -1784,7 +1794,10 @@ class _NodeEditorPageState extends State<NodeEditorPage> {
                           .where((f) => _hasPath(_draft, f.path))
                           .map((f) => f.path),
                     );
-                  _syncControllers();
+                  // Only overwrite controllers when the draft was
+                  // rebuilt from them; on failure the typed text
+                  // is the only copy and must survive.
+                  _syncControllers(overwrite: applied);
                 }),
               ),
               for (final f in basic) _removable(f),
