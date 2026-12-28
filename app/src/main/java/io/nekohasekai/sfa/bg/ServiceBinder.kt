@@ -7,7 +7,7 @@ import io.nekohasekai.sfa.aidl.IService
 import io.nekohasekai.sfa.aidl.IServiceCallback
 import io.nekohasekai.sfa.constant.Status
 
-class ServiceBinder(private val status: MutableLiveData<ServiceStatusSnapshot>) : IService.Stub() {
+internal class ServiceBinder(private val status: MutableLiveData<ServiceStatusSnapshot>) : IService.Stub() {
     private val callbacks = RemoteCallbackList<IServiceCallback>()
     private val eventExecutor = java.util.concurrent.Executors.newSingleThreadExecutor { runnable ->
         Thread(runnable, "core-ipc-events").apply { isDaemon = true }
