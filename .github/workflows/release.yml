@@ -109,7 +109,7 @@ jobs:
           apk=$(find app/build/outputs/apk -name "*arm64-v8a*.apk" | head -1); test -n "$apk"
           echo "APK: $apk"
           case "$version" in *rusttest*) ;; *) echo "::error::version $version is not a rusttest version; refusing to publish"; exit 1;; esac
-          gh release create "v$version" "$apk" --repo "$GITHUB_REPOSITORY" --title "SBR Rust 测试 $version" --draft --notes "Prism UI 版 $version（applicationId com.sbr.box.rusttest，可覆盖 .62，同签名）。网络切换修复：Wi-Fi/蜂窝切换与同名漫游的网络身份判定、防抖、默认接口推送重试、revoke 后排队启动、reload 后重新推送默认接口；内核 service.resetNetwork 在身份变化时重置绑定。内核更新 netlab-core @6607ad6（网络切换修复：resetNetwork、adopted TUN fd 单次使用、stop 清 host 环境网络字段）。draft 需登录 GitHub 下载。" || gh release upload "v$version" "$apk" --repo "$GITHUB_REPOSITORY" --clobber
+          gh release create "v$version" "$apk" --repo "$GITHUB_REPOSITORY" --title "SBR Rust 测试 $version" --draft --notes "Prism UI 版 $version（applicationId com.sbr.box.rusttest，可覆盖 .63，同签名）。内核更新 netlab-core @deb41ff（批次 59-65：VMess beta.6 语义、hy2 上传 macOS/Linux/Android、SS 上传单帧写出、启停竞态串行化）。draft 需登录 GitHub 下载。" || gh release upload "v$version" "$apk" --repo "$GITHUB_REPOSITORY" --clobber
       - name: Remove signing key
         if: always()
         run: rm -f app/release.keystore
