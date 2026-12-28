@@ -37,8 +37,20 @@ class ServiceWidgetProvider : AppWidgetProvider() {
         /** 必须与 AndroidManifest.xml 中 receiver 的 intent-filter 一致。 */
         const val ACTION_TOGGLE = BuildConfig.APPLICATION_ID + ".WIDGET_TOGGLE"
 
+        // Highest generation already rendered; a late refresh
+        // from an older generation must not overwrite a newer
+        // generation's widget state. Optimistic refreshes pass
+        // the current generation, so they render immediately and
+        // are corrected by the next published transition.
+        @Volatile private var renderedGeneration = -1L
+
         /** 把所有已放置的小组件按当前（或指定的乐观）状态刷新一遍。 */
-        fun refreshAll(context: Context, optimisticStatus: Status? = null) {
+        fun refreshAll(context: Context, optimisticStatus: Status? = null, generation: Long = -1L) {
+            val effectiveGeneration = if (generation >= 0L) generation else BoxService.currentGeneration
+            synchronized(this) {
+                if (effectiveGeneration < renderedGeneration) return
+                renderedGeneration = effectiveGeneration
+            }
             // Called from BoxService status transitions; a widget
             // failure must never break the service lifecycle.
             runCatching {

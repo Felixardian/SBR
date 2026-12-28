@@ -40,7 +40,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.GlobalScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.channels.Channel
@@ -63,25 +62,113 @@ class BoxService(private val service: Service, private val platformInterface: Pl
 
     companion object {
         @Volatile private var activeService: BoxService? = null
+        // True once any BoxService has hosted in this process
+        // (:core). Stays true after the service object is
+        // destroyed so status reads keep using the authoritative
+        // snapshot below instead of the UI-process mirror, which
+        // is never updated in :core.
+        @Volatile private var hostedInThisProcess = false
         /** True in the :core process hosting the service. */
-        internal val hasActiveService: Boolean get() = activeService != null
+        internal val hasActiveService: Boolean get() = hostedInThisProcess
+
+        // ---- Serialized, generation-tagged lifecycle state ----
+        // All fields below are guarded by lifecycleLock. Start,
+        // stop, and reload intents are decided under the lock on
+        // the main thread; their bodies run one at a time on
+        // lifecycleQueue in intent order. A start accepted while
+        // a teardown is still running queues behind it: it does
+        // not publish Starting, report the kernel lifecycle, or
+        // touch the kernel until the old generation has fully
+        // settled. There is no bounded-join escape into
+        // concurrency (the old 30s "starting anyway" and 5s
+        // forced-teardown Stopped are gone); a hung native call
+        // leaves the service honestly in Stopping/Starting, and
+        // an explicit stop cancels a queued start.
+        private val lifecycleLock = Any()
+        private val lifecycleQueue = SerialLifecycleQueue { error ->
+            Log.e(TAG, "Lifecycle body failed", error)
+        }
+        @Volatile private var statusSnapshot = ServiceStatusSnapshot.INITIAL
+        private val statusLiveData = MutableLiveData(ServiceStatusSnapshot.INITIAL)
+        private var generationCounter = 0L
+        // Generation currently executing/started (0 = none). A
+        // queued start is pendingStartGeneration until its body
+        // begins; cancelledGenerations holds generations a stop
+        // intent has condemned (active or queued).
+        private var activeGeneration = 0L
+        private var pendingStartGeneration: Long? = null
+        private val cancelledGenerations = mutableSetOf<Long>()
+        // Last generation allowed to drive the foreground
+        // notification; older generations' late show/close are
+        // dropped so teardown cannot remove a newer start's
+        // foreground state (or vice versa).
+        private var notificationGeneration = 0L
+
+        internal val currentSnapshot: ServiceStatusSnapshot
+            get() = if (hostedInThisProcess) statusSnapshot
+            else ServiceStatusSnapshot(CoreStateMirror.status, CoreStateMirror.statusGeneration)
         // Process separation: in the UI process these statics are
         // empty, so reads fall back to the IPC-maintained mirror.
         internal val currentStatus: Status
-            get() = activeService?.lastStatus ?: CoreStateMirror.status
+            get() = currentSnapshot.status
+        internal val currentGeneration: Long
+            get() = currentSnapshot.generation
         /** TUN fd held while status says Stopped = fake-alive icon. */
         internal val hasLiveTunFd: Boolean
             get() = activeService?.let { it.fileDescriptor != null }
-                ?: CoreStateMirror.hasLiveTunFd
+                ?: if (hostedInThisProcess) false else CoreStateMirror.hasLiveTunFd
         internal val foregroundPromoted: Boolean
             get() = activeService?.let { it.notification.foregroundPromoted }
-                ?: CoreStateMirror.foregroundPromoted
+                ?: if (hostedInThisProcess) false else CoreStateMirror.foregroundPromoted
         internal val foregroundError: String?
             get() = activeService?.notification?.foregroundError
-                ?: CoreStateMirror.foregroundError
+                ?: if (hostedInThisProcess) null else CoreStateMirror.foregroundError
         internal val isApplyingProfile: Boolean
             get() = activeService?.let { it.profileApplications.get() != 0 }
-                ?: CoreStateMirror.isApplyingProfile
+                ?: if (hostedInThisProcess) false else CoreStateMirror.isApplyingProfile
+
+        /**
+         * Publish [status] for [generation] if it is not stale
+         * (see acceptsStatus). The snapshot updates synchronously
+         * under the lock so intent decisions never read a
+         * regressed state; binder/widget/watchdog fan-out is
+         * generation-tagged so every surface converges on the
+         * same generation. Returns whether it published.
+         */
+        internal fun publishStatus(generation: Long, status: Status): Boolean {
+            val next = ServiceStatusSnapshot(status, generation)
+            synchronized(lifecycleLock) {
+                if (!acceptsStatus(statusSnapshot, next)) {
+                    Log.w(TAG, "Dropping stale status $next over $statusSnapshot")
+                    return false
+                }
+                statusSnapshot = next
+            }
+            statusLiveData.postValue(next)
+            // Arm/disarm the killed-:core recovery alarm with the
+            // real service state (see RecoveryWatchdog). Stopping
+            // keeps the alarm armed: if the process dies
+            // mid-teardown with a queued restart, recovery must
+            // still fire; a manual stop clears startedByUser at
+            // intent time, so the alarm cannot resurrect it.
+            if (status == Status.Started) {
+                RecoveryWatchdog.schedule(Application.application)
+            } else if (status == Status.Stopped) {
+                RecoveryWatchdog.cancel(Application.application)
+            }
+            // The home-screen widget has no status subscription;
+            // push every transition here so starts/stops from the
+            // app, tile, shortcut, or boot do not leave it stale
+            // until the next periodic widget update.
+            ServiceWidgetProvider.refreshAll(Application.application, status, generation)
+            return true
+        }
+
+        internal fun isGenerationCancelled(generation: Long): Boolean =
+            synchronized(lifecycleLock) { generation in cancelledGenerations }
+
+        internal fun activeGenerationValue(): Long =
+            synchronized(lifecycleLock) { activeGeneration }
         /**
          * Monotonic dashboard generation: increments on every
          * publish/clear in the core process. Cross-process
@@ -142,19 +229,6 @@ class BoxService(private val service: Service, private val platformInterface: Pl
         // a start that is still in Starting after the full bound (it
         // never fires once Started is reached).
         private const val START_TIMEOUT_MS = 180_000L
-        private const val STOP_JOIN_TIMEOUT_MS = 5_000L
-        // Process-wide lifecycle tail: the last generation's
-        // startup/teardown/orphan-closer job, across service
-        // instances. A forced teardown publishes Stopped while
-        // the old startup thread is still inside the native
-        // start (holding CommandServer.startLock, possibly
-        // about to call openTun); a restart that races it got
-        // openTun refused / establish() null and failed with
-        // "host open_tun failed (code 1, fd -1)". The next
-        // start joins this tail (bounded) before touching the
-        // kernel, serializing start/stop generations.
-        @Volatile private var lifecycleTail: Job? = null
-        private const val LIFECYCLE_JOIN_TIMEOUT_MS = 30_000L
 
         @OptIn(DelicateCoroutinesApi::class)
         fun start(onFailure: ((Throwable) -> Unit)? = null) = GlobalScope.launch(Dispatchers.Main.immediate) {
@@ -204,8 +278,19 @@ class BoxService(private val service: Service, private val platformInterface: Pl
     @Volatile private var activeTunGeneration = -1L
     private val vpnFdLock = Any()
 
-    /** Adopt a freshly established VPN fd (openTun callback). */
-    internal fun adoptVpnFd(pfd: ParcelFileDescriptor) {
+    /**
+     * Adopt a freshly established VPN fd (openTun callback).
+     * Returns false -- closing [pfd] -- if the establishing
+     * generation was condemned while establish() was running,
+     * so a stopped generation's late interface never becomes
+     * the live one. Teardown's generation-guarded sweep is the
+     * backstop for any fd adopted before the stop intent.
+     */
+    internal fun adoptVpnFd(pfd: ParcelFileDescriptor): Boolean {
+        if (tunOpenRefusal() != null) {
+            runCatching { pfd.close() }
+            return false
+        }
         val previous = synchronized(vpnFdLock) {
             val old = fileDescriptor
             fileDescriptor = pfd
@@ -218,6 +303,7 @@ class BoxService(private val service: Service, private val platformInterface: Pl
             runCatching { previous.close() }
                 .onFailure { Log.w(TAG, "Unable to close superseded VPN fd", it) }
         }
+        return true
     }
 
     /**
@@ -241,27 +327,34 @@ class BoxService(private val service: Service, private val platformInterface: Pl
         return true
     }
 
-    internal val isStopRequested: Boolean get() = stopRequested
-
-    private val status = MutableLiveData(Status.Stopped)
-    @Volatile private var lastStatus = Status.Stopped
-    private fun updateStatus(value: Status) {
-        lastStatus = value
-        status.value = value
-        // Arm/disarm the killed-:core recovery alarm with the
-        // real service state (see RecoveryWatchdog).
-        if (value == Status.Started) {
-            RecoveryWatchdog.schedule(Application.application)
-        } else if (value == Status.Stopped) {
-            RecoveryWatchdog.cancel(Application.application)
+    /**
+     * Why openTun must refuse right now, or null if the calling
+     * generation may establish. The native callback carries no
+     * generation, so it is attributed to activeTunGeneration
+     * (set immediately before the native start/reload call);
+     * with serialized lifecycle bodies that generation is the
+     * only one that can be inside the kernel.
+     */
+    internal fun tunOpenRefusal(): String? {
+        val generation = activeTunGeneration
+        if (generation <= 0L || generation != activeGenerationValue()) {
+            return "no active generation owns TUN establishment (tun generation $generation)"
         }
-        // The home-screen widget has no status subscription; push
-        // every transition here so starts/stops from the app, tile,
-        // shortcut, or boot do not leave it stale until the next
-        // periodic widget update. refreshAll swallows its own
-        // failures, so this cannot break the lifecycle.
-        ServiceWidgetProvider.refreshAll(Application.application, value)
+        if (isGenerationCancelled(generation)) {
+            return "generation $generation is stopping"
+        }
+        val snapshot = currentSnapshot
+        if (snapshot.generation == generation &&
+            (snapshot.status == Status.Stopping || snapshot.status == Status.Stopped)
+        ) {
+            return "generation $generation is ${snapshot.status}"
+        }
+        return null
     }
+
+    /** Generation that may establish TUN right now, or -1. */
+    internal fun tunGenerationIfAllowed(): Long =
+        if (tunOpenRefusal() == null) activeTunGeneration else -1L
 
     /**
      * R5 fail-closed protect gate reporting. VPN mode tracks
@@ -271,19 +364,48 @@ class BoxService(private val service: Service, private val platformInterface: Pl
      * without consulting protect. RUNNING is reported by
      * VPNService.openTun right after establish() and reaffirmed
      * here once Started with a live TUN fd.
+     *
+     * Report a VPN lifecycle transition for [generation] only.
+     * Scoped to that generation's command server: a late report
+     * from an older generation is dropped instead of landing on
+     * the newer generation's kernel globals.
      */
-    private fun reportVpnLifecycle(state: Int, routesWithdrawn: Boolean) =
-        RustCore.reportVpnLifecycle(state, routesWithdrawn)
-
-    private fun reportStartedLifecycle() {
-        if (service is VPNService && fileDescriptor != null) {
-            reportVpnLifecycle(RustCore.VpnLifecycle.RUNNING, false)
+    private fun reportVpnLifecycle(state: Int, routesWithdrawn: Boolean, generation: Long) {
+        val server = if (::commandServer.isInitialized && serverGeneration == generation) {
+            commandServer
         } else {
-            reportVpnLifecycle(RustCore.VpnLifecycle.STOPPED, true)
+            null
+        }
+        RustCore.reportVpnLifecycle(state, routesWithdrawn, server)
+    }
+
+    private fun reportStartedLifecycle(generation: Long) {
+        if (service is VPNService && fileDescriptor != null) {
+            reportVpnLifecycle(RustCore.VpnLifecycle.RUNNING, false, generation)
+        } else {
+            reportVpnLifecycle(RustCore.VpnLifecycle.STOPPED, true, generation)
         }
     }
-    private val binder = ServiceBinder(status)
-    internal val notification = ServiceNotification(status, service)
+
+    /** Foreground notification, generation-guarded (see companion). */
+    private fun notificationShow(generation: Long, contentTextId: Int): Boolean {
+        synchronized(lifecycleLock) {
+            if (generation < notificationGeneration) return false
+            notificationGeneration = generation
+        }
+        return notification.show(lastProfileName, contentTextId)
+    }
+
+    private fun notificationClose(generation: Long) {
+        synchronized(lifecycleLock) {
+            if (generation < notificationGeneration) return
+            notificationGeneration = generation
+        }
+        notification.close()
+    }
+
+    private val binder = ServiceBinder(statusLiveData)
+    internal val notification = ServiceNotification(service)
     private lateinit var commandServer: CommandServer
     // Always-on traffic accounting for the running core; see TrafficLedger.kt.
     private val trafficRecorder = TrafficRecorder(service)
@@ -291,6 +413,7 @@ class BoxService(private val service: Service, private val platformInterface: Pl
     private val idleModeUpdates = Channel<Boolean>(Channel.UNLIMITED)
 
     init {
+        hostedInThisProcess = true
         idleModeScope.launch {
             for (idle in idleModeUpdates) {
                 if (idle) {
@@ -318,26 +441,22 @@ class BoxService(private val service: Service, private val platformInterface: Pl
             }
         }
 
-    private fun startCommandServer() {
+    private fun startCommandServer(generation: Long) {
         val commandServer = CommandServer(this, platformInterface)
         commandServer.start()
         this.commandServer = commandServer
+        serverGeneration = generation
         dashboardServer = commandServer
     }
 
     private var lastProfileName = ""
-    private var startupJob: Job? = null
     private var watchdogJob: Job? = null
-    private var teardownJob: Job? = null
+    // Generation owning the current commandServer instance.
+    @Volatile private var serverGeneration = 0L
     // Alert waiting for teardown to finish; see stopService().
-    @Volatile private var pendingAlert: Pair<Alert, String?>? = null
+    private data class PendingAlert(val alert: Alert, val message: String?, val generation: Long)
+    @Volatile private var pendingAlert: PendingAlert? = null
     @Volatile private var startStage = "读取配置"
-    @Volatile private var stopRequested = false
-    @Volatile private var serviceGeneration = 0L
-    // Start intent received while Stopping: queued and run
-    // by teardown instead of being dropped (the user then
-    // tapped again into a half-torn-down service).
-    @Volatile private var pendingStart = false
     private val profileApplications = AtomicInteger()
 
     private suspend fun readProfile() = ProfileContent.snapshotMutex.withLock {
@@ -359,10 +478,11 @@ class BoxService(private val service: Service, private val platformInterface: Pl
                 return
             }
             val (profile, content) = snapshot
+            if (isGenerationCancelled(generation)) return
 
             lastProfileName = profile.name
             withContext(Dispatchers.Main) {
-                notification.show(lastProfileName, R.string.status_starting)
+                notificationShow(generation, R.string.status_starting)
             }
 
             DefaultNetworkMonitor.start()
@@ -383,15 +503,22 @@ class BoxService(private val service: Service, private val platformInterface: Pl
             val coreServer = try {
                 startOrReloadCore(content, generation)
             } catch (e: Exception) {
+                // A stop landing before the native call makes
+                // startOrReloadCore refuse; that is the user's
+                // stop, not a start failure to alert about. The
+                // queued teardown settles the generation.
+                if (isGenerationCancelled(generation)) return
                 stopAndAlert(generation, Alert.CreateService, e.message, e)
                 return
             }
-            if (stopRequested || generation != serviceGeneration) {
-                // Stop was forced through while the native start was
+            if (isGenerationCancelled(generation) || generation != activeGenerationValue()) {
+                // Stop was requested while the native start was
                 // blocked; the core it just brought up would otherwise
-                // keep running as an orphan behind a Stopped UI. Close
+                // keep running as an orphan behind a Stopping UI. Close
                 // exactly the server instance this start used (a newer
-                // generation has its own instance and must not be hit).
+                // generation has its own instance and must not be hit,
+                // and cannot have begun yet: teardown is queued
+                // behind this body).
                 Log.w(TAG, "Start finished after stop was requested; closing orphaned core")
                 runCatching { coreServer.closeService() }
                     .onFailure { Log.w(TAG, "Unable to close orphaned core", it) }
@@ -426,22 +553,27 @@ class BoxService(private val service: Service, private val platformInterface: Pl
                 }
             }
             publishDashboardConfig(generation, profile.id, content)
+            if (isGenerationCancelled(generation)) return
             trafficRecorder.start()
 
             withContext(Dispatchers.Main) {
-                if (stopRequested || generation != serviceGeneration) return@withContext
-                if (!notification.show(lastProfileName, R.string.status_started)) {
+                if (isGenerationCancelled(generation) ||
+                    generation != activeGenerationValue()
+                ) return@withContext
+                if (!notificationShow(generation, R.string.status_started)) {
                     // One immediate retry now the VPN is active
                     // (systemExempted eligibility is judged at
                     // promotion time); persistent failure stays
                     // visible via foregroundError for UI reconcile.
                     Log.e(TAG, "Foreground promotion failed at Started, retrying: ${notification.foregroundError}")
-                    notification.show(lastProfileName, R.string.status_started)
+                    notificationShow(generation, R.string.status_started)
                 }
                 notification.start()
-                if (!stopRequested) {
-                    updateStatus(Status.Started)
-                    reportStartedLifecycle()
+                if (!isGenerationCancelled(generation)) {
+                    watchdogJob?.cancel()
+                    if (publishStatus(generation, Status.Started)) {
+                        reportStartedLifecycle(generation)
+                    }
                 }
             }
         } catch (e: kotlinx.coroutines.CancellationException) {
@@ -455,18 +587,24 @@ class BoxService(private val service: Service, private val platformInterface: Pl
         }
     }
 
+    /**
+     * Standalone-client stop (IPC "stop" op). The old body was a
+     * libbox stop-half: it published Starting, closed the TUN fd
+     * and core unguarded, and waited for a restart that might
+     * never come -- and a late call could close a newer
+     * generation's fd/core and regress its status to Starting.
+     * No kernel callback reaches this (the Rust reload path
+     * never calls handler.serviceStop); route it as a full,
+     * serialized stop intent for the active generation.
+     * Duplicates arriving while Stopping/Stopped are ignored.
+     */
     override fun serviceStop() {
-        trafficRecorder.stop()
-        notification.close()
-        lastStatus = Status.Starting
-        status.postValue(Status.Starting)
-        // Bypasses updateStatus (may run off the main thread);
-        // refresh the widget explicitly like updateStatus does.
-        ServiceWidgetProvider.refreshAll(Application.application, Status.Starting)
-        closeVpnFd()
-        // TUN fd closed: routes withdrawn, reload re-establishes.
-        reportVpnLifecycle(RustCore.VpnLifecycle.STARTING, true)
-        if (::commandServer.isInitialized) closeService(commandServer)
+        val snapshot = currentSnapshot
+        if (snapshot.status != Status.Starting && snapshot.status != Status.Started) {
+            Log.w(TAG, "Ignoring serviceStop while $snapshot")
+            return
+        }
+        GlobalScope.launch(Dispatchers.Main.immediate) { stopService() }
     }
 
     override fun serviceReload() {
@@ -475,19 +613,53 @@ class BoxService(private val service: Service, private val platformInterface: Pl
         }
     }
 
+    /**
+     * Reload is lifecycle work: it queues on the same serial
+     * queue as start/teardown, so it can never run native
+     * reload concurrently with another generation's start or
+     * close. Accepted while Starting (runs once the start body
+     * settles, then re-checks) or Started; rejected explicitly
+     * while Stopping/Stopped instead of racing teardown. A
+     * re-entrant call from inside a lifecycle body (same
+     * thread, via a native callback) runs inline -- it is
+     * already serialized, and queueing behind itself would
+     * deadlock.
+     */
     suspend fun serviceReload0() {
+        val generation = activeGenerationValue()
+        val snapshot = currentSnapshot
+        check(generation > 0L && !isGenerationCancelled(generation) &&
+            (snapshot.status == Status.Started || snapshot.status == Status.Starting)
+        ) { "Wait for the local service to finish starting or stopping" }
         profileApplications.incrementAndGet()
         try {
-            reloadProfile()
+            if (lifecycleQueue.isExecutingOnCurrentThread) {
+                reloadProfile(generation)
+            } else {
+                val result = kotlinx.coroutines.CompletableDeferred<Unit>()
+                lifecycleQueue.enqueue {
+                    try {
+                        val now = currentSnapshot
+                        check(now.status == Status.Started &&
+                            generation == activeGenerationValue() &&
+                            !isGenerationCancelled(generation)
+                        ) { "Service stopped while reloading" }
+                        reloadProfile(generation)
+                        result.complete(Unit)
+                    } catch (error: Throwable) {
+                        result.completeExceptionally(error)
+                    }
+                }
+                result.await()
+            }
         } finally {
             profileApplications.decrementAndGet()
         }
     }
 
-    private suspend fun reloadProfile() {
+    private suspend fun reloadProfile(generation: Long) {
         runCatching { Settings.dataStore.refresh() }
             .onFailure { Log.w(TAG, "settings refresh failed", it) }
-        val generation = serviceGeneration
         val snapshot = readProfile()
         if (snapshot == null) {
             stopAndAlert(generation, Alert.EmptyConfiguration)
@@ -520,31 +692,37 @@ class BoxService(private val service: Service, private val platformInterface: Pl
                 throw error
             }
         }
-        if (stopRequested || generation != serviceGeneration) {
+        if (isGenerationCancelled(generation) || generation != activeGenerationValue()) {
             // Reload finished behind a stop: its openTun may have
-            // established a fresh TUN fd after teardown's sweeps.
+            // established a fresh TUN fd after the stop intent's
+            // fd close. Teardown is queued behind this body and
+            // sweeps again; close here too so the icon drops now.
             closeVpnFd(generation)
             error("Service stopped while reloading")
         }
         publishDashboardConfig(generation, profile.id, content)
-        reportStartedLifecycle()
-        // Idempotent: the accounting subscription normally survives a reload
-        // (reconnecting on its own if the stream drops); this covers a
-        // recorder stopped by a core-initiated serviceStop during reload.
+        reportStartedLifecycle(generation)
+        // Idempotent: the accounting subscription normally
+        // survives a reload (reconnecting on its own if the
+        // stream drops).
         trafficRecorder.start()
     }
 
     private suspend fun publishDashboardConfig(generation: Long, profileId: Long, content: String) = withContext(Dispatchers.Main) {
-        check(!stopRequested && generation == serviceGeneration) { "Service stopped while applying configuration" }
+        check(!isGenerationCancelled(generation) && generation == activeGenerationValue()) {
+            "Service stopped while applying configuration"
+        }
         dashboardServer = commandServer
         _dashboardConfig.value = DashboardConfig(commandServer, profileId, content)
         bumpDashboardGeneration()
     }
 
     /** Returns the command server instance used, so a start that
-     *  finishes after a forced stop can close exactly that core. */
+     *  finishes after a stop request can close exactly that core. */
     private fun startOrReloadCore(content: String, generation: Long): CommandServer {
-        check(!stopRequested && generation == serviceGeneration) { "Service start cancelled" }
+        check(!isGenerationCancelled(generation) && generation == activeGenerationValue()) {
+            "Service start cancelled"
+        }
         activeTunGeneration = generation
         val server = commandServer
         val overrides = OverrideOptions().apply {
@@ -583,210 +761,249 @@ class BoxService(private val service: Service, private val platformInterface: Pl
     private fun broadcastPendingAlert() {
         val alert = pendingAlert ?: return
         pendingAlert = null
-        binder.broadcast { callback -> callback.onServiceAlert(alert.first.ordinal, alert.second) }
+        // Broadcast through the currently hosted instance's
+        // binder: this instance may have been recreated while
+        // teardown was queued, and its callbacks are dead.
+        val target = activeService ?: this
+        target.binder.broadcast { callback ->
+            callback.onServiceAlert(alert.alert.ordinal, alert.message)
+        }
     }
 
     /**
      * Safe residue cleanup for a stop that lands after the
      * service already settled Stopped (revoke after teardown,
-     * duplicate stop): clear the user-started flag so
-     * recovery does not resurrect it, and close a residual
-     * TUN fd so the VPN interface/icon cannot outlive the
-     * stop. Only called with status Stopped on the main
-     * thread, so no live generation owns the fd; a stuck
-     * orphan start adopting one afterwards is still swept by
-     * the orphan closer's generation-guarded close, which
-     * this does not disturb. A queued pendingStart restart
-     * re-sets startedByUser in its startup coroutine.
+     * duplicate stop): clear the user-started flag so recovery
+     * does not resurrect it, and close a residual TUN fd so the
+     * VPN interface/icon cannot outlive the stop. Only called
+     * with status Stopped on the main thread, so no live
+     * generation owns the fd. Routes-withdrawn is only reported
+     * when no lifecycle body is outstanding; otherwise the
+     * queued teardown/cancelled-start settle reports it once
+     * native work has actually finished.
      */
     private fun settleStoppedResidue() {
         Settings.startedByUser = false
         if (closeVpnFd()) {
             Log.w(TAG, "Closed residual VPN fd on settled stop")
-            reportVpnLifecycle(RustCore.VpnLifecycle.STOPPED, true)
+            if (!lifecycleQueue.isBusy) {
+                reportVpnLifecycle(
+                    RustCore.VpnLifecycle.STOPPED, true, currentSnapshot.generation,
+                )
+            }
         }
     }
 
-    @OptIn(DelicateCoroutinesApi::class)
-    // Main-thread entry shared by explicit stops and startup/reload errors.
-    // Only this job may tear down the current instance. In particular, an RPC
-    // failure can wake the UI's recovery while error handling is still running.
-    private fun stopService(alert: Pair<Alert, String?>? = null) {
-        // An alert must never be silently dropped just because a stop
-        // is already in flight (user tapped stop, then startup failed)
-        // or the service already settled: park it and let teardown
-        // broadcast it, or broadcast immediately if no teardown is
-        // running to do so.
-        if (alert != null) pendingAlert = alert
-        // Explicit stop (no alert) cancels a start queued
-        // while Stopping; a failure alert from the old
-        // generation must not cancel the user's queued restart.
-        if (alert == null) pendingStart = false
-        if (stopRequested) {
-            if (teardownJob?.isActive != true) {
-                // No teardown running to broadcast or clean up:
-                // do not park the alert forever, and settle any
-                // residue if the service already reached
-                // Stopped. A newer generation already Starting
-                // owns its fd/state; leave those to its paths.
-                broadcastPendingAlert()
-                if (status.value == Status.Stopped) settleStoppedResidue()
+    private fun registerStopReceiver() {
+        if (receiverRegistered) return
+        ContextCompat.registerReceiver(
+            service,
+            receiver,
+            IntentFilter().apply {
+                addAction(Action.SERVICE_CLOSE)
+                addAction(PowerManager.ACTION_DEVICE_IDLE_MODE_CHANGED)
+            },
+            ContextCompat.RECEIVER_NOT_EXPORTED,
+        )
+        receiverRegistered = true
+    }
+
+    private fun unregisterStopReceiver() {
+        if (!receiverRegistered) return
+        runCatching { service.unregisterReceiver(receiver) }
+        receiverRegistered = false
+    }
+
+    /**
+     * Main-thread stop intent, shared by explicit stops
+     * ([alert] == null) and startup/reload failures.
+     *
+     * The intent itself only condemns generations and publishes
+     * Stopping; the teardown body queues behind whatever
+     * lifecycle body is running (native start/reload) and runs
+     * to completion with no forced timeout. Stopped is
+     * published only when teardown has actually finished -- or
+     * not at all, if a start is queued behind it, in which case
+     * status goes Stopping(old) -> Starting(new) directly.
+     *
+     * An explicit stop cancels a queued start and clears
+     * startedByUser immediately, so neither the recovery alarm
+     * nor a queued restart can resurrect a manual stop. A
+     * failure alert does not cancel a queued restart, but with
+     * none queued it also clears startedByUser at intent time
+     * so the alarm cannot resurrect a failed configuration
+     * while teardown is still running.
+     */
+    private fun stopService(alert: Pair<Alert, String?>? = null, alertGeneration: Long = 0L) {
+        var teardownGeneration: Long? = null
+        var cancelledPending: Long? = null
+        var broadcastAlertNow = false
+        var settleResidue = false
+        synchronized(lifecycleLock) {
+            if (alert != null) {
+                pendingAlert = PendingAlert(alert.first, alert.second, alertGeneration)
             }
-            return
+            if (alert == null) {
+                // Explicit stop cancels a queued start. This is
+                // generation-scoped: the old boolean stopRequested
+                // let a stop tap during a queued restart be
+                // swallowed when the previous generation had
+                // already set it.
+                pendingStartGeneration?.let { pending ->
+                    cancelledGenerations += pending
+                    cancelledPending = pending
+                    pendingStartGeneration = null
+                }
+                Settings.startedByUser = false
+                RecoveryWatchdog.cancel(Application.application)
+            } else if (pendingStartGeneration == null) {
+                Settings.startedByUser = false
+            }
+            val snapshot = statusSnapshot
+            val active = activeGeneration
+            if (active > 0L && active !in cancelledGenerations &&
+                (snapshot.status == Status.Starting || snapshot.status == Status.Started)
+            ) {
+                cancelledGenerations += active
+                teardownGeneration = active
+            } else if (snapshot.status == Status.Stopped) {
+                // Already settled (revoke after teardown,
+                // duplicate stop, failure after settle): no
+                // teardown body will run to broadcast/clean up.
+                broadcastAlertNow = true
+                settleResidue = true
+            }
+            // Stopping with teardown already queued: the alert
+            // stays parked for teardown to broadcast, and a
+            // cancelled pending start is settled by its queued
+            // body (which publishes Stopped for its generation).
         }
         watchdogJob?.cancel()
-        if (status.value != Status.Started && status.value != Status.Starting) {
-            // Already settled (e.g. revoke landing after
-            // Stopped): the early return used to leave
-            // startedByUser set (recovery would resurrect a
-            // service the user/system stopped) and a residual
-            // TUN fd open (VPN icon outliving the stop).
-            if (status.value == Status.Stopped) settleStoppedResidue()
-            broadcastPendingAlert()
-            return
+        if (cancelledPending != null) {
+            // Foreground state was promoted for the queued
+            // start; the user just cancelled it.
+            notificationClose(cancelledPending!!)
         }
-        stopRequested = true
-        updateStatus(Status.Stopping)
-        // Close the host TUN handle NOW, not after the
-        // startup join / monitor stop in teardown: with the
-        // kernel dup closing in nativeStop right after, the
-        // VPN interface and status-bar icon disappear at
-        // once even mid-speed-test. openTun refuses while
-        // stopRequested, so no new fd can appear behind this.
-        closeVpnFd(serviceGeneration)
-        // Refuse new kernel dials before the TUN fd closes;
-        // routes are confirmed withdrawn only in teardown.
-        reportVpnLifecycle(RustCore.VpnLifecycle.STOPPING, fileDescriptor == null)
-        if (receiverRegistered) {
-            service.unregisterReceiver(receiver)
-            receiverRegistered = false
+        val generation = teardownGeneration
+        if (generation != null) {
+            publishStatus(generation, Status.Stopping)
+            // Close the host TUN handle NOW, not when the
+            // teardown body reaches the front of the queue: the
+            // VPN interface/icon disappear at once even while a
+            // native start is still blocked. openTun refuses for
+            // a cancelled generation, so no new fd can appear
+            // behind this; teardown sweeps once more after the
+            // native call settles.
+            closeVpnFd(generation)
+            // Refuse new kernel dials before routes are
+            // confirmed withdrawn in teardown.
+            reportVpnLifecycle(
+                RustCore.VpnLifecycle.STOPPING, fileDescriptor == null, generation,
+            )
+            // Keep foreground during teardown (stopping text):
+            // removing it while native work is still blocked
+            // invites a screen-off kill mid-teardown, and a
+            // queued start's foreground-service deadline needs
+            // startForeground to have been called.
+            notificationShow(generation, R.string.status_stopping)
+            lifecycleQueue.enqueue { teardown(generation) }
+        } else {
+            if (settleResidue) settleStoppedResidue()
+            if (broadcastAlertNow) broadcastPendingAlert()
         }
-        notification.close()
-        val startupAtStop = startupJob
-        val generationAtStop = serviceGeneration
-        val serverAtStop = if (::commandServer.isInitialized) commandServer else null
-        teardownJob = GlobalScope.launch(Dispatchers.IO) {
-            var forced = false
-            try {
-            // A native core start stuck on downloads must not wedge the
-            // stop path in Stopping forever: give it a bounded join,
-            // then tear down anyway.
-            if (withTimeoutOrNull(STOP_JOIN_TIMEOUT_MS) { startupAtStop?.join() } == null) {
-                forced = true
-                Log.w(TAG, "Startup still running after ${STOP_JOIN_TIMEOUT_MS}ms; forcing teardown")
+    }
+
+    /**
+     * Teardown body for [generation], running on the serial
+     * lifecycle queue after that generation's start/reload
+     * bodies have fully settled. No bounded joins and no forced
+     * Stopped: native close runs to completion before the next
+     * generation may begin.
+     */
+    private suspend fun teardown(generation: Long) {
+        try {
+            closeVpnFd(generation)
+            val server = if (::commandServer.isInitialized && serverGeneration == generation) {
+                commandServer
+            } else {
+                null
             }
-            // Only close the fd if it is still the one this generation
-            // owned: a forced teardown can publish Stopped and a new
-            // start can establish a fresh VPN fd on this same service
-            // object before a late teardown step runs.
-            closeVpnFd(generationAtStop)
-            // Native close BEFORE the network-monitor stop:
-            // monitor stop can burn its full 2s bound, and
-            // every millisecond before nativeStop is time the
-            // kernel TUN dup (and VPN icon) stays alive.
-            if (serverAtStop != null) {
-                // Native close can block behind a stuck start; run it
-                // aside with a bound so Stopped is always reached.
-                // Identity matters: closeService(serverAtStop), never
-                // the mutable commandServer field -- a new generation
-                // may already have replaced it, and closing through
-                // the field would kill the freshly started core.
-                val closing = async(Dispatchers.IO) {
-                    closeService(serverAtStop)
-                    runCatching { serverAtStop.close() }
-                }
-                if (withTimeoutOrNull(STOP_JOIN_TIMEOUT_MS) { closing.await() } == null) {
-                    forced = true
-                    Log.w(TAG, "Core close timed out; continuing teardown")
-                }
-                runCatching { trafficRecorder.stop() }
+            if (server != null) {
+                // Identity matters: close exactly this
+                // generation's server, never a successor's.
+                closeService(server)
+                runCatching { server.close() }
+                    .onFailure { Log.w(TAG, "Command server close failed", it) }
             }
-            // Bounded + best-effort: a wedged monitor must not keep
-            // the service in Stopping (which then blocks every
-            // profile switch with "Wait for the service...").
+            runCatching { trafficRecorder.stop() }
+            // Bounded + best-effort: a wedged monitor must not
+            // keep the service in Stopping forever. The monitor
+            // is not kernel start/stop work; its listener is
+            // unregistered by server.close() above.
             runCatching {
                 if (withTimeoutOrNull(2_000) { DefaultNetworkMonitor.stop() } == null) {
                     Log.w(TAG, "DefaultNetworkMonitor.stop timed out; continuing teardown")
                 }
             }.onFailure { Log.w(TAG, "DefaultNetworkMonitor.stop failed", it) }
-            if (forced && serverAtStop != null) {
-                // Forced teardown published Stopped while native work
-                // may still complete behind it. Once the stuck startup
-                // finally returns, close exactly that server instance
-                // so no orphan core keeps proxying behind a Stopped UI.
-                // A newer generation creates its own CommandServer, so
-                // the identity check cannot hit the live core; the
-                // start path additionally closes its own core when it
-                // notices the stop (see startService).
-                lifecycleTail = GlobalScope.launch(Dispatchers.IO) {
-                    startupAtStop?.join()
-                    if (!::commandServer.isInitialized || commandServer !== serverAtStop || stopRequested) {
-                        Log.w(TAG, "Closing core left behind by forced teardown")
-                        runCatching { serverAtStop.closeService() }
-                        runCatching { serverAtStop.close() }
-                        // The stuck start/reload may have established
-                        // the TUN fd after every teardown sweep ran;
-                        // this is the last closer that can drop the
-                        // host handle (generation-guarded, so a newer
-                        // start's fd is never touched).
-                        closeVpnFd(generationAtStop)
-                        // Only now is it safe to confirm routes
-                        // withdrawn, and only if no newer
-                        // generation has taken over the gate.
-                        if (generationAtStop == serviceGeneration) {
-                            reportVpnLifecycle(RustCore.VpnLifecycle.STOPPED, true)
-                        }
-                    }
-                }
+            val hasPendingStart = synchronized(lifecycleLock) {
+                pendingStartGeneration != null
             }
-            Settings.startedByUser = false
-            runCatching { Settings.dataStore.flush() }.onFailure { Log.e(TAG, "Unable to persist stopped state", it) }
-            } catch (error: Throwable) {
-                // Teardown must always settle: an exception here used
-                // to leave the service in Stopping forever, blocking
-                // every later start/switch until process death.
-                Log.e(TAG, "Teardown failed; settling to Stopped anyway", error)
-            } finally {
-                withContext(Dispatchers.Main) {
-                    // A newer generation may already be Starting on
-                    // this same service object (forced teardown +
-                    // fast restart); only settle/stopSelf for the
-                    // generation this teardown belonged to.
-                    if (generationAtStop == serviceGeneration) {
-                        // Final fd sweep before stopSelf: a start or
-                        // reload racing this teardown can establish
-                        // the TUN fd after the first close above;
-                        // stopSelf alone does not destroy the
-                        // interface while this process holds the fd.
-                        closeVpnFd(generationAtStop)
-                        broadcastPendingAlert()
-                        updateStatus(Status.Stopped)
-                        // TUN fd closed above and core closed:
-                        // routes confirmed withdrawn, direct
-                        // egress allowed again. Forced teardown
-                        // keeps the gate closed until the orphan
-                        // closer above confirms.
-                        if (!forced) {
-                            reportVpnLifecycle(RustCore.VpnLifecycle.STOPPED, true)
+            if (!hasPendingStart) {
+                Settings.startedByUser = false
+            }
+            runCatching { Settings.dataStore.flush() }
+                .onFailure { Log.e(TAG, "Unable to persist stopped state", it) }
+        } catch (error: Throwable) {
+            // Teardown must always settle: an exception here used
+            // to leave the service in Stopping forever, blocking
+            // every later start/switch until process death.
+            Log.e(TAG, "Teardown failed; settling anyway", error)
+        } finally {
+            broadcastPendingAlert()
+            val pending = synchronized(lifecycleLock) {
+                if (activeGeneration == generation && pendingStartGeneration == null) {
+                    activeGeneration = 0L
+                }
+                pendingStartGeneration
+            }
+            if (pending != null) {
+                // A start is queued behind this teardown: do not
+                // publish a fake Stopped in between. Status stays
+                // Stopping(generation) until the queued body
+                // publishes Starting(pending); the kernel gate
+                // stays STOPPING until that body reports STARTING
+                // for its own server.
+                Log.i(TAG, "Teardown of generation $generation done; start $pending queued")
+            } else {
+                closeVpnFd(generation)
+                reportVpnLifecycle(RustCore.VpnLifecycle.STOPPED, true, generation)
+                notificationClose(generation)
+                if (publishStatus(generation, Status.Stopped)) {
+                    withContext(Dispatchers.Main) {
+                        // Recheck pending under the lock: a start
+                        // intent accepted after Stopped published
+                        // must not be stopSelf-ed out from under
+                        // its queued body.
+                        val stillSettled = synchronized(lifecycleLock) {
+                            statusSnapshot == ServiceStatusSnapshot(Status.Stopped, generation) &&
+                                pendingStartGeneration == null
                         }
-                        if (pendingStart) {
-                            // Start queued while Stopping: run it
-                            // now on this instance instead of
-                            // stopSelf + a fresh intent racing
-                            // the orphan closer. The startup
-                            // coroutine joins lifecycleTail first.
-                            pendingStart = false
-                            onStartCommand()
-                        } else {
+                        if (stillSettled) {
+                            unregisterStopReceiver()
                             service.stopSelf()
                         }
-                    } else {
-                        broadcastPendingAlert()
                     }
                 }
             }
+            pruneCancelledGenerations(generation)
         }
-        lifecycleTail = teardownJob
+    }
+
+    /** Drop condemned generations at or below a settled one. */
+    private fun pruneCancelledGenerations(through: Long) {
+        synchronized(lifecycleLock) {
+            cancelledGenerations.removeAll { it <= through && it != activeGeneration }
+        }
     }
 
     private fun closeService(server: CommandServer) {
@@ -806,99 +1023,140 @@ class BoxService(private val service: Service, private val platformInterface: Pl
 
     private suspend fun stopAndAlert(generation: Long, type: Alert, message: String? = null, cause: Throwable? = null) {
         withContext(Dispatchers.Main) {
-            // Do not join teardown here: this can be the startup job that the
-            // stop job must join. Recovery waits for its final Stopped callback.
-            if (generation == serviceGeneration) {
-                // UI alerts are transient. Preserve startup/reload failures
-                // in the Android log, including the gomobile exception.
+            // Do not join teardown here: this can be the startup
+            // body teardown is queued behind. Recovery waits for
+            // the final Stopped callback. Alerts from a
+            // generation that is no longer active/pending are
+            // stale and must not stop or alert over a newer one.
+            val relevant = synchronized(lifecycleLock) {
+                generation == activeGeneration || generation == pendingStartGeneration
+            }
+            if (relevant) {
+                // UI alerts are transient. Preserve startup/reload
+                // failures in the Android log, including the
+                // gomobile exception.
                 if (cause != null) Log.e(TAG, "Service $type failed", cause)
-                stopService(type to message)
+                stopService(type to message, generation)
+            } else {
+                Log.w(TAG, "Dropping stale alert $type from generation $generation")
             }
         }
     }
 
+    /**
+     * Main-thread start intent. Accepted intents get the next
+     * generation immediately, but the generation only begins --
+     * publishing Starting, reporting the kernel lifecycle,
+     * creating its command server -- when its body reaches the
+     * front of the serial queue. While a teardown is running
+     * the status therefore stays Stopping(old generation) and
+     * duplicate intents (recovery alarm, tile + widget, boot)
+     * coalesce into the one queued start instead of racing it.
+     */
     @OptIn(DelicateCoroutinesApi::class)
-    @Suppress("SameReturnValue")
     internal fun onStartCommand(): Int {
-        if (status.value == Status.Stopping) {
-            // Queue instead of dropping: teardown runs this
-            // start once Stopped settles (see stopService).
-            pendingStart = true
-            return Service.START_STICKY
-        }
-        if (status.value != Status.Stopped) return Service.START_STICKY
-        val generation = ++serviceGeneration
-        // stopRequested is reset in the startup coroutine
-        // AFTER joining the previous generation's tail:
-        // resetting it here let a stopped generation's late
-        // openTun establish behind the new start.
-        activeService = this
-        updateStatus(Status.Starting)
-        // First start: no TUN routes yet (providers download
-        // before establish), so STARTING + withdrawn dials
-        // direct; openTun flips to RUNNING. Proxy mode has no
-        // capturing routes at all.
-        if (service is VPNService) {
-            reportVpnLifecycle(RustCore.VpnLifecycle.STARTING, fileDescriptor == null)
-        } else {
-            reportVpnLifecycle(RustCore.VpnLifecycle.STOPPED, true)
-        }
-        notification.show(lastProfileName, R.string.status_starting)
-
-        if (!receiverRegistered) {
-            ContextCompat.registerReceiver(
-                service,
-                receiver,
-                IntentFilter().apply {
-                    addAction(Action.SERVICE_CLOSE)
-                    addAction(PowerManager.ACTION_DEVICE_IDLE_MODE_CHANGED)
-                },
-                ContextCompat.RECEIVER_NOT_EXPORTED,
-            )
-            receiverRegistered = true
-        }
-
-        startStage = "初始化内核"
-        val previousTail = lifecycleTail
-        val stopWasRequested = stopRequested
-        startupJob = GlobalScope.launch(Dispatchers.IO) {
-            // Serialize generations: wait (bounded) for the
-            // previous startup/teardown/orphan-closer to
-            // finish before touching the kernel. A restart
-            // racing a forced teardown otherwise hit the old
-            // generation's startLock / live VPN interface and
-            // failed openTun (code 1, fd -1).
-            if (previousTail != null && previousTail.isActive) {
-                startStage = "等待上一代服务停止完成"
-                if (withTimeoutOrNull(LIFECYCLE_JOIN_TIMEOUT_MS) { previousTail.join() } == null) {
-                    Log.w(TAG, "Previous generation still busy after ${LIFECYCLE_JOIN_TIMEOUT_MS}ms; starting anyway")
+        hostedInThisProcess = true
+        var queuedGeneration: Long? = null
+        var alreadyRunning = false
+        synchronized(lifecycleLock) {
+            val snapshot = statusSnapshot
+            when {
+                pendingStartGeneration != null -> alreadyRunning = true
+                (snapshot.status == Status.Starting || snapshot.status == Status.Started) &&
+                    activeGeneration !in cancelledGenerations -> alreadyRunning = true
+                else -> {
+                    val generation = ++generationCounter
+                    pendingStartGeneration = generation
+                    queuedGeneration = generation
                 }
             }
-            if (generation != serviceGeneration) return@launch
-            if (stopRequested && !stopWasRequested) {
-                // User stopped this generation while it waited
-                // for the previous one; teardown settles it.
-                return@launch
-            }
-            // State reset only now: until here openTun still
-            // refuses for the stopped generation.
-            stopRequested = false
-            Settings.startedByUser = true
-            try {
-                Application.application.setupLibbox()
-                startCommandServer()
-            } catch (e: Throwable) {
-                stopAndAlert(generation, Alert.StartCommandServer, e.message ?: e.toString(), e as? Exception)
-                return@launch
-            }
-            startService(generation)
         }
-        lifecycleTail = startupJob
+        if (alreadyRunning) return Service.START_STICKY
+        val generation = queuedGeneration ?: return Service.START_STICKY
+        activeService = this
+        // The intent is the user's (or recovery's) wish to be
+        // running; record it now so a process kill while queued
+        // still recovers. An explicit stop clears it and cancels
+        // this generation, so it cannot resurrect a manual stop.
+        Settings.startedByUser = true
+        // Keep the stop receiver registered while queued: the
+        // old code unregistered it at stop intent, so a stop tap
+        // during a queued restart was never delivered and the
+        // restart resurrected after a manual stop.
+        registerStopReceiver()
+        // Satisfy the foreground-service deadline for this
+        // intent even if execution queues behind a teardown.
+        // Status/kernel lifecycle still only move when the body
+        // begins; the notification shows stopping while an old
+        // generation is still tearing down.
+        val stopping = currentSnapshot.status == Status.Stopping
+        notificationShow(
+            generation,
+            if (stopping) R.string.status_stopping else R.string.status_starting,
+        )
+        if (stopping) {
+            Log.i(TAG, "Start generation $generation queued behind teardown")
+        }
+        lifecycleQueue.enqueue { executeStart(generation) }
+        return Service.START_STICKY
+    }
+
+    /**
+     * Start body for [generation] on the serial queue: every
+     * older generation's start/teardown/reload has settled by
+     * the time this runs, so touching the kernel here cannot
+     * race a previous stop's tail.
+     */
+    private suspend fun executeStart(generation: Long) {
+        val cancelled = synchronized(lifecycleLock) {
+            if (generation in cancelledGenerations || pendingStartGeneration != generation) {
+                if (pendingStartGeneration == generation) pendingStartGeneration = null
+                true
+            } else {
+                pendingStartGeneration = null
+                activeGeneration = generation
+                false
+            }
+        }
+        if (cancelled) {
+            // Cancelled while queued (explicit stop). Settle
+            // this generation as Stopped so status generation
+            // advances past it and no late callback from it can
+            // publish; if a newer generation already published,
+            // publishStatus drops this as stale.
+            Log.i(TAG, "Queued start generation $generation cancelled before execution")
+            Settings.startedByUser = false
+            broadcastPendingAlert()
+            if (publishStatus(generation, Status.Stopped)) {
+                reportVpnLifecycle(RustCore.VpnLifecycle.STOPPED, true, generation)
+                notificationClose(generation)
+                withContext(Dispatchers.Main) {
+                    val stillSettled = synchronized(lifecycleLock) {
+                        statusSnapshot == ServiceStatusSnapshot(Status.Stopped, generation) &&
+                            pendingStartGeneration == null
+                    }
+                    if (stillSettled) {
+                        unregisterStopReceiver()
+                        service.stopSelf()
+                    }
+                }
+            }
+            pruneCancelledGenerations(generation)
+            return
+        }
+        activeService = this
+        startStage = "初始化内核"
+        publishStatus(generation, Status.Starting)
+        withContext(Dispatchers.Main) {
+            notificationShow(generation, R.string.status_starting)
+            registerStopReceiver()
+        }
         watchdogJob?.cancel()
         watchdogJob = GlobalScope.launch(Dispatchers.IO) {
             delay(START_TIMEOUT_MS)
-            if (generation == serviceGeneration && !stopRequested &&
-                lastStatus == Status.Starting
+            val snapshot = currentSnapshot
+            if (snapshot == ServiceStatusSnapshot(Status.Starting, generation) &&
+                !isGenerationCancelled(generation)
             ) {
                 Log.e(TAG, "Start timed out at stage: $startStage")
                 stopAndAlert(
@@ -908,7 +1166,30 @@ class BoxService(private val service: Service, private val platformInterface: Pl
                 )
             }
         }
-        return Service.START_STICKY
+        try {
+            Application.application.setupLibbox()
+            startCommandServer(generation)
+        } catch (e: Throwable) {
+            stopAndAlert(generation, Alert.StartCommandServer, e.message ?: e.toString(), e as? Exception)
+            return
+        }
+        // Kernel lifecycle is reported only now: this generation
+        // is executing, its own command server is the active
+        // one, and the previous generation has fully settled.
+        // Reporting STARTING at intent time (the old behaviour)
+        // landed on the old generation's handle/globals while
+        // its teardown was still running. First start has no TUN
+        // routes yet (providers download before establish), so
+        // STARTING + withdrawn dials direct; openTun flips to
+        // RUNNING. Proxy mode has no capturing routes at all.
+        if (service is VPNService) {
+            reportVpnLifecycle(
+                RustCore.VpnLifecycle.STARTING, fileDescriptor == null, generation,
+            )
+        } else {
+            reportVpnLifecycle(RustCore.VpnLifecycle.STOPPED, true, generation)
+        }
+        startService(generation)
     }
 
     internal fun onBind(): IBinder = binder
@@ -921,24 +1202,41 @@ class BoxService(private val service: Service, private val platformInterface: Pl
      * it instead of leaving a fake-alive VPN icon behind.
      */
     internal fun onTaskRemoved() {
-        Log.w(TAG, "onTaskRemoved status=$lastStatus startedByUser=${Settings.startedByUser}")
-        if (Settings.startedByUser && lastStatus == Status.Stopped) {
+        val snapshot = currentSnapshot
+        Log.w(TAG, "onTaskRemoved status=$snapshot startedByUser=${Settings.startedByUser}")
+        // Stopping with startedByUser still set means teardown
+        // was not a manual stop (revoke/system): queue the
+        // recovery start behind it instead of waiting for a
+        // later foreground/alarm. A manual stop cleared
+        // startedByUser at intent time, so this cannot
+        // resurrect it; duplicate intents coalesce in
+        // onStartCommand.
+        if (Settings.startedByUser &&
+            (snapshot.status == Status.Stopped || snapshot.status == Status.Stopping)
+        ) {
             start()
         }
     }
 
     internal fun onDestroy() {
-        // If the system destroys the service without the teardown
-        // job running (revoke/kill), the VPN fd must still close or
+        // If the system destroys the service without teardown
+        // settling (revoke/kill), the VPN fd must still close or
         // the interface and status-bar icon outlive the service.
         closeVpnFd()
         if (activeService === this) {
-            reportVpnLifecycle(RustCore.VpnLifecycle.STOPPED, true)
-            // Destroyed without teardown settling Stopped (revoke /
-            // system kill): currentStatus falls back to Stopped once
-            // activeService clears below, so push that to the widget
-            // instead of leaving it showing Started.
-            ServiceWidgetProvider.refreshAll(Application.application, Status.Stopped)
+            val snapshot = currentSnapshot
+            if (snapshot.status != Status.Stopped && !lifecycleQueue.isBusy) {
+                // Destroyed without teardown settling Stopped and
+                // no queued body will publish it: settle the
+                // snapshot (widget/tile/binder converge via
+                // publishStatus) and confirm routes withdrawn.
+                // If lifecycle work is still queued, that body
+                // owns the settle and must not be pre-empted.
+                reportVpnLifecycle(
+                    RustCore.VpnLifecycle.STOPPED, true, snapshot.generation,
+                )
+                publishStatus(snapshot.generation, Status.Stopped)
+            }
         }
         // Final flush; the pending batch is bounded by the flush interval.
         runCatching { trafficRecorder.stop() }
@@ -950,6 +1248,7 @@ class BoxService(private val service: Service, private val platformInterface: Pl
         if (::commandServer.isInitialized && dashboardServer === commandServer) {
             dashboardServer = null
         }
+        unregisterStopReceiver()
         idleModeUpdates.cancel()
         idleModeScope.cancel()
         binder.close()
@@ -959,7 +1258,10 @@ class BoxService(private val service: Service, private val platformInterface: Pl
         // Routes are being torn down by the system but not yet
         // confirmed withdrawn: fail closed until teardown
         // closes the fd and reports STOPPED + withdrawn.
-        reportVpnLifecycle(RustCore.VpnLifecycle.REVOKED, false)
+        val generation = activeGenerationValue()
+        if (generation > 0L) {
+            reportVpnLifecycle(RustCore.VpnLifecycle.REVOKED, false, generation)
+        }
         stopService()
     }
 

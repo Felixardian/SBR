@@ -113,8 +113,22 @@ internal object RustCore {
      * without the symbol logs loudly (gate unavailable, legacy
      * protect behaviour) instead of crashing the service.
      */
-    fun reportVpnLifecycle(state: Int, routesWithdrawn: Boolean) {
-        val handle = activeServer?.handle ?: 0L
+    /**
+     * Report for one generation's server. A report from an older
+     * generation must never land on a newer generation's kernel
+     * globals (the restart-no-network race): if a different
+     * server is now active, the report is stale and dropped.
+     * When no server is active (teardown already destroyed the
+     * handle), the report goes to the global gate with handle 0
+     * so routes-withdrawn is still confirmed.
+     */
+    fun reportVpnLifecycle(state: Int, routesWithdrawn: Boolean, server: CommandServer? = null) {
+        val active = activeServer
+        if (server != null && active != null && active !== server) {
+            Log.w(TAG, "Dropping stale VPN lifecycle report state=$state for superseded server")
+            return
+        }
+        val handle = (server ?: active)?.handle ?: 0L
         runCatching {
             SingBoxNative.nativeSetVpnLifecycle(handle, state, routesWithdrawn)
         }.onFailure {

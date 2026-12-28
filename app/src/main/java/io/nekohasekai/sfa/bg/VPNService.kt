@@ -63,12 +63,19 @@ class VPNService :
         // VPN interface behind teardown: nobody would close that
         // fd and the VPN icon would outlive the stop. Failing the
         // callback fails that start, which is already being torn
-        // down. (Reload's serviceStop callback does not set
-        // stopRequested, so normal reload re-entry is unaffected.)
-        if (service.isStopRequested) {
-            Log.w(TAG, "openTun refused: service is stopping")
+        // down. The check is generation-scoped: only the active,
+        // uncancelled generation that entered the native
+        // start/reload may establish, so a stopped generation's
+        // late callback cannot hijack a newer generation's TUN.
+        val tunGeneration = service.tunGenerationIfAllowed()
+        if (tunGeneration < 0L) {
+            Log.w(TAG, "openTun refused: ${service.tunOpenRefusal()}")
             error("android: service is stopping")
         }
+        // Server owning this generation, for scoped lifecycle
+        // reports below: a stale report must not land on a newer
+        // generation's kernel globals.
+        val tunServer = RustCore.activeServer
         if (prepare(this) != null) {
             Log.w(TAG, "openTun refused: missing vpn permission")
             error("android: missing vpn permission")
@@ -226,7 +233,14 @@ class VPNService :
         if (service.closeVpnFd()) {
             // Previous routes withdrawn; until the new
             // interface establishes, egress is not captured.
-            RustCore.reportVpnLifecycle(RustCore.VpnLifecycle.STARTING, true)
+            // Same generation only (reload re-entry): re-check
+            // before reporting so a stop landing in between is
+            // not overwritten back to STARTING.
+            if (service.tunGenerationIfAllowed() == tunGeneration) {
+                RustCore.reportVpnLifecycle(
+                    RustCore.VpnLifecycle.STARTING, true, tunServer,
+                )
+            }
         }
         // establish() returns null transiently while the
         // previous generation's interface is still being
@@ -236,7 +250,9 @@ class VPNService :
         // stop landing during the retry still refuses.
         var pfd = builder.establish()
         var establishAttempt = 0
-        while (pfd == null && establishAttempt < 10 && !service.isStopRequested) {
+        while (pfd == null && establishAttempt < 10 &&
+            service.tunGenerationIfAllowed() == tunGeneration
+        ) {
             establishAttempt++
             Log.w(TAG, "openTun establish returned null, retry $establishAttempt")
             Thread.sleep(200)
@@ -246,14 +262,27 @@ class VPNService :
             Log.e(TAG, "openTun establish failed after $establishAttempt retries")
             error("android: the application is not prepared or is revoked")
         }
-        service.adoptVpnFd(pfd)
+        if (!service.adoptVpnFd(pfd)) {
+            // Generation condemned while establish() ran; the
+            // fd is already closed by adoptVpnFd.
+            Log.w(TAG, "openTun fd refused: generation $tunGeneration no longer active")
+            error("android: service is stopping")
+        }
         // Routes now capture egress: every kernel socket must
         // protect() successfully before connect/send, or the
         // dial is blocked (R5 fail-closed). Reported here,
         // inside the openTun callback, before the kernel
         // resumes dialling; the native call takes no service
         // lock, so this cannot deadlock against nativeStart.
-        RustCore.reportVpnLifecycle(RustCore.VpnLifecycle.RUNNING, false)
+        // Generation re-checked: a stop landing during
+        // establish() already reported STOPPING and must not be
+        // overwritten back to RUNNING; teardown's fd sweep
+        // closes this interface.
+        if (service.tunGenerationIfAllowed() == tunGeneration) {
+            RustCore.reportVpnLifecycle(
+                RustCore.VpnLifecycle.RUNNING, false, tunServer,
+            )
+        }
         // Hand the pfd's own fd number to the kernel WITHOUT
         // dup+detach: packet_channel_from_fd dups it again inside
         // the kernel and owns only that dup, assuming the host

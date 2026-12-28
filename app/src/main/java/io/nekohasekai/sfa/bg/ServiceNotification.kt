@@ -14,14 +14,12 @@ import android.util.Log
 import androidx.annotation.StringRes
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
-import androidx.lifecycle.MutableLiveData
 import io.nekohasekai.libbox.Libbox
 import io.nekohasekai.libbox.StatusMessage
 import io.nekohasekai.sfa.Application
 import com.sbr.box.R
 import io.nekohasekai.sfa.ui.MainActivity
 import io.nekohasekai.sfa.constant.Action
-import io.nekohasekai.sfa.constant.Status
 import io.nekohasekai.sfa.database.Settings
 import io.nekohasekai.sfa.utils.CommandClient
 import kotlinx.coroutines.DelicateCoroutinesApi
@@ -29,7 +27,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.GlobalScope
 import kotlinx.coroutines.withContext
 
-class ServiceNotification(private val status: MutableLiveData<Status>, private val service: Service) :
+class ServiceNotification(private val service: Service) :
     BroadcastReceiver(),
     CommandClient.Handler {
     companion object {

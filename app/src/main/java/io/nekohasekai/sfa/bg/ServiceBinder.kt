@@ -7,7 +7,7 @@ import io.nekohasekai.sfa.aidl.IService
 import io.nekohasekai.sfa.aidl.IServiceCallback
 import io.nekohasekai.sfa.constant.Status
 
-class ServiceBinder(private val status: MutableLiveData<Status>) : IService.Stub() {
+class ServiceBinder(private val status: MutableLiveData<ServiceStatusSnapshot>) : IService.Stub() {
     private val callbacks = RemoteCallbackList<IServiceCallback>()
     private val eventExecutor = java.util.concurrent.Executors.newSingleThreadExecutor { runnable ->
         Thread(runnable, "core-ipc-events").apply { isDaemon = true }
@@ -21,9 +21,9 @@ class ServiceBinder(private val status: MutableLiveData<Status>) : IService.Stub
         CoreIpcServer.attach { eventJson ->
             broadcast { callback -> callback.onCoreEvent(eventJson) }
         }
-        status.observeForever {
+        status.observeForever { snapshot ->
             broadcast { callback ->
-                callback.onServiceStatusChanged(it.ordinal)
+                callback.onServiceStatusChanged(snapshot.status.ordinal)
             }
         }
     }
@@ -47,7 +47,7 @@ class ServiceBinder(private val status: MutableLiveData<Status>) : IService.Stub
         }
     }
 
-    override fun getStatus(): Int = (status.value ?: Status.Stopped).ordinal
+    override fun getStatus(): Int = BoxService.currentStatus.ordinal
 
     override fun registerCallback(callback: IServiceCallback) {
         callbacks.register(callback)

@@ -36,6 +36,9 @@ internal object CoreStateMirror {
 
     @Volatile var status: Status = Status.Stopped
         private set
+    /** Generation owning [status] in the :core process; -1 = unknown/dead. */
+    @Volatile var statusGeneration: Long = -1L
+        private set
     @Volatile var foregroundPromoted: Boolean = false
         private set
     @Volatile var foregroundError: String? = null
@@ -107,6 +110,7 @@ internal object CoreStateMirror {
 
     fun apply(state: JSONObject, keepDashboard: Boolean = false) {
         status = Status.values().getOrElse(state.optInt("status", 0)) { Status.Stopped }
+        statusGeneration = state.optLong("statusGeneration", -1L)
         foregroundPromoted = state.optBoolean("foregroundPromoted", false)
         foregroundError = state.optString("foregroundError").takeIf { it.isNotEmpty() }
         hasLiveTunFd = state.optBoolean("hasLiveTunFd", false)
@@ -131,6 +135,7 @@ internal object CoreStateMirror {
     fun markCoreDead() {
         if (isCoreProcess) return
         status = Status.Stopped
+        statusGeneration = -1L
         foregroundPromoted = false
         hasLiveTunFd = false
         isApplyingProfile = false
