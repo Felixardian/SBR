@@ -30,6 +30,24 @@ object DefaultNetworkMonitor {
     // network switches stopped being reported and the
     // kernel's network_type froze until restart.
     private var currentListener: InterfaceUpdateListener? = null
+    // Stable identity ids per Android Network. Network.getNetId
+    // is a hidden API, so assign our own ids keyed by Network
+    // equality (which is netId-based): the same underlying
+    // network keeps its id across callback instances, a roam /
+    // reconnect gets a new one. Capped: only current vs
+    // previous identity matters, and an evicted network that
+    // returns simply gets a fresh id (one extra reset).
+    private val networkIds = LinkedHashMap<Network, Long>()
+    private var nextNetworkId = 1L
+
+    private fun networkIdOf(network: Network): Long = synchronized(access) {
+        val id = networkIds.getOrPut(network) { nextNetworkId++ }
+        while (networkIds.size > 16) {
+            val eldest = networkIds.keys.firstOrNull { it != network } ?: break
+            networkIds.remove(eldest)
+        }
+        id
+    }
     @Volatile internal var networkState: DefaultNetworkListener.NetworkState? = null
         private set
     val defaultNetwork: Network? get() = networkState?.network
@@ -58,7 +76,7 @@ object DefaultNetworkMonitor {
         val expensive = state.capabilities
             ?.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED) == false
         val sequence = synchronized(access) { monitor?.lastSequence ?: 0L }
-        return DefaultInterfaceSnapshot(name, index, expensive, state.network.netId.toLong(), sequence)
+        return DefaultInterfaceSnapshot(name, index, expensive, networkIdOf(state.network), sequence)
     }
 
     suspend fun start() = lifecycle.withLock {
@@ -250,7 +268,7 @@ object DefaultNetworkMonitor {
         if (networkInterface.index <= 0) return null
         val expensive = state.capabilities
             ?.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED) == false
-        return DefaultInterface(name, networkInterface.index, state.network.netId.toLong(), expensive)
+        return DefaultInterface(name, networkInterface.index, networkIdOf(state.network), expensive)
     }
 
     // Readiness only needs a named interface: the listener request
