@@ -168,7 +168,7 @@ class EmulatorInteropReceiver : BroadcastReceiver() {
             connection = ServiceConnection(
                 context.applicationContext,
                 object : ServiceConnection.Callback {
-                    override fun onServiceStatusChanged(status: Status) {}
+                    override fun onServiceStatusChanged(status: Status, generation: Long) {}
                 },
             ).also { it.connect() }
         }
