@@ -300,6 +300,19 @@ object SingBoxNative {
         callVoid("service.setWorkingDirectory", serviceParams(handle).put("directory", directory))
 
     /**
+     * Reset kernel network bindings after the underlying
+     * network identity changed under an unchanged interface
+     * name/type (Wi-Fi roam, cellular reconnect): the
+     * interface update alone looks like a duplicate to the
+     * kernel, so stale sockets/DNS bindings survive without
+     * this. Hub method `service.resetNetwork` (kernel side
+     * added in parallel; on an older kernel this errors and
+     * the caller retries bounded, then logs).
+     */
+    fun nativeResetNetwork(handle: Long) =
+        callVoid("service.resetNetwork", serviceParams(handle))
+
+    /**
      * R5 fail-closed protect gate: report VPN lifecycle to the
      * kernel. state: 1 starting, 2 running, 3 stopping,
      * 4 stopped, 5 revoked. routesWithdrawn confirms VPN

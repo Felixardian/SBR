@@ -75,7 +75,10 @@ interface PlatformInterfaceWrapper : PlatformInterface {
     }
 
     override fun closeDefaultInterfaceMonitor(listener: InterfaceUpdateListener) {
-        DefaultNetworkMonitor.setListener(null)
+        // Identity-guarded: a previous generation closing late
+        // must not detach the live listener (switches would
+        // stop being reported and network_type would freeze).
+        DefaultNetworkMonitor.clearListener(listener)
     }
 
     override fun getInterfaces(): NetworkInterfaceIterator {

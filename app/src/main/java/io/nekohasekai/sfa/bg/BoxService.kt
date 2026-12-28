@@ -586,6 +586,27 @@ class BoxService(private val service: Service, private val platformInterface: Pl
         binder.broadcast { callback -> callback.onServiceAlert(alert.first.ordinal, alert.second) }
     }
 
+    /**
+     * Safe residue cleanup for a stop that lands after the
+     * service already settled Stopped (revoke after teardown,
+     * duplicate stop): clear the user-started flag so
+     * recovery does not resurrect it, and close a residual
+     * TUN fd so the VPN interface/icon cannot outlive the
+     * stop. Only called with status Stopped on the main
+     * thread, so no live generation owns the fd; a stuck
+     * orphan start adopting one afterwards is still swept by
+     * the orphan closer's generation-guarded close, which
+     * this does not disturb. A queued pendingStart restart
+     * re-sets startedByUser in its startup coroutine.
+     */
+    private fun settleStoppedResidue() {
+        Settings.startedByUser = false
+        if (closeVpnFd()) {
+            Log.w(TAG, "Closed residual VPN fd on settled stop")
+            reportVpnLifecycle(RustCore.VpnLifecycle.STOPPED, true)
+        }
+    }
+
     @OptIn(DelicateCoroutinesApi::class)
     // Main-thread entry shared by explicit stops and startup/reload errors.
     // Only this job may tear down the current instance. In particular, an RPC
@@ -602,11 +623,25 @@ class BoxService(private val service: Service, private val platformInterface: Pl
         // generation must not cancel the user's queued restart.
         if (alert == null) pendingStart = false
         if (stopRequested) {
-            if (teardownJob?.isActive != true) broadcastPendingAlert()
+            if (teardownJob?.isActive != true) {
+                // No teardown running to broadcast or clean up:
+                // do not park the alert forever, and settle any
+                // residue if the service already reached
+                // Stopped. A newer generation already Starting
+                // owns its fd/state; leave those to its paths.
+                broadcastPendingAlert()
+                if (status.value == Status.Stopped) settleStoppedResidue()
+            }
             return
         }
         watchdogJob?.cancel()
         if (status.value != Status.Started && status.value != Status.Starting) {
+            // Already settled (e.g. revoke landing after
+            // Stopped): the early return used to leave
+            // startedByUser set (recovery would resurrect a
+            // service the user/system stopped) and a residual
+            // TUN fd open (VPN icon outliving the stop).
+            if (status.value == Status.Stopped) settleStoppedResidue()
             broadcastPendingAlert()
             return
         }
