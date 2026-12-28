@@ -113,8 +113,8 @@ class ServiceWidgetProvider : AppWidgetProvider() {
             connection = ServiceConnection(
                 context.applicationContext,
                 object : ServiceConnection.Callback {
-                    override fun onServiceStatusChanged(status: Status) {
-                        refreshAll(context, optimisticStatus = status)
+                    override fun onServiceStatusChanged(status: Status, generation: Long) {
+                        refreshAll(context, optimisticStatus = status, generation = generation)
                     }
                 },
             ).also { it.connect() }
@@ -189,8 +189,17 @@ class ServiceWidgetProvider : AppWidgetProvider() {
                 }
             }
 
-            // 启动中/停止中：忽略点击，只同步一次真实状态。
-            Status.Starting, Status.Stopping -> {
+            // 停止中：把启动排进核心队列，旧代际完全停稳后自动
+            // 开始，而不是丢弃这次点击。
+            Status.Stopping -> {
+                BoxService.start()
+                refreshAll(context)
+                pollUntilSettled(context)
+                pendingResult.finish()
+            }
+
+            // 启动中：忽略点击，只同步一次真实状态。
+            Status.Starting -> {
                 refreshAll(context)
                 pendingResult.finish()
             }

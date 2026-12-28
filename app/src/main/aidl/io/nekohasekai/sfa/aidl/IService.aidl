@@ -5,6 +5,14 @@ import io.nekohasekai.sfa.aidl.IServiceCallback;
 
 interface IService {
   int getStatus();
+  // Atomic status+generation snapshot packed as
+  // (generation << 2) | statusOrdinal. Generation grows
+  // monotonically for the life of the :core process; readers
+  // drop anything older than the newest generation they have
+  // seen, so late callbacks from a stopped generation cannot
+  // overwrite a newer generation's state. A fresh binder
+  // connection (new :core process) resets that baseline.
+  long getStatusSnapshot();
   void registerCallback(in IServiceCallback callback);
   oneway void unregisterCallback(in IServiceCallback callback);
   // Core IPC (process separation): request is a small JSON

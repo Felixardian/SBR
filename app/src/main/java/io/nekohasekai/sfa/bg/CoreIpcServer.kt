@@ -257,6 +257,7 @@ internal object CoreIpcServer {
         val dashboard = BoxService.dashboardConfig.value
         return JSONObject()
             .put("status", BoxService.currentStatus.ordinal)
+            .put("statusGeneration", BoxService.currentGeneration)
             .put("foregroundPromoted", BoxService.foregroundPromoted)
             .put("foregroundError", BoxService.foregroundError ?: JSONObject.NULL)
             .put("hasLiveTunFd", BoxService.hasLiveTunFd)

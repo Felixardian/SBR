@@ -28,6 +28,9 @@ object CoreIpcClient {
 
     val isBound: Boolean get() = service != null
 
+    /** Identity of the currently bound core, for stale-reply checks. */
+    val boundService: Any? get() = service
+
     fun publish(binder: IService?) {
         service = binder
     }

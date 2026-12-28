@@ -23,7 +23,7 @@ class ServiceBinder(private val status: MutableLiveData<ServiceStatusSnapshot>) 
         }
         status.observeForever { snapshot ->
             broadcast { callback ->
-                callback.onServiceStatusChanged(snapshot.status.ordinal)
+                callback.onServiceStatusChanged(snapshot.status.ordinal, snapshot.generation)
             }
         }
     }
@@ -48,6 +48,11 @@ class ServiceBinder(private val status: MutableLiveData<ServiceStatusSnapshot>) 
     }
 
     override fun getStatus(): Int = BoxService.currentStatus.ordinal
+
+    override fun getStatusSnapshot(): Long {
+        val snapshot = BoxService.currentSnapshot
+        return (snapshot.generation shl 2) or snapshot.status.ordinal.toLong()
+    }
 
     override fun registerCallback(callback: IServiceCallback) {
         callbacks.register(callback)

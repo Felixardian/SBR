@@ -67,6 +67,9 @@ internal object CoreStateMirror {
     fun refreshBlocking(): Boolean {
         if (isCoreProcess) return true
         if (!CoreIpcClient.isBound) return false
+        // A reply from a core process that has since died/been
+        // replaced must not overwrite the new process's state.
+        val boundAtStart = CoreIpcClient.boundService
         return runCatching {
             // Pick up core-process settings writes (startedByUser).
             runCatching {
@@ -81,6 +84,9 @@ internal object CoreStateMirror {
                 "serviceState",
                 JSONObject().put("includeContent", false),
             )
+            check(CoreIpcClient.boundService === boundAtStart) {
+                "core process changed during serviceState refresh"
+            }
             val current = _dashboard.value
             val generation = light.optLong("dashboardGeneration", 0L)
             val profileId = light.optLong("dashboardProfileId", -1L)
@@ -109,8 +115,25 @@ internal object CoreStateMirror {
     }
 
     fun apply(state: JSONObject, keepDashboard: Boolean = false) {
-        status = Status.values().getOrElse(state.optInt("status", 0)) { Status.Stopped }
-        statusGeneration = state.optLong("statusGeneration", -1L)
+        val nextStatus = Status.values().getOrElse(state.optInt("status", 0)) { Status.Stopped }
+        val nextGeneration = state.optLong("statusGeneration", -1L)
+        // Concurrent refreshes can complete out of order: a
+        // snapshot read before a transition must not overwrite
+        // the newer state a status callback already delivered.
+        // Generation -1 (unknown) always applies; the mirror
+        // baseline resets to -1 when :core dies, so a restarted
+        // process's generation 1 is accepted.
+        if (nextGeneration >= 0L && statusGeneration >= 0L &&
+            !acceptsStatus(
+                ServiceStatusSnapshot(status, statusGeneration),
+                ServiceStatusSnapshot(nextStatus, nextGeneration),
+            )
+        ) {
+            Log.w(TAG, "Dropping stale serviceState $nextStatus gen=$nextGeneration over $status gen=$statusGeneration")
+            return
+        }
+        status = nextStatus
+        statusGeneration = nextGeneration
         foregroundPromoted = state.optBoolean("foregroundPromoted", false)
         foregroundError = state.optString("foregroundError").takeIf { it.isNotEmpty() }
         hasLiveTunFd = state.optBoolean("hasLiveTunFd", false)
@@ -143,9 +166,19 @@ internal object CoreStateMirror {
         _dashboard.value = null
     }
 
-    fun onStatusChanged(newStatus: Status) {
+    fun onStatusChanged(newStatus: Status, generation: Long) {
         if (isCoreProcess) return
+        if (generation >= 0L && statusGeneration >= 0L &&
+            !acceptsStatus(
+                ServiceStatusSnapshot(status, statusGeneration),
+                ServiceStatusSnapshot(newStatus, generation),
+            )
+        ) {
+            Log.w(TAG, "Dropping stale status callback $newStatus gen=$generation over $status gen=$statusGeneration")
+            return
+        }
         status = newStatus
+        if (generation >= 0L) statusGeneration = generation
         refreshAsync()
     }
 

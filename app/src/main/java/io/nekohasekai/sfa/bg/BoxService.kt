@@ -766,7 +766,7 @@ class BoxService(private val service: Service, private val platformInterface: Pl
         // teardown was queued, and its callbacks are dead.
         val target = activeService ?: this
         target.binder.broadcast { callback ->
-            callback.onServiceAlert(alert.alert.ordinal, alert.message)
+            callback.onServiceAlert(alert.alert.ordinal, alert.message, alert.generation)
         }
     }
 

@@ -43,6 +43,30 @@ class ServiceConnection(private val context: Context, callback: Callback, privat
 
     val status get() = service?.status?.let { Status.values()[it] } ?: Status.Stopped
 
+    /** Generation owning [status] in :core, or -1 when unbound. */
+    val statusGeneration: Long
+        get() = service?.let {
+            runCatching { it.statusSnapshot shr 2 }.getOrDefault(-1L)
+        } ?: -1L
+
+    // Newest generation delivered to the callback on this
+    // connection. Status/alert callbacks from older generations
+    // (late teardown, stale binder queue) are dropped here so
+    // every consumer -- UI switch, tile, widget, shortcut --
+    // converges on the same generation. Reset on each new
+    // binder connection: a restarted :core process restarts
+    // its generation counter, and its fresh state must not be
+    // dropped as stale.
+    @Volatile private var lastDeliveredGeneration = -1L
+
+    private fun acceptGeneration(generation: Long): Boolean {
+        synchronized(this) {
+            if (generation < lastDeliveredGeneration) return false
+            lastDeliveredGeneration = generation
+            return true
+        }
+    }
+
     fun connect() {
         connectJob?.cancel()
         connectJob = scope.launch {
@@ -87,6 +111,10 @@ class ServiceConnection(private val context: Context, callback: Callback, privat
 
     override fun onServiceConnected(name: ComponentName, binder: IBinder) {
         intentionalDisconnect = false
+        // New binder = possibly a new :core process with a
+        // restarted generation counter; reset the baseline
+        // before the initial status delivery below.
+        synchronized(this) { lastDeliveredGeneration = -1L }
         val service = IService.Stub.asInterface(binder)
         this.service = service
         rawBinder = binder
@@ -105,7 +133,10 @@ class ServiceConnection(private val context: Context, callback: Callback, privat
         CoreStateMirror.refreshAsync()
         try {
             if (register) service.registerCallback(callback)
-            callback.onServiceStatusChanged(service.status)
+            val packed = service.statusSnapshot
+            callback.onServiceStatusChanged(
+                (packed and 3L).toInt(), packed shr 2,
+            )
         } catch (e: RemoteException) {
             Log.e(TAG, "initialize service connection", e)
         }
@@ -143,9 +174,17 @@ class ServiceConnection(private val context: Context, callback: Callback, privat
         service = null
         unlinkDeathRecipient()
         CoreIpcClient.unpublish(dead)
-        CoreStateMirror.markCoreDead()
         Log.w(TAG, "core process died ($reason); publishing Stopped")
-        callback.onServiceStatusChanged(Status.Stopped.ordinal)
+        // Stopped for the last known generation; the next
+        // connection resets the baseline for the new process.
+        // Mirror invalidation runs after the delivery so the
+        // dead generation does not linger as the mirror's
+        // baseline and reject the new process's generation 1.
+        callback.onServiceStatusChanged(
+            Status.Stopped.ordinal, lastDeliveredGeneration,
+        )
+        synchronized(this) { lastDeliveredGeneration = -1L }
+        CoreStateMirror.markCoreDead()
         callback.onCoreProcessDied()
     }
 
@@ -155,28 +194,40 @@ class ServiceConnection(private val context: Context, callback: Callback, privat
     }
 
     interface Callback {
-        fun onServiceStatusChanged(status: Status)
+        fun onServiceStatusChanged(status: Status, generation: Long)
 
         /** :core died while bound; status already published Stopped. */
         fun onCoreProcessDied() {
         }
 
-        fun onServiceAlert(type: Alert, message: String?) {
+        fun onServiceAlert(type: Alert, message: String?, generation: Long) {
         }
     }
 
-    class ServiceCallback(private val callback: Callback) : IServiceCallback.Stub() {
-        override fun onServiceStatusChanged(status: Int) {
-            CoreStateMirror.onStatusChanged(Status.values()[status])
-            callback.onServiceStatusChanged(Status.values()[status])
+    inner class ServiceCallback(private val callback: Callback) : IServiceCallback.Stub() {
+        override fun onServiceStatusChanged(status: Int, generation: Long) {
+            if (!acceptGeneration(generation)) {
+                Log.w(TAG, "Dropping stale status ${Status.values()[status]} gen=$generation")
+                return
+            }
+            CoreStateMirror.onStatusChanged(Status.values()[status], generation)
+            callback.onServiceStatusChanged(Status.values()[status], generation)
         }
 
         fun onCoreProcessDied() {
             callback.onCoreProcessDied()
         }
 
-        override fun onServiceAlert(type: Int, message: String?) {
-            callback.onServiceAlert(Alert.values()[type], message)
+        override fun onServiceAlert(type: Int, message: String?, generation: Long) {
+            // Alerts carry their generation: one from a stopped
+            // generation must not fail a newer generation's
+            // start. Same-generation alerts (the common failure
+            // path, broadcast before Stopped) still deliver.
+            if (generation < lastDeliveredGeneration) {
+                Log.w(TAG, "Dropping stale alert gen=$generation")
+                return
+            }
+            callback.onServiceAlert(Alert.values()[type], message, generation)
         }
 
         override fun onCoreEvent(eventJson: String) {

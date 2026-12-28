@@ -24,7 +24,7 @@ class TileService :
     ServiceConnection.Callback {
     private val connection = ServiceConnection(this, this)
 
-    override fun onServiceStatusChanged(status: Status) {
+    override fun onServiceStatusChanged(status: Status, generation: Long) {
         qsTile?.apply {
             state =
                 when (status) {
@@ -36,7 +36,7 @@ class TileService :
         }
     }
 
-    override fun onServiceAlert(type: Alert, message: String?) {
+    override fun onServiceAlert(type: Alert, message: String?, generation: Long) {
         // Alerts used to fall into the empty default callback, so a
         // tile-initiated start could fail with no visible reason.
         val text = message ?: when (type) {
@@ -93,8 +93,11 @@ class TileService :
         when (connection.status) {
             Status.Started -> BoxService.stop()
             Status.Starting -> toast("服务正在启动，请稍候")
-            Status.Stopping -> toast("服务正在停止，请稍候")
-            Status.Stopped -> {
+            // Stopping: queue the start in the core behind
+            // teardown (same pre-checks as a cold start) instead
+            // of dropping the tap; it begins once the old
+            // generation has fully settled.
+            Status.Stopping, Status.Stopped -> {
                 // The tile cannot show permission dialogs, so pre-check
                 // what BoxService.start() would otherwise fail on
                 // silently (no profile, missing VPN permission) and
@@ -115,6 +118,9 @@ class TileService :
                             return@launch
                         }
                         withContext(Dispatchers.Main) { BoxService.start() }
+                        if (connection.status == Status.Stopping) {
+                            toast("服务正在停止，停止完成后将自动启动")
+                        }
                     } catch (error: Exception) {
                         Log.e("TileService", "Tile start failed", error)
                         toast("启动失败：${error.message ?: error}")

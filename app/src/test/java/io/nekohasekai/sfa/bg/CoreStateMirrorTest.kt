@@ -14,8 +14,10 @@ class CoreStateMirrorTest {
         profileId: Long = 7L,
         content: String? = "{\"log\":{}}",
         generation: Long = 3L,
+        statusGeneration: Long = -1L,
     ): JSONObject = JSONObject()
         .put("status", status.ordinal)
+        .put("statusGeneration", statusGeneration)
         .put("foregroundPromoted", true)
         .put("hasLiveTunFd", true)
         .put("isApplyingProfile", false)
@@ -44,6 +46,33 @@ class CoreStateMirrorTest {
         CoreStateMirror.apply(state(content = null), keepDashboard = true)
         assertEquals(3L, CoreStateMirror.dashboard.value?.generation)
         assertEquals("{\"log\":{}}", CoreStateMirror.dashboard.value?.content)
+    }
+
+    @Test
+    fun staleGenerationSnapshotDoesNotOverwriteNewerStatus() {
+        CoreStateMirror.markCoreDead()
+        CoreStateMirror.apply(state(status = Status.Starting, statusGeneration = 2L))
+        assertEquals(Status.Starting, CoreStateMirror.status)
+        assertEquals(2L, CoreStateMirror.statusGeneration)
+        // Snapshot read before the restart, applied late.
+        CoreStateMirror.apply(state(status = Status.Stopped, statusGeneration = 1L))
+        assertEquals(Status.Starting, CoreStateMirror.status)
+        assertEquals(2L, CoreStateMirror.statusGeneration)
+        // Same-generation regression is dropped too.
+        CoreStateMirror.apply(state(status = Status.Started, statusGeneration = 2L))
+        CoreStateMirror.apply(state(status = Status.Starting, statusGeneration = 2L))
+        assertEquals(Status.Started, CoreStateMirror.status)
+    }
+
+    @Test
+    fun markCoreDeadResetsGenerationBaseline() {
+        CoreStateMirror.apply(state(status = Status.Started, statusGeneration = 9L))
+        CoreStateMirror.markCoreDead()
+        assertEquals(-1L, CoreStateMirror.statusGeneration)
+        // Restarted :core process starts again at generation 1.
+        CoreStateMirror.apply(state(status = Status.Starting, statusGeneration = 1L))
+        assertEquals(Status.Starting, CoreStateMirror.status)
+        assertEquals(1L, CoreStateMirror.statusGeneration)
     }
 
     @Test

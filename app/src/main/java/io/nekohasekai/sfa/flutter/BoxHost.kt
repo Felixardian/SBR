@@ -82,6 +82,17 @@ internal class BoxHost(
     // Explicit stop / host close cancels the queued intent.
     @Volatile
     private var pendingStartAfterStop = false
+    // Newest core generation whose status/alert was accepted.
+    // ServiceConnection already drops older generations; this
+    // is the second line so a late alert cannot failStart a
+    // newer generation. -1 until the first callback; reset is
+    // unnecessary across :core restarts because the death
+    // Stopped carries the old generation and the next
+    // connection's initial status is accepted by
+    // ServiceConnection -- mirror that by accepting a
+    // generation drop only right after a core-death Stopped.
+    @Volatile private var lastStatusGeneration = -1L
+    @Volatile private var coreDiedAwaitingNewGeneration = false
     private var recoveryWindowStartMs = 0L
     private var closing = false
     private var closeInitiated = false
@@ -365,6 +376,7 @@ internal class BoxHost(
      * a dead tunnel until the next manual toggle.
      */
     override fun onCoreProcessDied() {
+        coreDiedAwaitingNewGeneration = true
         if (closing || closeInitiated) return
         Log.w("BoxHost", "Core process died; last exit: ${lastCoreExitReason()}")
         lifecycleScope.launch(Dispatchers.IO) {
@@ -656,7 +668,23 @@ internal class BoxHost(
         }
     }
 
-    override fun onServiceStatusChanged(status: Status) {
+    override fun onServiceStatusChanged(status: Status, generation: Long) {
+        if (generation >= 0L) {
+            if (generation < lastStatusGeneration && !coreDiedAwaitingNewGeneration) {
+                Log.w("BoxHost", "Dropping stale status $status gen=$generation")
+                return
+            }
+            lastStatusGeneration = generation
+            coreDiedAwaitingNewGeneration = false
+        }
+        // A start intent queued locally during Stopping is
+        // satisfied by whoever got the service starting (core
+        // queued restart, tile, widget, recovery): clear it so
+        // a later Stopped cannot resurrect it after a manual
+        // stop from another surface.
+        if (status == Status.Starting || status == Status.Started) {
+            pendingStartAfterStop = false
+        }
         if (status == Status.Started || status == Status.Stopped) {
             startWatchdogJob?.cancel()
             startWatchdogJob = null
@@ -673,8 +701,12 @@ internal class BoxHost(
         if (status == Status.Stopped) runPendingStart()
     }
 
-    override fun onServiceAlert(type: Alert, message: String?) {
+    override fun onServiceAlert(type: Alert, message: String?, generation: Long) {
         if (closing) return
+        if (generation >= 0L && generation < lastStatusGeneration) {
+            Log.w("BoxHost", "Dropping stale alert $type gen=$generation")
+            return
+        }
         if (type == Alert.RequestLocationPermission) {
             if (closeInitiated || preparingExit) {
                 // Recovery may still restart the previous configuration while

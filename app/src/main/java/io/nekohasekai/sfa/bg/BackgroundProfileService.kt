@@ -86,13 +86,13 @@ internal class BackgroundProfileService(private val context: Context) : ServiceC
 
     suspend fun close() = withContext(NonCancellable + Dispatchers.Main) { connection.disconnect() }
 
-    override fun onServiceStatusChanged(status: Status) {
+    override fun onServiceStatusChanged(status: Status, generation: Long) {
         this.status.value = status
         connected.complete(Unit)
         if (status == Status.Started) startResult.started()
     }
 
-    override fun onServiceAlert(type: Alert, message: String?) {
+    override fun onServiceAlert(type: Alert, message: String?, generation: Long) {
         startResult.failed(IllegalStateException(message ?: "Service reported $type"))
     }
 }

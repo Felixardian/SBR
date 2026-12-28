@@ -108,7 +108,7 @@ class ShortcutActivity :
         connection.connect()
     }
 
-    override fun onServiceStatusChanged(status: Status) {
+    override fun onServiceStatusChanged(status: Status, generation: Long) {
         // Binder thread; all state below is main-thread only.
         runOnUiThread { handleStatus(status) }
     }
@@ -193,7 +193,7 @@ class ShortcutActivity :
         }
     }
 
-    override fun onServiceAlert(type: Alert, message: String?) {
+    override fun onServiceAlert(type: Alert, message: String?, generation: Long) {
         runOnUiThread {
             if (finished || awaiting == null) return@runOnUiThread
             val text = message ?: when (type) {
