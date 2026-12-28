@@ -23,6 +23,7 @@ import kotlinx.coroutines.withTimeout
 /** Apply an automatic subscription update to the local service without an Activity. */
 internal class BackgroundProfileService(private val context: Context) : ServiceConnection.Callback {
     private val status = MutableStateFlow(Status.Stopped)
+    @Volatile private var statusGeneration = -1L
     private val connected = CompletableDeferred<Unit>()
     private val startResult = ServiceStartResult()
     private val connection = ServiceConnection(context, this)
@@ -62,7 +63,22 @@ internal class BackgroundProfileService(private val context: Context) : ServiceC
                 check(ServiceNotification.checkPermission()) { context.getString(R.string.notification_permission_required_description) }
             }
             recoveryRequired = true
-            stopAndWait()
+            if (stopAndWait()) {
+                // A restart queued in the core by another
+                // surface is already applying the new profile
+                // (it re-reads it when its body executes);
+                // Stopped may never publish between
+                // Stopping(old) and Starting(new). Wait for it
+                // instead of issuing a second start whose
+                // Started callback would never re-fire.
+                withTimeout(120_000) {
+                    status.first { it == Status.Started || it == Status.Stopped }
+                }
+                check(status.value == Status.Started) {
+                    "The local service stopped while applying the subscription"
+                }
+                return@withContext
+            }
             try {
                 withContext(Dispatchers.IO) {
                     Settings.rebuildServiceMode()
@@ -79,14 +95,30 @@ internal class BackgroundProfileService(private val context: Context) : ServiceC
         }
     }
 
-    private suspend fun stopAndWait() {
+    /**
+     * Stop and wait for teardown to settle (serialized behind
+     * any blocked native work, hence the longer bound).
+     * Returns true if a newer generation is already
+     * starting/started instead of Stopped publishing.
+     */
+    private suspend fun stopAndWait(): Boolean {
+        val generationAtStop = statusGeneration
         BoxService.stop()
-        withTimeout(15_000) { status.first { it == Status.Stopped } }
+        withTimeout(60_000) {
+            status.first {
+                it == Status.Stopped ||
+                    (statusGeneration > generationAtStop &&
+                        (it == Status.Starting || it == Status.Started))
+            }
+        }
+        return statusGeneration > generationAtStop &&
+            status.value in setOf(Status.Starting, Status.Started)
     }
 
     suspend fun close() = withContext(NonCancellable + Dispatchers.Main) { connection.disconnect() }
 
     override fun onServiceStatusChanged(status: Status, generation: Long) {
+        if (generation >= 0L) statusGeneration = generation
         this.status.value = status
         connected.complete(Unit)
         if (status == Status.Started) startResult.started()

@@ -62,6 +62,8 @@ internal class BoxHost(
     override val lifecycle: Lifecycle get() = registry
     override val viewModelStore = ViewModelStore()
     val serviceStatus = MutableStateFlow(Status.Stopped)
+    /** Generation owning [serviceStatus]; -1 before first callback. */
+    private val serviceGeneration = MutableStateFlow(-1L)
     private val connection = ServiceConnection(this, this)
     private val connected = CompletableDeferred<Unit>()
     private val foregroundKey = UUID.randomUUID().toString()
@@ -635,16 +637,41 @@ internal class BoxHost(
         BoxService.stop()
     }
 
+    /**
+     * Wait for a stop to settle. Teardown is serialized behind
+     * any blocked native start/reload, so it can legitimately
+     * take longer than the old forced-teardown bound; wait on
+     * that scale instead of erroring mid-transition. Returns
+     * true if a newer generation is already starting/started
+     * (a restart queued in the core by another surface): it
+     * re-reads the profile when its body executes, so it
+     * already applies the new configuration and no second
+     * start must be issued -- Stopped may never be published
+     * between Stopping(old) and Starting(new).
+     */
+    private suspend fun awaitStoppedOrRestarted(generationAtStop: Long): Boolean {
+        withTimeout(60_000) {
+            serviceStatus.first {
+                it == Status.Stopped ||
+                    (serviceGeneration.value > generationAtStop &&
+                        (it == Status.Starting || it == Status.Started))
+            }
+        }
+        return serviceGeneration.value > generationAtStop &&
+            serviceStatus.value in setOf(Status.Starting, Status.Started)
+    }
+
     suspend fun applyProfile(restart: Boolean = false, recover: Boolean = false) {
         initialize()
         Settings.dataStore.initialize()
         if (!recover && serviceStatus.value in setOf(Status.Starting, Status.Stopping)) {
-            withTimeout(15_000) { serviceStatus.first { it == Status.Started || it == Status.Stopped } }
+            withTimeout(60_000) { serviceStatus.first { it == Status.Started || it == Status.Stopped } }
         }
         if (serviceStatus.value != Status.Started && !recover) return
         if (Settings.selectedProfile == -1L) {
+            val generationAtStop = lastStatusGeneration
             stopService()
-            withTimeout(15_000) { serviceStatus.first { it == Status.Stopped } }
+            awaitStoppedOrRestarted(generationAtStop)
             return
         }
         if (!restart && !recover && serviceStatus.value == Status.Started && Settings.detectServiceMode() == Settings.serviceMode) {
@@ -653,14 +680,26 @@ internal class BoxHost(
                 "The local service stopped while applying the configuration"
             }
         } else {
+            val generationAtStop = lastStatusGeneration
             stopService()
-            withTimeout(15_000) { serviceStatus.first { it == Status.Stopped } }
+            if (awaitStoppedOrRestarted(generationAtStop)) {
+                // Queued restart already applying the new
+                // profile; just wait for it to come up.
+                withTimeout(120_000) {
+                    serviceStatus.first { it == Status.Started || it == Status.Stopped }
+                }
+                check(serviceStatus.value == Status.Started) {
+                    "The local service stopped while applying the configuration"
+                }
+                return
+            }
             try {
                 startResult.awaitStarted { startService() }
             } catch (error: Exception) {
                 withContext(NonCancellable) {
+                    val cleanupGeneration = lastStatusGeneration
                     stopService()
-                    runCatching { withTimeout(15_000) { serviceStatus.first { it == Status.Stopped } } }
+                    runCatching { awaitStoppedOrRestarted(cleanupGeneration) }
                         .exceptionOrNull()?.let(error::addSuppressed)
                 }
                 throw error
@@ -675,6 +714,7 @@ internal class BoxHost(
                 return
             }
             lastStatusGeneration = generation
+            serviceGeneration.value = generation
             coreDiedAwaitingNewGeneration = false
         }
         // A start intent queued locally during Stopping is
