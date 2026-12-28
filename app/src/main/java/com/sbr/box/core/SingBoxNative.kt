@@ -179,12 +179,23 @@ object SingBoxNative {
         return handle
     }
 
-    fun nativeStart(handle: Long) = callVoid("service.start", serviceParams(handle))
+    /**
+     * Start/reload/stop return the kernel service generation
+     * claimed by the start (netlab-core 8748389), for tagging
+     * VPN lifecycle reports; 0 when the kernel predates the
+     * interface and returns no generation (reports then stay
+     * untagged, the legacy behaviour). See KernelGeneration.kt.
+     */
+    fun nativeStart(handle: Long): Long =
+        parseKernelGeneration(request("service.start", serviceParams(handle)))
 
-    fun nativeStop(handle: Long) = callVoid("service.stop", serviceParams(handle))
+    fun nativeStop(handle: Long): Long =
+        parseKernelGeneration(request("service.stop", serviceParams(handle)))
 
-    fun nativeReload(handle: Long, config: String) =
-        callVoid("service.reload", serviceParams(handle).put("config", config))
+    fun nativeReload(handle: Long, config: String): Long =
+        parseKernelGeneration(
+            request("service.reload", serviceParams(handle).put("config", config))
+        )
 
     fun nativeDestroy(handle: Long) {
         try {
@@ -313,6 +324,21 @@ object SingBoxNative {
         callVoid("service.resetNetwork", serviceParams(handle))
 
     /**
+     * Lifecycle reporter with old-kernel degradation: a
+     * generation-tagged report rejected as unknown-param
+     * (kernel predating 8748389) is retried untagged and
+     * tagging disabled for the process. See
+     * [VpnLifecycleReporter].
+     */
+    private val vpnLifecycleReporter = VpnLifecycleReporter { handle, state, routesWithdrawn, generation ->
+        val params = serviceParams(handle)
+            .put("state", state)
+            .put("routes_withdrawn", routesWithdrawn)
+        if (generation > 0L) params.put("generation", generation)
+        callVoid("service.setVpnLifecycle", params)
+    }
+
+    /**
      * R5 fail-closed protect gate: report VPN lifecycle to the
      * kernel. state: 1 starting, 2 running, 3 stopping,
      * 4 stopped, 5 revoked. routesWithdrawn confirms VPN
@@ -322,12 +348,21 @@ object SingBoxNative {
      * RUNNING requires protectSocket success per socket
      * (false blocks the dial), STOPPING refuses new dials,
      * STOPPED/REVOKED allow direct only when routesWithdrawn.
+     *
+     * [generation] is the kernel generation this report
+     * belongs to (from the start/reload/stop result or
+     * service.status, held per CommandServer); the kernel
+     * ignores late reports from older generations. 0 =
+     * unknown (report issued before the generation could be
+     * captured, or an old kernel): sent untagged and still
+     * applied, the legacy behaviour.
      */
-    fun nativeSetVpnLifecycle(handle: Long, state: Int, routesWithdrawn: Boolean) =
-        callVoid(
-            "service.setVpnLifecycle",
-            serviceParams(handle).put("state", state).put("routes_withdrawn", routesWithdrawn)
-        )
+    fun nativeSetVpnLifecycle(
+        handle: Long,
+        state: Int,
+        routesWithdrawn: Boolean,
+        generation: Long = 0L,
+    ) = vpnLifecycleReporter.report(handle, state, routesWithdrawn, generation)
 
     // SBR ui_* config transforms (hub ui.* methods).
 

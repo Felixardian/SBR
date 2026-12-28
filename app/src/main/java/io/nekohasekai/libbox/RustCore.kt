@@ -121,6 +121,20 @@ internal object RustCore {
      * When no server is active (teardown already destroyed the
      * handle), the report goes to the global gate with handle 0
      * so routes-withdrawn is still confirmed.
+     *
+     * The report is tagged with the kernel generation captured
+     * on [server] (from its start/reload/stop result or
+     * service.status), so the kernel itself also ignores a
+     * late report from a superseded generation that slips past
+     * the identity check above (e.g. issued after destroy,
+     * when no server is active to compare against). Only the
+     * scoped server's generation is used, never the active
+     * server's: borrowing a newer generation would tag an old
+     * report as current and have it applied. Unknown
+     * generation (0: old kernel, or a report issued before the
+     * start/reload result could be captured, such as openTun
+     * RUNNING) goes untagged and is still applied -- the
+     * legacy behaviour.
      */
     fun reportVpnLifecycle(state: Int, routesWithdrawn: Boolean, server: CommandServer? = null) {
         val active = activeServer
@@ -129,11 +143,12 @@ internal object RustCore {
             return
         }
         val handle = (server ?: active)?.handle ?: 0L
+        val generation = server?.kernelGeneration() ?: 0L
         runCatching {
-            SingBoxNative.nativeSetVpnLifecycle(handle, state, routesWithdrawn)
+            SingBoxNative.nativeSetVpnLifecycle(handle, state, routesWithdrawn, generation)
         }.onFailure {
-            Log.e(TAG, "nativeSetVpnLifecycle($state, $routesWithdrawn) failed; protect gate unavailable", it)
-            dispatchLog(2, "rust-core: VPN lifecycle report failed (state=$state): ${it.message}")
+            Log.e(TAG, "nativeSetVpnLifecycle($state, $routesWithdrawn, generation=$generation) failed; protect gate unavailable", it)
+            dispatchLog(2, "rust-core: VPN lifecycle report failed (state=$state, generation=$generation): ${it.message}")
         }
     }
 

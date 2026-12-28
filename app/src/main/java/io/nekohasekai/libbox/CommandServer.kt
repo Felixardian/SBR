@@ -1,7 +1,9 @@
 package io.nekohasekai.libbox
 
 import android.util.Log
+import com.sbr.box.core.KernelGenerationTracker
 import com.sbr.box.core.SingBoxNative
+import com.sbr.box.core.parseKernelGeneration
 import io.nekohasekai.sfa.bg.DefaultNetworkMonitor
 import org.json.JSONArray
 import org.json.JSONObject
@@ -49,6 +51,18 @@ class CommandServer(
     // port (9090 Address already in use, then a retry succeeded).
     private val startLock = Any()
     private val callbacks = PlatformCallbacksAdapter(platform, this)
+
+    // Kernel service generation for this server, captured
+    // from start/reload/stop results and service.status;
+    // VPN lifecycle reports scoped to this server are tagged
+    // with it so the kernel can ignore late reports from a
+    // superseded generation. 0 = unknown (old kernel, or a
+    // start/reload still in flight): reports go untagged,
+    // the legacy behaviour. Scoped to this instance, never
+    // borrowed by another client generation's server.
+    private val kernelGenerationTracker = KernelGenerationTracker()
+
+    internal fun kernelGeneration(): Long = kernelGenerationTracker.current()
 
     // Default-interface push state. Every push (monitor event
     // or synchronous snapshot) takes the next generation;
@@ -237,6 +251,17 @@ class CommandServer(
 
     private fun startOrReloadServiceLocked(content: String, overrides: OverrideOptions?) {
         check(!closed.get()) { "command server is closed" }
+        // The kernel claims a new generation inside the
+        // native start/reload below; until its result (or
+        // the status probe) hands it back, lifecycle reports
+        // issued in flight -- openTun RUNNING/STARTING, a
+        // stop intent's STOPPING -- must not be tagged with
+        // the previous generation, which the kernel would
+        // ignore as late once the new claim lands. Clearing
+        // here sends them untagged (still applied); the
+        // Started reaffirm and every later report carry the
+        // captured generation.
+        kernelGenerationTracker.beginTransition()
         val effective = applyOverrides(Libbox.stripRemovedProcessingSections(content), overrides)
         // The Rust kernel emits almost no lifecycle logs; synthesize
         // them so the log page proves how far start got.
@@ -264,7 +289,9 @@ class CommandServer(
                         SingBoxNative.nativeSetWorkingDirectory(newHandle, directory)
                     }
                     publishCurrentDefaultInterface(newHandle)
-                    SingBoxNative.nativeStart(newHandle)
+                    kernelGenerationTracker.finishTransition(
+                        SingBoxNative.nativeStart(newHandle)
+                    )
                     break
                 } catch (error: Exception) {
                     runCatching { SingBoxNative.nativeDestroy(newHandle) }
@@ -302,7 +329,9 @@ class CommandServer(
                 attempt++
                 try {
                     publishCurrentDefaultInterface(currentHandle)
-                    SingBoxNative.nativeReload(currentHandle, effective)
+                    kernelGenerationTracker.finishTransition(
+                        SingBoxNative.nativeReload(currentHandle, effective)
+                    )
                     break
                 } catch (error: Exception) {
                     val addressInUse = error.message?.contains("Address already in use") == true
@@ -331,12 +360,20 @@ class CommandServer(
         val probeHandle = handle
         if (probeHandle != 0L) {
             val status = runCatching { JSONObject(SingBoxNative.nativeStatus(probeHandle)) }.getOrNull()
+            // Capture the kernel generation from status too:
+            // covers a start/reload result shape without it,
+            // and is the value lifecycle reports are tagged
+            // with from here on (0 on an old kernel).
+            if (status != null) {
+                kernelGenerationTracker.noteFromStatus(parseKernelGeneration(status))
+            }
             val tunInbounds = status?.optJSONArray("tun_inbounds")?.length() ?: 0
             val wantsTun = configWantsTun(effective)
             RustCore.dispatchLog(
                 4,
                 "rust-core: started (tun_inbounds=$tunInbounds, " +
                     "inbounds=${status?.optJSONArray("inbounds")?.length() ?: 0}, " +
+                    "generation=${kernelGeneration()}, " +
                     "listen=${status?.optString("listen", "")})",
             )
             if (status != null && wantsTun && tunInbounds == 0) {
@@ -418,6 +455,9 @@ class CommandServer(
                         JSONObject(SingBoxNative.nativeStatus(probeHandle))
                     }.getOrNull()
                 } ?: return@Thread
+                // Keep the tagged generation fresh from status
+                // (no-op mid-reload or on an old kernel).
+                kernelGenerationTracker.noteFromStatus(parseKernelGeneration(status))
                 RustCore.dispatchLog(
                     4,
                     "rust-core: traffic probe up=${status.optLong("traffic_up")} " +
@@ -513,7 +553,13 @@ class CommandServer(
             // E7: stop reports bounded-wait teardown timeouts
             // as an error; the service is stopped either way,
             // so log it and let teardown continue to destroy.
+            // A successful stop result also carries the kernel
+            // generation: capture it so the teardown STOPPED
+            // report stays tagged even if start/status never
+            // yielded one. On error the previously captured
+            // generation is kept for that report.
             runCatching { SingBoxNative.nativeStop(currentHandle) }
+                .onSuccess { kernelGenerationTracker.noteFromStop(it) }
                 .onFailure { Log.w(TAG, "nativeStop reported incomplete teardown", it) }
         }
         RustCore.dispatchServiceStopped()
