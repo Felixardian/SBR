@@ -26,9 +26,19 @@ open class RoomPreferenceDataStore(createDao: () -> KeyValueEntity.Dao) : Prefer
         val pending = mutableListOf<Mutation>()
         @Volatile var visible: Map<String, KeyValueEntity> = committed.toMap()
     }
-    private val state by lazy {
-        State(kvPairDao.all().associateByTo(mutableMapOf()) { it.key })
-    }
+    // Never load Room synchronously from a property access:
+    // service entry points (VPNService.onStartCommand with a
+    // null sticky-restart intent, stop receiver, onTaskRemoved)
+    // run on the main thread in a fresh :core process, before
+    // Application's async initialize() has necessarily run.
+    // The initial load is therefore queued on the same serial
+    // IO writer as every mutation: synchronous reads see the
+    // in-memory cache (plus optimistic pending writes), writes
+    // queue behind the load, and callers that need durable
+    // truth await initialize()/refresh().
+    private val state = State(mutableMapOf())
+    @Volatile private var loaded = false
+    private var loadCompletion: CompletableDeferred<Unit>? = null
     private val cache get() = state.visible
     // Only the serial writer accesses this; each flush reports failures since the last flush.
     private var writeError: Exception? = null
@@ -41,9 +51,36 @@ open class RoomPreferenceDataStore(createDao: () -> KeyValueEntity.Dao) : Prefer
         }
     }
 
-    suspend fun initialize() = withContext(Dispatchers.IO) {
-        cache.size
-        Unit
+    suspend fun initialize() {
+        val completion = synchronized(writeAccess) { ensureLoadLocked() }
+        completion.await()
+    }
+
+    /** Queue the one-time Room load on the serial writer. Caller holds [writeAccess]. */
+    private fun ensureLoadLocked(): CompletableDeferred<Unit> {
+        if (loaded) return CompletableDeferred<Unit>().apply { complete(Unit) }
+        loadCompletion?.let { return it }
+        val completion = CompletableDeferred<Unit>()
+        loadCompletion = completion
+        check(pendingWrites.trySend {
+            try {
+                val fresh = kvPairDao.all().associateBy { it.key }
+                val changed = synchronized(writeAccess) {
+                    state.committed.clear()
+                    state.committed.putAll(fresh)
+                    loaded = true
+                    publish(state)
+                }
+                changed.forEach(::fireChangeListener)
+                completion.complete(Unit)
+            } catch (error: Throwable) {
+                synchronized(writeAccess) {
+                    if (loadCompletion === completion) loadCompletion = null
+                }
+                completion.completeExceptionally(error)
+            }
+        }.isSuccess)
+        return completion
     }
 
     /**
@@ -55,20 +92,36 @@ open class RoomPreferenceDataStore(createDao: () -> KeyValueEntity.Dao) : Prefer
      * writes are preserved on top of the fresh committed state.
      * Must be called off the main thread (Room query).
      */
-    suspend fun refresh() = withContext(Dispatchers.IO) {
-        val fresh = kvPairDao.all().associateBy { it.key }
-        val changed = synchronized(writeAccess) {
-            val current = state
-            current.committed.clear()
-            current.committed.putAll(fresh)
-            publish(current)
+    suspend fun refresh() {
+        // Serialized with loads/writes on the writer queue: a
+        // direct query here could race a queued mutation and
+        // resurrect its pre-write value in the cache.
+        val completion = CompletableDeferred<Unit>()
+        synchronized(writeAccess) {
+            ensureLoadLocked()
+            check(pendingWrites.trySend {
+                try {
+                    val fresh = kvPairDao.all().associateBy { it.key }
+                    val changed = synchronized(writeAccess) {
+                        state.committed.clear()
+                        state.committed.putAll(fresh)
+                        loaded = true
+                        publish(state)
+                    }
+                    changed.forEach(::fireChangeListener)
+                    completion.complete(Unit)
+                } catch (error: Throwable) {
+                    completion.completeExceptionally(error)
+                }
+            }.isSuccess)
         }
-        changed.forEach(::fireChangeListener)
+        completion.await()
     }
 
     suspend fun flush() {
         val completion = CompletableDeferred<Unit>()
         synchronized(writeAccess) {
+            ensureLoadLocked()
             check(pendingWrites.trySend {
                 val error = writeError
                 writeError = null
@@ -100,6 +153,7 @@ open class RoomPreferenceDataStore(createDao: () -> KeyValueEntity.Dao) : Prefer
         val current = state
         val changed: Set<String>
         synchronized(writeAccess) {
+            ensureLoadLocked()
             current.pending.add(mutation)
             changed = publish(current)
             check(pendingWrites.trySend {
