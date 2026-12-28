@@ -110,7 +110,7 @@ jobs:
           apk=$(find app/build/outputs/apk -name "*arm64-v8a*.apk" | head -1); test -n "$apk"
           echo "APK: $apk"
           case "$version" in *rusttest*) ;; *) echo "::error::version $version is not a rusttest version; refusing to publish"; exit 1;; esac
-          gh release create "v$version" "$apk" --repo "$GITHUB_REPOSITORY" --title "SBR Rust 测试 $version" --draft --notes "Prism UI 版 $version（applicationId com.sbr.box.rusttest，可覆盖 .66，同签名）。内核更新 netlab-core @9e95ba7（batch69 SS 上传；客户端排队重启漏报 STOPPED 修复）。draft 需登录 GitHub 下载。" || gh release upload "v$version" "$apk" --repo "$GITHUB_REPOSITORY" --clobber
+          gh release create "v$version" "$apk" --repo "$GITHUB_REPOSITORY" --title "SBR Rust 测试 $version" --draft --notes "Prism UI 版 $version（applicationId com.sbr.box.rusttest，可覆盖 .67，同签名）。内核更新 netlab-core @bfd5f6d（batch71 gate K1/K2/K3/K5/K6 + batch72 S1/S2/S4 资源回收）。draft 需登录 GitHub 下载。" || gh release upload "v$version" "$apk" --repo "$GITHUB_REPOSITORY" --clobber
       - name: Remove signing key
         if: always()
         run: rm -f app/release.keystore
