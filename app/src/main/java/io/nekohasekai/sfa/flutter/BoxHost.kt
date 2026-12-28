@@ -75,6 +75,13 @@ internal class BoxHost(
     private var serviceLaunched = false
     private var recoveryJob: Job? = null
     private var recoveryAttempts = 0
+    // Start tapped while Stopping (e.g. switching back right
+    // after a revoke): queued and run once teardown settles
+    // Stopped, instead of being dropped with a toast so the
+    // user has to tap again into a half-torn-down service.
+    // Explicit stop / host close cancels the queued intent.
+    @Volatile
+    private var pendingStartAfterStop = false
     private var recoveryWindowStartMs = 0L
     private var closing = false
     private var closeInitiated = false
@@ -418,6 +425,15 @@ internal class BoxHost(
 
     fun startService() {
         if (closing) return
+        // Queue before the in-flight guard: a tap during
+        // Stopping is a start intent for after teardown, even
+        // if the previous start/permission job has not wound
+        // down yet (runPendingStart joins them first).
+        if (serviceStatus.value == Status.Stopping) {
+            pendingStartAfterStop = true
+            reportError("服务正在停止，停止完成后将自动启动")
+            return
+        }
         // Transition taps must not be silently swallowed: say why
         // nothing happened instead of looking like a dead button.
         if (startJob?.isActive == true || permissionJob?.isActive == true) {
@@ -427,7 +443,7 @@ internal class BoxHost(
         when (serviceStatus.value) {
             Status.Stopped -> Unit
             Status.Starting -> { reportError("服务正在启动，请稍候"); return }
-            Status.Stopping -> { reportError("服务正在停止，请稍候再启动"); return }
+            Status.Stopping -> { pendingStartAfterStop = true; return }
             Status.Started -> return
         }
         // Immediate feedback: the power button must react on tap, before
@@ -561,7 +577,27 @@ internal class BoxHost(
         }
     }
 
+    /** Run a start queued during Stopping, once settled. */
+    private fun runPendingStart() {
+        if (!pendingStartAfterStop || closing || closeInitiated) return
+        // Status callbacks arrive on a binder thread; the start
+        // path (permission prompts, status flips) belongs on
+        // the main thread. Join the previous start/permission
+        // jobs so their in-flight guard cannot swallow this
+        // intent either; an explicit stop in the meantime
+        // clears the flag and cancels the queued start.
+        lifecycleScope.launch {
+            startJob?.join()
+            permissionJob?.join()
+            if (!pendingStartAfterStop || closing || closeInitiated) return@launch
+            if (serviceStatus.value != Status.Stopped) return@launch
+            pendingStartAfterStop = false
+            startService()
+        }
+    }
+
     fun stopService() {
+        pendingStartAfterStop = false
         Settings.startedByUser = false
         recoveryJob?.cancel()
         recoveryJob = null
@@ -634,6 +670,7 @@ internal class BoxHost(
         serviceStatus.value = status
         connected.complete(Unit)
         if (status == Status.Started) startResult.started()
+        if (status == Status.Stopped) runPendingStart()
     }
 
     override fun onServiceAlert(type: Alert, message: String?) {
@@ -697,6 +734,7 @@ internal class BoxHost(
     /** The UI waits for this barrier before terminating its PID. */
     suspend fun prepareForExit() {
         preparingExit = true
+        pendingStartAfterStop = false
         // Capture before suspending: an older drain must never cancel a start
         // or permission chain requested after the user returns to the UI.
         val starts = listOfNotNull(startJob, permissionJob)

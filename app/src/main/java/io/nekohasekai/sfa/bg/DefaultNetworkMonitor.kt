@@ -23,6 +23,13 @@ object DefaultNetworkMonitor {
     private val lifecycle = Mutex()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var monitor: DefaultInterfaceMonitor<DefaultNetworkListener.NetworkState>? = null
+    // Identity of the registered listener generation, guarded
+    // by access. A previous CommandServer closing late must
+    // only detach its own listener: detaching unconditionally
+    // removed the new generation's listener, after which
+    // network switches stopped being reported and the
+    // kernel's network_type froze until restart.
+    private var currentListener: InterfaceUpdateListener? = null
     @Volatile internal var networkState: DefaultNetworkListener.NetworkState? = null
         private set
     val defaultNetwork: Network? get() = networkState?.network
@@ -31,6 +38,10 @@ object DefaultNetworkMonitor {
         val name: String,
         val index: Int,
         val isExpensive: Boolean,
+        val networkId: Long,
+        /** Last monitor publication sequence; a snapshot is at
+         *  least as new as every publication up to this. */
+        val sequence: Long,
     )
 
     /** Current default interface, synchronously. The monitor's
@@ -46,7 +57,8 @@ object DefaultNetworkMonitor {
             .getOrDefault(-1)
         val expensive = state.capabilities
             ?.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED) == false
-        return DefaultInterfaceSnapshot(name, index, expensive)
+        val sequence = synchronized(access) { monitor?.lastSequence ?: 0L }
+        return DefaultInterfaceSnapshot(name, index, expensive, state.network.netId.toLong(), sequence)
     }
 
     suspend fun start() = lifecycle.withLock {
@@ -58,6 +70,7 @@ object DefaultNetworkMonitor {
         if (synchronized(access) { monitor != null }) stopLocked()
         val newMonitor = synchronized(access) {
             networkState = null
+            currentListener = null
             DefaultInterfaceMonitor(scope, ::findDefaultInterface) { error ->
                 Log.e("DefaultNetworkMonitor", "Unable to update default interface", error)
             }.also { monitor = it }
@@ -79,6 +92,7 @@ object DefaultNetworkMonitor {
                 if (monitor === newMonitor) {
                     monitor = null
                     networkState = null
+                    currentListener = null
                 }
             }
             withContext(NonCancellable) {
@@ -101,6 +115,7 @@ object DefaultNetworkMonitor {
             val previous = monitor
             monitor = null
             networkState = null
+            currentListener = null
             previous
         }
         withContext(NonCancellable) {
@@ -173,9 +188,23 @@ object DefaultNetworkMonitor {
     fun setListener(listener: InterfaceUpdateListener?) {
         val initialPublication = synchronized(access) {
             check(monitor != null || listener == null) { "Default network monitor stopped" }
+            currentListener = listener
             monitor?.setListener(listener?.let { target ->
-                { networkInterface ->
-                    target.updateDefaultInterface(networkInterface?.name.orEmpty(), networkInterface?.index ?: -1, false, false)
+                { publication ->
+                    val networkInterface = publication.networkInterface
+                    target.updateDefaultInterface(
+                        networkInterface?.name.orEmpty(),
+                        networkInterface?.index ?: -1,
+                        // Real metered state from capabilities,
+                        // matching the cold-start snapshot: the
+                        // switch path used to hard-code false, so
+                        // expensive rules flipped on first switch.
+                        networkInterface?.isExpensive ?: false,
+                        false,
+                        networkInterface?.networkId ?: -1L,
+                        publication.identityChanged,
+                        publication.sequence,
+                    )
                 }
             })
         }
@@ -183,6 +212,20 @@ object DefaultNetworkMonitor {
         // Even the initial empty update must finish populating its interfaces.
         // The worker can acquire access, so never await while holding that lock.
         initialPublication?.let { publication -> runBlocking { publication.await() } }
+    }
+
+    /**
+     * Detach [listener] only if it is still the registered
+     * generation. A stale CommandServer closing after a new
+     * one registered (switch back after revoke) must not
+     * detach the live listener.
+     */
+    fun clearListener(listener: InterfaceUpdateListener) {
+        synchronized(access) {
+            if (currentListener !== listener) return
+            currentListener = null
+            monitor?.setListener(null)
+        }
     }
 
     private fun findDefaultInterface(state: DefaultNetworkListener.NetworkState): DefaultInterface? {
@@ -205,7 +248,9 @@ object DefaultNetworkMonitor {
         val name = state.linkProperties?.interfaceName ?: return null
         val networkInterface = NetworkInterface.getByName(name) ?: return null
         if (networkInterface.index <= 0) return null
-        return DefaultInterface(name, networkInterface.index)
+        val expensive = state.capabilities
+            ?.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED) == false
+        return DefaultInterface(name, networkInterface.index, state.network.netId.toLong(), expensive)
     }
 
     // Readiness only needs a named interface: the listener request

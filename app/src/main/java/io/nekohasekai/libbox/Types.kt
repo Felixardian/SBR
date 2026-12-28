@@ -348,7 +348,24 @@ class ConnectionEvents internal constructor(
 // ------------------------------------------------------------------
 
 interface InterfaceUpdateListener {
-    fun updateDefaultInterface(interfaceName: String, interfaceIndex: Int, isExpensive: Boolean, isConstrained: Boolean)
+    /**
+     * [networkId] is the Android Network identity behind the
+     * interface (netId, -1 for none); [identityChanged] marks
+     * a switch to a different network even when name/type are
+     * unchanged (Wi-Fi roam, cellular reconnect), which the
+     * kernel cannot see from the interface update alone.
+     * [sequence] increases per publication so a stale queued
+     * event can be dropped after a newer snapshot overtook it.
+     */
+    fun updateDefaultInterface(
+        interfaceName: String,
+        interfaceIndex: Int,
+        isExpensive: Boolean,
+        isConstrained: Boolean,
+        networkId: Long,
+        identityChanged: Boolean,
+        sequence: Long,
+    )
 }
 
 

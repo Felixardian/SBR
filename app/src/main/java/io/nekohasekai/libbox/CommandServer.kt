@@ -5,7 +5,10 @@ import com.sbr.box.core.SingBoxNative
 import io.nekohasekai.sfa.bg.DefaultNetworkMonitor
 import org.json.JSONArray
 import org.json.JSONObject
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * libbox CommandServer shim over one Rust service handle.
@@ -47,6 +50,37 @@ class CommandServer(
     private val startLock = Any()
     private val callbacks = PlatformCallbacksAdapter(platform, this)
 
+    // Default-interface push state. Every push (monitor event
+    // or synchronous snapshot) takes the next generation;
+    // queued work whose generation is no longer latest is
+    // superseded and dropped, so a stale event queued before
+    // a snapshot injection can never overwrite it. Sequence
+    // (monitor publication order) additionally drops an event
+    // that was published before a snapshot but enqueued after
+    // it. lastSent only advances on native success: a failed
+    // push retries with bounded backoff instead of being
+    // forgotten until the next switch.
+    private val interfaceGeneration = AtomicLong(0)
+    @Volatile
+    private var lastSentInterface: SentDefaultInterface? = null
+    @Volatile
+    private var lastAppliedSequence: Long = 0
+    private val interfaceRetryExecutor = Executors.newSingleThreadScheduledExecutor { runnable ->
+        Thread(runnable, "rust-core-interface-retry").apply { isDaemon = true }
+    }
+
+    private data class InterfacePush(
+        val handle: Long,
+        val name: String,
+        val index: Int,
+        val isExpensive: Boolean,
+        val isConstrained: Boolean,
+        val networkId: Long,
+        val identityChanged: Boolean,
+        val sequence: Long,
+        val fromSnapshot: Boolean = false,
+    )
+
     /**
      * Default-interface monitor events from the client. The monitor
      * callback signature carries no interface type, so the type is
@@ -64,24 +98,18 @@ class CommandServer(
             interfaceIndex: Int,
             isExpensive: Boolean,
             isConstrained: Boolean,
+            networkId: Long,
+            identityChanged: Boolean,
+            sequence: Long,
         ) {
             val currentHandle = handle
             if (currentHandle == 0L || closed.get()) return
-            RustCore.pushExecutor.execute {
-                if (closed.get() || handle != currentHandle) return@execute
-                runCatching {
-                    val type = resolveInterfaceType(interfaceName)
-                    SingBoxNative.nativeUpdateDefaultInterface(
-                        currentHandle,
-                        interfaceName,
-                        interfaceIndex,
-                        type,
-                        isExpensive,
-                        isConstrained,
-                    )
-                    SingBoxNative.nativeRefreshPlatformState(currentHandle)
-                }.onFailure { Log.w(TAG, "updateDefaultInterface failed", it) }
-            }
+            val push = InterfacePush(
+                currentHandle, interfaceName, interfaceIndex,
+                isExpensive, isConstrained, networkId, identityChanged, sequence,
+            )
+            val generation = interfaceGeneration.incrementAndGet()
+            RustCore.pushExecutor.execute { attemptInterfacePush(push, generation, attempt = 0) }
         }
     }
 
@@ -92,21 +120,96 @@ class CommandServer(
      * queued on the push executor behind the blocking native
      * start, so without this the kernel starts with no
      * network_type and Wi-Fi/cellular rules miss on cold start.
+     * Taking a fresh generation first invalidates every event
+     * queued before the snapshot, so none of them can land
+     * after it and overwrite the newer state.
      */
     private fun publishCurrentDefaultInterface(nativeHandle: Long) {
         val snapshot = DefaultNetworkMonitor.currentDefaultInterface() ?: return
-        runCatching {
-            SingBoxNative.nativeUpdateDefaultInterface(
-                nativeHandle,
-                snapshot.name,
-                snapshot.index,
-                resolveInterfaceType(snapshot.name),
-                snapshot.isExpensive,
-                false,
-            )
-            SingBoxNative.nativeRefreshPlatformState(nativeHandle)
-        }.onFailure { Log.w(TAG, "publishCurrentDefaultInterface failed", it) }
+        val push = InterfacePush(
+            nativeHandle, snapshot.name, snapshot.index,
+            snapshot.isExpensive, false, snapshot.networkId,
+            identityChanged = false, sequence = snapshot.sequence, fromSnapshot = true,
+        )
+        val generation = interfaceGeneration.incrementAndGet()
+        attemptInterfacePush(push, generation, attempt = 0)
     }
+
+    private fun attemptInterfacePush(push: InterfacePush, generation: Long, attempt: Int) {
+        if (closed.get() || handle != push.handle) return
+        if (generation != interfaceGeneration.get()) return
+        if (attempt == 0 && push.sequence > 0 &&
+            (push.sequence < lastAppliedSequence ||
+                (!push.fromSnapshot && push.sequence == lastAppliedSequence))
+        ) {
+            // Published before (or as) a snapshot that already
+            // landed; its payload is no newer than what the
+            // kernel has. The snapshot itself carries the last
+            // publication's sequence and must go through.
+            return
+        }
+        val type = resolveInterfaceType(push.name)
+        val result = runCatching {
+            SingBoxNative.nativeUpdateDefaultInterface(
+                push.handle,
+                push.name,
+                push.index,
+                type,
+                push.isExpensive,
+                push.isConstrained,
+            )
+            SingBoxNative.nativeRefreshPlatformState(push.handle)
+            if (shouldResetNetwork(
+                    lastSentInterface, push.handle, push.name, type,
+                    push.networkId, push.identityChanged,
+                )
+            ) {
+                // Same name/type, different network identity
+                // (Wi-Fi roam, cellular reconnect): the update
+                // above looks like a duplicate to the kernel,
+                // so reset its bindings explicitly.
+                SingBoxNative.nativeResetNetwork(push.handle)
+                RustCore.dispatchLog(
+                    4,
+                    "rust-core: network identity changed on ${push.name}, resetNetwork sent",
+                )
+            }
+        }
+        result.onSuccess {
+            lastSentInterface = SentDefaultInterface(push.handle, push.name, type, push.networkId)
+            if (push.sequence > lastAppliedSequence) lastAppliedSequence = push.sequence
+        }.onFailure { error ->
+            val retryDelay = interfacePushRetryDelayMs(attempt + 1)
+            if (retryDelay == null || closed.get()) {
+                Log.w(TAG, "updateDefaultInterface failed, retries exhausted", error)
+                RustCore.dispatchLog(
+                    2,
+                    "rust-core: default interface update failed after retries: ${error.message}",
+                )
+                return@onFailure
+            }
+            Log.w(TAG, "updateDefaultInterface failed, retry ${attempt + 1} in ${retryDelay}ms", error)
+            runCatching {
+                interfaceRetryExecutor.schedule(
+                    {
+                        RustCore.pushExecutor.execute {
+                            attemptInterfacePush(push, generation, attempt + 1)
+                        }
+                    },
+                    retryDelay,
+                    TimeUnit.MILLISECONDS,
+                )
+            }.onFailure { Log.w(TAG, "interface push retry scheduling failed", it) }
+        }
+    }
+
+    /** Whether the effective config declares a tun inbound
+     *  (parsed, not substring-matched: a node/tag named "tun"
+     *  must not count). */
+    private fun configWantsTun(content: String): Boolean = runCatching {
+        val inbounds = JSONObject(content).optJSONArray("inbounds") ?: return@runCatching false
+        (0 until inbounds.length()).any { inbounds.optJSONObject(it)?.optString("type") == "tun" }
+    }.getOrDefault(false)
 
     private fun resolveInterfaceType(name: String): Int {
         if (name.isEmpty()) return Libbox.InterfaceTypeOther.toInt()
@@ -222,15 +325,28 @@ class CommandServer(
         if (probeHandle != 0L) {
             val status = runCatching { JSONObject(SingBoxNative.nativeStatus(probeHandle)) }.getOrNull()
             val tunInbounds = status?.optJSONArray("tun_inbounds")?.length() ?: 0
-            val wantsTun = effective.contains("\"tun\"")
+            val wantsTun = configWantsTun(effective)
             RustCore.dispatchLog(
                 4,
                 "rust-core: started (tun_inbounds=$tunInbounds, " +
                     "inbounds=${status?.optJSONArray("inbounds")?.length() ?: 0}, " +
                     "listen=${status?.optString("listen", "")})",
             )
-            if (wantsTun && tunInbounds == 0) {
-                RustCore.dispatchLog(2, "rust-core: config has tun inbound but kernel reports none")
+            if (status != null && wantsTun && tunInbounds == 0) {
+                // Config asks for TUN but the kernel reports no
+                // TUN inbound: the data plane is not up, and
+                // reporting Started would be a fake-alive VPN
+                // (icon/switch on, no traffic captured). Fail
+                // explicitly so the caller alerts and tears
+                // down instead. A status probe failure itself
+                // (status == null) is not proof either way and
+                // does not block the start.
+                val message = "内核已启动但 TUN 入站未建立（tun_inbounds=0），数据面未通，已停止服务，请重试；若反复出现请导出日志"
+                RustCore.dispatchLog(2, "rust-core: $message")
+                running = false
+                startedAtSeconds = 0L
+                RustCore.dispatchServiceStopped()
+                throw IllegalStateException(message)
             }
         }
         config = effective
@@ -398,6 +514,11 @@ class CommandServer(
 
     fun close() = synchronized(startLock) {
         if (!closed.compareAndSet(false, true)) return@synchronized
+        // Invalidate queued/retried interface pushes and stop
+        // the retry scheduler: nothing may land on a handle
+        // that is about to be destroyed (or a successor's).
+        interfaceGeneration.incrementAndGet()
+        interfaceRetryExecutor.shutdownNow()
         runCatching { platform.closeDefaultInterfaceMonitor(interfaceListener) }
         val currentHandle = handle
         handle = 0L
