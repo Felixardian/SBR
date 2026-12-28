@@ -992,17 +992,14 @@ class BoxService(private val service: Service, private val platformInterface: Pl
                 }
                 pendingStartGeneration
             }
+            // The kernel needs STOPPED even when the UI goes straight from
+            // Stopping to Starting. A start cancelled before nativeCreate
+            // has no native stop tail, and STOPPING blocks the next generation.
+            closeVpnFd(generation)
+            reportVpnLifecycle(RustCore.VpnLifecycle.STOPPED, fileDescriptor == null, generation)
             if (pending != null) {
-                // A start is queued behind this teardown: do not
-                // publish a fake Stopped in between. Status stays
-                // Stopping(generation) until the queued body
-                // publishes Starting(pending); the kernel gate
-                // stays STOPPING until that body reports STARTING
-                // for its own server.
                 Log.i(TAG, "Teardown of generation $generation done; start $pending queued")
             } else {
-                closeVpnFd(generation)
-                reportVpnLifecycle(RustCore.VpnLifecycle.STOPPED, true, generation)
                 notificationClose(generation)
                 if (publishStatus(generation, Status.Stopped)) {
                     withContext(Dispatchers.Main) {
