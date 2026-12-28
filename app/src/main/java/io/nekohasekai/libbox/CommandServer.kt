@@ -319,6 +319,13 @@ class CommandServer(
                 }
             }
         }
+        // Re-publish after start/reload: the kernel clears its
+        // host-environment network fields on stop, and reload is
+        // stop+start inside the kernel, so the pre-reload publish
+        // above is wiped by the stop half and network_type would
+        // stay empty until the next monitor event. The snapshot
+        // push is idempotent (same identity: no resetNetwork).
+        if (handle != 0L) publishCurrentDefaultInterface(handle)
         // Probe before reporting Started: nativeStart not throwing
         // is not proof the data plane came up.
         val probeHandle = handle
