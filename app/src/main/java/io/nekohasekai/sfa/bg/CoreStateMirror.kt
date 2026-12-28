@@ -129,7 +129,11 @@ internal object CoreStateMirror {
                 ServiceStatusSnapshot(nextStatus, nextGeneration),
             )
         ) {
-            Log.w(TAG, "Dropping stale serviceState $nextStatus gen=$nextGeneration over $status gen=$statusGeneration")
+            // runCatching: apply() is unit-tested against the
+            // android Log stub, which throws when not mocked.
+            runCatching {
+                Log.w(TAG, "Dropping stale serviceState $nextStatus gen=$nextGeneration over $status gen=$statusGeneration")
+            }
             return
         }
         status = nextStatus
@@ -174,7 +178,9 @@ internal object CoreStateMirror {
                 ServiceStatusSnapshot(newStatus, generation),
             )
         ) {
-            Log.w(TAG, "Dropping stale status callback $newStatus gen=$generation over $status gen=$statusGeneration")
+            runCatching {
+                Log.w(TAG, "Dropping stale status callback $newStatus gen=$generation over $status gen=$statusGeneration")
+            }
             return
         }
         status = newStatus
