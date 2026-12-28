@@ -37,11 +37,13 @@ object CoreIpcClient {
     /** Identity of the currently bound core, for stale-reply checks. */
     val boundService: Any? get() = service
 
+    @Synchronized
     fun publish(binder: IService?) {
         service = binder
     }
 
     /** Clear only if [binder] is the currently published one. */
+    @Synchronized
     fun unpublish(binder: IService?) {
         if (service === binder) service = null
     }

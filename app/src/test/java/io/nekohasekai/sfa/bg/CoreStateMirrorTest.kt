@@ -95,4 +95,30 @@ class CoreStateMirrorTest {
         assertEquals(Status.Stopped, CoreStateMirror.status)
         assertNull(CoreStateMirror.dashboard.value)
     }
+
+    @Test
+    fun fullSnapshotCanSkipStartingButEventsCannot() {
+        for (phase in listOf(Status.Started, Status.Stopping)) {
+            CoreStateMirror.markCoreDead()
+            CoreStateMirror.apply(state(Status.Stopped, statusGeneration = 0L))
+            CoreStateMirror.onStatusChanged(phase, 2L)
+            assertEquals(Status.Stopped, CoreStateMirror.status)
+            CoreStateMirror.apply(state(phase, statusGeneration = 2L))
+            assertEquals(phase, CoreStateMirror.status)
+            assertEquals(2L, CoreStateMirror.statusGeneration)
+        }
+        CoreStateMirror.markCoreDead()
+    }
+
+    @Test
+    fun lateDashboardCannotRollBackOrResurrectAfterClear() {
+        CoreStateMirror.markCoreDead()
+        CoreStateMirror.apply(state(generation = 3L, statusGeneration = 1L))
+        CoreStateMirror.apply(state(generation = 2L, statusGeneration = 1L))
+        assertEquals(3L, CoreStateMirror.dashboard.value?.generation)
+        CoreStateMirror.apply(state(profileId = -1L, content = null, generation = 4L, statusGeneration = 1L))
+        CoreStateMirror.apply(state(generation = 3L, statusGeneration = 1L))
+        assertNull(CoreStateMirror.dashboard.value)
+        CoreStateMirror.markCoreDead()
+    }
 }

@@ -84,7 +84,8 @@ interface HubReceiver {
 /**
  * Hub client for libsingbox_ffi.so (netlab-core ffi crate).
  *
- * The native surface is five hub entries; every operation
+ * Forward calls use the kernel JNI. SBR owns the reverse callbacks via
+ * the Hub C API so their references have bounded lifetimes. Every operation
  * below is a JSON hub message (`{"id","method","params"}`)
  * dispatched by the kernel, with responses and subscribed
  * events delivered to [HubReceiver.onMessage] on kernel
@@ -100,23 +101,23 @@ interface HubReceiver {
 object SingBoxNative {
     init {
         System.loadLibrary("singbox_ffi")
+        System.loadLibrary("sbr_jni")
     }
 
-    private external fun nativeHubOpen(receiver: HubReceiver): Long
+    private external fun nativeOpenScoped(receiver: HubReceiver): Long
     private external fun nativeHubSend(session: Long, message: String): Boolean
     private external fun nativeHubClose(session: Long)
-    private external fun nativeHubSetPlatformHost(callbacks: PlatformCallbacks?)
+    private external fun nativeRegisterScoped(callbacks: PlatformCallbacks): Long
+    private external fun nativeRetireScoped(token: Long)
     private external fun nativeHubAdoptFd(fd: Int): Long
 
     private const val TAG = "SingBoxNative"
 
-    @Volatile
-    private var registeredCallbacks: PlatformCallbacks? = null
+    private class Registration(val callbacks: PlatformCallbacks, val token: Long)
 
-    @Volatile
-    private var eventTarget: PlatformCallbacks? = null
-
-    private val handleCallbacks = ConcurrentHashMap<Long, PlatformCallbacks>()
+    private val createLock = Any()
+    private val handleCallbacks = ConcurrentHashMap<Long, Registration>()
+    @Volatile private var eventTarget: Registration? = null
 
     /**
      * Hub session state machine (pending waiters, session
@@ -126,7 +127,7 @@ object SingBoxNative {
      */
     private val hub = HubClient(
         openSession = { onMessage ->
-            nativeHubOpen(object : HubReceiver {
+            nativeOpenScoped(object : HubReceiver {
                 override fun onMessage(message: String): Boolean = onMessage(message)
             })
         },
@@ -137,7 +138,8 @@ object SingBoxNative {
     )
 
     private fun routeEvent(topic: String, params: JSONObject) {
-        val target = eventTarget ?: return
+        val handle = params.optLong("service", 0L)
+        val target = (if (handle > 0L) handleCallbacks[handle] else eventTarget)?.callbacks ?: return
         when (topic) {
             "log" -> target.onLog(params.optInt("level"), params.optString("message"))
             "clash_mode" -> target.onClashMode(params.optString("mode"))
@@ -165,18 +167,30 @@ object SingBoxNative {
     fun nativeCheckConfig(config: String) =
         callVoid("config.check", JSONObject().put("config", config))
 
-    fun nativeCreate(config: String, callbacks: PlatformCallbacks?): Long {
-        if (callbacks != null && callbacks !== registeredCallbacks) {
-            nativeHubSetPlatformHost(callbacks)
-            registeredCallbacks = callbacks
-        }
-        eventTarget = callbacks
+    fun nativeCreate(config: String, callbacks: PlatformCallbacks?): Long = synchronized(createLock) {
+        // service.create copies the process host. Serialize registration through
+        // the reply, but never block reverse calls or Hub delivery on this lock.
         val params = JSONObject().put("config", config)
-        if (callbacks == null) params.put("platform", "none")
-        val handle = (request("service.create", params) as JSONObject).optLong("service")
-        check(handle != 0L) { "service.create returned no handle" }
-        if (callbacks != null) handleCallbacks[handle] = callbacks
-        return handle
+        val registration = if (callbacks == null) {
+            params.put("platform", "none")
+            null
+        } else {
+            val token = nativeRegisterScoped(callbacks)
+            check(token != 0L) { "unable to register platform host" }
+            Registration(callbacks, token)
+        }
+        try {
+            val handle = (request("service.create", params) as JSONObject).optLong("service")
+            check(handle != 0L) { "service.create returned no handle" }
+            if (registration != null) {
+                handleCallbacks[handle] = registration
+                eventTarget = registration
+            }
+            handle
+        } catch (failure: Throwable) {
+            registration?.let { nativeRetireScoped(it.token) }
+            throw failure
+        }
     }
 
     /**
@@ -201,9 +215,14 @@ object SingBoxNative {
         try {
             callVoid("service.destroy", serviceParams(handle))
         } finally {
-            val callbacks = handleCallbacks.remove(handle)
-            if (callbacks != null && eventTarget === callbacks) {
-                eventTarget = null
+            // Even an ambiguous destroy must not leave a dead Service reachable.
+            // Late calls on the retired token fail closed. Calls that already
+            // acquired a local reference can finish without borrowing a new host.
+            synchronized(createLock) {
+                handleCallbacks.remove(handle)?.let { registration ->
+                    if (eventTarget === registration) eventTarget = null
+                    nativeRetireScoped(registration.token)
+                }
             }
         }
     }

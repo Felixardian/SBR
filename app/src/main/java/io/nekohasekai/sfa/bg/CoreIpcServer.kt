@@ -27,48 +27,48 @@ import java.io.FileOutputStream
 internal object CoreIpcServer {
     private const val TAG = "CoreIpcServer"
 
-    @Volatile
-    private var eventSink: ((String) -> Unit)? = null
-    private var subscribed = false
+    private val sinks = java.util.concurrent.CopyOnWriteArrayList<(String) -> Unit>()
 
-    /** Called by ServiceBinder when it is created in the core process. */
+    @Synchronized
     fun attach(sink: (String) -> Unit) {
-        eventSink = sink
-        synchronized(this) {
-            if (subscribed) return
-            subscribed = true
+        if (sinks.addIfAbsent(sink) && sinks.size == 1) RustCore.subscribe(subscriber)
+    }
+
+    @Synchronized
+    fun detach(sink: (String) -> Unit) {
+        if (sinks.remove(sink) && sinks.isEmpty()) RustCore.unsubscribe(subscriber)
+    }
+
+    private val subscriber = object : RustCore.Subscriber {
+        override fun onLog(entry: LogEntry) {
+            emit(
+                JSONObject()
+                    .put("type", "log")
+                    .put("level", entry.level)
+                    .put("message", entry.message),
+            )
         }
-        RustCore.subscribe(object : RustCore.Subscriber {
-            override fun onLog(entry: LogEntry) {
-                emit(
-                    JSONObject()
-                        .put("type", "log")
-                        .put("level", entry.level)
-                        .put("message", entry.message),
-                )
-            }
 
-            override fun onClashMode(mode: String) {
-                emit(JSONObject().put("type", "clashMode").put("mode", mode))
-            }
+        override fun onClashMode(mode: String) {
+            emit(JSONObject().put("type", "clashMode").put("mode", mode))
+        }
 
-            override fun onSelect(group: String, member: String) {
-                emit(
-                    JSONObject()
-                        .put("type", "select")
-                        .put("group", group)
-                        .put("member", member),
-                )
-            }
+        override fun onSelect(group: String, member: String) {
+            emit(
+                JSONObject()
+                    .put("type", "select")
+                    .put("group", group)
+                    .put("member", member),
+            )
+        }
 
-            override fun onLogsCleared() {
-                emit(JSONObject().put("type", "logsCleared"))
-            }
+        override fun onLogsCleared() {
+            emit(JSONObject().put("type", "logsCleared"))
+        }
 
-            override fun onServiceStopped() {
-                emit(JSONObject().put("type", "serviceStopped"))
-            }
-        })
+        override fun onServiceStopped() {
+            emit(JSONObject().put("type", "serviceStopped"))
+        }
     }
 
     fun emitDashboardChanged(generation: Long) {
@@ -80,8 +80,12 @@ internal object CoreIpcServer {
     }
 
     private fun emit(event: JSONObject) {
-        runCatching { eventSink?.invoke(event.toString()) }
-            .onFailure { Log.w(TAG, "event emit failed", it) }
+        if (sinks.isEmpty()) return
+        val json = event.toString()
+        for (sink in sinks) {
+            runCatching { sink(json) }
+                .onFailure { Log.w(TAG, "event emit failed", it) }
+        }
     }
 
     /**
@@ -254,17 +258,18 @@ internal object CoreIpcServer {
      * which is exactly why replies stream through a pipe.
      */
     private fun serviceState(includeContent: Boolean): JSONObject {
-        val dashboard = BoxService.dashboardConfig.value
+        val snapshot = BoxService.currentSnapshot
+        val (dashboard, version) = BoxService.dashboardSnapshot()
         return JSONObject()
-            .put("status", BoxService.currentStatus.ordinal)
-            .put("statusGeneration", BoxService.currentGeneration)
+            .put("status", snapshot.status.ordinal)
+            .put("statusGeneration", snapshot.generation)
             .put("foregroundPromoted", BoxService.foregroundPromoted)
             .put("foregroundError", BoxService.foregroundError ?: JSONObject.NULL)
             .put("hasLiveTunFd", BoxService.hasLiveTunFd)
             .put("isApplyingProfile", BoxService.isApplyingProfile)
             .put("dashboardProfileId", dashboard?.profileId ?: -1L)
             .put("dashboardContent", if (includeContent) dashboard?.content ?: JSONObject.NULL else JSONObject.NULL)
-            .put("dashboardGeneration", BoxService.dashboardGeneration)
+            .put("dashboardGeneration", version)
             .put("running", RustCore.activeServer?.running == true)
     }
 }

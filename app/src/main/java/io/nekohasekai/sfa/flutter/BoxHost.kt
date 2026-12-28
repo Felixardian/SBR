@@ -540,7 +540,7 @@ internal class BoxHost(
                     }
                 }
                 serviceLaunched = true
-                ContextCompat.startForegroundService(this@BoxHost, Intent(this@BoxHost, Settings.serviceClass()))
+                ContextCompat.startForegroundService(this@BoxHost, BoxService.startIntent(this@BoxHost))
                 Settings.startedByUser = true
                 // Keep-alive guidance: without a battery-optimization
                 // exemption Samsung freezes the service screen-off.

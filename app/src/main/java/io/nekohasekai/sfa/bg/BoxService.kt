@@ -13,6 +13,7 @@ import android.os.Build
 import android.os.IBinder
 import android.os.ParcelFileDescriptor
 import android.os.PowerManager
+import android.os.SystemClock
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
@@ -106,7 +107,7 @@ class BoxService(private val service: Service, private val platformInterface: Pl
 
         internal val currentSnapshot: ServiceStatusSnapshot
             get() = if (hostedInThisProcess) statusSnapshot
-            else ServiceStatusSnapshot(CoreStateMirror.status, CoreStateMirror.statusGeneration)
+            else CoreStateMirror.snapshot
         // Process separation: in the UI process these statics are
         // empty, so reads fall back to the IPC-maintained mirror.
         internal val currentStatus: Status
@@ -135,16 +136,30 @@ class BoxService(private val service: Service, private val platformInterface: Pl
          * generation-tagged so every surface converges on the
          * same generation. Returns whether it published.
          */
-        internal fun publishStatus(generation: Long, status: Status): Boolean {
+        internal fun publishStatus(
+            generation: Long,
+            status: Status,
+            claimStart: BoxService? = null,
+        ): Boolean {
             val next = ServiceStatusSnapshot(status, generation)
             synchronized(lifecycleLock) {
                 if (!acceptsStatus(statusSnapshot, next)) {
                     Log.w(TAG, "Dropping stale status $next over $statusSnapshot")
                     return false
                 }
+                if (claimStart != null) {
+                    // A stop must see either the pending intent or its own Starting
+                    // snapshot. Never expose an active generation with the old status.
+                    check(status == Status.Starting)
+                    if (pendingStartGeneration != generation || generation in cancelledGenerations ||
+                        activeService !== claimStart || claimStart.destroyed
+                    ) return false
+                    pendingStartGeneration = null
+                    activeGeneration = generation
+                }
                 statusSnapshot = next
+                statusLiveData.postValue(next)
             }
-            statusLiveData.postValue(next)
             // Arm/disarm the killed-:core recovery alarm with the
             // real service state (see RecoveryWatchdog). Stopping
             // keeps the alarm armed: if the process dies
@@ -177,9 +192,17 @@ class BoxService(private val service: Service, private val platformInterface: Pl
         @Volatile internal var dashboardGeneration: Long = 0L
             private set
 
-        internal fun bumpDashboardGeneration() {
-            dashboardGeneration++
-            CoreIpcServer.emitDashboardChanged(dashboardGeneration)
+        internal fun dashboardSnapshot() = synchronized(lifecycleLock) {
+            _dashboardConfig.value to dashboardGeneration
+        }
+
+        private fun updateDashboard(config: DashboardConfig?, owner: CommandServer) {
+            val version = synchronized(lifecycleLock) {
+                if (config == null && _dashboardConfig.value?.server !== owner) return
+                _dashboardConfig.value = config
+                ++dashboardGeneration
+            }
+            CoreIpcServer.emitDashboardChanged(version)
         }
         @Volatile internal var dashboardServer: CommandServer? = null
             private set
@@ -242,7 +265,7 @@ class BoxService(private val service: Service, private val platformInterface: Pl
                 withContext(Dispatchers.IO) {
                     Settings.rebuildServiceMode()
                 }
-                val intent = Intent(Application.application, Settings.serviceClass())
+                val intent = startIntent(Application.application)
                 ContextCompat.startForegroundService(Application.application, intent)
             } catch (error: Exception) {
                 Log.e(TAG, "Unable to start service", error)
@@ -250,12 +273,40 @@ class BoxService(private val service: Service, private val platformInterface: Pl
             }
         }
 
+        // App starts and explicit stops travel via different Android queues.
+        // Compare send times (same boot clock across both processes), never
+        // wall time or a client-generated kernel generation. Main thread only.
+        private const val INTENT_TIME = "serviceIntentElapsedNanos"
+        private var lastStopNanos = 0L
+        private var lastStartNanos = 0L
+
+        internal fun startIntent(context: Context): Intent =
+            Intent(context, Settings.serviceClass())
+                .putExtra(INTENT_TIME, SystemClock.elapsedRealtimeNanos())
+
+        internal fun requestTime(intent: Intent?): Long =
+            intent?.getLongExtra(INTENT_TIME, 0L) ?: 0L
+
         fun stop() {
-            Application.application.sendBroadcast(
-                Intent(Action.SERVICE_CLOSE).setPackage(
-                    Application.application.packageName,
-                ),
+            val app = Application.application
+            app.sendBroadcast(
+                Intent(app, StopReceiver::class.java).setAction(Action.SERVICE_CLOSE)
+                    .putExtra(INTENT_TIME, SystemClock.elapsedRealtimeNanos()),
             )
+        }
+
+        private fun receiveStop(sentNanos: Long) {
+            if (sentNanos <= lastStopNanos || sentNanos < lastStartNanos) return
+            lastStopNanos = sentNanos
+            activeService?.stopService()
+        }
+    }
+
+    // Explicit and non-exported. Available before the service has registered
+    // its notification/idle receiver, including during cold process startup.
+    class StopReceiver : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            if (intent.action == Action.SERVICE_CLOSE) receiveStop(requestTime(intent))
         }
     }
 
@@ -414,7 +465,10 @@ class BoxService(private val service: Service, private val platformInterface: Pl
             if (generation < notificationGeneration) return false
             notificationGeneration = generation
         }
-        return notification.show(lastProfileName, contentTextId)
+        if (destroyed) return false
+        return runCatching { notification.show(lastProfileName, contentTextId) }
+            .onFailure { Log.w(TAG, "Unable to update foreground notification", it) }
+            .getOrDefault(false)
     }
 
     private fun notificationClose(generation: Long) {
@@ -422,7 +476,8 @@ class BoxService(private val service: Service, private val platformInterface: Pl
             if (generation < notificationGeneration) return
             notificationGeneration = generation
         }
-        notification.close()
+        runCatching { notification.close() }
+            .onFailure { Log.w(TAG, "Unable to close foreground notification", it) }
     }
 
     private val binder = ServiceBinder(statusLiveData)
@@ -446,6 +501,7 @@ class BoxService(private val service: Service, private val platformInterface: Pl
         }
     }
 
+    @Volatile private var destroyed = false
     private var receiverRegistered = false
     private val receiver =
         object : BroadcastReceiver() {
@@ -464,14 +520,16 @@ class BoxService(private val service: Service, private val platformInterface: Pl
 
     private fun startCommandServer(generation: Long) {
         val commandServer = CommandServer(this, platformInterface)
-        commandServer.start()
+        // Install the owning generation before start exposes the server
+        // to RustCore. A concurrent stop can then report on that same owner.
         this.commandServer = commandServer
         serverGeneration = generation
+        commandServer.start()
         dashboardServer = commandServer
     }
 
     private var lastProfileName = ""
-    private var watchdogJob: Job? = null
+    @Volatile private var watchdogJob: Job? = null
     // Generation owning the current commandServer instance.
     @Volatile private var serverGeneration = 0L
     // Alert waiting for teardown to finish; see stopService().
@@ -521,7 +579,7 @@ class BoxService(private val service: Service, private val platformInterface: Pl
                 Log.w(TAG, "No ready default network before core start; starting anyway")
             }
             startStage = "启动内核（订阅/规则集下载、DNS、TUN 建立）"
-            val coreServer = try {
+            try {
                 startOrReloadCore(content, generation)
             } catch (e: Exception) {
                 // A stop landing before the native call makes
@@ -533,20 +591,8 @@ class BoxService(private val service: Service, private val platformInterface: Pl
                 return
             }
             if (isGenerationCancelled(generation) || generation != activeGenerationValue()) {
-                // Stop was requested while the native start was
-                // blocked; the core it just brought up would otherwise
-                // keep running as an orphan behind a Stopping UI. Close
-                // exactly the server instance this start used (a newer
-                // generation has its own instance and must not be hit,
-                // and cannot have begun yet: teardown is queued
-                // behind this body).
-                Log.w(TAG, "Start finished after stop was requested; closing orphaned core")
-                runCatching { coreServer.closeService() }
-                    .onFailure { Log.w(TAG, "Unable to close orphaned core", it) }
-                // This start may have established the TUN fd
-                // after teardown's fd close already ran; without
-                // this sweep the host handle stays open and the
-                // VPN icon outlives the stop.
+                // A stop already owns a queued teardown behind this body.
+                // Sweep a late TUN now; let that owner stop and destroy once.
                 closeVpnFd(generation)
                 return
             }
@@ -620,12 +666,14 @@ class BoxService(private val service: Service, private val platformInterface: Pl
      * Duplicates arriving while Stopping/Stopped are ignored.
      */
     override fun serviceStop() {
-        val snapshot = currentSnapshot
-        if (snapshot.status != Status.Starting && snapshot.status != Status.Started) {
-            Log.w(TAG, "Ignoring serviceStop while $snapshot")
-            return
+        val generation = synchronized(lifecycleLock) {
+            if (activeService !== this) return
+            pendingStartGeneration ?: activeGeneration.takeIf { it > 0L } ?: return
         }
-        GlobalScope.launch(Dispatchers.Main.immediate) { stopService() }
+        GlobalScope.launch(Dispatchers.Main.immediate) {
+            val current = synchronized(lifecycleLock) { pendingStartGeneration ?: activeGeneration }
+            if (current == generation) stopService()
+        }
     }
 
     override fun serviceReload() {
@@ -734,13 +782,10 @@ class BoxService(private val service: Service, private val platformInterface: Pl
             "Service stopped while applying configuration"
         }
         dashboardServer = commandServer
-        _dashboardConfig.value = DashboardConfig(commandServer, profileId, content)
-        bumpDashboardGeneration()
+        updateDashboard(DashboardConfig(commandServer, profileId, content), commandServer)
     }
 
-    /** Returns the command server instance used, so a start that
-     *  finishes after a stop request can close exactly that core. */
-    private fun startOrReloadCore(content: String, generation: Long): CommandServer {
+    private fun startOrReloadCore(content: String, generation: Long) {
         check(!isGenerationCancelled(generation) && generation == activeGenerationValue()) {
             "Service start cancelled"
         }
@@ -757,7 +802,6 @@ class BoxService(private val service: Service, private val platformInterface: Pl
             }
         }
         server.startOrReloadService(content, overrides)
-        return server
     }
 
     override fun getSystemProxyStatus(): SystemProxyStatus? {
@@ -821,7 +865,7 @@ class BoxService(private val service: Service, private val platformInterface: Pl
     }
 
     private fun registerStopReceiver() {
-        if (receiverRegistered) return
+        if (destroyed || receiverRegistered) return
         ContextCompat.registerReceiver(
             service,
             receiver,
@@ -866,6 +910,7 @@ class BoxService(private val service: Service, private val platformInterface: Pl
         var broadcastAlertNow = false
         var settleResidueGeneration: Long? = null
         synchronized(lifecycleLock) {
+            if (activeService !== this) return
             if (alert != null) {
                 pendingAlert = PendingAlert(alert.first, alert.second, alertGeneration)
             }
@@ -931,8 +976,11 @@ class BoxService(private val service: Service, private val platformInterface: Pl
             // invites a screen-off kill mid-teardown, and a
             // queued start's foreground-service deadline needs
             // startForeground to have been called.
-            notificationShow(generation, R.string.status_stopping)
-            lifecycleQueue.enqueue { teardown(generation) }
+            try {
+                if (!destroyed) notificationShow(generation, R.string.status_stopping)
+            } finally {
+                lifecycleQueue.enqueue { teardown(generation) }
+            }
         } else {
             settleResidueGeneration?.let { settleStoppedResidue(it) }
             if (broadcastAlertNow) broadcastPendingAlert()
@@ -957,7 +1005,8 @@ class BoxService(private val service: Service, private val platformInterface: Pl
             if (server != null) {
                 // Identity matters: close exactly this
                 // generation's server, never a successor's.
-                closeService(server)
+                runCatching { closeService(server) }
+                    .onFailure { Log.w(TAG, "Command service stop failed", it) }
                 runCatching { server.close() }
                     .onFailure { Log.w(TAG, "Command server close failed", it) }
             }
@@ -971,11 +1020,8 @@ class BoxService(private val service: Service, private val platformInterface: Pl
                     Log.w(TAG, "DefaultNetworkMonitor.stop timed out; continuing teardown")
                 }
             }.onFailure { Log.w(TAG, "DefaultNetworkMonitor.stop failed", it) }
-            val hasPendingStart = synchronized(lifecycleLock) {
-                pendingStartGeneration != null
-            }
-            if (!hasPendingStart) {
-                Settings.startedByUser = false
+            synchronized(lifecycleLock) {
+                if (pendingStartGeneration == null) Settings.startedByUser = false
             }
             runCatching { Settings.dataStore.flush() }
                 .onFailure { Log.e(TAG, "Unable to persist stopped state", it) }
@@ -985,9 +1031,10 @@ class BoxService(private val service: Service, private val platformInterface: Pl
             // every later start/switch until process death.
             Log.e(TAG, "Teardown failed; settling anyway", error)
         } finally {
-            broadcastPendingAlert()
+            runCatching { broadcastPendingAlert() }
+                .onFailure { Log.w(TAG, "Failed to deliver pending alert", it) }
             val pending = synchronized(lifecycleLock) {
-                if (activeGeneration == generation && pendingStartGeneration == null) {
+                if (activeGeneration == generation) {
                     activeGeneration = 0L
                 }
                 pendingStartGeneration
@@ -1011,7 +1058,7 @@ class BoxService(private val service: Service, private val platformInterface: Pl
                             statusSnapshot == ServiceStatusSnapshot(Status.Stopped, generation) &&
                                 pendingStartGeneration == null
                         }
-                        if (stillSettled) {
+                        if (stillSettled && !destroyed) {
                             unregisterStopReceiver()
                             service.stopSelf()
                         }
@@ -1030,10 +1077,7 @@ class BoxService(private val service: Service, private val platformInterface: Pl
     }
 
     private fun closeService(server: CommandServer) {
-        if (dashboardConfig.value?.server === server) {
-            _dashboardConfig.value = null
-            bumpDashboardGeneration()
-        }
+        updateDashboard(null, server)
         if (dashboardServer === server) {
             dashboardServer = null
         }
@@ -1077,7 +1121,11 @@ class BoxService(private val service: Service, private val platformInterface: Pl
      * coalesce into the one queued start instead of racing it.
      */
     @OptIn(DelicateCoroutinesApi::class)
-    internal fun onStartCommand(): Int {
+    internal fun onStartCommand(sentNanos: Long): Int {
+        if (destroyed) return Service.START_NOT_STICKY
+        // Untagged system/START_STICKY intents retain the existing behavior.
+        val stoppedBeforeDelivery = sentNanos > 0L && sentNanos <= lastStopNanos
+        if (!stoppedBeforeDelivery) lastStartNanos = maxOf(lastStartNanos, sentNanos)
         hostedInThisProcess = true
         var queuedGeneration: Long? = null
         var alreadyRunning = false
@@ -1090,18 +1138,18 @@ class BoxService(private val service: Service, private val platformInterface: Pl
                 else -> {
                     val generation = ++generationCounter
                     pendingStartGeneration = generation
+                    activeService = this
                     queuedGeneration = generation
                 }
             }
         }
         if (alreadyRunning) return Service.START_STICKY
         val generation = queuedGeneration ?: return Service.START_STICKY
-        activeService = this
         // The intent is the user's (or recovery's) wish to be
         // running; record it now so a process kill while queued
         // still recovers. An explicit stop clears it and cancels
         // this generation, so it cannot resurrect a manual stop.
-        Settings.startedByUser = true
+        Settings.startedByUser = !stoppedBeforeDelivery
         // Keep the stop receiver registered while queued: the
         // old code unregistered it at stop intent, so a stop tap
         // during a queued restart was never delivered and the
@@ -1120,8 +1168,11 @@ class BoxService(private val service: Service, private val platformInterface: Pl
         if (stopping) {
             Log.i(TAG, "Start generation $generation queued behind teardown")
         }
+        // Use the same cancelled-pending settlement (including UI and
+        // foreground cleanup). No native start can run before this decision.
+        if (stoppedBeforeDelivery) stopService()
         lifecycleQueue.enqueue { executeStart(generation) }
-        return Service.START_STICKY
+        return if (stoppedBeforeDelivery) Service.START_NOT_STICKY else Service.START_STICKY
     }
 
     /**
@@ -1131,24 +1182,15 @@ class BoxService(private val service: Service, private val platformInterface: Pl
      * race a previous stop's tail.
      */
     private suspend fun executeStart(generation: Long) {
-        val cancelled = synchronized(lifecycleLock) {
-            if (generation in cancelledGenerations || pendingStartGeneration != generation) {
-                if (pendingStartGeneration == generation) pendingStartGeneration = null
-                true
-            } else {
-                pendingStartGeneration = null
-                activeGeneration = generation
-                false
-            }
-        }
-        if (cancelled) {
+        if (!publishStatus(generation, Status.Starting, claimStart = this)) {
             // Cancelled while queued (explicit stop). Settle
             // this generation as Stopped so status generation
             // advances past it and no late callback from it can
             // publish; if a newer generation already published,
             // publishStatus drops this as stale.
             Log.i(TAG, "Queued start generation $generation cancelled before execution")
-            Settings.startedByUser = false
+            // Stop already cleared the flag at intent time. A newer start
+            // queued since then owns it now.
             broadcastPendingAlert()
             if (publishStatus(generation, Status.Stopped)) {
                 reportVpnLifecycle(RustCore.VpnLifecycle.STOPPED, true, generation)
@@ -1158,7 +1200,7 @@ class BoxService(private val service: Service, private val platformInterface: Pl
                         statusSnapshot == ServiceStatusSnapshot(Status.Stopped, generation) &&
                             pendingStartGeneration == null
                     }
-                    if (stillSettled) {
+                    if (stillSettled && !destroyed) {
                         unregisterStopReceiver()
                         service.stopSelf()
                     }
@@ -1167,13 +1209,14 @@ class BoxService(private val service: Service, private val platformInterface: Pl
             pruneCancelledGenerations(generation)
             return
         }
-        activeService = this
         startStage = "初始化内核"
-        publishStatus(generation, Status.Starting)
         withContext(Dispatchers.Main) {
-            notificationShow(generation, R.string.status_starting)
-            registerStopReceiver()
+            if (!isGenerationCancelled(generation)) {
+                notificationShow(generation, R.string.status_starting)
+                registerStopReceiver()
+            }
         }
+        if (isGenerationCancelled(generation)) return
         watchdogJob?.cancel()
         watchdogJob = GlobalScope.launch(Dispatchers.IO) {
             delay(START_TIMEOUT_MS)
@@ -1189,8 +1232,15 @@ class BoxService(private val service: Service, private val platformInterface: Pl
                 )
             }
         }
+        // An intent can arrive while installing the watchdog. In that
+        // case don't retain this instance for another START_TIMEOUT_MS.
+        if (isGenerationCancelled(generation)) {
+            watchdogJob?.cancel()
+            return
+        }
         try {
             Application.application.setupLibbox()
+            if (isGenerationCancelled(generation)) return
             startCommandServer(generation)
         } catch (e: Throwable) {
             stopAndAlert(generation, Alert.StartCommandServer, e.message ?: e.toString(), e as? Exception)
@@ -1214,7 +1264,7 @@ class BoxService(private val service: Service, private val platformInterface: Pl
                 reportVpnLifecycle(RustCore.VpnLifecycle.STOPPED, true, generation)
             }
         }
-        startService(generation)
+        if (!isGenerationCancelled(generation)) startService(generation)
     }
 
     internal fun onBind(): IBinder = binder
@@ -1244,41 +1294,23 @@ class BoxService(private val service: Service, private val platformInterface: Pl
     }
 
     internal fun onDestroy() {
-        // If the system destroys the service without teardown
-        // settling (revoke/kill), the VPN fd must still close or
-        // the interface and status-bar icon outlive the service.
-        // Generation-scoped when this is the active instance so
-        // a newer generation's fd is never closed here.
-        if (activeService === this) {
-            closeVpnFdThrough(currentSnapshot.generation)
-        } else {
-            closeVpnFd()
+        // Same-process destruction is a stop intent, even while native
+        // start/reload is blocked. The serial queue owns nativeStop, destroy,
+        // the last fd sweep and STOPPED. Never settle ahead of that work.
+        val ownsIntent = synchronized(lifecycleLock) {
+            if (destroyed) return
+            destroyed = true
+            activeService === this && (pendingStartGeneration != null ||
+                (activeGeneration > 0L && activeGeneration !in cancelledGenerations))
         }
-        if (activeService === this) {
-            val snapshot = currentSnapshot
-            if (snapshot.status != Status.Stopped && !lifecycleQueue.isBusy) {
-                // Destroyed without teardown settling Stopped and
-                // no queued body will publish it: settle the
-                // snapshot (widget/tile/binder converge via
-                // publishStatus) and confirm routes withdrawn.
-                // If lifecycle work is still queued, that body
-                // owns the settle and must not be pre-empted.
-                reportVpnLifecycle(
-                    RustCore.VpnLifecycle.STOPPED, true, snapshot.generation,
-                )
-                publishStatus(snapshot.generation, Status.Stopped)
-            }
+        if (ownsIntent) stopService()
+        synchronized(lifecycleLock) {
+            if (activeService === this) activeService = null
         }
-        // Final flush; the pending batch is bounded by the flush interval.
-        runCatching { trafficRecorder.stop() }
-        if (activeService === this) activeService = null
-        if (::commandServer.isInitialized && dashboardConfig.value?.server === commandServer) {
-            _dashboardConfig.value = null
-            bumpDashboardGeneration()
-        }
-        if (::commandServer.isInitialized && dashboardServer === commandServer) {
-            dashboardServer = null
-        }
+        // The fd slot is instance-local. A bind-only or superseded service
+        // must not touch the new owner's generation, settings or dashboard.
+        closeVpnFd()
+        watchdogJob?.cancel()
         unregisterStopReceiver()
         idleModeUpdates.cancel()
         idleModeScope.cancel()
@@ -1286,6 +1318,7 @@ class BoxService(private val service: Service, private val platformInterface: Pl
     }
 
     internal fun onRevoke() {
+        if (destroyed || activeService !== this) return
         // Routes are being torn down by the system but not yet
         // confirmed withdrawn: fail closed until teardown
         // closes the fd and reports STOPPED + withdrawn.

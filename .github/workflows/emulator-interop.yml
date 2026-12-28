@@ -87,6 +87,7 @@ jobs:
           # JNI packaging proof before booting an emulator: the
           # x86_64 .so must be inside the x86_64 split.
           unzip -l "$apk" | grep 'lib/x86_64/libsingbox_ffi.so'
+          unzip -l "$apk" | grep 'lib/x86_64/libsbr_jni.so'
           test_apk=$(find interop-fetch/build/outputs/apk -name '*.apk' | head -1)
           test -n "$test_apk"
           echo "FETCH_APK=$PWD/$test_apk" >> "$GITHUB_ENV"

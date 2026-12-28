@@ -32,6 +32,7 @@ private object Settings {
 private class Scenario(val queued: Boolean, val nativeHandle: Boolean) {
     private val events = mutableListOf("STOPPING:7")
     private val lifecycleLock = Any()
+    private val destroyed = false
     private var activeGeneration = 7L
     private val pendingStartGeneration = if (queued) 8L else null
     private val statusSnapshot = ServiceStatusSnapshot(Status.Stopping, 7L)

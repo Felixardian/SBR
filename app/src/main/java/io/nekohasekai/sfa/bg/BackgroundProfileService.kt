@@ -1,7 +1,6 @@
 package io.nekohasekai.sfa.bg
 
 import android.content.Context
-import android.content.Intent
 import android.net.VpnService
 import androidx.core.content.ContextCompat
 import io.nekohasekai.libbox.Libbox
@@ -84,7 +83,7 @@ internal class BackgroundProfileService(private val context: Context) : ServiceC
                     Settings.rebuildServiceMode()
                 }
                 startResult.awaitStarted {
-                    ContextCompat.startForegroundService(context, Intent(context, Settings.serviceClass()))
+                    ContextCompat.startForegroundService(context, BoxService.startIntent(context))
                 }
             } catch (error: Exception) {
                 withContext(NonCancellable) {

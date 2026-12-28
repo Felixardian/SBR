@@ -17,8 +17,8 @@
 # ML Kit / CameraX read generic signatures and annotations reflectively.
 -keepattributes Signature, InnerClasses, EnclosingMethod, *Annotation*
 
-# Rust kernel JNI (hub): the kernel resolves the five
-# SingBoxNative nativeHub* methods by mangled name, the
+# Hub JNI (kernel and SBR): resolve SingBoxNative native methods
+# by mangled name, the
 # HubReceiver.onMessage and PlatformCallbacks methods by
 # name+signature on the concrete objects. Keep verbatim.
 -keep class com.sbr.box.core.SingBoxNative { *; }

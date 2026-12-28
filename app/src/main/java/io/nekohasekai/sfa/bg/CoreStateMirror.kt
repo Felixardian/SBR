@@ -34,11 +34,12 @@ internal object CoreStateMirror {
         val generation: Long,
     )
 
-    @Volatile var status: Status = Status.Stopped
+    @Volatile var snapshot = ServiceStatusSnapshot(Status.Stopped, -1L)
         private set
-    /** Generation owning [status] in the :core process; -1 = unknown/dead. */
-    @Volatile var statusGeneration: Long = -1L
-        private set
+    val status: Status get() = snapshot.status
+    val statusGeneration: Long get() = snapshot.generation
+    // Keep the high-water mark even when a clear drops the content.
+    private var dashboardVersion = -1L
     @Volatile var foregroundPromoted: Boolean = false
         private set
     @Volatile var foregroundError: String? = null
@@ -66,10 +67,9 @@ internal object CoreStateMirror {
     /** Blocking refresh; call off the main thread. */
     fun refreshBlocking(): Boolean {
         if (isCoreProcess) return true
-        if (!CoreIpcClient.isBound) return false
         // A reply from a core process that has since died/been
         // replaced must not overwrite the new process's state.
-        val boundAtStart = CoreIpcClient.boundService
+        val boundAtStart = CoreIpcClient.boundService ?: return false
         return runCatching {
             // Pick up core-process settings writes (startedByUser).
             runCatching {
@@ -90,14 +90,14 @@ internal object CoreStateMirror {
             val current = _dashboard.value
             val generation = light.optLong("dashboardGeneration", 0L)
             val profileId = light.optLong("dashboardProfileId", -1L)
-            if (profileId >= 0 && (current == null ||
-                    current.generation != generation || current.profileId != profileId)
-            ) {
-                apply(CoreIpcClient.executeObject("serviceState"))
-            } else {
-                apply(light, keepDashboard = profileId >= 0)
+            val full = profileId >= 0 && (current == null ||
+                current.generation != generation || current.profileId != profileId)
+            val reply = if (full) CoreIpcClient.executeObject("serviceState") else light
+            // Publish/unpublish take this same monitor. Never hold it during IPC.
+            synchronized(CoreIpcClient) {
+                CoreIpcClient.boundService === boundAtStart &&
+                    apply(reply, keepDashboard = !full && profileId >= 0)
             }
-            true
         }.onFailure { error ->
             Log.w(TAG, "serviceState refresh failed", error)
             // A dead-object failure means :core is gone, not a
@@ -106,7 +106,9 @@ internal object CoreStateMirror {
             var cause: Throwable? = error
             while (cause != null) {
                 if (cause is android.os.DeadObjectException) {
-                    markCoreDead()
+                    synchronized(CoreIpcClient) {
+                        if (CoreIpcClient.boundService === boundAtStart) markCoreDead()
+                    }
                     break
                 }
                 cause = cause.cause
@@ -114,43 +116,39 @@ internal object CoreStateMirror {
         }.getOrDefault(false)
     }
 
-    fun apply(state: JSONObject, keepDashboard: Boolean = false) {
-        val nextStatus = Status.values().getOrElse(state.optInt("status", 0)) { Status.Stopped }
+    @Synchronized
+    fun apply(state: JSONObject, keepDashboard: Boolean = false): Boolean {
+        val nextStatus = Status.values().getOrNull(state.optInt("status", -1)) ?: return false
         val nextGeneration = state.optLong("statusGeneration", -1L)
-        // Concurrent refreshes can complete out of order: a
-        // snapshot read before a transition must not overwrite
-        // the newer state a status callback already delivered.
-        // Generation -1 (unknown) always applies; the mirror
-        // baseline resets to -1 when :core dies, so a restarted
-        // process's generation 1 is accepted.
-        if (nextGeneration >= 0L && statusGeneration >= 0L &&
-            !acceptsStatus(
-                ServiceStatusSnapshot(status, statusGeneration),
-                ServiceStatusSnapshot(nextStatus, nextGeneration),
-            )
-        ) {
-            // runCatching: apply() is unit-tested against the
-            // android Log stub, which throws when not mocked.
-            runCatching {
-                Log.w(TAG, "Dropping stale serviceState $nextStatus gen=$nextGeneration over $status gen=$statusGeneration")
-            }
-            return
-        }
-        status = nextStatus
-        statusGeneration = nextGeneration
+        val next = ServiceStatusSnapshot(nextStatus, nextGeneration)
+        // A complete IPC snapshot may skip intermediate phases in a NEW
+        // generation. Events and same-generation regressions stay strict.
+        if (nextGeneration >= 0L && nextGeneration <= statusGeneration &&
+            !acceptsStatus(snapshot, next)
+        ) return false
+        val version = state.optLong("dashboardGeneration", 0L)
+        val profileId = state.optLong("dashboardProfileId", -1L)
+        val current = _dashboard.value
+        if (nextGeneration >= 0L && version < dashboardVersion) return false
+        if (keepDashboard && (current == null || current.generation != version ||
+                current.profileId != profileId)
+        ) return false
+        val content = if (state.isNull("dashboardContent")) "" else state.optString("dashboardContent")
+        dashboardVersion = version
         foregroundPromoted = state.optBoolean("foregroundPromoted", false)
-        foregroundError = state.optString("foregroundError").takeIf { it.isNotEmpty() }
+        foregroundError = state.optString("foregroundError").takeIf {
+            !state.isNull("foregroundError") && it.isNotEmpty()
+        }
         hasLiveTunFd = state.optBoolean("hasLiveTunFd", false)
         isApplyingProfile = state.optBoolean("isApplyingProfile", false)
         running = state.optBoolean("running", false)
-        val profileId = state.optLong("dashboardProfileId", -1L)
-        val content = state.optString("dashboardContent")
+        snapshot = next
         _dashboard.value = when {
-            profileId >= 0 && content.isNotEmpty() ->
-                DashboardSnapshot(profileId, content, state.optLong("dashboardGeneration", 0L))
-            keepDashboard -> _dashboard.value
+            keepDashboard -> current
+            profileId >= 0 && content.isNotEmpty() -> DashboardSnapshot(profileId, content, version)
             else -> null
         }
+        return true
     }
 
     /**
@@ -159,10 +157,12 @@ internal object CoreStateMirror {
      * dead binder left status=Started in the mirror and the
      * foreground reconcile trusted it (reverse fake-alive).
      */
+    @Synchronized
     fun markCoreDead() {
         if (isCoreProcess) return
-        status = Status.Stopped
-        statusGeneration = -1L
+        snapshot = ServiceStatusSnapshot(Status.Stopped, -1L)
+        dashboardVersion = -1L
+        foregroundError = null
         foregroundPromoted = false
         hasLiveTunFd = false
         isApplyingProfile = false
@@ -170,6 +170,7 @@ internal object CoreStateMirror {
         _dashboard.value = null
     }
 
+    @Synchronized
     fun onStatusChanged(newStatus: Status, generation: Long) {
         if (isCoreProcess) return
         if (generation >= 0L && statusGeneration >= 0L &&
@@ -178,13 +179,15 @@ internal object CoreStateMirror {
                 ServiceStatusSnapshot(newStatus, generation),
             )
         ) {
+            // LiveData may have coalesced Starting. Reconcile from the
+            // bound service instead of treating a lone event as a snapshot.
+            if (generation > statusGeneration) refreshAsync()
             runCatching {
                 Log.w(TAG, "Dropping stale status callback $newStatus gen=$generation over $status gen=$statusGeneration")
             }
             return
         }
-        status = newStatus
-        if (generation >= 0L) statusGeneration = generation
+        snapshot = ServiceStatusSnapshot(newStatus, if (generation >= 0L) generation else statusGeneration)
         refreshAsync()
     }
 

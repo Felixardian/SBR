@@ -144,6 +144,11 @@
             </intent-filter>
         </activity>
 
+        <receiver
+            android:name="io.nekohasekai.sfa.bg.BoxService$StopReceiver"
+            android:exported="false"
+            android:process=":core" />
+
         <!-- Process separation: kernel/VPN service in :core so
              the UI process (Flutter/Graphics) can be reclaimed
              while the tunnel keeps running. UI talks to it via

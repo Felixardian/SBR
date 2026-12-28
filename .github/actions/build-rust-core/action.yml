@@ -103,6 +103,14 @@ runs:
         mkdir -p "../app/src/main/jniLibs/$ABI"
         cp "$SO" "../app/src/main/jniLibs/$ABI/libsingbox_ffi.so"
         ls -l "../app/src/main/jniLibs/$ABI/libsingbox_ffi.so"
+        # Client-owned reverse JNI. Compile against this exact kernel's C ABI.
+        BRIDGE="../app/src/main/jniLibs/$ABI/libsbr_jni.so"
+        "${CLANG}++" -std=c++17 -shared -fPIC -fvisibility=hidden -O2 -static-libstdc++ \
+          -Wl,--no-undefined,-z,max-page-size=16384 -Wl,-soname,libsbr_jni.so \
+          -Icrates/ffi/include ../app/src/main/cpp/scoped_jni.cpp \
+          -L"target/$TARGET/release" -lsingbox_ffi -o "$BRIDGE"
+        "$NDK_BIN/llvm-strip" "$BRIDGE"
+        test "$("$NDK_BIN/llvm-nm" -D --defined-only "$BRIDGE" | grep -c 'Java_com_sbr_box_core_SingBoxNative_native.*Scoped$')" = 3
 
     - uses: actions/setup-go@v5
       with:
