@@ -142,7 +142,18 @@ internal object RustCore {
             Log.w(TAG, "Dropping stale VPN lifecycle report state=$state for superseded server")
             return
         }
-        val handle = (server ?: active)?.handle ?: 0L
+        if (server == null && active != null) {
+            // An unscoped report while a server is active is a
+            // late report from a generation that never owned
+            // (or no longer owns) that server. Borrowing the
+            // active handle with generation 0 would apply it
+            // untagged to the current generation, bypassing
+            // the kernel's stale-generation check. The owning
+            // generation's teardown/settle re-reports scoped.
+            Log.w(TAG, "Dropping unscoped VPN lifecycle report state=$state while a server is active")
+            return
+        }
+        val handle = server?.handle ?: 0L
         val generation = server?.kernelGeneration() ?: 0L
         runCatching {
             SingBoxNative.nativeSetVpnLifecycle(handle, state, routesWithdrawn, generation)

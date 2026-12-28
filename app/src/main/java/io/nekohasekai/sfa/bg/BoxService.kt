@@ -287,11 +287,14 @@ class BoxService(private val service: Service, private val platformInterface: Pl
      * backstop for any fd adopted before the stop intent.
      */
     internal fun adoptVpnFd(pfd: ParcelFileDescriptor): Boolean {
-        if (tunOpenRefusal() != null) {
-            runCatching { pfd.close() }
-            return false
-        }
+        // Recheck inside the lock: a stop intent landing
+        // between the refusal check and the install must not
+        // leave this fd adopted behind its sweep.
         val previous = synchronized(vpnFdLock) {
+            if (tunOpenRefusal() != null) {
+                runCatching { pfd.close() }
+                return false
+            }
             val old = fileDescriptor
             fileDescriptor = pfd
             fileDescriptorGeneration = activeTunGeneration
@@ -318,6 +321,24 @@ class BoxService(private val service: Service, private val platformInterface: Pl
         val pfd = synchronized(vpnFdLock) {
             val current = fileDescriptor ?: return false
             if (generation != null && fileDescriptorGeneration != generation) return false
+            fileDescriptor = null
+            fileDescriptorGeneration = -1L
+            current
+        }
+        runCatching { pfd.close() }
+            .onFailure { Log.w(TAG, "Unable to close VPN fd", it) }
+        return true
+    }
+
+    /**
+     * Close the VPN fd if it was established by [generation]
+     * or an older one (residual sweep): never a newer
+     * generation's interface.
+     */
+    internal fun closeVpnFdThrough(generation: Long): Boolean {
+        val pfd = synchronized(vpnFdLock) {
+            val current = fileDescriptor ?: return false
+            if (fileDescriptorGeneration > generation) return false
             fileDescriptor = null
             fileDescriptorGeneration = -1L
             current
@@ -782,13 +803,18 @@ class BoxService(private val service: Service, private val platformInterface: Pl
      * queued teardown/cancelled-start settle reports it once
      * native work has actually finished.
      */
-    private fun settleStoppedResidue() {
+    private fun settleStoppedResidue(generation: Long) {
         Settings.startedByUser = false
-        if (closeVpnFd()) {
+        if (closeVpnFdThrough(generation)) {
             Log.w(TAG, "Closed residual VPN fd on settled stop")
-            if (!lifecycleQueue.isBusy) {
+            // Only confirm withdrawn if the settled snapshot
+            // is still this generation: a newer start may
+            // have published meanwhile and owns the gate now.
+            if (!lifecycleQueue.isBusy &&
+                currentSnapshot == ServiceStatusSnapshot(Status.Stopped, generation)
+            ) {
                 reportVpnLifecycle(
-                    RustCore.VpnLifecycle.STOPPED, true, currentSnapshot.generation,
+                    RustCore.VpnLifecycle.STOPPED, true, generation,
                 )
             }
         }
@@ -838,7 +864,7 @@ class BoxService(private val service: Service, private val platformInterface: Pl
         var teardownGeneration: Long? = null
         var cancelledPending: Long? = null
         var broadcastAlertNow = false
-        var settleResidue = false
+        var settleResidueGeneration: Long? = null
         synchronized(lifecycleLock) {
             if (alert != null) {
                 pendingAlert = PendingAlert(alert.first, alert.second, alertGeneration)
@@ -871,7 +897,7 @@ class BoxService(private val service: Service, private val platformInterface: Pl
                 // duplicate stop, failure after settle): no
                 // teardown body will run to broadcast/clean up.
                 broadcastAlertNow = true
-                settleResidue = true
+                settleResidueGeneration = snapshot.generation
             }
             // Stopping with teardown already queued: the alert
             // stays parked for teardown to broadcast, and a
@@ -908,7 +934,7 @@ class BoxService(private val service: Service, private val platformInterface: Pl
             notificationShow(generation, R.string.status_stopping)
             lifecycleQueue.enqueue { teardown(generation) }
         } else {
-            if (settleResidue) settleStoppedResidue()
+            settleResidueGeneration?.let { settleStoppedResidue(it) }
             if (broadcastAlertNow) broadcastPendingAlert()
         }
     }
@@ -1182,12 +1208,14 @@ class BoxService(private val service: Service, private val platformInterface: Pl
         // routes yet (providers download before establish), so
         // STARTING + withdrawn dials direct; openTun flips to
         // RUNNING. Proxy mode has no capturing routes at all.
-        if (service is VPNService) {
-            reportVpnLifecycle(
-                RustCore.VpnLifecycle.STARTING, fileDescriptor == null, generation,
-            )
-        } else {
-            reportVpnLifecycle(RustCore.VpnLifecycle.STOPPED, true, generation)
+        if (!isGenerationCancelled(generation)) {
+            if (service is VPNService) {
+                reportVpnLifecycle(
+                    RustCore.VpnLifecycle.STARTING, fileDescriptor == null, generation,
+                )
+            } else {
+                reportVpnLifecycle(RustCore.VpnLifecycle.STOPPED, true, generation)
+            }
         }
         startService(generation)
     }
@@ -1222,7 +1250,13 @@ class BoxService(private val service: Service, private val platformInterface: Pl
         // If the system destroys the service without teardown
         // settling (revoke/kill), the VPN fd must still close or
         // the interface and status-bar icon outlive the service.
-        closeVpnFd()
+        // Generation-scoped when this is the active instance so
+        // a newer generation's fd is never closed here.
+        if (activeService === this) {
+            closeVpnFdThrough(currentSnapshot.generation)
+        } else {
+            closeVpnFd()
+        }
         if (activeService === this) {
             val snapshot = currentSnapshot
             if (snapshot.status != Status.Stopped && !lifecycleQueue.isBusy) {
