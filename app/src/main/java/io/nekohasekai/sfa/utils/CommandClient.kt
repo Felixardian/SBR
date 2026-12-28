@@ -96,23 +96,39 @@ open class CommandClient(
     }
 
     private val access = Any()
-    private var connectionEpoch = 0
+
+    // Epoch/flag state machine (audit C2): disconnect during
+    // an in-flight connect still owes handlers onDisconnected,
+    // and every epoch emits it at most once.
+    private val lifecycle = CommandClientLifecycle()
+
+    // Serializes onConnected/onDisconnected emissions so a
+    // disconnect racing the connected callback cannot deliver
+    // them inverted. Reentrant, so a handler may call back
+    // into connect()/disconnect() from either callback.
+    private val callbackLock = Any()
     private var commandClient: io.nekohasekai.libbox.CommandClient? = null
 
     fun connect() {
-        val epoch: Int
         val previousClient: io.nekohasekai.libbox.CommandClient?
+        val epoch: Int
+        val emitDisconnected: Boolean
         synchronized(access) {
-            epoch = ++connectionEpoch
+            val begun = lifecycle.beginConnect()
+            epoch = begun.first
+            emitDisconnected = begun.second
             previousClient = commandClient
             commandClient = null
         }
         // A remote connect dials over the network and blocks until the probe
         // completes, so it must run off the main thread.
-        if (previousClient != null) {
-            // The dropped Go-side Disconnected callback is suppressed by the epoch
-            // bump, so the owner-initiated disconnect is reported deterministically.
-            getAllHandlers().forEach { it.onDisconnected() }
+        if (emitDisconnected) {
+            // The dropped libbox Disconnected callback is suppressed by the
+            // epoch bump, so the owner-initiated disconnect (including a
+            // still-pending previous connect) is reported deterministically.
+            synchronized(callbackLock) {
+                getAllHandlers().forEach { it.onDisconnected() }
+            }
         }
         scope.launch(Dispatchers.IO) {
             previousClient?.apply {
@@ -150,18 +166,29 @@ open class CommandClient(
                 newClient.connect()
             } catch (e: Exception) {
                 Log.d("CommandClient", "connect failed", e)
-                if (isActiveEpoch(epoch)) {
-                    handler.onConnectionError(e.message ?: e.toString())
+                val (emitDisconnectedOnFailure, emitError) = lifecycle.connectFailed(epoch)
+                if (emitDisconnectedOnFailure || emitError) {
+                    synchronized(callbackLock) {
+                        // Pair an already-emitted onConnected before
+                        // surfacing the failure, mirroring the
+                        // server-initiated disconnect order.
+                        if (emitDisconnectedOnFailure) {
+                            getAllHandlers().forEach { it.onDisconnected() }
+                        }
+                        if (emitError) {
+                            handler.onConnectionError(e.message ?: e.toString())
+                        }
+                    }
                 }
                 return@launch
             }
             val stale =
                 synchronized(access) {
-                    if (epoch != connectionEpoch) {
-                        true
-                    } else {
+                    if (lifecycle.connectSucceeded(epoch)) {
                         commandClient = newClient
                         false
+                    } else {
+                        true
                     }
                 }
             if (stale) {
@@ -175,13 +202,21 @@ open class CommandClient(
     @OptIn(DelicateCoroutinesApi::class)
     fun disconnect() {
         val client: io.nekohasekai.libbox.CommandClient?
+        val emitDisconnected: Boolean
         synchronized(access) {
-            connectionEpoch++
+            emitDisconnected = lifecycle.beginDisconnect()
             client = commandClient
             commandClient = null
         }
+        // Emitted even when no client was adopted yet: a connect
+        // still in flight is owed its onDisconnected (audit C2).
+        // Its late callbacks are stale-epoch and claim nothing.
+        if (emitDisconnected) {
+            synchronized(callbackLock) {
+                getAllHandlers().forEach { it.onDisconnected() }
+            }
+        }
         if (client != null) {
-            getAllHandlers().forEach { it.onDisconnected() }
             // The owning scope may already be cancelled when this is called from
             // ViewModel.onCleared, so the connection is released independently.
             GlobalScope.launch(Dispatchers.IO) {
@@ -192,22 +227,43 @@ open class CommandClient(
         }
     }
 
-    private fun isActiveEpoch(epoch: Int): Boolean = synchronized(access) { epoch == connectionEpoch }
+    private fun isActiveEpoch(epoch: Int): Boolean = lifecycle.isActive(epoch)
 
     private inner class ClientHandler(private val epoch: Int) : CommandClientHandler {
         override fun connected() {
-            if (!isActiveEpoch(epoch)) return
-            getAllHandlers().forEach { it.onConnected() }
+            synchronized(callbackLock) {
+                if (!lifecycle.connected(epoch)) return
+                getAllHandlers().forEach { it.onConnected() }
+            }
             Log.d("CommandClient", "connected")
         }
 
+        @OptIn(DelicateCoroutinesApi::class)
         override fun disconnected(message: String?) {
-            if (!isActiveEpoch(epoch)) return
-            getAllHandlers().forEach { it.onDisconnected() }
-            if (message != null) {
-                handler.onConnectionError(message)
+            val clientToRelease: io.nekohasekai.libbox.CommandClient?
+            synchronized(access) {
+                if (!lifecycle.disconnected(epoch)) return
+                // Drop the adopted client so a later owner
+                // disconnect() neither re-emits onDisconnected
+                // nor re-disconnects a dead session.
+                clientToRelease = commandClient
+                commandClient = null
+            }
+            synchronized(callbackLock) {
+                getAllHandlers().forEach { it.onDisconnected() }
+                if (message != null) {
+                    handler.onConnectionError(message)
+                }
             }
             Log.d("CommandClient", "disconnected: $message")
+            // Release outside the locks; disconnect() on the
+            // libbox client is generation-guarded and idempotent.
+            // GlobalScope: the owning scope may already be gone.
+            clientToRelease?.let { client ->
+                GlobalScope.launch(Dispatchers.IO) {
+                    runCatching { client.disconnect() }
+                }
+            }
         }
 
         override fun writeGroups(message: OutboundGroupIterator?) {

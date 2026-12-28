@@ -4,6 +4,7 @@ import androidx.lifecycle.viewModelScope
 import io.nekohasekai.libbox.OutboundGroup
 import io.nekohasekai.sfa.backend.base.BaseViewModel
 import io.nekohasekai.sfa.backend.model.Group
+import io.nekohasekai.sfa.bg.CoreStateMirror
 import io.nekohasekai.sfa.constant.Status
 import io.nekohasekai.sfa.utils.AppLifecycleObserver
 import io.nekohasekai.sfa.utils.CommandClient
@@ -32,11 +33,19 @@ class GroupsViewModel : BaseViewModel<GroupsUiState>(), CommandClient.Handler {
                 RemoteControlManager.remoteServer,
                 RemoteControlManager.isConnected,
                 _serviceStatus,
-            ) { foreground, remoteServer, remoteConnected, status ->
+                CoreStateMirror.dashboard,
+            ) { foreground, remoteServer, remoteConnected, status, dashboard ->
                 SessionTarget(
                     connect = foreground &&
                         if (remoteServer != null) remoteConnected else status == Status.Started,
                     remoteServerId = remoteServer?.id,
+                    // Reload swaps the running config without a
+                    // status transition; the dashboard generation
+                    // (as in LogViewModel) renews the subscription
+                    // so groups resubscribe against the new core
+                    // session instead of polling a dead one.
+                    localDashboardGeneration =
+                        if (remoteServer == null) dashboard?.generation else null,
                 )
             }.distinctUntilChanged().collect { target ->
                 if (target.connect) {
@@ -49,7 +58,11 @@ class GroupsViewModel : BaseViewModel<GroupsUiState>(), CommandClient.Handler {
         }
     }
 
-    private data class SessionTarget(val connect: Boolean, val remoteServerId: Long?)
+    private data class SessionTarget(
+        val connect: Boolean,
+        val remoteServerId: Long?,
+        val localDashboardGeneration: Long?,
+    )
 
     override fun createInitialState() = GroupsUiState()
 

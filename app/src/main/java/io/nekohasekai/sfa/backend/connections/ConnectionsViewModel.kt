@@ -5,6 +5,7 @@ import io.nekohasekai.libbox.ConnectionEvents
 import io.nekohasekai.libbox.Libbox
 import io.nekohasekai.sfa.backend.base.BaseViewModel
 import io.nekohasekai.sfa.backend.model.Connection
+import io.nekohasekai.sfa.bg.CoreStateMirror
 import io.nekohasekai.sfa.constant.Status
 import io.nekohasekai.sfa.utils.AppLifecycleObserver
 import io.nekohasekai.sfa.utils.CommandClient
@@ -42,21 +43,38 @@ class ConnectionsViewModel :
 
     init {
         viewModelScope.launch {
+            // Nested combines keep the typed overloads (the
+            // six-flow vararg form loses value types), as in
+            // LogViewModel.
+            val remoteState = combine(
+                RemoteControlManager.remoteServer,
+                RemoteControlManager.isConnected,
+                CoreStateMirror.dashboard,
+            ) { remoteServer, remoteConnected, dashboard ->
+                Triple(remoteServer?.id, remoteConnected, dashboard?.generation)
+            }
             combine(
                 AppLifecycleObserver.isForeground,
                 AppLifecycleObserver.isScreenOn,
                 _visibleCount,
                 _serviceStatus,
-                combine(
-                    RemoteControlManager.remoteServer,
-                    RemoteControlManager.isConnected,
-                ) { remoteServer, remoteConnected -> remoteServer?.id to remoteConnected },
-            ) { foreground, screenOn, visibleCount, status, (remoteServerId, remoteConnected) ->
+                remoteState,
+            ) { foreground, screenOn, visibleCount, status, remote ->
+                val (remoteServerId, remoteConnected, dashboardGeneration) = remote
                 val serviceReady = if (remoteServerId != null) remoteConnected else status == Status.Started
-                val shouldConnect = foreground && screenOn && visibleCount > 0 && serviceReady
-                shouldConnect to remoteServerId
-            }.distinctUntilChanged().collect { (shouldConnect, _) ->
-                if (shouldConnect) {
+                SessionTarget(
+                    connect = foreground && screenOn && visibleCount > 0 && serviceReady,
+                    remoteServerId = remoteServerId,
+                    // Reload swaps the running config without a
+                    // status transition; the dashboard generation
+                    // (as in LogViewModel) renews the subscription
+                    // so connections resubscribe against the new
+                    // core session instead of polling a dead one.
+                    localDashboardGeneration =
+                        if (remoteServerId == null) dashboardGeneration else null,
+                )
+            }.distinctUntilChanged().collect { target ->
+                if (target.connect) {
                     updateState { copy(isLoading = true) }
                     commandClient.connect()
                 } else {
@@ -65,6 +83,12 @@ class ConnectionsViewModel :
             }
         }
     }
+
+    private data class SessionTarget(
+        val connect: Boolean,
+        val remoteServerId: Long?,
+        val localDashboardGeneration: Long?,
+    )
 
     fun setVisible(visible: Boolean) {
         _visibleCount.value = (_visibleCount.value + if (visible) 1 else -1).coerceAtLeast(0)

@@ -6,6 +6,8 @@ import io.nekohasekai.sfa.aidl.IService
 import org.json.JSONObject
 import java.io.FileInputStream
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 
 /**
  * UI-process side of the core IPC channel (process separation
@@ -16,7 +18,11 @@ import java.util.concurrent.CopyOnWriteArrayList
  *
  * All calls block on Binder + pipe IO: callers must already be
  * off the main thread (poller/IO threads, as with the old
- * direct native calls).
+ * direct native calls). The blocking IO itself runs on a
+ * bounded pool with a per-op timeout (see [CoreIpcTimeouts]):
+ * a hung core releases the caller with
+ * [CoreIpcTimeoutException] instead of wedging a poller/IO
+ * thread forever, and hung workers cannot grow without bound.
  */
 object CoreIpcClient {
     private const val TAG = "CoreIpcClient"
@@ -57,32 +63,69 @@ object CoreIpcClient {
         }
     }
 
+    // Bounded so hung core ops occupy slots instead of
+    // spawning threads without limit; see BoundedCallRunner.
+    private val runner = BoundedCallRunner(
+        maxThreads = 12,
+        queueCapacity = 64,
+        threadName = "core-ipc-call",
+    )
+
     /**
      * Run one op in the core process and return its result
      * (JSONObject/JSONArray/String/Number/Boolean or null).
      * Throws IllegalStateException with the core-side message
-     * on failure, mirroring the old direct-call exceptions.
+     * on failure, mirroring the old direct-call exceptions, or
+     * [CoreIpcTimeoutException] when the core does not answer
+     * within the op's timeout tier. A timeout does not
+     * unpublish the binder or otherwise disturb a session that
+     * has since reconnected: it only releases this caller.
      */
     fun execute(op: String, params: JSONObject = JSONObject()): Any? {
         val binder = service
             ?: throw IllegalStateException("service is not started")
         val request = JSONObject(params.toString()).put("op", op)
-        val reply: ParcelFileDescriptor = try {
-            binder.execute(request.toString())
-        } catch (error: Exception) {
-            throw IllegalStateException(error.message ?: "core ipc failed", error)
+        // The reply pipe is the worker's blocking point once
+        // the transact returns; closing it on timeout is what
+        // actually frees a worker stuck in readText. If the
+        // timeout fires before the pipe exists, the abandoned
+        // flag makes the worker close it the moment it appears.
+        val replyRef = AtomicReference<ParcelFileDescriptor?>(null)
+        val abandoned = AtomicBoolean(false)
+        return runner.run(
+            op = op,
+            timeoutMs = CoreIpcTimeouts.timeoutMs(op),
+            onTimeout = {
+                abandoned.set(true)
+                runCatching { replyRef.get()?.close() }
+                // runCatching: unit tests run against the android
+                // Log stub, which throws when not mocked.
+                runCatching {
+                    Log.w(TAG, "core ipc op $op timed out; caller released")
+                }
+            },
+        ) {
+            val reply: ParcelFileDescriptor = try {
+                binder.execute(request.toString())
+            } catch (error: Exception) {
+                throw IllegalStateException(error.message ?: "core ipc failed", error)
+            }
+            replyRef.set(reply)
+            if (abandoned.get()) {
+                runCatching { reply.close() }
+            }
+            val text = reply.use { pfd ->
+                FileInputStream(pfd.fileDescriptor).bufferedReader(Charsets.UTF_8).readText()
+            }
+            val envelope = JSONObject(text)
+            if (!envelope.optBoolean("ok", false)) {
+                throw IllegalStateException(
+                    envelope.optString("error").ifEmpty { "core ipc op failed: $op" },
+                )
+            }
+            val result = envelope.opt("result")
+            if (result == JSONObject.NULL) null else result
         }
-        val text = reply.use { pfd ->
-            FileInputStream(pfd.fileDescriptor).bufferedReader(Charsets.UTF_8).readText()
-        }
-        val envelope = JSONObject(text)
-        if (!envelope.optBoolean("ok", false)) {
-            throw IllegalStateException(
-                envelope.optString("error").ifEmpty { "core ipc op failed: $op" },
-            )
-        }
-        val result = envelope.opt("result")
-        return if (result == JSONObject.NULL) null else result
     }
 
     fun executeObject(op: String, params: JSONObject = JSONObject()): JSONObject =
