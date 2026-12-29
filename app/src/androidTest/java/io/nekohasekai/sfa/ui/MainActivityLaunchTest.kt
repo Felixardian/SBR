@@ -3,6 +3,8 @@ package io.nekohasekai.sfa.ui
 import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import io.flutter.embedding.android.RenderMode
+import io.flutter.embedding.android.TransparencyMode
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Test
@@ -25,6 +27,9 @@ class MainActivityLaunchTest {
                 val flutterFragments = activity.supportFragmentManager.fragments
                     .filterIsInstance<io.flutter.embedding.android.FlutterFragment>()
                 assertEquals(1, flutterFragments.size)
+                val root = flutterFragments.single()
+                assertEquals(RenderMode.surface, root.renderMode)
+                assertEquals(TransparencyMode.opaque, root.transparencyMode)
             }
         }
     }
