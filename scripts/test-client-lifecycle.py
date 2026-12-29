@@ -112,8 +112,12 @@ internal class BoxService(initial:Status=Status.Stopped) {
     private var generationCounter=7L
     private var lastStopNanos=0L
     private var lastStartNanos=0L
-    private fun broadcastPendingAlert() {}
-    private fun notificationShow(g:Long,t:Int)=true
+    private var failDelivery=false
+    private fun broadcastPendingAlert() { if (failDelivery) error("alert injection") }
+    private fun notificationShow(g:Long,t:Int):Boolean {
+        if (failDelivery) error("notification injection")
+        return true
+    }
     private fun notificationClose(g:Long) {}
     private fun closeVpnFd(generation:Long?=null):Boolean {
         if (generation != null && generation != fileDescriptor) return false
@@ -140,11 +144,31 @@ internal class BoxService(initial:Status=Status.Stopped) {
         }
         if (!isGenerationCancelled(g)) { fileDescriptor=g; events.add("started"); publishStatus(g, Status.Started) }
     }
-    private fun reportVpnLifecycle(s:Int, withdrawn:Boolean,g:Long) { events.add("gate:$s:$g:$withdrawn") }
+    private fun reportVpnLifecycle(s:Int, withdrawn:Boolean,g:Long) {
+        events.add("gate:$s:$g:$withdrawn")
+        if (failDelivery) error("report injection")
+    }
 ''' + early + '\n' + method('onStartCommand') + '\n' + method('publishStatus',8) + '\n' + '\n'.join(method(n) for n in (
     'stopService','settleStoppedResidue','executeStart','teardown','pruneCancelledGenerations','onDestroy')) + '''
     suspend fun run(mode:String) {
         Settings.startedByUser=true
+        if (mode=="restart-chain") {
+            pendingStartGeneration=null
+            val pause=CompletableDeferred<Unit>()
+            lifecycleQueue.enqueue { pause.await() }
+            launchStart(300L)
+            stopService()
+            launchStart(400L)
+            pause.complete(Unit)
+            withTimeout(5000) { lifecycleQueue.enqueue {}.join() }
+            watchdogJob?.cancel()
+            assertTrue(events.toString(),Settings.startedByUser)
+            assertEquals(Status.Started,statusSnapshot.status)
+            assertEquals(9L,statusSnapshot.generation)
+            assertEquals(1,commandCount)
+            assertTrue(events.indexOf("gate:4:8:true") in 0 until events.indexOf("gate:1:9:true"))
+            return
+        }
         if (mode=="binding") {
             pendingStartGeneration=null; activeService=null; onDestroy()
             assertTrue(events.toString(), events.isEmpty()); return
@@ -177,6 +201,7 @@ internal class BoxService(initial:Status=Status.Stopped) {
             try { if (mode=="gap") stopService() else onDestroy() } finally { release.countDown() }
         } else {
             task.join()
+            if (mode=="throwing-stop") { failDelivery=true; stopService() }
             if (mode=="running") stopService()
             if (mode=="destroy") { onDestroy(); onDestroy() }
             if (mode=="busy") {
@@ -207,6 +232,8 @@ internal class BoxService(initial:Status=Status.Stopped) {
     }
 }
 class LifecycleProbe {
+    @Test fun alertNotificationAndGateFailuresStillDestroy()=runBlocking { BoxService().run("throwing-stop") }
+    @Test fun queuedCancellationPreservesSuccessorIntent()=runBlocking { BoxService().run("restart-chain") }
     @Test fun closeBeforeRegistration()=runBlocking { BoxService().run("early") }
     @Test fun delayedOldClose()=runBlocking { BoxService().run("late-stop") }
     @Test fun laterStart()=runBlocking { BoxService().run("new-start") }

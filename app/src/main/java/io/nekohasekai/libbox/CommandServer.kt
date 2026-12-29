@@ -8,6 +8,8 @@ import io.nekohasekai.sfa.bg.DefaultNetworkMonitor
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledFuture
+import java.util.concurrent.ScheduledThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
@@ -50,6 +52,50 @@ class CommandServer(
     // starts raced two native instances onto the same clash_api
     // port (9090 Address already in use, then a retry succeeded).
     private val startLock = Any()
+    private val stopState = StopState()
+    private var probes = emptyList<ScheduledFuture<*>>()
+    private var probeEpoch = 0L
+    private val probeExecutor = ScheduledThreadPoolExecutor(1) { runnable ->
+        Thread(runnable, "rust-core-traffic-probe").apply { isDaemon = true }
+    }.apply {
+        removeOnCancelPolicy = true
+        setKeepAliveTime(30, TimeUnit.SECONDS)
+        allowCoreThreadTimeOut(true)
+    }
+    @Volatile internal var logLevel: Int = 6
+        private set
+    @Volatile private var connectionWindow: ConnectionWindow? = null
+
+    // The local ledger and the UI keep independent diff histories. Share
+    // only the raw immutable input, never the mutable Connection objects.
+    internal fun connectionSnapshot(): JSONArray {
+        val window = connectionWindow ?: throw SnapshotBusy()
+        val snapshot = JSONArray(window.read())
+        if (window !== connectionWindow || !running) throw SnapshotBusy()
+        return snapshot
+    }
+
+    internal fun closeConnections(id: String? = null) {
+        val current = requireRunningHandle()
+        val window = connectionWindow
+        try {
+            if (id == null) SingBoxNative.nativeCloseConnections(current)
+            else SingBoxNative.nativeCloseConnection(current, id)
+        } finally {
+            window?.invalidate()
+        }
+    }
+
+    private fun cancelSamples() {
+        connectionWindow = null
+        probeEpoch++
+        probes.forEach { it.cancel(false) }
+        probes = emptyList()
+    }
+
+    private fun notifyStopped() {
+        if (stopState.claimEvent()) RustCore.dispatchServiceStopped()
+    }
     private val callbacks = PlatformCallbacksAdapter(platform, this)
 
     // Kernel service generation for this server, captured
@@ -217,14 +263,6 @@ class CommandServer(
         }
     }
 
-    /** Whether the effective config declares a tun inbound
-     *  (parsed, not substring-matched: a node/tag named "tun"
-     *  must not count). */
-    private fun configWantsTun(content: String): Boolean = runCatching {
-        val inbounds = JSONObject(content).optJSONArray("inbounds") ?: return@runCatching false
-        (0 until inbounds.length()).any { inbounds.optJSONObject(it)?.optString("type") == "tun" }
-    }.getOrDefault(false)
-
     private fun resolveInterfaceType(name: String): Int {
         if (name.isEmpty()) return Libbox.InterfaceTypeOther.toInt()
         return runCatching {
@@ -261,8 +299,11 @@ class CommandServer(
         // here sends them untagged (still applied); the
         // Started reaffirm and every later report carry the
         // captured generation.
+        val runtime = applyOverrides(content, overrides)
+        val effective = runtime.content
+        cancelSamples()
+        stopState.begin()
         kernelGenerationTracker.beginTransition()
-        val effective = applyOverrides(Libbox.stripRemovedProcessingSections(content), overrides)
         // The Rust kernel emits almost no lifecycle logs; synthesize
         // them so the log page proves how far start got.
         RustCore.dispatchLog(4, "rust-core: starting service")
@@ -275,7 +316,7 @@ class CommandServer(
             .onFailure { Log.w(TAG, "startDefaultInterfaceMonitor failed", it) }
         val currentHandle = handle
         if (currentHandle == 0L) {
-            preflightControllerPort(effective)
+            preflightControllerPort(runtime.controller)
             var attempt = 0
             while (true) {
                 attempt++
@@ -316,8 +357,8 @@ class CommandServer(
                 }
             }
         } else {
-            // Reload stops and restarts inside the kernel; on failure
-            // the service is left stopped with the new config stored.
+            // A precheck can reject before stop. An incomplete drain aborts
+            // before replacing the config. Either failure still needs close().
             // The stop half releases listeners asynchronously in the
             // kernel runtime, so an immediate rebind of 9090/mixed
             // can hit Address already in use from our own previous
@@ -343,7 +384,7 @@ class CommandServer(
                     RustCore.dispatchLog(2, "rust-core: reload failed: ${error.message}")
                     running = false
                     startedAtSeconds = 0L
-                    RustCore.dispatchServiceStopped()
+                    notifyStopped()
                     throw error
                 }
             }
@@ -368,7 +409,7 @@ class CommandServer(
                 kernelGenerationTracker.noteFromStatus(parseKernelGeneration(status))
             }
             val tunInbounds = status?.optJSONArray("tun_inbounds")?.length() ?: 0
-            val wantsTun = configWantsTun(effective)
+            val wantsTun = runtime.wantsTun
             RustCore.dispatchLog(
                 4,
                 "rust-core: started (tun_inbounds=$tunInbounds, " +
@@ -389,11 +430,14 @@ class CommandServer(
                 RustCore.dispatchLog(2, "rust-core: $message")
                 running = false
                 startedAtSeconds = 0L
-                RustCore.dispatchServiceStopped()
+                notifyStopped()
                 throw IllegalStateException(message)
             }
         }
         config = effective
+        logLevel = runtime.logLevel
+        val snapshotHandle = handle
+        connectionWindow = ConnectionWindow { SingBoxNative.nativeConnections(snapshotHandle) }
         running = true
         startedAtSeconds = System.currentTimeMillis() / 1000
         RustCore.activeServer = this
@@ -407,11 +451,7 @@ class CommandServer(
      * raw bind error after TUN came up. Skipped on reload: our own
      * running instance legitimately holds the port.
      */
-    private fun preflightControllerPort(content: String) {
-        val controller = runCatching {
-            JSONObject(content).optJSONObject("experimental")
-                ?.optJSONObject("clash_api")?.optString("external_controller").orEmpty()
-        }.getOrDefault("")
+    private fun preflightControllerPort(controller: String) {
         if (controller.isEmpty()) return
         val port = controller.substringAfterLast(':').toIntOrNull() ?: return
         val host = controller.substringBeforeLast(':').trim('[', ']')
@@ -443,30 +483,35 @@ class CommandServer(
     /** Post-start observability: proves whether packets/dials move. */
     private fun scheduleTrafficProbe(probeHandle: Long) {
         if (probeHandle == 0L) return
-        Thread({
-            for (delayMs in longArrayOf(5_000, 15_000)) {
-                Thread.sleep(delayMs)
-                if (closed.get() || handle != probeHandle || !running) return@Thread
-                // Under startLock so nativeDestroy cannot free the
-                // handle mid-status.
-                val status = synchronized(startLock) {
-                    if (closed.get() || handle != probeHandle || !running) return@Thread
-                    runCatching {
+        val epoch = probeEpoch
+        val generation = kernelGeneration()
+        probes = listOf(5L, 20L).map { seconds ->
+            probeExecutor.schedule({
+                synchronized(startLock) {
+                    if (epoch != probeEpoch || closed.get() || handle != probeHandle || !running ||
+                        (generation > 0L && generation != kernelGeneration())
+                    ) return@synchronized
+                    val status = runCatching {
                         JSONObject(SingBoxNative.nativeStatus(probeHandle))
-                    }.getOrNull()
-                } ?: return@Thread
-                // Keep the tagged generation fresh from status
-                // (no-op mid-reload or on an old kernel).
-                kernelGenerationTracker.noteFromStatus(parseKernelGeneration(status))
-                RustCore.dispatchLog(
-                    4,
-                    "rust-core: traffic probe up=${status.optLong("traffic_up")} " +
-                        "down=${status.optLong("traffic_down")} " +
-                        "connections=${status.optInt("connections")}",
-                )
-            }
-        }, "rust-core-traffic-probe").apply { isDaemon = true }.start()
+                    }.getOrNull() ?: return@synchronized
+                    kernelGenerationTracker.noteFromStatus(parseKernelGeneration(status))
+                    RustCore.dispatchLog(
+                        4,
+                        "rust-core: traffic probe up=${status.optLong("traffic_up")} " +
+                            "down=${status.optLong("traffic_down")} " +
+                            "connections=${status.optInt("connections")}",
+                    )
+                }
+            }, seconds, TimeUnit.SECONDS)
+        }
     }
+
+    private data class RuntimeConfig(
+        val content: String,
+        val wantsTun: Boolean = false,
+        val controller: String = "",
+        val logLevel: Int = 6,
+    )
 
     /**
      * Per-app proxy overrides are tun inbound fields in sing-box;
@@ -476,11 +521,12 @@ class CommandServer(
      * field explicitly at start, so keeping it would make every
      * start of such a profile fail. The strip is logged, not silent.
      */
-    private fun applyOverrides(content: String, overrides: OverrideOptions?): String {
+    private fun applyOverrides(content: String, overrides: OverrideOptions?): RuntimeConfig {
         val include = overrides?.includePackage?.drain().orEmpty()
         val exclude = overrides?.excludePackage?.drain().orEmpty()
-        val root = runCatching { JSONObject(content) }.getOrElse { return content }
-        var changed = false
+        val root = runCatching { JSONObject(Libbox.stripJsonComments(content)) }
+            .getOrElse { return RuntimeConfig(content) }
+        var changed = Libbox.removeProcessingSections(root)
         // Selector selections (and clash mode / fakeip) persist
         // only through cache_file; imported configs rarely carry
         // one, so every import/restart reset groups to default.
@@ -503,12 +549,13 @@ class CommandServer(
             cacheFile.put("enabled", true)
             changed = true
         }
-        val inbounds = root.optJSONArray("inbounds")
-        if (inbounds == null) return if (changed) root.toString() else content
+        val inbounds = root.optJSONArray("inbounds") ?: JSONArray()
+        var wantsTun = false
         var strippedAutoRedirect = false
         for (index in 0 until inbounds.length()) {
             val inbound = inbounds.optJSONObject(index) ?: continue
             if (inbound.optString("type") != "tun") continue
+            wantsTun = true
             if (include.isNotEmpty()) {
                 inbound.put("include_package", JSONArray(mergePackages(inbound, "include_package", include)))
                 changed = true
@@ -530,7 +577,12 @@ class CommandServer(
                     "当前内核不支持自动重定向，保存的配置未修改",
             )
         }
-        return if (changed) root.toString() else content
+        return RuntimeConfig(
+            if (changed) root.toString() else content,
+            wantsTun,
+            experimental.optJSONObject("clash_api")?.optString("external_controller").orEmpty(),
+            RustCore.logLevel(root.optJSONObject("log")?.optString("level").orEmpty()),
+        )
     }
 
     private fun mergePackages(inbound: JSONObject, key: String, packages: List<String>): List<String> {
@@ -545,7 +597,9 @@ class CommandServer(
         // teardown's closing thread and the orphan-closer thread
         // can both land here, and nativeDestroy must never free
         // the handle while another thread is inside nativeStop.
-        RustCore.dispatchLog(4, "rust-core: stopping service")
+        if (closed.get() || !stopState.claimStop()) return@synchronized
+        cancelSamples()
+        runCatching { RustCore.dispatchLog(4, "rust-core: stopping service") }
         val currentHandle = handle
         running = false
         startedAtSeconds = 0L
@@ -562,7 +616,7 @@ class CommandServer(
                 .onSuccess { kernelGenerationTracker.noteFromStop(it) }
                 .onFailure { Log.w(TAG, "nativeStop reported incomplete teardown", it) }
         }
-        RustCore.dispatchServiceStopped()
+        notifyStopped()
     }
 
     fun close() = synchronized(startLock) {
@@ -571,6 +625,8 @@ class CommandServer(
         // the retry scheduler: nothing may land on a handle
         // that is about to be destroyed (or a successor's).
         interfaceGeneration.incrementAndGet()
+        cancelSamples()
+        probeExecutor.shutdownNow()
         interfaceRetryExecutor.shutdownNow()
         runCatching { platform.closeDefaultInterfaceMonitor(interfaceListener) }
         val currentHandle = handle
@@ -583,7 +639,7 @@ class CommandServer(
             runCatching { SingBoxNative.nativeDestroy(currentHandle) }
                 .onFailure { Log.w(TAG, "nativeDestroy failed", it) }
         }
-        RustCore.dispatchServiceStopped()
+        notifyStopped()
     }
 
     /** Device idle pause/wake: no Rust JNI surface; explicit no-op. */
@@ -755,5 +811,54 @@ class CommandServer(
 
     companion object {
         private const val TAG = "CommandServer"
+    }
+}
+
+
+// Confined to CommandServer.startLock. Destruction has separate ownership:
+// a failed nativeStop still requires a nativeDestroy.
+internal class StopState {
+    private var stop = false
+    private var event = false
+    fun begin() {
+        stop = false
+        event = false
+    }
+
+    fun claimStop(): Boolean = (!stop).also { stop = true }
+    fun claimEvent(): Boolean = (!event).also { event = true }
+}
+
+internal class SnapshotBusy : IllegalStateException("snapshot temporarily unavailable")
+
+/** One window per successful start/reload, including same-handle reloads. */
+internal class ConnectionWindow(
+    private val clock: () -> Long = System::nanoTime,
+    private val load: () -> String,
+) {
+    private var last: String? = null
+    private var sampledAt = 0L
+    private var sampledVersion = 0L
+    private val revision = AtomicLong()
+
+    @Synchronized
+    fun read(): String {
+        val now = clock()
+        val version = revision.get()
+        last?.let {
+            if (sampledVersion == version && now - sampledAt in 0L until 100_000_000L) return it
+        }
+        val raw = load()
+        if (revision.get() != version) throw SnapshotBusy()
+        // Oversize tables are still delivered but never pinned between ticks.
+        last = raw.takeIf { it.length <= 1_048_576 }
+        sampledAt = now
+        sampledVersion = version
+        return raw
+    }
+
+    fun invalidate() {
+        // A close must not queue behind a stalled native table read.
+        revision.incrementAndGet()
     }
 }

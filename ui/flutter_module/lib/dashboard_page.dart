@@ -862,7 +862,7 @@ extension _SbrDashboardPage on _SbrHomePageState {
                     ),
                   ),
                   Text(
-                    'RSS',
+                    '界面 RSS',
                     style: TextStyle(
                       color: colors.onSurfaceVariant,
                       fontSize: 11,
@@ -1470,7 +1470,7 @@ extension _SbrDashboardPage on _SbrHomePageState {
         ),
         const SizedBox(height: 24),
         Text(
-          '总计',
+          '界面进程 RSS',
           style: TextStyle(
             color: colors.onSurfaceVariant,
             fontSize: 16,
@@ -1543,17 +1543,29 @@ extension _SbrDashboardPage on _SbrHomePageState {
             ],
           ),
         ),
-        _memoryGroup(colors, '进程内存', [
+        _memoryGroup(colors, '界面进程', [
+          ('RSS', _formatBytes(_memoryBytes('rss'))),
+          ('PSS', _formatBytes(_memoryBytes('pss'))),
+          if (_memoryInfo?['cpuMs'] is int)
+            ('累计 CPU 时间', '${_memoryInfo?['cpuMs']} ms'),
           ('匿名页 RSS', _formatBytes(_memoryBytes('rssAnon'))),
           ('文件映射 RSS', _formatBytes(_memoryBytes('rssFile'))),
           ('共享内存 RSS', _formatBytes(_memoryBytes('rssShmem'))),
           ('原生堆已用', _formatBytes(_memoryBytes('nativeHeap'))),
         ]),
+        if (_memoryInfo?['core_pss'] is int)
+          _memoryGroup(colors, '服务进程 · :core', [
+            if (_memoryInfo?['core_rss'] is int)
+              ('RSS', _formatBytes(_memoryBytes('core_rss'))),
+            ('PSS', _formatBytes(_memoryBytes('core_pss'))),
+            if (_memoryInfo?['core_cpuMs'] is int)
+              ('累计 CPU 时间', '${_memoryInfo?['core_cpuMs']} ms'),
+          ]),
         const SizedBox(height: 12),
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 4),
           child: Text(
-            '总计为整个 App 进程 RSS（含同进程内核）；估算项为内核估算值，未提供表示内核未上报。',
+            '曲线显示界面进程 RSS。服务进程单独采样，共享页会重复计入两个进程的 RSS。',
             style: TextStyle(color: colors.onSurfaceVariant, fontSize: 12),
           ),
         ),

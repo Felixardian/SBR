@@ -59,9 +59,33 @@ internal object CoreStateMirror {
     /** True when this process hosts the service itself (:core). */
     val isCoreProcess: Boolean get() = BoxService.hasActiveService
 
+    private val refreshLock = Any()
+    private var refreshing = false
+    private var refreshPending = false
+    private val sequence = java.util.concurrent.atomic.AtomicLong()
+    private var appliedSequence = 0L // under CoreIpcClient
+
     fun refreshAsync() {
-        if (isCoreProcess) return
-        scope.launch { refreshBlocking() }
+        if (isCoreProcess || !CoreIpcClient.isBound) return
+        synchronized(refreshLock) {
+            if (refreshing) {
+                refreshPending = true
+                return
+            }
+            refreshing = true
+        }
+        scope.launch {
+            while (true) {
+                refreshBlocking()
+                synchronized(refreshLock) {
+                    if (!refreshPending) {
+                        refreshing = false
+                        return@launch
+                    }
+                    refreshPending = false
+                }
+            }
+        }
     }
 
     /** Blocking refresh; call off the main thread. */
@@ -70,6 +94,7 @@ internal object CoreStateMirror {
         // A reply from a core process that has since died/been
         // replaced must not overwrite the new process's state.
         val boundAtStart = CoreIpcClient.boundService ?: return false
+        val requestId = sequence.incrementAndGet()
         return runCatching {
             // Pick up core-process settings writes (startedByUser).
             runCatching {
@@ -95,8 +120,13 @@ internal object CoreStateMirror {
             val reply = if (full) CoreIpcClient.executeObject("serviceState") else light
             // Publish/unpublish take this same monitor. Never hold it during IPC.
             synchronized(CoreIpcClient) {
-                CoreIpcClient.boundService === boundAtStart &&
-                    apply(reply, keepDashboard = !full && profileId >= 0)
+                if (CoreIpcClient.boundService !== boundAtStart || requestId < appliedSequence) {
+                    false
+                } else {
+                    apply(reply, keepDashboard = !full && profileId >= 0).also {
+                        if (it) appliedSequence = requestId
+                    }
+                }
             }
         }.onFailure { error ->
             Log.w(TAG, "serviceState refresh failed", error)
@@ -107,7 +137,10 @@ internal object CoreStateMirror {
             while (cause != null) {
                 if (cause is android.os.DeadObjectException) {
                     synchronized(CoreIpcClient) {
-                        if (CoreIpcClient.boundService === boundAtStart) markCoreDead()
+                        if (CoreIpcClient.boundService === boundAtStart && requestId >= appliedSequence) {
+                            appliedSequence = requestId
+                            markCoreDead()
+                        }
                     }
                     break
                 }

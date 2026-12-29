@@ -158,8 +158,10 @@ internal object RustCore {
         runCatching {
             SingBoxNative.nativeSetVpnLifecycle(handle, state, routesWithdrawn, generation)
         }.onFailure {
-            Log.e(TAG, "nativeSetVpnLifecycle($state, $routesWithdrawn, generation=$generation) failed; protect gate unavailable", it)
-            dispatchLog(2, "rust-core: VPN lifecycle report failed (state=$state, generation=$generation): ${it.message}")
+            val outcome = if (it is com.sbr.box.core.VpnReportRejected) "rejected" else "unconfirmed"
+            val line = "VPN lifecycle $outcome state=$state generation=$generation"
+            Log.w(TAG, line)
+            runCatching { dispatchLog(2, line) }
         }
     }
 
@@ -171,7 +173,11 @@ internal object RustCore {
         val level = runCatching {
             JSONObject(config).optJSONObject("log")?.optString("level").orEmpty()
         }.getOrDefault("")
-        return when (level.lowercase()) {
+        return logLevel(level)
+    }
+
+    internal fun logLevel(level: String): Int =
+        when (level.lowercase()) {
             "panic" -> 0
             "fatal" -> 1
             "error" -> 2
@@ -181,7 +187,6 @@ internal object RustCore {
             "info" -> 4
             else -> 6
         }
-    }
 }
 
 /**

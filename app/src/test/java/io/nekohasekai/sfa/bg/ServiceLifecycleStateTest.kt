@@ -2,7 +2,10 @@ package io.nekohasekai.sfa.bg
 
 import io.nekohasekai.sfa.constant.Status
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
+import java.util.concurrent.Executors
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -11,6 +14,39 @@ import org.junit.Test
 import java.util.Collections
 
 class ServiceLifecycleStateTest {
+    @Test
+    fun lifecycleMarkerFollowsSuspensionAndRestoresTheWorker() = runBlocking {
+        val errors = Collections.synchronizedList(mutableListOf<Throwable>())
+        val queue = SerialLifecycleQueue { errors += it }
+        Executors.newSingleThreadExecutor().asCoroutineDispatcher().use { worker ->
+            repeat(50) {
+                val parked = CompletableDeferred<Unit>()
+                val resume = CompletableDeferred<Unit>()
+                val job = queue.enqueue {
+                    assertTrue(queue.isExecutingOnCurrentThread)
+                    withContext(worker) {
+                        assertTrue(queue.isExecutingOnCurrentThread)
+                        parked.complete(Unit)
+                        resume.await()
+                        assertTrue(queue.isExecutingOnCurrentThread)
+                    }
+                    assertTrue(queue.isExecutingOnCurrentThread)
+                }
+                try {
+                    withTimeout(5_000) {
+                        parked.await()
+                        withContext(worker) { assertFalse(queue.isExecutingOnCurrentThread) }
+                    }
+                } finally {
+                    resume.complete(Unit)
+                }
+                withTimeout(5_000) { job.join() }
+                withContext(worker) { assertFalse(queue.isExecutingOnCurrentThread) }
+                assertTrue(errors.toString(), errors.isEmpty())
+            }
+        }
+    }
+
     private fun snapshot(status: Status, generation: Long) =
         ServiceStatusSnapshot(status, generation)
 

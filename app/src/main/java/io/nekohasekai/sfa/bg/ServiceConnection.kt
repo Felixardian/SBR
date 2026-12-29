@@ -23,21 +23,16 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 
-class ServiceConnection(private val context: Context, callback: Callback, private val register: Boolean = true) :
-    ServiceConnection,
+class ServiceConnection(private val context: Context, private val callback: Callback, private val register: Boolean = true) :
     OnPreferenceDataStoreChangeListener {
     companion object {
         private const val TAG = "ServiceConnection"
     }
 
-    private val callback = ServiceCallback(callback)
-    private var service: IService? = null
-    private var rawBinder: IBinder? = null
+    @Volatile private var listener: ServiceCallback? = null
+    @Volatile private var service: IService? = null
+    private var binding: ServiceConnection? = null
     private var deathRecipient: IBinder.DeathRecipient? = null
-    // True while disconnect() is tearing the binding down on
-    // purpose: binder death then is expected, not a core kill,
-    // and must not trigger recovery or a Stopped callback.
-    @Volatile private var intentionalDisconnect = false
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var connectJob: Job? = null
 
@@ -49,52 +44,59 @@ class ServiceConnection(private val context: Context, callback: Callback, privat
             runCatching { it.statusSnapshot shr 2 }.getOrDefault(-1L)
         } ?: -1L
 
-    // Newest generation delivered to the callback on this
-    // connection. Status/alert callbacks from older generations
-    // (late teardown, stale binder queue) are dropped here so
-    // every consumer -- UI switch, tile, widget, shortcut --
-    // converges on the same generation. Reset on each new
-    // binder connection: a restarted :core process restarts
-    // its generation counter, and its fresh state must not be
-    // dropped as stale.
-    @Volatile private var lastDeliveredGeneration = -1L
-
-    private fun acceptGeneration(generation: Long): Boolean {
-        synchronized(this) {
-            if (generation < lastDeliveredGeneration) return false
-            lastDeliveredGeneration = generation
-            return true
-        }
-    }
-
     fun connect() {
         connectJob?.cancel()
         connectJob = scope.launch {
+            if (binding != null) return@launch
             Settings.dataStore.initialize()
             Settings.dataStore.registerChangeListener(this@ServiceConnection)
             val intent = Intent(context, Settings.serviceClass()).setAction(Action.SERVICE)
-            context.bindService(intent, this@ServiceConnection, Context.BIND_AUTO_CREATE)
-            Log.d(TAG, "request connect")
+            // Android's disconnected callback carries no binder. Give every
+            // bind request its own identity, including intentional rebinds.
+            val request = object : ServiceConnection {
+                override fun onServiceConnected(name: ComponentName, binder: IBinder) {
+                    if (binding === this) attach(binder)
+                }
+
+                override fun onServiceDisconnected(name: ComponentName?) {
+                    if (binding === this && service?.asBinder()?.isBinderAlive == false) {
+                        listener?.let { handleCoreDeath(it) }
+                    }
+                }
+
+                override fun onBindingDied(name: ComponentName?) {
+                    if (binding !== this) return
+                    listener?.let { handleCoreDeath(it) }
+                    reconnect()
+                }
+            }
+            binding = request
+            if (!context.bindService(intent, request, Context.BIND_AUTO_CREATE)) binding = null
         }
     }
 
+    private fun detach(died: Boolean) {
+        val previous = listener ?: return
+        val old = service
+        listener = null
+        service = null
+        val recipient = deathRecipient
+        deathRecipient = null
+        synchronized(CoreIpcClient) {
+            if (CoreIpcClient.unpublish(previous, died) && died) CoreStateMirror.markCoreDead()
+        }
+        if (recipient != null) runCatching { old?.asBinder()?.unlinkToDeath(recipient, 0) }
+        if (!died && register) runCatching { old?.unregisterCallback(previous) }
+    }
+
     fun disconnect() {
-        intentionalDisconnect = true
-        unlinkDeathRecipient()
         connectJob?.cancel()
         connectJob = null
         Settings.dataStore.unregisterChangeListener(this)
-        try {
-            service?.unregisterCallback(callback)
-        } catch (_: RemoteException) {
-        }
-        CoreIpcClient.unpublish(service)
-        service = null
-        try {
-            context.unbindService(this)
-        } catch (_: IllegalArgumentException) {
-        }
-        Log.d(TAG, "request disconnect")
+        val old = binding
+        binding = null
+        detach(false)
+        if (old != null) runCatching { context.unbindService(old) }
     }
 
     fun reconnect() {
@@ -109,88 +111,38 @@ class ServiceConnection(private val context: Context, callback: Callback, privat
         }
     }
 
-    override fun onServiceConnected(name: ComponentName, binder: IBinder) {
-        intentionalDisconnect = false
-        // New binder = possibly a new :core process with a
-        // restarted generation counter; reset the baseline
-        // before the initial status delivery below.
-        synchronized(this) { lastDeliveredGeneration = -1L }
-        val service = IService.Stub.asInterface(binder)
-        this.service = service
-        rawBinder = binder
-        // :core can be killed screen-off (Samsung/Android 17 FGS
-        // pressure) without onServiceDisconnected ever firing in
-        // a frozen UI process. A death recipient is the only
-        // reliable signal; without it the switch stayed Started
-        // over a dead tunnel (reverse fake-alive, 2026-12-27).
-        val recipient = IBinder.DeathRecipient { handleCoreDeath("binderDied") }
+    private fun attach(binder: IBinder) {
+        detach(false)
+        val remote = IService.Stub.asInterface(binder)
+        val next = ServiceCallback()
+        service = remote
+        listener = next
+        val recipient = IBinder.DeathRecipient {
+            scope.launch { handleCoreDeath(next) }
+        }
         deathRecipient = recipient
-        runCatching { binder.linkToDeath(recipient, 0) }
-            .onFailure { Log.w(TAG, "linkToDeath failed", it) }
-        // Publish for CoreIpcClient: UI kernel ops go through
-        // this binder into the :core process.
-        CoreIpcClient.publish(service)
-        CoreStateMirror.refreshAsync()
+        synchronized(CoreIpcClient) {
+            if (CoreIpcClient.publish(next, remote)) CoreStateMirror.markCoreDead()
+        }
         try {
-            if (register) service.registerCallback(callback)
-            val packed = service.statusSnapshot
-            callback.onServiceStatusChanged(
-                (packed and 3L).toInt(), packed shr 2,
-            )
+            binder.linkToDeath(recipient, 0)
+            if (register) remote.registerCallback(next)
+            val packed = remote.statusSnapshot
+            // Initial delivery already schedules a mirror refresh.
+            next.onServiceStatusChanged((packed and 3L).toInt(), packed shr 2)
         } catch (e: RemoteException) {
-            Log.e(TAG, "initialize service connection", e)
-        }
-        Log.d(TAG, "service connected")
-    }
-
-    override fun onServiceDisconnected(name: ComponentName?) {
-        handleCoreDeath("serviceDisconnected")
-    }
-
-    private fun unlinkDeathRecipient() {
-        val binder = rawBinder
-        val recipient = deathRecipient
-        rawBinder = null
-        deathRecipient = null
-        if (binder != null && recipient != null) {
-            runCatching { binder.unlinkToDeath(recipient, 0) }
+            Log.w(TAG, "initialize service connection", e)
+            handleCoreDeath(next)
         }
     }
 
-    /**
-     * The :core process died (killed or crashed) while bound.
-     * Previously this only unpublished IPC: the UI status stayed
-     * Started, the mirror kept stale Started, and reconcile
-     * trusted it, so nothing restarted until the user toggled.
-     * Now: drop the dead binder, mark the mirror dead, publish
-     * Stopped so the switch tells the truth, and let the owner
-     * decide on recovery via [Callback.onCoreProcessDied].
-     * Idempotent: death recipient and onServiceDisconnected can
-     * both fire for one death.
-     */
-    private fun handleCoreDeath(reason: String) {
-        val dead = service ?: return
-        if (intentionalDisconnect) return
-        service = null
-        unlinkDeathRecipient()
-        CoreIpcClient.unpublish(dead)
-        Log.w(TAG, "core process died ($reason); publishing Stopped")
-        // Stopped for the last known generation; the next
-        // connection resets the baseline for the new process.
-        // Mirror invalidation runs after the delivery so the
-        // dead generation does not linger as the mirror's
-        // baseline and reject the new process's generation 1.
-        callback.onServiceStatusChanged(
-            Status.Stopped.ordinal, lastDeliveredGeneration,
-        )
-        synchronized(this) { lastDeliveredGeneration = -1L }
-        CoreStateMirror.markCoreDead()
+    private fun handleCoreDeath(expected: ServiceCallback) {
+        if (listener !== expected) return
+        val superseded = CoreIpcClient.isBound && !CoreIpcClient.isPublished(expected)
+        detach(true)
+        if (superseded) return
+        callback.onServiceStatusChanged(Status.Stopped, expected.latest?.generation ?: -1L)
         callback.onCoreProcessDied()
-    }
-
-    override fun onBindingDied(name: ComponentName?) {
-        reconnect()
-        Log.d(TAG, "service dead")
     }
 
     interface Callback {
@@ -204,36 +156,45 @@ class ServiceConnection(private val context: Context, callback: Callback, privat
         }
     }
 
-    inner class ServiceCallback(private val callback: Callback) : IServiceCallback.Stub() {
-        override fun onServiceStatusChanged(status: Int, generation: Long) {
-            if (!acceptGeneration(generation)) {
-                Log.w(TAG, "Dropping stale status ${Status.values()[status]} gen=$generation")
-                return
-            }
-            CoreStateMirror.onStatusChanged(Status.values()[status], generation)
-            callback.onServiceStatusChanged(Status.values()[status], generation)
-        }
+    // A callback object is never reused on another binder. Service callbacks
+    // and death decisions run on main, as do Android bind/unbind callbacks.
+    private inner class ServiceCallback : IServiceCallback.Stub() {
+        var latest: ServiceStatusSnapshot? = null
+            private set
 
-        fun onCoreProcessDied() {
-            callback.onCoreProcessDied()
+        override fun onServiceStatusChanged(status: Int, generation: Long) {
+            val next = ServiceStatusSnapshot(Status.values().getOrNull(status) ?: return, generation)
+            scope.launch {
+                if (listener !== this@ServiceCallback || !CoreIpcClient.isPublished(this@ServiceCallback)) {
+                    return@launch
+                }
+                val prior = latest
+                if (prior != null && generation <= prior.generation && !acceptsStatus(prior, next)) {
+                    return@launch
+                }
+                latest = next
+                if (CoreIpcClient.isEventSource(this@ServiceCallback)) {
+                    CoreStateMirror.onStatusChanged(next.status, generation)
+                }
+                callback.onServiceStatusChanged(next.status, generation)
+            }
         }
 
         override fun onServiceAlert(type: Int, message: String?, generation: Long) {
-            // Alerts carry their generation: one from a stopped
-            // generation must not fail a newer generation's
-            // start. Same-generation alerts (the common failure
-            // path, broadcast before Stopped) still deliver.
-            if (generation < lastDeliveredGeneration) {
-                Log.w(TAG, "Dropping stale alert gen=$generation")
-                return
+            scope.launch {
+                if (listener !== this@ServiceCallback || !CoreIpcClient.isPublished(this@ServiceCallback) ||
+                    generation < (latest?.generation ?: -1L)
+                ) return@launch
+                callback.onServiceAlert(Alert.values().getOrNull(type) ?: return@launch, message, generation)
             }
-            callback.onServiceAlert(Alert.values()[type], message, generation)
         }
 
         override fun onCoreEvent(eventJson: String) {
-            runCatching { org.json.JSONObject(eventJson) }
-                .getOrNull()?.let { CoreStateMirror.onCoreEvent(it) }
-            CoreIpcClient.dispatchEvent(eventJson)
+            if (listener !== this || !CoreIpcClient.isEventSource(this)) return
+            val event = runCatching { org.json.JSONObject(eventJson) }.getOrNull() ?: return
+            if (listener !== this || !CoreIpcClient.isEventSource(this)) return
+            CoreStateMirror.onCoreEvent(event)
+            CoreIpcClient.dispatchEvent(event)
         }
     }
 }

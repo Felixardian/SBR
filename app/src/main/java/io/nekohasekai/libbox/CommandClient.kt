@@ -99,6 +99,18 @@ class CommandClient internal constructor(
                 )
             } else if (gate.isConnected(active.generation)) {
                 when (event.optString("type")) {
+                    "logBatch" -> if (wants(Libbox.CommandLog)) {
+                        val entries = event.optJSONArray("entries") ?: JSONArray()
+                        val logs = buildList {
+                            val missed = event.optLong("dropped")
+                            if (missed > 0L) add(LogEntry(3, "IPC skipped $missed log entries"))
+                            for (i in 0 until entries.length()) {
+                                val entry = entries.optJSONObject(i) ?: continue
+                                add(LogEntry(entry.optInt("level"), entry.optString("message")))
+                            }
+                        }
+                        if (gate.isConnected(active.generation)) handler?.writeLogs(logIterator(logs))
+                    }
                     "log" -> if (wants(Libbox.CommandLog)) {
                         handler?.writeLogs(
                             logIterator(
@@ -177,7 +189,9 @@ class CommandClient internal constructor(
         try {
             active.executor.execute {
                 try {
-                    pollGroups(force = true, active)
+                    pollGroups(force = true, active, PollFrame(active))
+                } catch (_: SnapshotBusy) {
+                    // Backpressure or reload: preserve the session and the ledger baseline.
                 } catch (error: CoreIpcTimeoutException) {
                     // Core alive but slow: keep the session, the
                     // next periodic tick refreshes groups anyway.
@@ -225,7 +239,7 @@ class CommandClient internal constructor(
             val server = RustCore.activeServer
             val ipcMode = (server == null || !server.running) && CoreIpcClient.isBound
             if (ipcMode) {
-                val state = CoreIpcClient.executeObject("serviceState")
+                val state = CoreIpcClient.executeObject("serviceState", JSONObject().put("includeContent", false))
                 if (!state.optBoolean("running", false)) {
                     throw IllegalStateException("service is not started")
                 }
@@ -306,7 +320,7 @@ class CommandClient internal constructor(
                         disconnectInternal(true, "service stopped", generation)
                         return
                     }
-                    handler?.setDefaultLogLevel(RustCore.configuredLogLevel(current.config))
+                    handler?.setDefaultLogLevel(current.logLevel)
                     val buffered = RustCore.bufferedLogs()
                     if (buffered.isNotEmpty() && gate.isCurrent(generation)) {
                         handler?.writeLogs(logIterator(buffered))
@@ -405,9 +419,12 @@ class CommandClient internal constructor(
             if (active.ipcMode) {
                 try {
                     if (wants(Libbox.CommandStatus)) pollStatusIpc(active)
-                    if (wants(Libbox.CommandGroup)) pollGroups(force = false, active)
-                    if (wants(Libbox.CommandOutbounds)) pollOutboundsIpc(active)
+                    val frame = PollFrame(active)
+                    if (wants(Libbox.CommandGroup)) pollGroups(force = false, active, frame)
+                    if (wants(Libbox.CommandOutbounds)) pollOutbounds(active, frame)
                     if (wants(Libbox.CommandConnections)) pollConnectionsIpc(active)
+                } catch (_: SnapshotBusy) {
+                    // Backpressure or reload: preserve the session and the ledger baseline.
                 } catch (error: CoreIpcTimeoutException) {
                     // Core alive but slow/hung on one op: skip
                     // this tick and keep the session. A dead
@@ -425,8 +442,9 @@ class CommandClient internal constructor(
                     failure = IllegalStateException("service is not started")
                 } else {
                     if (wants(Libbox.CommandStatus)) pollStatus(server, active)
-                    if (wants(Libbox.CommandGroup)) pollGroups(force = false, active)
-                    if (wants(Libbox.CommandOutbounds)) pollOutbounds(server, active)
+                    val frame = PollFrame(active, server)
+                    if (wants(Libbox.CommandGroup)) pollGroups(force = false, active, frame)
+                    if (wants(Libbox.CommandOutbounds)) pollOutbounds(active, frame)
                     if (wants(Libbox.CommandConnections)) pollConnections(server, active)
                 }
             }
@@ -455,17 +473,25 @@ class CommandClient internal constructor(
         handler?.writeStatus(status)
     }
 
-    private fun pollOutboundsIpc(active: Session) {
-        val array = CoreIpcClient.execute("snapshotOutbounds") as JSONArray
-        val json = array.toString()
-        if (json == lastOutboundsJson) return
-        if (!gate.isCurrent(active.generation)) return
-        lastOutboundsJson = json
-        val delegate = ListIterator(Snapshots.outboundsFromJson(array))
-        handler?.writeOutbounds(object : OutboundGroupItemIterator {
-            override fun hasNext(): Boolean = delegate.hasNext()
-            override fun next(): OutboundGroupItem = delegate.next()
-        })
+    // One frame per serialized tick. A forced selection refresh always
+    // gets a new frame and cannot reuse the previous tick's data.
+    private class PollFrame(val active: Session, val server: CommandServer? = RustCore.activeServer) {
+        private val handle by lazy(LazyThreadSafetyMode.NONE) {
+            checkNotNull(server).requireRunningHandle()
+        }
+
+        fun groups(): JSONArray = if (active.ipcMode) {
+            CoreIpcClient.execute("snapshotGroups") as JSONArray
+        } else {
+            JSONArray(SingBoxNative.nativeGroups(handle))
+        }
+
+        val outbounds by lazy(LazyThreadSafetyMode.NONE) {
+            runCatching {
+                if (active.ipcMode) CoreIpcClient.execute("snapshotOutbounds") as JSONArray
+                else JSONArray(SingBoxNative.nativeOutbounds(handle))
+            }
+        }
     }
 
     private fun pollConnectionsIpc(active: Session) {
@@ -488,69 +514,53 @@ class CommandClient internal constructor(
      * IPC failures propagate to the caller, which decides
      * between keeping the session (timeout) and ending it.
      */
-    private fun pollGroups(force: Boolean, active: Session) {
+    private fun pollGroups(force: Boolean, active: Session, frame: PollFrame) {
         pollLock.lock()
         try {
             if (!gate.isCurrent(active.generation)) return
-            if (active.ipcMode) {
-                val array = CoreIpcClient.execute("snapshotGroups") as JSONArray
-                val json = array.toString()
-                if (!force && json == lastGroupsJson) return
-                if (!gate.isCurrent(active.generation)) return
-                lastGroupsJson = json
-                val outbounds = runCatching {
-                    CoreIpcClient.execute("snapshotOutbounds") as JSONArray
-                }.getOrNull()
-                if (!gate.isCurrent(active.generation)) return
-                val delegate = ListIterator(Snapshots.groupsFromJson(array, outbounds))
-                handler?.writeGroups(object : OutboundGroupIterator {
-                    override fun hasNext(): Boolean = delegate.hasNext()
-                    override fun next(): OutboundGroup = delegate.next()
-                })
-                return
-            }
-            val server = RustCore.activeServer ?: return
-            if (!server.running) return
-            runCatching {
-                val handle = server.requireRunningHandle()
-                val json = SingBoxNative.nativeGroups(handle)
-                if (!force && json == lastGroupsJson) return@runCatching
-                if (!gate.isCurrent(active.generation)) return@runCatching
-                lastGroupsJson = json
-                val groups = Snapshots.groups(handle)
-                if (!gate.isCurrent(active.generation)) return@runCatching
-                val delegate = ListIterator(groups)
-                handler?.writeGroups(object : OutboundGroupIterator {
-                    override fun hasNext(): Boolean = delegate.hasNext()
-                    override fun next(): OutboundGroup = delegate.next()
-                })
-            }.onFailure { Log.w(TAG, "groups poll failed", it) }
+            val array = frame.groups()
+            val json = array.toString()
+            if (!force && json == lastGroupsJson) return
+            if (!gate.isCurrent(active.generation)) return
+            val outbounds = frame.outbounds.getOrNull()
+            if (!gate.isCurrent(active.generation)) return
+            val delegate = ListIterator(Snapshots.groupsFromJson(array, outbounds))
+            // If enrichment failed, retry it next tick even for unchanged groups.
+            lastGroupsJson = if (outbounds != null) json else null
+            handler?.writeGroups(object : OutboundGroupIterator {
+                override fun hasNext(): Boolean = delegate.hasNext()
+                override fun next(): OutboundGroup = delegate.next()
+            })
+        } catch (error: Exception) {
+            if (active.ipcMode) throw error
+            Log.w(TAG, "groups poll failed", error)
         } finally {
             pollLock.unlock()
         }
     }
 
-    private fun pollOutbounds(server: CommandServer, active: Session) {
-        runCatching {
-            val handle = server.requireRunningHandle()
-            val json = SingBoxNative.nativeOutbounds(handle)
-            if (json == lastOutboundsJson) return@runCatching
-            if (!gate.isCurrent(active.generation)) return@runCatching
+    private fun pollOutbounds(active: Session, frame: PollFrame) {
+        try {
+            if (!gate.isCurrent(active.generation)) return
+            val array = frame.outbounds.getOrThrow()
+            val json = array.toString()
+            if (json == lastOutboundsJson || !gate.isCurrent(active.generation)) return
+            val delegate = ListIterator(Snapshots.outboundsFromJson(array))
             lastOutboundsJson = json
-            val outbounds = Snapshots.outbounds(handle)
-            if (!gate.isCurrent(active.generation)) return@runCatching
-            val delegate = ListIterator(outbounds)
             handler?.writeOutbounds(object : OutboundGroupItemIterator {
                 override fun hasNext(): Boolean = delegate.hasNext()
                 override fun next(): OutboundGroupItem = delegate.next()
             })
-        }.onFailure { Log.w(TAG, "outbounds poll failed", it) }
+        } catch (error: Exception) {
+            if (active.ipcMode) throw error
+            Log.w(TAG, "outbounds poll failed", error)
+        }
     }
 
     private fun pollConnections(server: CommandServer, active: Session) {
         runCatching {
-            emitConnectionEvents(active, Snapshots.connections(server.requireRunningHandle()))
-        }.onFailure { Log.w(TAG, "connections poll failed", it) }
+            emitConnectionEvents(active, Snapshots.connectionsFromJson(server.connectionSnapshot()))
+        }.onFailure { if (it !is SnapshotBusy) Log.w(TAG, "connections poll failed", it) }
     }
 
     private fun emitConnectionEvents(active: Session, connections: List<Connection>) {
@@ -726,7 +736,8 @@ class CommandClient internal constructor(
             CoreIpcClient.execute("closeConnection", JSONObject().put("id", id))
             return
         }
-        SingBoxNative.nativeCloseConnection(localHandle(), id)
+        check(remote == null) { "remote command client unsupported" }
+        RustCore.requireServer().closeConnections(id)
     }
 
     fun closeConnections() {
@@ -734,7 +745,8 @@ class CommandClient internal constructor(
             CoreIpcClient.execute("closeConnections")
             return
         }
-        SingBoxNative.nativeCloseConnections(localHandle())
+        check(remote == null) { "remote command client unsupported" }
+        RustCore.requireServer().closeConnections()
     }
 
     fun getAPIVersion(): Long {

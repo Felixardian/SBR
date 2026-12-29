@@ -925,10 +925,13 @@ class BoxService(private val service: Service, private val platformInterface: Pl
                     cancelledPending = pending
                     pendingStartGeneration = null
                 }
-                Settings.startedByUser = false
-                RecoveryWatchdog.cancel(Application.application)
+                runCatching { Settings.startedByUser = false }
+                    .onFailure { Log.w(TAG, "Unable to record stop intent", it) }
+                runCatching { RecoveryWatchdog.cancel(Application.application) }
+                    .onFailure { Log.w(TAG, "Unable to cancel recovery", it) }
             } else if (pendingStartGeneration == null) {
-                Settings.startedByUser = false
+                runCatching { Settings.startedByUser = false }
+                    .onFailure { Log.w(TAG, "Unable to record failed start", it) }
             }
             val snapshot = statusSnapshot
             val active = activeGeneration
@@ -949,41 +952,28 @@ class BoxService(private val service: Service, private val platformInterface: Pl
             // cancelled pending start is settled by its queued
             // body (which publishes Stopped for its generation).
         }
-        watchdogJob?.cancel()
-        if (cancelledPending != null) {
-            // Foreground state was promoted for the queued
-            // start; the user just cancelled it.
-            notificationClose(cancelledPending!!)
-        }
         val generation = teardownGeneration
-        if (generation != null) {
-            publishStatus(generation, Status.Stopping)
-            // Close the host TUN handle NOW, not when the
-            // teardown body reaches the front of the queue: the
-            // VPN interface/icon disappear at once even while a
-            // native start is still blocked. openTun refuses for
-            // a cancelled generation, so no new fd can appear
-            // behind this; teardown sweeps once more after the
-            // native call settles.
-            closeVpnFd(generation)
-            // Refuse new kernel dials before routes are
-            // confirmed withdrawn in teardown.
-            reportVpnLifecycle(
-                RustCore.VpnLifecycle.STOPPING, fileDescriptor == null, generation,
-            )
-            // Keep foreground during teardown (stopping text):
-            // removing it while native work is still blocked
-            // invites a screen-off kill mid-teardown, and a
-            // queued start's foreground-service deadline needs
-            // startForeground to have been called.
-            try {
-                if (!destroyed) notificationShow(generation, R.string.status_stopping)
-            } finally {
-                lifecycleQueue.enqueue { teardown(generation) }
+        try {
+            runCatching { watchdogJob?.cancel() }
+            cancelledPending?.let { runCatching { notificationClose(it) } }
+            if (generation != null) {
+                runCatching { publishStatus(generation, Status.Stopping) }
+                    .onFailure { Log.w(TAG, "Stopping publication failed", it) }
+                runCatching { closeVpnFd(generation) }
+                    .onFailure { Log.w(TAG, "Stop fd sweep failed", it) }
+                runCatching {
+                    reportVpnLifecycle(RustCore.VpnLifecycle.STOPPING, fileDescriptor == null, generation)
+                }.onFailure { Log.w(TAG, "Stopping report failed", it) }
+                if (!destroyed) runCatching { notificationShow(generation, R.string.status_stopping) }
+                    .onFailure { Log.w(TAG, "Stopping notification failed", it) }
+            } else {
+                settleResidueGeneration?.let { settleStoppedResidue(it) }
+                if (broadcastAlertNow) runCatching { broadcastPendingAlert() }
             }
-        } else {
-            settleResidueGeneration?.let { settleStoppedResidue(it) }
-            if (broadcastAlertNow) broadcastPendingAlert()
+        } finally {
+            // Exactly the intent that cancelled the active generation owns
+            // this enqueue, even if foreground or gate delivery throws.
+            if (generation != null) lifecycleQueue.enqueue { teardown(generation) }
         }
     }
 
@@ -996,7 +986,8 @@ class BoxService(private val service: Service, private val platformInterface: Pl
      */
     private suspend fun teardown(generation: Long) {
         try {
-            closeVpnFd(generation)
+            runCatching { closeVpnFd(generation) }
+                .onFailure { Log.w(TAG, "Teardown fd sweep failed", it) }
             val server = if (::commandServer.isInitialized && serverGeneration == generation) {
                 commandServer
             } else {
@@ -1042,8 +1033,10 @@ class BoxService(private val service: Service, private val platformInterface: Pl
             // The kernel needs STOPPED even when the UI goes straight from
             // Stopping to Starting. A start cancelled before nativeCreate
             // has no native stop tail, and STOPPING blocks the next generation.
-            closeVpnFd(generation)
-            reportVpnLifecycle(RustCore.VpnLifecycle.STOPPED, fileDescriptor == null, generation)
+            val swept = runCatching { closeVpnFd(generation) }.isSuccess
+            runCatching {
+                reportVpnLifecycle(RustCore.VpnLifecycle.STOPPED, swept && fileDescriptor == null, generation)
+            }.onFailure { Log.w(TAG, "Stopped report failed", it) }
             if (pending != null) {
                 Log.i(TAG, "Teardown of generation $generation done; start $pending queued")
             } else {
@@ -1191,9 +1184,11 @@ class BoxService(private val service: Service, private val platformInterface: Pl
             Log.i(TAG, "Queued start generation $generation cancelled before execution")
             // Stop already cleared the flag at intent time. A newer start
             // queued since then owns it now.
-            broadcastPendingAlert()
+            runCatching { broadcastPendingAlert() }
+                .onFailure { Log.w(TAG, "Cancelled start alert failed", it) }
             if (publishStatus(generation, Status.Stopped)) {
-                reportVpnLifecycle(RustCore.VpnLifecycle.STOPPED, true, generation)
+                runCatching { reportVpnLifecycle(RustCore.VpnLifecycle.STOPPED, true, generation) }
+                    .onFailure { Log.w(TAG, "Cancelled start report failed", it) }
                 notificationClose(generation)
                 withContext(Dispatchers.Main) {
                     val stillSettled = synchronized(lifecycleLock) {
@@ -1323,10 +1318,14 @@ class BoxService(private val service: Service, private val platformInterface: Pl
         // confirmed withdrawn: fail closed until teardown
         // closes the fd and reports STOPPED + withdrawn.
         val generation = activeGenerationValue()
-        if (generation > 0L) {
-            reportVpnLifecycle(RustCore.VpnLifecycle.REVOKED, false, generation)
+        try {
+            if (generation > 0L) {
+                runCatching { reportVpnLifecycle(RustCore.VpnLifecycle.REVOKED, false, generation) }
+                    .onFailure { Log.w(TAG, "Revocation report failed", it) }
+            }
+        } finally {
+            stopService()
         }
-        stopService()
     }
 
     internal fun sendNotification(notification: Notification) {

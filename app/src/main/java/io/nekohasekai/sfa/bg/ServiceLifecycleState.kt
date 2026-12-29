@@ -5,7 +5,9 @@ import kotlinx.coroutines.DelicateCoroutinesApi
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.GlobalScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.asContextElement
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * One published service status, tagged with the generation that
@@ -105,13 +107,12 @@ internal class SerialLifecycleQueue(
                 // on a dead job -- only on genuinely stuck
                 // native work, which must settle first.
                 previous?.join()
-                executing.set(true)
                 try {
-                    block()
+                    // Restore the worker's previous value at every suspension,
+                    // and reinstall the marker wherever this body resumes.
+                    withContext(executing.asContextElement(true)) { block() }
                 } catch (error: Throwable) {
                     onError(error)
-                } finally {
-                    executing.remove()
                 }
             }
             tail = job

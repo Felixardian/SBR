@@ -8,7 +8,11 @@ import io.nekohasekai.libbox.LogEntry
 import io.nekohasekai.libbox.RustCore
 import org.json.JSONArray
 import org.json.JSONObject
-import java.io.FileOutputStream
+import io.nekohasekai.libbox.SnapshotBusy
+import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.Semaphore
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
 
 /**
  * Core-side IPC executor (process separation batch 1).
@@ -27,15 +31,15 @@ import java.io.FileOutputStream
 internal object CoreIpcServer {
     private const val TAG = "CoreIpcServer"
 
-    private val sinks = java.util.concurrent.CopyOnWriteArrayList<(String) -> Unit>()
+    private val sinks = java.util.concurrent.CopyOnWriteArrayList<(String, String) -> Unit>()
 
     @Synchronized
-    fun attach(sink: (String) -> Unit) {
+    fun attach(sink: (String, String) -> Unit) {
         if (sinks.addIfAbsent(sink) && sinks.size == 1) RustCore.subscribe(subscriber)
     }
 
     @Synchronized
-    fun detach(sink: (String) -> Unit) {
+    fun detach(sink: (String, String) -> Unit) {
         if (sinks.remove(sink) && sinks.isEmpty()) RustCore.unsubscribe(subscriber)
     }
 
@@ -83,35 +87,58 @@ internal object CoreIpcServer {
         if (sinks.isEmpty()) return
         val json = event.toString()
         for (sink in sinks) {
-            runCatching { sink(json) }
+            runCatching { sink(event.optString("type"), json) }
                 .onFailure { Log.w(TAG, "event emit failed", it) }
         }
     }
 
     /**
-     * Execute one request on the calling Binder thread and
-     * stream the envelope back through a pipe. Blocking ops
-     * (urlTest, fetch, reload, STUN, WARP) block this Binder
-     * thread, mirroring the old direct-call threading.
+     * Execute one request only after reserving reply capacity. Refusing a
+     * saturated pipe BEFORE dispatch avoids replaying a completed mutation.
      */
+    private val slots = Semaphore(12)
+    private val replies = ThreadPoolExecutor(
+        4, 4, 30L, TimeUnit.SECONDS, ArrayBlockingQueue(12),
+        java.util.concurrent.ThreadFactory { task ->
+            Thread(task, "core-ipc-reply").apply { isDaemon = true }
+        },
+    ).apply { allowCoreThreadTimeOut(true) }
+
     fun execute(requestJson: String): ParcelFileDescriptor {
-        val envelope = try {
-            val result = dispatch(JSONObject(requestJson))
-            JSONObject().put("ok", true).put("result", result ?: JSONObject.NULL)
-        } catch (error: Throwable) {
-            JSONObject()
-                .put("ok", false)
-                .put("error", error.message ?: error.toString())
+        check(slots.tryAcquire()) { "core IPC reply capacity exhausted" }
+        var submitted = false
+        var pipe: Array<ParcelFileDescriptor>? = null
+        try {
+            val ends = ParcelFileDescriptor.createPipe()
+            pipe = ends
+            val envelope = try {
+                val result = dispatch(JSONObject(requestJson))
+                JSONObject().put("ok", true).put("result", result ?: JSONObject.NULL)
+            } catch (error: Throwable) {
+                JSONObject().put("ok", false).put("busy", error is SnapshotBusy)
+                    .put("error", error.message ?: error.javaClass.simpleName)
+            }
+            replies.execute {
+                try {
+                    ParcelFileDescriptor.AutoCloseOutputStream(ends[1]).bufferedWriter(Charsets.UTF_8).use {
+                        it.write(envelope.toString())
+                    }
+                } catch (_: Exception) {
+                    // A reader can time out and close its end.
+                    Log.w(TAG, "reply pipe closed before delivery")
+                } finally {
+                    runCatching { ends[1].close() }
+                    slots.release()
+                }
+            }
+            submitted = true
+            return ends[0]
+        } finally {
+            if (!submitted) {
+                pipe?.forEach { runCatching { it.close() } }
+                slots.release()
+            }
         }
-        val pipe = ParcelFileDescriptor.createPipe()
-        val bytes = envelope.toString().toByteArray(Charsets.UTF_8)
-        Thread({
-            runCatching {
-                FileOutputStream(pipe[1].fileDescriptor).use { it.write(bytes) }
-            }.onFailure { Log.w(TAG, "reply pipe write failed", it) }
-            runCatching { pipe[1].close() }
-        }, "core-ipc-reply").apply { isDaemon = true }.start()
-        return pipe[0]
     }
 
     private fun server(): CommandServer = RustCore.requireServer()
@@ -132,7 +159,7 @@ internal object CoreIpcServer {
             "snapshotStatus" -> JSONObject(SingBoxNative.nativeStatus(handle()))
             "snapshotGroups" -> JSONArray(SingBoxNative.nativeGroups(handle()))
             "snapshotOutbounds" -> JSONArray(SingBoxNative.nativeOutbounds(handle()))
-            "snapshotConnections" -> JSONArray(SingBoxNative.nativeConnections(handle()))
+            "snapshotConnections" -> server().connectionSnapshot()
             "clashMode" -> JSONObject(SingBoxNative.nativeClashMode(handle()))
             "logInit" -> {
                 val active = server()
@@ -145,7 +172,7 @@ internal object CoreIpcServer {
                     )
                 }
                 JSONObject()
-                    .put("level", RustCore.configuredLogLevel(active.config))
+                    .put("level", active.logLevel)
                     .put("logs", logs)
             }
             "select" -> {
@@ -182,11 +209,11 @@ internal object CoreIpcServer {
                 null
             }
             "closeConnection" -> {
-                SingBoxNative.nativeCloseConnection(handle(), request.getString("id"))
+                server().closeConnections(request.getString("id"))
                 null
             }
             "closeConnections" -> {
-                SingBoxNative.nativeCloseConnections(handle())
+                server().closeConnections()
                 null
             }
             "reload" -> {
@@ -207,7 +234,19 @@ internal object CoreIpcServer {
                 ).toString(),
             )
             "tailscaleStatus" -> JSONObject(SingBoxNative.nativeTailscaleStatus(handle()))
-            "memoryStats" -> server().memoryStats()?.let { JSONObject(it) }
+            "memoryStats" -> {
+                val memory = android.os.Debug.MemoryInfo()
+                android.os.Debug.getMemoryInfo(memory)
+                val rss = runCatching {
+                    java.io.File("/proc/self/status").useLines { lines ->
+                        lines.firstOrNull { it.startsWith("VmRSS:") }
+                            ?.filter { it.isDigit() }?.toLongOrNull()?.times(1024L)
+                    }
+                }.getOrNull()
+                JSONObject().put("rss", rss).put("pss", memory.totalPss * 1024L)
+                    .put("cpuMs", android.os.Process.getElapsedCpuTime())
+                    .put("kernel", RustCore.activeServer?.memoryStats()?.let { JSONObject(it) })
+            }
             "clearMemoryCaches" -> server().clearMemoryCaches()?.let { JSONObject(it) }
             "listProviders" -> JSONObject(server().listUIProviders())
             "updateProvider" -> {

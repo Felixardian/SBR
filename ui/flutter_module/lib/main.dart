@@ -82,6 +82,8 @@ class _SbrHomePageState extends State<SbrHomePage>
   WireMap? _memoryInfo;
   final List<int> _memoryHistory = [];
   Timer? _memoryTimer;
+  Future<void>? _memoryFlight;
+  int _memoryView = 0;
   bool _memoryCleaning = false;
   String? _memoryCleanResult;
   bool _profileActionBusy = false;
@@ -225,10 +227,27 @@ class _SbrHomePageState extends State<SbrHomePage>
     return future;
   }
 
-  Future<void> _loadMemory() async {
+  Future<void> _loadMemory({bool fresh = false}) async {
+    final view = _memoryView;
+    final pending = _memoryFlight;
+    if (pending != null) {
+      await pending;
+      if (!fresh || !mounted || view != _memoryView) return;
+      if (_memoryFlight != null) return _memoryFlight!;
+    }
+    final operation = _readMemory(view);
+    _memoryFlight = operation;
+    try {
+      await operation;
+    } finally {
+      if (identical(_memoryFlight, operation)) _memoryFlight = null;
+    }
+  }
+
+  Future<void> _readMemory(int view) async {
     try {
       final info = await _bridge.getAppMemory();
-      if (!mounted) return;
+      if (!mounted || view != _memoryView) return;
       setState(() {
         _memoryInfo = info;
         final rss = info['rss'];
@@ -254,6 +273,7 @@ class _SbrHomePageState extends State<SbrHomePage>
         (_) => unawaited(_loadMemory()),
       );
     } else if (!open && _memoryTimer != null) {
+      _memoryView++;
       _memoryTimer?.cancel();
       _memoryTimer = null;
     }
@@ -279,7 +299,7 @@ class _SbrHomePageState extends State<SbrHomePage>
       // Old host: Dart-side cleanup above still happened.
     }
     await Future<void>.delayed(const Duration(milliseconds: 600));
-    await _loadMemory();
+    await _loadMemory(fresh: true);
     if (!mounted) return;
     final afterRss = _memoryBytes('rss');
     final afterGraphics = _memoryBytes('graphics');

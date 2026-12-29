@@ -126,12 +126,16 @@ object Libbox {
     fun stripRemovedProcessingSections(config: String): String {
         val root = runCatching { JSONObject(stripJsonComments(config)) }.getOrNull()
             ?: return config
-        val experimental = root.optJSONObject("experimental") ?: return config
+        return if (removeProcessingSections(root)) root.toString() else config
+    }
+
+    internal fun removeProcessingSections(root: JSONObject): Boolean {
+        val experimental = root.optJSONObject("experimental") ?: return false
         val removed = REMOVED_PROCESSING_SECTIONS.filter { experimental.has(it) }
-        if (removed.isEmpty()) return config
+        if (removed.isEmpty()) return false
         removed.forEach { experimental.remove(it) }
         Log.w(TAG, "已剥掉旧配置的 experimental.${removed.joinToString("/")} 段（MitM/模块/脚本/改写已删除，原配置未改）")
-        return root.toString()
+        return true
     }
 
 

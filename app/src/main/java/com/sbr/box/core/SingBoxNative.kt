@@ -354,7 +354,10 @@ object SingBoxNative {
             .put("state", state)
             .put("routes_withdrawn", routesWithdrawn)
         if (generation > 0L) params.put("generation", generation)
-        callVoid("service.setVpnLifecycle", params)
+        val result = request("service.setVpnLifecycle", params) as? JSONObject
+        // Older kernels reply with an empty object. A policy rejection is
+        // final and never triggers the unknown-generation compatibility path.
+        if (result?.optBoolean("accepted", true) == false) throw VpnReportRejected()
     }
 
     /**
@@ -570,3 +573,5 @@ object SingBoxNative {
      */
     fun closeHub() = hub.close()
 }
+
+internal class VpnReportRejected : IllegalStateException("VPN gate rejected transition")

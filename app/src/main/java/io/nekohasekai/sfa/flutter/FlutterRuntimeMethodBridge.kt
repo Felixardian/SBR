@@ -192,7 +192,7 @@ internal object AppIconCache {
     }
 }
 
-/** Whole app process memory (UI + in-process kernel .so): RSS kinds / PSS / heaps, bytes. */
+/** UI RSS/PSS/heaps in bytes; :core is sampled separately through Binder. */
 internal object AppMemoryInfo {
     fun read(): Map<String, Any?> {
         val status = runCatching {
@@ -210,6 +210,7 @@ internal object AppMemoryInfo {
         val runtime = Runtime.getRuntime()
         return mapOf(
             "rss" to (status["VmRSS"] ?: 0L),
+            "cpuMs" to android.os.Process.getElapsedCpuTime(),
             "rssAnon" to (status["RssAnon"] ?: 0L),
             "rssFile" to (status["RssFile"] ?: 0L),
             "rssShmem" to (status["RssShmem"] ?: 0L),
@@ -230,12 +231,16 @@ internal object AppMemoryInfo {
     private fun kernelStats(): Map<String, Any?> {
         // Kernel stats come from the :core process; absent or
         // stopped degrades to the host-only snapshot as before.
-        val json = runCatching {
-            io.nekohasekai.libbox.CoreIpcClient.execute("memoryStats")?.toString()
+        val sample = runCatching {
+            io.nekohasekai.libbox.CoreIpcClient.executeObject("memoryStats")
         }.getOrNull() ?: return emptyMap()
         return runCatching {
-            val obj = org.json.JSONObject(json)
-            val out = mutableMapOf<String, Any?>("kernelRunning" to true)
+            val out = mutableMapOf<String, Any?>()
+            for (field in listOf("rss", "pss", "cpuMs")) {
+                if (!sample.isNull(field)) out["core_$field"] = sample.getLong(field)
+            }
+            val obj = sample.optJSONObject("kernel") ?: return@runCatching out
+            out["kernelRunning"] = true
             val keys = obj.keys()
             while (keys.hasNext()) {
                 val key = keys.next()

@@ -103,7 +103,16 @@ class ServiceNotification(private val service: Service) :
      * VPN tries specialUse (subtype vpn, like other VPN clients)
      * first, then systemExempted; proxy is specialUse only.
      */
-    fun show(lastProfileName: String, @StringRes contentTextId: Int): Boolean {
+    fun show(lastProfileName: String, @StringRes contentTextId: Int): Boolean = try {
+        promote(lastProfileName, contentTextId)
+    } catch (failure: Exception) {
+        foregroundPromoted = false
+        foregroundError = failure.javaClass.simpleName
+        Log.w("ServiceNotification", "Foreground setup failed: $foregroundError")
+        false
+    }
+
+    private fun promote(lastProfileName: String, @StringRes contentTextId: Int): Boolean {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             Application.notification.createNotificationChannel(
                 NotificationChannel(

@@ -27,26 +27,42 @@ import java.util.concurrent.atomic.AtomicReference
 object CoreIpcClient {
     private const val TAG = "CoreIpcClient"
 
-    @Volatile
-    private var service: IService? = null
+    // A widget, tile and activity can bind the same remote concurrently.
+    // Unbinding the newest consumer must not disconnect the remaining ones.
+    private data class Binding(val owner: Any, val service: IService)
+    private val bindings = mutableListOf<Binding>()
+    @Volatile private var current: Binding? = null
 
     private val eventListeners = CopyOnWriteArrayList<(JSONObject) -> Unit>()
 
-    val isBound: Boolean get() = service != null
+    val isBound: Boolean get() = current != null
 
-    /** Identity of the currently bound core, for stale-reply checks. */
-    val boundService: Any? get() = service
+    /** A fresh token even on a rebind to the same Android proxy. */
+    val boundService: Any? get() = current
 
     @Synchronized
-    fun publish(binder: IService?) {
-        service = binder
+    internal fun publish(owner: Any, binder: IService): Boolean {
+        val changed = current?.service?.asBinder() !== binder.asBinder()
+        if (changed) bindings.clear()
+        bindings.removeAll { it.owner === owner }
+        current = Binding(owner, binder).also { bindings.add(it) }
+        return changed
     }
 
-    /** Clear only if [binder] is the currently published one. */
     @Synchronized
-    fun unpublish(binder: IService?) {
-        if (service === binder) service = null
+    internal fun unpublish(owner: Any, died: Boolean = false): Boolean {
+        if (bindings.none { it.owner === owner }) return false
+        if (died) bindings.clear() else bindings.removeAll { it.owner === owner }
+        // Restoring a surviving owner must never revive its old refresh
+        // token (A -> B -> A) while an earlier reply is still in flight.
+        if (died || current?.owner === owner) current = bindings.lastOrNull()?.copy()
+        return true
     }
+
+    @Synchronized
+    internal fun isPublished(owner: Any): Boolean = bindings.any { it.owner === owner }
+
+    internal fun isEventSource(owner: Any): Boolean = current?.owner === owner
 
     fun addEventListener(listener: (JSONObject) -> Unit) {
         eventListeners.addIfAbsent(listener)
@@ -57,8 +73,7 @@ object CoreIpcClient {
     }
 
     /** Forwarded by ServiceConnection's IServiceCallback. */
-    fun dispatchEvent(eventJson: String) {
-        val event = runCatching { JSONObject(eventJson) }.getOrNull() ?: return
+    internal fun dispatchEvent(event: JSONObject) {
         eventListeners.forEach { listener ->
             runCatching { listener(event) }
                 .onFailure { Log.w(TAG, "event listener failed", it) }
@@ -84,7 +99,7 @@ object CoreIpcClient {
      * has since reconnected: it only releases this caller.
      */
     fun execute(op: String, params: JSONObject = JSONObject()): Any? {
-        val binder = service
+        val binding = current
             ?: throw IllegalStateException("service is not started")
         val request = JSONObject(params.toString()).put("op", op)
         // The reply pipe is the worker's blocking point once
@@ -108,8 +123,9 @@ object CoreIpcClient {
             },
         ) {
             val reply: ParcelFileDescriptor = try {
-                binder.execute(request.toString())
+                binding.service.execute(request.toString())
             } catch (error: Exception) {
+                if (error.message == "core IPC reply capacity exhausted") throw SnapshotBusy()
                 throw IllegalStateException(error.message ?: "core ipc failed", error)
             }
             replyRef.set(reply)
@@ -119,8 +135,12 @@ object CoreIpcClient {
             val text = reply.use { pfd ->
                 FileInputStream(pfd.fileDescriptor).bufferedReader(Charsets.UTF_8).readText()
             }
+            check(current?.service?.asBinder() === binding.service.asBinder()) {
+                "core process changed during IPC"
+            }
             val envelope = JSONObject(text)
             if (!envelope.optBoolean("ok", false)) {
+                if (envelope.optBoolean("busy")) throw SnapshotBusy()
                 throw IllegalStateException(
                     envelope.optString("error").ifEmpty { "core ipc op failed: $op" },
                 )
