@@ -89,7 +89,17 @@ object DefaultNetworkMonitor {
         val newMonitor = synchronized(access) {
             networkState = null
             currentListener = null
-            DefaultInterfaceMonitor(scope, ::findDefaultInterface) { error ->
+            DefaultInterfaceMonitor(
+                scope,
+                ::findDefaultInterface,
+                // Link properties and capabilities arrive independently.
+                // Only accelerate a complete, non-VPN startup snapshot.
+                // All other inputs retain the existing debounce and retry.
+                initialSnapshotReady = { state ->
+                    state.isReady &&
+                        state.capabilities?.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN) == true
+                },
+            ) { error ->
                 Log.e("DefaultNetworkMonitor", "Unable to update default interface", error)
             }.also { monitor = it }
         }

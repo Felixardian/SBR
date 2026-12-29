@@ -52,6 +52,7 @@ internal class DefaultInterfaceMonitor<N : Any>(
     private val resolve: suspend (N) -> DefaultInterface?,
     private val retryIntervalMillis: Long = 100,
     private val debounceMillis: Long = DEFAULT_DEBOUNCE_MILLIS,
+    private val initialSnapshotReady: (N) -> Boolean = { false },
     private val onFailure: (Exception) -> Unit = {},
 ) {
     private data class State<N>(
@@ -89,7 +90,15 @@ internal class DefaultInterfaceMonitor<N : Any>(
             // this block when a newer state lands inside the
             // window; a real outage still publishes none once
             // the window expires with no successor.
-            if (debounceMillis > 0) delay(debounceMillis)
+
+            // Startup waits synchronously for the first publication. The
+            // platform can opt in to resolving a complete snapshot now.
+            // Once any publication has started, even a new listener must
+            // keep the normal transition window.
+            var initialProbe = debounceMillis > 0 && sequence == 0L &&
+                current.initialPublication?.isActive == true &&
+                current.network?.let(initialSnapshotReady) == true
+            if (!initialProbe && debounceMillis > 0) delay(debounceMillis)
             var missingPublished = false
             while (true) {
                 val networkInterface = try {
@@ -104,6 +113,15 @@ internal class DefaultInterfaceMonitor<N : Any>(
                 // JNI/native reads can finish after cancellation. Never publish their old result.
                 currentCoroutineContext().ensureActive()
                 if (state.value !== current) return@collectLatest
+                if (initialProbe) {
+                    initialProbe = false
+                    if (networkInterface == null) {
+                        // Interface index not yet assigned, or lookup failed.
+                        // Resolve again after the original settling window.
+                        delay(debounceMillis)
+                        continue
+                    }
+                }
                 try {
                     if (networkInterface != null || !missingPublished) {
                         val identityChanged = networkInterface != null &&
