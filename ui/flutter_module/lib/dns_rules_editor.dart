@@ -7,6 +7,7 @@ import 'package:flutter/widgets.dart';
 import 'package:prism_ui/prism_ui.dart' as prism;
 import 'package:sbr_flutter_ui/dns_condition_tree.dart';
 import 'package:sbr_flutter_ui/prism_editor_kit.dart';
+import 'package:sbr_flutter_ui/sbr_glass.dart';
 
 class DnsRulesEditor extends StatefulWidget {
   const DnsRulesEditor({
@@ -389,17 +390,19 @@ class _DnsRulesEditorState extends State<DnsRulesEditor> {
                   trailing: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      prism.Switch(
-                        value: true,
-                        onChanged: widget.saving
-                            ? null
-                            : (value) => widget.onToggleEnabled(
-                                entry.key,
-                                null,
-                                value,
-                                jsonEncode(entry.value),
-                                _remarkFor(entry.key),
-                              ),
+                      SbrGlassControl.toggle(
+                        child: prism.Switch(
+                          value: true,
+                          onChanged: widget.saving
+                              ? null
+                              : (value) => widget.onToggleEnabled(
+                                  entry.key,
+                                  null,
+                                  value,
+                                  jsonEncode(entry.value),
+                                  _remarkFor(entry.key),
+                                ),
+                        ),
                       ),
                     ],
                   ),

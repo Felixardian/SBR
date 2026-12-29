@@ -10,6 +10,7 @@ import 'package:flutter/widgets.dart';
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart' as material;
 import 'package:prism_ui/prism_ui.dart' as prism;
+import 'package:sbr_flutter_ui/sbr_glass.dart';
 
 /// Collapse repeated `; `-separated segments in an error
 /// message. Kernel validation reports one problem per
@@ -373,8 +374,7 @@ class PrismPageHeader extends StatelessWidget {
   Widget build(BuildContext context) {
     final colors = prism.Theme.of(context).colorScheme;
     Widget glassButton(IconData icon, VoidCallback? onTap, String tip) {
-      return prism.LiquidGlass(
-        style: prism.LiquidGlassStyle.pill(colors),
+      return SbrGlassButton(
         child: prism.IconButton(
           tooltip: tip,
           onPressed: onTap,
@@ -867,7 +867,9 @@ class EditorSwitchRow extends StatelessWidget {
   Widget build(BuildContext context) => EditorRow(
     title: title,
     subtitle: subtitle,
-    trailing: prism.Switch(value: value, onChanged: onChanged),
+    trailing: SbrGlassControl.toggle(
+      child: prism.Switch(value: value, onChanged: onChanged),
+    ),
   );
 }
 

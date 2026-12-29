@@ -65,6 +65,18 @@ void main() {
     // Home (rust-core): profile capsule, power switch, status card,
     // outbound mode capsules, list card, info tiles; no exit IPs
     // while stopped, dock has only 首页/代理/工具.
+    final activeHosts = tester
+        .widgetList<prism.LiquidGlassHost>(find.byType(prism.LiquidGlassHost))
+        .where((host) => host.enabled);
+    expect(activeHosts, hasLength(1));
+    final panels = prism.LiquidGlassHost.debugLastCapture!.panes;
+    expect(panels, hasLength(2));
+    expect(panels.last.atlas, same(panels.first.atlas));
+    expect(panels.first.slot.overlaps(panels.last.slot), isFalse);
+    expect(
+      panels.last.pane.size,
+      tester.getSize(find.byType(prism.FloatingNavigationBar)),
+    );
     expect(find.text('首页'), findsWidgets);
     expect(find.text('尚未选择配置'), findsOneWidget);
     expect(find.text('状态'), findsOneWidget);

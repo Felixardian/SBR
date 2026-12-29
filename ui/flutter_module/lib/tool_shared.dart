@@ -3,6 +3,7 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter/material.dart' as material;
 import 'package:prism_ui/prism_ui.dart' as prism;
 import 'package:sbr_flutter_ui/prism_editor_kit.dart';
+import 'package:sbr_flutter_ui/sbr_glass.dart';
 
 /// Full-screen prism tool page: glass back button left, glass refresh
 /// button right, left-edge swipe back. The app shell paints the
@@ -39,8 +40,7 @@ class ToolPageScaffold extends StatelessWidget {
           PrismPageHeader(
             title: title,
             onBack: onBack,
-            trailing: prism.LiquidGlass(
-              style: prism.LiquidGlassStyle.pill(colors),
+            trailing: SbrGlassButton(
               child: prism.IconButton(
                 tooltip: '刷新',
                 onPressed: refreshEnabled ? onRefresh : null,

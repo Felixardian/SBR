@@ -172,15 +172,8 @@ class SbrApp extends StatelessWidget {
         surfaceContainerHigh: const Color(0xFF262D33),
         surfaceContainerHighest: const Color(0xFF30383F),
       )),
-      // Null would draw no glass at all; standard enables the
-      // liquid-glass treatment (dock lens, switches) at the
-      // cheaper quality tier.
-      liquidGlass: (WidgetsBinding.instance.platformDispatcher
-                .accessibilityFeatures.highContrast ||
-            WidgetsBinding.instance.platformDispatcher
-                .accessibilityFeatures.disableAnimations)
-        ? null
-        : LiquidGlassQuality.standard,
+      // Only SbrGlassScene owns the shared panel capture.
+      liquidGlass: null,
       // ignore: deprecated_member_use
       localizationsDelegates: const [GlobalMaterialLocalizations.delegate, GlobalWidgetsLocalizations.delegate, GlobalCupertinoLocalizations.delegate, SbrUiLocalizations.delegate],
       supportedLocales: const [Locale('zh', 'CN'), Locale('en', 'US')],
@@ -205,21 +198,16 @@ class SbrApp extends StatelessWidget {
                 ),
               ),
             ),
-            // One shared glass group: all panes share a single
-            // backdrop capture instead of one texture per pane.
-            child: LiquidGlassGroup(child: material.ScaffoldMessenger(
-            // Transparent Scaffold so SnackBars (undo-delete etc.)
-            // still have a host now that pages are prism, not
-            // material Scaffolds.
-            child: material.Scaffold(
-              backgroundColor: const Color(0x00000000),
-              body: material.Material(
-                type: material.MaterialType.transparency,
-                child: child!,
+            child: material.ScaffoldMessenger(
+              // Keep the transparent SnackBar host outside the sampled scene.
+              child: material.Scaffold(
+                backgroundColor: const Color(0x00000000),
+                body: material.Material(
+                  type: material.MaterialType.transparency,
+                  child: SbrGlassScene(child: child!),
+                ),
               ),
             ),
-            ),
-          ),
           ),
         );
       },

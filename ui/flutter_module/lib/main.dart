@@ -26,6 +26,7 @@ import 'package:sbr_flutter_ui/groups_page.dart';
 import 'package:sbr_flutter_ui/system_settings_page.dart';
 import 'package:sbr_flutter_ui/tool_detail_page.dart';
 import 'package:sbr_flutter_ui/prism_editor_kit.dart';
+import 'package:sbr_flutter_ui/sbr_glass.dart';
 
 part 'app_shell.dart';
 part 'profile_domain.dart';
@@ -636,30 +637,14 @@ class _SbrHomePageState extends State<SbrHomePage>
         // surfaceBright cards (98); colors.surface equals the card
         // colour in seeded schemes, so cards vanished (.43).
         color: SurfaceLevel.page.colorOf(colors),
-        child: DecoratedBox(
-          decoration: sbrPageDecoration(colors),
-          child: Stack(
+        child: Stack(
           children: [
-            // Reference glow (light): blue-teal at
-            // the top right, as in .35-.42.
-            if (sbrGradientGlowColor(colors) != null)
-              Positioned(
-                top: -140,
-                right: -100,
-                width: 360,
-                height: 360,
-                child: DecoratedBox(
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    gradient: RadialGradient(
-                      colors: [
-                        sbrGradientGlowColor(colors)!,
-                        sbrGradientGlowColor(colors)!.withValues(alpha: 0),
-                      ],
-                    ),
-                  ),
-                ),
+            Positioned.fill(
+              child: SbrGlassBackground(
+                decoration: sbrPageDecoration(colors),
+                glow: sbrGradientGlowColor(colors),
               ),
+            ),
             SafeArea(
               child: Column(
                 children: [
@@ -683,8 +668,7 @@ class _SbrHomePageState extends State<SbrHomePage>
                       child: Row(
                         crossAxisAlignment: CrossAxisAlignment.center,
                         children: [
-                          LiquidGlass(
-                            style: LiquidGlassStyle.pill(colors),
+                          SbrGlassButton(
                             child: IconButton(
                               tooltip: '返回',
                               onPressed: _profileDocumentSaving
@@ -828,30 +812,31 @@ class _SbrHomePageState extends State<SbrHomePage>
                     ),
                   ),
                   if (_editingProfile == null)
-                    NavigationDock(
-                      destinations: destinations,
-                      selectedIndex: dockIndex,
-                      onSelected: (i) {
-                        if (_moreRoute != null) {
-                          unawaited(
-                            _SbrMorePage(this)._stopMoreRoute(_moreRoute!),
-                          );
-                          _moreRoute = null;
-                        }
-                        setState(() {
-                          _selectedTab = switch (i) {
-                            0 => 0,
-                            1 => 2,
-                            _ => 3,
-                          };
-                        });
-                      },
+                    SbrGlassControl.dock(
+                      child: NavigationDock(
+                        destinations: destinations,
+                        selectedIndex: dockIndex,
+                        onSelected: (i) {
+                          if (_moreRoute != null) {
+                            unawaited(
+                              _SbrMorePage(this)._stopMoreRoute(_moreRoute!),
+                            );
+                            _moreRoute = null;
+                          }
+                          setState(() {
+                            _selectedTab = switch (i) {
+                              0 => 0,
+                              1 => 2,
+                              _ => 3,
+                            };
+                          });
+                        },
+                      ),
                     ),
                 ],
               ),
             ),
           ],
-          ),
         ),
       ),
     );

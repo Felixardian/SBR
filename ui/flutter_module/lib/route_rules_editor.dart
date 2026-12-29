@@ -5,6 +5,7 @@ import 'package:flutter/widgets.dart';
 import 'package:prism_ui/prism_ui.dart' as prism;
 import 'package:sbr_flutter_ui/prism_editor_kit.dart';
 import 'package:sbr_flutter_ui/route_rule_import.dart';
+import 'package:sbr_flutter_ui/sbr_glass.dart';
 
 class RouteRulesEditor extends StatefulWidget {
   const RouteRulesEditor({
@@ -387,17 +388,19 @@ class _RouteRulesEditorState extends State<RouteRulesEditor> {
                     trailing: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        prism.Switch(
-                          value: true,
-                          onChanged: widget.saving
-                              ? null
-                              : (value) => widget.onToggleEnabled(
-                                  index,
-                                  null,
-                                  value,
-                                  jsonEncode(_rules[index]),
-                                  _remarkFor(index),
-                                ),
+                        SbrGlassControl.toggle(
+                          child: prism.Switch(
+                            value: true,
+                            onChanged: widget.saving
+                                ? null
+                                : (value) => widget.onToggleEnabled(
+                                    index,
+                                    null,
+                                    value,
+                                    jsonEncode(_rules[index]),
+                                    _remarkFor(index),
+                                  ),
+                          ),
                         ),
                       ],
                     ),

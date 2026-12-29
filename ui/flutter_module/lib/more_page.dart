@@ -90,8 +90,7 @@ extension _SbrMorePage on _SbrHomePageState {
 
   Widget _backRow(dynamic colors, {VoidCallback? onTap}) => Align(
     alignment: Alignment.centerLeft,
-    child: LiquidGlass(
-      style: LiquidGlassStyle.pill(colors),
+    child: SbrGlassButton(
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
         onTap:

@@ -533,8 +533,7 @@ extension _SbrDashboardPage on _SbrHomePageState {
                         setState(() => _capsulePressed = false),
                     onPointerCancel: (_) =>
                         setState(() => _capsulePressed = false),
-                    child: LiquidGlass(
-                      style: LiquidGlassStyle.pill(colors),
+                    child: SbrGlassButton(
                       pressed: _capsulePressed,
                       child: GestureDetector(
                         behavior: HitTestBehavior.opaque,
@@ -569,12 +568,14 @@ extension _SbrDashboardPage on _SbrHomePageState {
             SizedBox(
               height: 40,
               child: Center(
-                child: Switch(
-                  value: running,
-                  semanticLabel: running ? '停止代理服务' : '启动代理服务',
-                  onChanged: busy || snapshot == null
-                      ? null
-                      : (_) => unawaited(_toggleService()),
+                child: SbrGlassControl.toggle(
+                  child: Switch(
+                    value: running,
+                    semanticLabel: running ? '停止代理服务' : '启动代理服务',
+                    onChanged: busy || snapshot == null
+                        ? null
+                        : (_) => unawaited(_toggleService()),
+                  ),
                 ),
               ),
             ),
