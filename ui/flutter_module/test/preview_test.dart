@@ -93,7 +93,37 @@ void main() {
     // Dock is 首页/代理/工具; config list opens from home capsule.
     expect(find.text('代理'), findsWidgets);
     expect(find.text('工具'), findsOneWidget);
+    // Interrupt the entrance. Even during motion there must be one page,
+    // with the dock stationary and no outgoing glass capsule left behind.
+    final dock = find.byType(prism.FloatingNavigationBar);
+    final dockRect = tester.getRect(dock);
     await tester.tap(find.text('尚未选择配置'));
+    await tester.pump();
+    final title = find.text('配置列表');
+    final startY = tester.getTopLeft(title).dy;
+    expect(find.text('尚未选择配置', skipOffstage: false), findsNothing);
+    await tester.pump(const Duration(milliseconds: 60));
+    expect(tester.getTopLeft(title).dy, lessThan(startY));
+    expect(tester.getRect(dock), dockRect);
+    await tester.binding.handlePopRoute();
+    await tester.pump();
+    expect(find.text('配置列表', skipOffstage: false), findsNothing);
+    expect(find.text('尚未选择配置'), findsOneWidget);
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+
+    // With animations disabled, land at the final position immediately.
+    final dispatcher = tester.platformDispatcher;
+    addTearDown(dispatcher.clearAccessibilityFeaturesTestValue);
+    dispatcher.accessibilityFeaturesTestValue =
+        const FakeAccessibilityFeatures(disableAnimations: true);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('尚未选择配置'));
+    await tester.pump();
+    final reducedY = tester.getTopLeft(title).dy;
+    await tester.pumpAndSettle();
+    expect(tester.getTopLeft(title).dy, reducedY);
+    dispatcher.clearAccessibilityFeaturesTestValue();
     await tester.pumpAndSettle();
     expect(find.text('配置列表'), findsOneWidget);
     expect(find.text('暂无配置'), findsOneWidget);

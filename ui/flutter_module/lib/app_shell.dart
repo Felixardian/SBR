@@ -107,8 +107,9 @@ void configureGraphicsMemoryCache() {
   imageCache.maximumSizeBytes = 8 << 20;
 }
 
-void main() {
+void main(List<String> args) {
   configureGraphicsMemoryCache();
+  LiquidGlassHost.allowSkiaPaintShader = args.contains('sbr-glass-paint');
   // Never leave a release build on the blank grey ErrorWidget: show
   // the failure so a grey page is diagnosable from a screenshot.
   ErrorWidget.builder = (details) => material.Material(

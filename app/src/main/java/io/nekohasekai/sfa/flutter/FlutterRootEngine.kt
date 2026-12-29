@@ -53,7 +53,8 @@ internal class FlutterRootEngine(
             "Flutter root must use the Activity's existing BoxHost"
         }
 
-        val createdEngine = FlutterEngine(activity)
+        val renderArgs = FlutterRenderPolicy.startupArgs(activity)
+        val createdEngine = FlutterEngine(activity, renderArgs)
         // Explicit plugin registration: this engine is created
         // manually (cached-engine host, no FlutterActivity), so
         // do not rely solely on the constructor's reflective
@@ -95,6 +96,7 @@ internal class FlutterRootEngine(
         FlutterEngineCache.getInstance().put(ENGINE_ID, createdEngine)
         createdEngine.dartExecutor.executeDartEntrypoint(
             DartExecutor.DartEntrypoint.createDefault(),
+            if (renderArgs == null) null else listOf("sbr-glass-paint"),
         )
         if (activity.lifecycle.currentState.isAtLeast(
                 androidx.lifecycle.Lifecycle.State.RESUMED,

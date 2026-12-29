@@ -37,6 +37,19 @@ part 'more_page.dart';
 part 'general_config_editor.dart';
 part 'localizations.dart';
 
+// FadeTransition on two overlapping full pages can leave large offscreen
+// targets alive after a switch. Mount only the incoming page and translate
+// it inside the content bounds. The header and glass dock stay stationary.
+Widget _incomingPage(Widget? current, List<Widget> previous) =>
+    ClipRect(child: Center(child: current));
+
+Widget _slidePage(Widget child, Animation<double> animation) => SlideTransition(
+  position: animation.drive(
+    Tween<Offset>(begin: const Offset(0, 0.02), end: Offset.zero),
+  ),
+  child: child,
+);
+
 class SbrHomePage extends StatefulWidget {
   const SbrHomePage({super.key});
 
@@ -755,9 +768,13 @@ class _SbrHomePageState extends State<SbrHomePage>
                       // _handleSystemBack via the root PopScope.
                       onBack: null,
                       child: AnimatedSwitcher(
-                        duration: const Duration(milliseconds: 220),
-                        switchInCurve: Curves.easeInOut,
-                        switchOutCurve: Curves.easeInOut,
+                        duration: MediaQuery.disableAnimationsOf(context)
+                            ? Duration.zero
+                            : const Duration(milliseconds: 220),
+                        reverseDuration: Duration.zero,
+                        switchInCurve: Curves.easeOutCubic,
+                        layoutBuilder: _incomingPage,
+                        transitionBuilder: _slidePage,
                         child: KeyedSubtree(
                           key: ValueKey('$_selectedTab:$_moreRoute'),
                           child: _editingProfile != null
