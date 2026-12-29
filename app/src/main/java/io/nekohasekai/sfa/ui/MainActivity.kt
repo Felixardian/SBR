@@ -11,8 +11,6 @@ import androidx.core.content.IntentCompat
 import androidx.lifecycle.lifecycleScope
 import androidx.fragment.app.FragmentActivity
 import io.flutter.embedding.android.FlutterFragment
-import io.flutter.embedding.android.RenderMode
-import io.flutter.embedding.android.TransparencyMode
 import io.flutter.embedding.engine.FlutterEngineCache
 import io.flutter.plugin.common.MethodChannel
 import io.nekohasekai.sfa.flutter.BoxHost
@@ -181,11 +179,6 @@ class MainActivity : FragmentActivity() {
         ThemeState.load(applicationContext)
         flutterRootEngine.obtain(host)
         val flutterRoot: FlutterFragment = FlutterFragment.withCachedEngine(FlutterRootEngine.ENGINE_ID)
-            // This Activity has one full-screen Flutter root and no native
-            // content below it. Cached fragments otherwise default to a
-            // transparent, topmost surface. Dart handles in-app translucency.
-            .renderMode(RenderMode.surface)
-            .transparencyMode(TransparencyMode.opaque)
             .destroyEngineWithFragment(false)
             .build()
         // android.R.id.content is the decor content frame; stable

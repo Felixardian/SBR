@@ -125,17 +125,6 @@ void main() {
   runApp(const SbrApp());
 }
 
-/// Budget one full-size RGBA8 render target at 12 MiB. This is a
-/// viewport policy, not an estimate of the driver's actual allocations.
-/// On large surfaces, keep Prism's painted controls without backdrop
-/// capture. Navigator, focus and the Flutter engine must survive resizes.
-bool useBackdropGlass(MediaQueryData media) {
-  if (media.highContrast || media.disableAnimations) return false;
-  final pixels = media.size * media.devicePixelRatio;
-  if (pixels.isEmpty) return false;
-  return pixels.width.ceil() * pixels.height.ceil() * 4 <= (12 << 20);
-}
-
 /// ColorStyle (vivid default) + accent seed, persisted host-side;
 /// theme page updates these and the app rebuilds seeded schemes.
 
@@ -183,10 +172,15 @@ class SbrApp extends StatelessWidget {
         surfaceContainerHigh: const Color(0xFF262D33),
         surfaceContainerHighest: const Color(0xFF30383F),
       )),
-      // Use the current view, including split-screen and display changes.
-      liquidGlass: useBackdropGlass(MediaQuery.of(context))
-          ? LiquidGlassQuality.standard
-          : null,
+      // Null would draw no glass at all; standard enables the
+      // liquid-glass treatment (dock lens, switches) at the
+      // cheaper quality tier.
+      liquidGlass: (WidgetsBinding.instance.platformDispatcher
+                .accessibilityFeatures.highContrast ||
+            WidgetsBinding.instance.platformDispatcher
+                .accessibilityFeatures.disableAnimations)
+        ? null
+        : LiquidGlassQuality.standard,
       // ignore: deprecated_member_use
       localizationsDelegates: const [GlobalMaterialLocalizations.delegate, GlobalWidgetsLocalizations.delegate, GlobalCupertinoLocalizations.delegate, SbrUiLocalizations.delegate],
       supportedLocales: const [Locale('zh', 'CN'), Locale('en', 'US')],
