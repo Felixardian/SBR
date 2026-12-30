@@ -39,8 +39,11 @@ class LogViewModel :
         viewModelScope.launch {
             // Keep each combine within the typed overloads. The six-flow
             // vararg overload exposes Array<Any?> and loses the flow value types.
+            val interactive = combine(
+                AppLifecycleObserver.isForeground, AppLifecycleObserver.isScreenOn,
+            ) { foreground, screenOn -> foreground && screenOn }
             val remoteState = combine(
-                AppLifecycleObserver.isForeground,
+                interactive,
                 RemoteControlManager.remoteServer,
                 RemoteControlManager.isConnected,
             ) { foreground, remoteServer, remoteConnected ->

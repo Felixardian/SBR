@@ -127,35 +127,26 @@ extension _SbrMorePage on _SbrHomePageState {
 
   Future<void> _openMoreRoute(String route) async {
     if (_moreRoute == 'editor') _moreReturnRoute = 'editor';
-    setState(() => _moreRoute = route);
-    try {
-      if (route == 'connections') {
-        await _bridge.startConnections();
-        final value = await _bridge.getConnectionsSnapshot();
-        if (mounted && _moreRoute == route) {
-          setState(() => _connections = value);
-        }
-      } else if (route == 'logs') {
-        await _bridge.startLogs();
-        final value = await _bridge.getLogsSnapshot();
-        if (mounted && _moreRoute == route) {
-          setState(() {
-            _logs = value;
-            _visibleLogs = value.logs;
-            _logsPaused = false;
-          });
-        }
-      }
-    } catch (error) {
-      if (mounted) setState(() => _error = error);
-    }
+    setState(() {
+      _moreRoute = route;
+      if (route == 'logs') _logsPaused = false;
+    });
+    _syncRuntimeStream();
   }
 
   Future<void> _stopMoreRoute(String route) async {
+    if (_activeStream == route) {
+      _activeStream = null;
+      _streamGeneration++;
+      unawaited(_stopStream(route));
+    }
     if (route == 'connections') {
-      await _bridge.stopConnections();
+      _connections = null;
+      _connectionPrevTotals.clear();
+      _connectionRates.clear();
     } else if (route == 'logs') {
-      await _bridge.stopLogs();
+      _logs = null;
+      _logsPaused = false;
     }
   }
 
@@ -726,7 +717,7 @@ extension _SbrMorePage on _SbrHomePageState {
               GestureDetector(
                 onTap: () => setState(() {
                   _logsPaused = !_logsPaused;
-                  if (!_logsPaused) _visibleLogs = _logs?.logs ?? const [];
+                  _syncRuntimeStream();
                 }),
                 child: Container(
                   margin: const EdgeInsets.only(left: 8),
@@ -741,19 +732,10 @@ extension _SbrMorePage on _SbrHomePageState {
               GestureDetector(
                 onTap: () async {
                   try {
+                    final generation = _streamGeneration;
                     await _bridge.clearLogs();
-                    if (mounted) {
-                      setState(() {
-                        _visibleLogs = const [];
-                        _logs = null;
-                      });
-                    }
-                    final fresh = await _bridge.getLogsSnapshot();
-                    if (mounted) {
-                      setState(() {
-                        _logs = fresh;
-                        _visibleLogs = fresh.logs;
-                      });
+                    if (mounted && _moreRoute == 'logs' && generation == _streamGeneration) {
+                      setState(() => _logs = const SbrLogsSnapshot(defaultLevel: null, logs: []));
                     }
                   } catch (error) {
                     if (mounted) setState(() => _error = error);
