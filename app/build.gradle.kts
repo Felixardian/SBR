@@ -58,6 +58,9 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         versionCode = getVersionProps("VERSION_CODE").toInt()
         versionName = getVersionProps("VERSION_NAME")
+        val coreVersion = getVersionProps("CORE_VERSION_NAME")
+        require(coreVersion.matches(Regex("[A-Za-z0-9_.+-]+"))) { "Invalid CORE_VERSION_NAME" }
+        buildConfigField("String", "CORE_VERSION_NAME", "\"$coreVersion\"")
         base.archivesName.set("SingboxR-${versionName}")
     }
 

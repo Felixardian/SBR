@@ -76,6 +76,12 @@ internal class BoxProfiles(
 
     suspend fun config(id: Long): Map<String, Any?> = mutex.withLock { configLocked(id) }
 
+    suspend fun overview(id: Long): Map<String, Any?> = mutex.withLock {
+        val content = File(get(id).typed.path).readText()
+        val root = JSONObject(Libbox.stripJsonComments(content))
+        ProfileOverview.from(root, revision(content), statsFromRoot(root))
+    }
+
     private fun statsFromRoot(root: JSONObject): Map<String, Any> {
         val outbounds = root.optJSONArray("outbounds")
         var groupCount = 0

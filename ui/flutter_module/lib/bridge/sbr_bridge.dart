@@ -700,6 +700,14 @@ class SbrBridgeClient {
     'profileId': profileId, 'revision': revision, 'tag': tag,
   });
 
+  Future<WireMap> getProfileOverview(int id) async {
+    final result = await _methods.invokeMapMethod<String, Object?>(
+      'profiles.overview',
+      {'id': id},
+    );
+    return _wireMap(result, 'profile overview');
+  }
+
   Future<SbrProfileDocument> getProfileDocument(int id) async {
     final result = await _methods.invokeMapMethod<String, Object?>(
       'profiles.detail',

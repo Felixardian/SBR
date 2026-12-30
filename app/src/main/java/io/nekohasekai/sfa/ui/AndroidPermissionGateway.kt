@@ -6,6 +6,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
@@ -50,6 +51,44 @@ internal class AndroidPermissionGateway(
     ) { result ->
         vpnDeferred?.complete(result.resultCode == Activity.RESULT_OK)
         vpnDeferred = null
+    }
+
+    private var batteryDeferred: CompletableDeferred<Unit>? = null
+    private val batteryLauncher = activity.registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult(),
+    ) {
+        batteryDeferred?.complete(Unit)
+        batteryDeferred = null
+    }
+
+    private suspend fun openBatterySettings(): Boolean {
+        batteryDeferred?.let {
+            it.await()
+            return true
+        }
+        val app = Uri.parse("package:${activity.packageName}")
+        for (intent in listOf(
+            Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, app),
+            Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS),
+            Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, app),
+        )) {
+            val returned = CompletableDeferred<Unit>()
+            batteryDeferred = returned
+            try {
+                try {
+                    batteryLauncher.launch(intent)
+                } catch (_: android.content.ActivityNotFoundException) {
+                    continue
+                } catch (_: SecurityException) {
+                    continue
+                }
+                returned.await()
+                return true
+            } finally {
+                if (batteryDeferred === returned) batteryDeferred = null
+            }
+        }
+        return false
     }
 
     private fun hasPermission(permission: String): Boolean =
@@ -106,17 +145,7 @@ internal class AndroidPermissionGateway(
                 deferred.await()
             }
         }
-        "permission.battery" -> {
-            runCatching {
-                activity.startActivity(
-                    Intent(
-                        android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
-                        Uri.parse("package:${activity.packageName}"),
-                    ),
-                )
-            }
-            true
-        }
+        "permission.battery" -> openBatterySettings()
         "activity.start" -> {
             (arg as? Intent)?.let { activity.startActivity(it) }
             true

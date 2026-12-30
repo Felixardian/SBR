@@ -17,7 +17,6 @@ import kotlinx.coroutines.DelicateCoroutinesApi
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.GlobalScope
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
 class BootReceiver : BroadcastReceiver() {
     @OptIn(DelicateCoroutinesApi::class)
@@ -40,31 +39,21 @@ class BootReceiver : BroadcastReceiver() {
                         // start against a live service is a no-op,
                         // against a killed :core it is the recovery.
                         RecoveryWatchdog.schedule(context)
-                        Log.w("BootReceiver", "Recovery watchdog: re-issuing start")
-                        BoxService.start { error ->
-                            Log.e("BootReceiver", "Watchdog recovery start failed", error)
-                            notifyRecoveryFailed(context, error)
-                        }.join()
-                        return@launch
+                    } else {
+                        CrashReportManager.refresh()
+                        if (CrashReportManager.unreadCount.value > 0) {
+                            // Skip only this boot. Leave the persisted user intent intact.
+                            notifySkipped(context)
+                            return@launch
+                        }
                     }
-                    CrashReportManager.refresh()
-                    if (CrashReportManager.unreadCount.value > 0) {
-                        // Skip this boot only. Clearing startedByUser
-                        // here permanently cancelled auto-start: even
-                        // after the user read the report, the service
-                        // never came back on its own. Keeping the flag
-                        // means auto-start resumes once the report is
-                        // read (and the user is told why it skipped).
-                        Log.w("BootReceiver", "Skipping auto-start: unread crash report")
-                        notifySkipped(context)
-                        return@launch
-                    }
-                    withContext(Dispatchers.Main) {
-                        BoxService.start().join()
-                    }
+                    BoxService.start(recovery = true) { error ->
+                        notifyRecoveryFailed(context, error)
+                    }.join()
                 }
             } catch (error: Exception) {
                 Log.e("BootReceiver", "Auto-start failed", error)
+                notifyRecoveryFailed(context, error)
             } finally {
                 try {
                     Settings.dataStore.flush()
@@ -89,7 +78,8 @@ class BootReceiver : BroadcastReceiver() {
                     ),
                 )
             }
-            val text = "后台恢复启动失败：${error.message ?: error}。打开应用可手动重新连接"
+            val reason = if (error is RecoveryPolicy.Blocked) error.message else "打开应用可手动重新连接"
+            val text = "后台恢复启动失败：$reason"
             val notification = NotificationCompat.Builder(context, channel)
                 .setContentTitle("Singbox R 连接已断开")
                 .setContentText(text)

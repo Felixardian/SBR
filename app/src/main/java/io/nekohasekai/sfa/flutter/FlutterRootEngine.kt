@@ -5,9 +5,7 @@ import androidx.lifecycle.lifecycleScope
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.embedding.engine.FlutterEngineCache
 import io.flutter.embedding.engine.dart.DartExecutor
-import io.nekohasekai.sfa.backend.connections.ConnectionsViewModel
 import io.nekohasekai.sfa.backend.dashboard.groups.GroupsViewModel
-import io.nekohasekai.sfa.backend.log.LogViewModel
 import io.nekohasekai.sfa.backend.tools.STUNTestViewModel
 import io.nekohasekai.sfa.backend.tools.TailscaleStatusViewModel
 import io.nekohasekai.sfa.utils.CommandTarget
@@ -79,8 +77,6 @@ internal class FlutterRootEngine(
             context = activity.applicationContext,
             host = host,
             groupsViewModel = ViewModelProvider(activity)[GroupsViewModel::class.java],
-            connectionsViewModel = ViewModelProvider(activity)[ConnectionsViewModel::class.java],
-            logViewModel = ViewModelProvider(activity)[LogViewModel::class.java],
             profiles = profilesApi,
             subscriptions = subscriptionsApi,
             ruleSets = ruleSetsApi,

@@ -142,10 +142,13 @@ extension _SbrMorePage on _SbrHomePageState {
     }
     if (route == 'connections') {
       _connections = null;
+      _connectionQuery = '';
+      _appIcons.clear();
       _connectionPrevTotals.clear();
       _connectionRates.clear();
     } else if (route == 'logs') {
       _logs = null;
+      _logQuery = '';
       _logsPaused = false;
     }
   }

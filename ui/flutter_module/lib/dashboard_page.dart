@@ -10,16 +10,6 @@ bool _exitLoading = false;
 bool _exitFailed = false;
 String? _exitRequestedKey;
 int _exitGeneration = 0;
-int? _modeProfileId;
-List<String> _modes = const ['Rule'];
-String _currentMode = 'Rule';
-// Real counts parsed from the selected profile document (same fetch
-// that reads clash_mode): rules/ruleSets/dnsServers/localNodes plus
-// the config-defined groups shown on the proxy page while stopped.
-Map<String, int> _homeStats = const {};
-List<Map<String, Object?>> _configGroups = const [];
-String? _configDocumentRevision;
-String? _configDocumentContent;
 // Pressed state for the liquid-glass glow on the top corners.
 bool _capsulePressed = false;
 bool _modeSwitchBusy = false;
@@ -101,94 +91,28 @@ extension _SbrDashboardPage on _SbrHomePageState {
     _homeStats = const {};
     _configGroups = const [];
     _configDocumentRevision = null;
-    _configDocumentContent = null;
+    final generation = ++_overviewGeneration;
     if (id == null) return;
-    scheduleMicrotask(() => unawaited(_loadModes(id)));
+    scheduleMicrotask(() => unawaited(_loadModes(id, generation)));
   }
 
-  Future<void> _loadModes(int id) async {
+  Future<void> _loadModes(int id, int generation) async {
+    if (!mounted || generation != _overviewGeneration) return;
     try {
-      final document = await _bridge.getProfileDocument(id);
-      if (!mounted || _modeProfileId != id) return;
-      final decoded = jsonDecode(document.content);
-      final found = <String>[];
-      void collect(Object? value) {
-        if (value is Map) {
-          final mode = value['clash_mode'];
-          if (mode is String &&
-              mode.isNotEmpty &&
-              mode != 'Rule' &&
-              !found.contains(mode)) {
-            found.add(mode);
-          }
-          for (final child in value.values) {
-            collect(child);
-          }
-        } else if (value is List) {
-          for (final child in value) {
-            collect(child);
-          }
-        }
-      }
-
-      String? defaultMode;
-      var localNodes = 0;
-      final configGroups = <Map<String, Object?>>[];
-      if (decoded is Map) {
-        collect(decoded['route']);
-        collect(decoded['dns']);
-        final clashApi = (decoded['experimental'] as Map?)?['clash_api'];
-        if (clashApi is Map && clashApi['default_mode'] is String) {
-          defaultMode = clashApi['default_mode'] as String;
-        }
-        final outbounds = decoded['outbounds'];
-        if (outbounds is List) {
-          for (final item in outbounds) {
-            if (item is! Map) continue;
-            final type = item['type'];
-            if (type is! String) continue;
-            if (const {'selector', 'urltest', 'loadbalance'}.contains(type)) {
-              configGroups.add(Map<String, Object?>.from(item));
-            } else if (!const {'direct', 'block', 'dns'}.contains(type)) {
-              localNodes++;
-            }
-          }
-        }
-      }
-      int stat(String key) =>
-          document.stats[key] is int ? document.stats[key] as int : 0;
-      final modes = ['Rule', ...found];
+      final summary = await _bridge.getProfileOverview(id);
+      if (!mounted || generation != _overviewGeneration || _modeProfileId != id) return;
+      final modes = List<String>.from(summary['modes'] as List);
+      final preferred = summary['defaultMode'];
+      final counts = Map<String, int>.from(summary['stats'] as Map);
+      final groups = (summary['groups'] as List)
+          .map((item) => Map<String, Object?>.from(item as Map))
+          .toList();
       setState(() {
         _modes = modes;
-        _currentMode = defaultMode != null && modes.contains(defaultMode)
-            ? defaultMode
-            : 'Rule';
-        _homeStats = {
-          'rules': stat('rules'),
-          'ruleSets': stat('ruleSets'),
-          'dnsServers': stat('dnsServers'),
-          'dnsRules': stat('dnsRules'),
-          'providers': stat('providers'),
-          'inbounds': stat('inbounds'),
-          'groups': stat('groups'),
-          'localNodes': localNodes,
-          for (final section in const [
-            'endpoints',
-            'http_clients',
-            'certificate_providers',
-            'services',
-            'network_namespaces',
-          ])
-            section: decoded is Map && decoded[section] is List
-                ? (decoded[section] as List).length
-                : 0,
-          'ntp': decoded is Map && decoded['ntp'] is Map ? 1 : 0,
-          'certificate':
-              decoded is Map && decoded['certificate'] is Map ? 1 : 0,
-        };
-        _configGroups = configGroups;
-        _configDocumentRevision = document.revision;
-        _configDocumentContent = document.content;
+        _currentMode = preferred is String && modes.contains(preferred) ? preferred : 'Rule';
+        _homeStats = counts;
+        _configGroups = groups;
+        _configDocumentRevision = summary['revision'] as String;
       });
     } catch (_) {
       // Keep the Rule-only capsule; config read errors surface
@@ -802,12 +726,12 @@ extension _SbrDashboardPage on _SbrHomePageState {
                       children: [
                         _metaChip(
                           colors,
-                          'PSS ${_formatBytes(_memoryBytes('pss'))}',
+                          'RSS ${_memoryLabel('rss')}',
                           accent: true,
                         ),
                         _metaChip(
                           colors,
-                          '原生堆 ${_formatBytes(_memoryBytes('nativeHeap'))}',
+                          '原生堆 ${_memoryLabel('nativeHeap')}',
                         ),
                       ],
                     ),
@@ -818,7 +742,7 @@ extension _SbrDashboardPage on _SbrHomePageState {
                 crossAxisAlignment: CrossAxisAlignment.end,
                 children: [
                   Text(
-                    _formatBytes(_memoryBytes('rss')),
+                    _memoryLabel('pss'),
                     style: TextStyle(
                       color: colors.onSurface,
                       fontSize: 15,
@@ -826,7 +750,7 @@ extension _SbrDashboardPage on _SbrHomePageState {
                     ),
                   ),
                   Text(
-                    '界面 RSS',
+                    '界面 PSS',
                     style: TextStyle(
                       color: colors.onSurfaceVariant,
                       fontSize: 11,
@@ -1284,7 +1208,7 @@ extension _SbrDashboardPage on _SbrHomePageState {
     );
   }
 
-  // Memory page (FlClash structure, full-screen): total RSS +
+  // Memory page (FlClash structure, full-screen): total PSS +
   // red curve, cleanup broom, rule/shared-buffer card,
   // expandable diagnostics, script & network group (kernel
   // stats, estimates labelled), process memory group.
@@ -1355,9 +1279,11 @@ extension _SbrDashboardPage on _SbrHomePageState {
     return value == null ? '未提供' : _formatBytes(value);
   }
 
+  String _memoryLabel(String key) =>
+      _memoryInfo?[key] is int ? _formatBytes(_memoryBytes(key)) : '—';
+
   Widget _buildMemoryPage(dynamic colors) {
-    final rss = _memoryBytes('rss');
-    final rssMb = rss / (1024 * 1024);
+    final pssMb = _memoryBytes('pss') / (1024 * 1024);
     return ListView(
       key: const PageStorageKey('memory'),
       padding: EdgeInsets.fromLTRB(
@@ -1424,7 +1350,7 @@ extension _SbrDashboardPage on _SbrHomePageState {
         ),
         const SizedBox(height: 24),
         Text(
-          '界面进程 RSS',
+          '界面进程 PSS',
           style: TextStyle(
             color: colors.onSurfaceVariant,
             fontSize: 16,
@@ -1436,7 +1362,7 @@ extension _SbrDashboardPage on _SbrHomePageState {
           text: TextSpan(
             children: [
               TextSpan(
-                text: rssMb.toStringAsFixed(1),
+                text: pssMb.toStringAsFixed(1),
                 style: TextStyle(
                   color: colors.onSurface,
                   fontSize: 34,
@@ -1495,14 +1421,14 @@ extension _SbrDashboardPage on _SbrHomePageState {
           ),
         ),
         _memoryGroup(colors, '界面进程', [
-          ('RSS', _formatBytes(_memoryBytes('rss'))),
-          ('PSS', _formatBytes(_memoryBytes('pss'))),
+          ('RSS', _memoryLabel('rss')),
+          ('PSS', _memoryLabel('pss')),
           if (_memoryInfo?['cpuMs'] is int)
             ('累计 CPU 时间', '${_memoryInfo?['cpuMs']} ms'),
-          ('匿名页 RSS', _formatBytes(_memoryBytes('rssAnon'))),
-          ('文件映射 RSS', _formatBytes(_memoryBytes('rssFile'))),
-          ('共享内存 RSS', _formatBytes(_memoryBytes('rssShmem'))),
-          ('原生堆已用', _formatBytes(_memoryBytes('nativeHeap'))),
+          ('匿名页 RSS', _memoryLabel('rssAnon')),
+          ('文件映射 RSS', _memoryLabel('rssFile')),
+          ('共享内存 RSS', _memoryLabel('rssShmem')),
+          ('原生堆已用', _memoryLabel('nativeHeap')),
         ]),
         if (_memoryInfo?['core_pss'] is int)
           _memoryGroup(colors, '服务进程 · :core', [
@@ -1516,7 +1442,7 @@ extension _SbrDashboardPage on _SbrHomePageState {
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 4),
           child: Text(
-            '曲线显示界面进程 RSS。服务进程单独采样，共享页会重复计入两个进程的 RSS。',
+            '曲线为界面进程 TOTAL PSS。:core 单独采样，两个进程的 RSS 含重复共享页。',
             style: TextStyle(color: colors.onSurfaceVariant, fontSize: 12),
           ),
         ),
@@ -1566,7 +1492,7 @@ extension _SbrDashboardPage on _SbrHomePageState {
   }
 }
 
-/// Red RSS curve with dashed peak line and end dot (FlClash style).
+/// Red PSS curve with dashed peak line and end dot (FlClash style).
 class _MemoryCurvePainter extends CustomPainter {
   _MemoryCurvePainter(this.samples);
 

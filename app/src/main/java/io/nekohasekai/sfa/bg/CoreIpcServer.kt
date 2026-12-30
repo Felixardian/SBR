@@ -5,6 +5,7 @@ import android.util.Log
 import com.sbr.box.core.SingBoxNative
 import io.nekohasekai.libbox.CommandServer
 import io.nekohasekai.libbox.RustCore
+import io.nekohasekai.sfa.utils.ProcessMemory
 import org.json.JSONArray
 import org.json.JSONObject
 import io.nekohasekai.libbox.SnapshotBusy
@@ -212,17 +213,14 @@ internal object CoreIpcServer {
             )
             "tailscaleStatus" -> JSONObject(SingBoxNative.nativeTailscaleStatus(handle()))
             "memoryStats" -> {
-                val memory = android.os.Debug.MemoryInfo()
-                android.os.Debug.getMemoryInfo(memory)
-                val rss = runCatching {
-                    java.io.File("/proc/self/status").useLines { lines ->
-                        lines.firstOrNull { it.startsWith("VmRSS:") }
-                            ?.filter { it.isDigit() }?.toLongOrNull()?.times(1024L)
-                    }
-                }.getOrNull()
-                JSONObject().put("rss", rss).put("pss", memory.totalPss * 1024L)
-                    .put("cpuMs", android.os.Process.getElapsedCpuTime())
-                    .put("kernel", RustCore.activeServer?.memoryStats()?.let { JSONObject(it) })
+                val sample = JSONObject(ProcessMemory.read().fields)
+                // Native diagnostics are optional, even while the service is restarting.
+                val kernel = runCatching { RustCore.activeServer?.memoryStats()?.let { JSONObject(it) } }.getOrNull()
+                sample.put("kernel", kernel)
+            }
+            "trimMemory" -> {
+                RustCore.activeServer?.trimMemory(request.getInt("level"))
+                null
             }
             "clearMemoryCaches" -> server().clearMemoryCaches()?.let { JSONObject(it) }
             "listProviders" -> JSONObject(server().listUIProviders())

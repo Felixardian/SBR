@@ -5,6 +5,14 @@ import 'package:sbr_flutter_ui/bridge/sbr_bridge.dart';
 import 'package:sbr_flutter_ui/main.dart';
 
 class RuntimeFixture {
+  Map<String, int> memory = {
+    'rss': 64592281,
+    'pss': 48234496,
+    'nativeHeap': 16777216,
+  };
+  bool batteryIgnored = false;
+  bool useTestProfile = false;
+  Future<void>? documentWait;
   final calls = <String>[];
   int count(String name) => calls.where((entry) => entry == name).length;
   late MockStreamHandlerEventSink events;
@@ -38,11 +46,33 @@ class RuntimeFixture {
             'networkType': 'wifi',
             'groups': {'isLoading': false, 'groups': []},
             'profiles': {
-              'selectedProfileId': 0,
-              'selectionState': 'none',
-              'profiles': [],
+              'selectedProfileId': useTestProfile ? 77 : 0,
+              'selectionState': useTestProfile ? 'valid' : 'none',
+              'profiles': [
+                if (useTestProfile) {'id': 77, 'name': 'test', 'interval': 0},
+              ],
             },
           };
+        case 'profiles.overview':
+          return {
+            'revision': 'v1',
+            'stats': {'rules': 7},
+            'modes': ['Rule'],
+            'groups': [],
+          };
+        case 'profiles.detail':
+          await documentWait;
+          return {
+            'schemaVersion': 1,
+            'document': {
+              'content': '{}',
+              'formatted': '{}',
+              'revision': 'v1',
+              'stats': {},
+            },
+          };
+        case 'rules.metadata':
+          return {'schemaVersion': 1, 'active': [], 'disabled': []};
         case 'traffic.snapshot':
           return {
             'schemaVersion': 1,
@@ -53,11 +83,16 @@ class RuntimeFixture {
         case 'traffic.todayBytes':
           return 4096 * count(call.method);
         case 'app.memory':
-          return {'rss': 64592281, 'pss': 48234496, 'nativeHeap': 16777216};
+          return memory;
         case 'connections.snapshot':
           return {'isLoading': false, 'connections': []};
         case 'logs.snapshot':
           return {'defaultLevel': 'Info', 'logs': []};
+        case 'app.batteryStatus':
+        case 'app.batteryRequest':
+          return batteryIgnored;
+        case 'settings.snapshot':
+          return <String, Object?>{};
         case 'theme.snapshot':
           return {'accentIndex': 0, 'colorStyle': 'vivid'};
         case 'connections.start':
