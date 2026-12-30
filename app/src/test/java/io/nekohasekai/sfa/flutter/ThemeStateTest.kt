@@ -47,6 +47,7 @@ class ThemeStateTest {
             "customColor" to 0x117733,
             "bottomBar" to "fixed",
             "tabAnimation" to "fade",
+            "glass" to "ultra",
         )
         ThemeState.update(changes)
         ThemeState.load(preferences())

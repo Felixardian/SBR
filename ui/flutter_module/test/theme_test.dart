@@ -11,7 +11,8 @@ Future<void> hit(WidgetTester t, String id) async {
   expect(item, findsOneWidget, reason: id);
   await t.ensureVisible(item);
   await t.pumpAndSettle();
-  await t.tap(item);
+  // The grouped card owns the hit target, not its inert text and padding.
+  await t.tapAt(t.getCenter(item));
   await t.pumpAndSettle();
 }
 
@@ -216,4 +217,42 @@ void main() {
     }
     await h.finish(t);
   });
+
+  testWidgets(
+    '08 off releases all samples, standard is local, ultra enables full quality',
+    (t) async {
+      final h = await start(t);
+      Iterable<prism.LiquidGlassHost> active() => t
+          .widgetList<prism.LiquidGlassHost>(find.byType(prism.LiquidGlassHost))
+          .where((v) => v.enabled);
+      expect(active().length, 1);
+      for (final level in ['off', 'ultra', 'standard']) {
+        await hit(t, 'row-glass');
+        await hit(t, 'pick-glass-$level');
+        expect(h.theme['glass'], level);
+        if (level == 'off') {
+          expect(active(), isEmpty);
+          final passes = prism.LiquidGlassHost.debugCaptures;
+          await h.back(t);
+          await h.open(t, '首页');
+          await t.pumpAndSettle();
+          expect(prism.LiquidGlassHost.debugCaptures, passes);
+          expect(prism.LiquidGlassHost.debugHeldCaptures, 0);
+          await h.open(t, '工具');
+          await h.open(t, '主题');
+        } else {
+          expect(active().length, 1);
+          final host = find.byWidget(active().single);
+          expect(prism.LiquidGlassScope.qualityOf(t.element(host)).name, level);
+          expect(prism.LiquidGlassScope.of(t.element(host)), isFalse);
+          expect(
+            prism.LiquidGlassScope.of(t.element(target('theme-phone'))),
+            level == 'ultra',
+          );
+          expect(prism.LiquidGlassHost.debugLastCapture!.panes, isNotEmpty);
+        }
+      }
+      await h.finish(t);
+    },
+  );
 }

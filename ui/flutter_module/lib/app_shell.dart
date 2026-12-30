@@ -215,7 +215,10 @@ class SbrApp extends StatelessWidget {
                     backgroundColor: const Color(0x00000000),
                     body: material.Material(
                       type: material.MaterialType.transparency,
-                      child: SbrGlassScene(child: child!),
+                      child: SbrGlassScene(
+                        mode: GlassMode.values.byName(sbrTheme.glass),
+                        child: child!,
+                      ),
                     ),
                   ),
                 ),
@@ -225,7 +228,7 @@ class SbrApp extends StatelessWidget {
           home: const BannerHost(
             stacked: false,
             topInset: 8,
-            child: SbrHomePage(),
+            child: SbrGlassContent(child: SbrHomePage()),
           ),
         );
       },

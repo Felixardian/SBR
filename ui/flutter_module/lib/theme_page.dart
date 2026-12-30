@@ -378,6 +378,11 @@ class _ThemePage extends StatelessWidget {
                       sbrTheme.fade ? 'fade' : 'slide',
                       const {'slide': '滑动', 'fade': '淡入'},
                     ),
+                    _setting(context, 'glass', '液态玻璃', sbrTheme.glass, const {
+                      'off': '无',
+                      'standard': '标准',
+                      'ultra': '极致',
+                    }),
                   ],
                 ),
               ],
@@ -580,7 +585,7 @@ class _RightHalf extends CustomClipper<Rect> {
 Future<T?> _themeRoute<T>(BuildContext context, Widget page) =>
     Navigator.of(context).push<T>(
       PageRouteBuilder<T>(
-        pageBuilder: (_, _, _) => page,
+        pageBuilder: (_, _, _) => SbrGlassContent(child: page),
         transitionDuration: MediaQuery.disableAnimationsOf(context)
             ? Duration.zero
             : SbrTokens.motionFast,

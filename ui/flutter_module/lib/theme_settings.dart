@@ -49,6 +49,11 @@ class ThemeSettings extends ChangeNotifier {
           .firstOrNull ??
       prism.ColorStyle.vivid;
   String get styleLabel => sbrColorStyles.firstWhere((e) => e.$1 == style).$2;
+  String get glass => switch (_read('glass')) {
+    'off' => 'off',
+    'ultra' => 'ultra',
+    _ => 'standard',
+  };
   bool get fade => _read('tabAnimation') == 'fade';
   bool get fixedBar => _read('bottomBar') == 'fixed';
   String get barLabel => fixedBar ? '固定' : '悬浮';
