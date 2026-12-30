@@ -198,6 +198,9 @@ class TunOptions internal constructor(
     private val dnsServers: List<String>,
     private val inet4Routes: List<RoutePrefix>,
     private val inet6Routes: List<RoutePrefix>,
+    val hasRouteRanges: Boolean,
+    private val inet4Ranges: List<RoutePrefix>,
+    private val inet6Ranges: List<RoutePrefix>,
     private val inet4ExcludeRoutes: List<RoutePrefix>,
     private val inet6ExcludeRoutes: List<RoutePrefix>,
     private val includePackages: List<String>,
@@ -215,9 +218,9 @@ class TunOptions internal constructor(
     val inet6RouteAddress: RoutePrefixIterator get() = RoutePrefixListIterator(inet6Routes)
     val inet4RouteExcludeAddress: RoutePrefixIterator get() = RoutePrefixListIterator(inet4ExcludeRoutes)
     val inet6RouteExcludeAddress: RoutePrefixIterator get() = RoutePrefixListIterator(inet6ExcludeRoutes)
-    // Pre-Android-13 route ranges: same lists, no exclude support.
-    val inet4RouteRange: RoutePrefixIterator get() = RoutePrefixListIterator(inet4Routes)
-    val inet6RouteRange: RoutePrefixIterator get() = RoutePrefixListIterator(inet6Routes)
+    // Preserve absent (older core) versus empty (fully excluded).
+    val inet4RouteRange: RoutePrefixIterator get() = RoutePrefixListIterator(if (hasRouteRanges) inet4Ranges else inet4Routes)
+    val inet6RouteRange: RoutePrefixIterator get() = RoutePrefixListIterator(if (hasRouteRanges) inet6Ranges else inet6Routes)
     val includePackage: StringIterator get() = ListStringIterator(includePackages)
     val excludePackage: StringIterator get() = ListStringIterator(excludePackages)
     val httpProxyBypassDomain: StringIterator get() = ListStringIterator(httpProxyBypassDomains)

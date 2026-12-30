@@ -460,31 +460,11 @@ internal class PlatformCallbacksAdapter(
         val routeAddress = prefixes("route_address")
         val routeExclude = prefixes("route_exclude_address")
         val dnsMode = root.optString("dns_mode", "disabled")
-        // dns_address entries may carry a port (host:port); the
-        // Android builder wants bare addresses.
-        val rawDnsServers = strings("dns_address").map { entry ->
-            val trimmed = entry.trim().removePrefix("[").removeSuffix("]")
-            if (trimmed.count { it == ':' } == 1) trimmed.substringBefore(':') else trimmed
-        }
-        // Official libbox dnsServerAddress returns the hijack
-        // addresses (tun address + 1) when dns_address is unset;
-        // the Rust ffi passes the raw empty list, so synthesize
-        // here or Builder.addDnsServer is never called and Android
-        // gives apps no DNS server at all.
-        val dnsServers = if (rawDnsServers.isNotEmpty() || dnsMode == "disabled") {
-            rawDnsServers
-        } else {
-            listOfNotNull(
-                inet4.firstOrNull()?.let { nextAddress(it) },
-                inet6.firstOrNull()?.let { nextAddress(it) },
-            )
-        }
-        RustCore.dispatchLog(
-            4,
-            "rust-core: openTun dns_mode=$dnsMode dns_servers=$dnsServers " +
-                "address=${address.map { it.address() + "/" + it.prefix() }} " +
-                "auto_route=${root.optBoolean("auto_route", false)}",
-        )
+        // Empty is authoritative (no matching family, disabled, or no auto route).
+        // The core validates prefix boundaries before it calls openTun.
+        val dnsServers = strings("dns_address")
+        val hasRouteRanges = root.optJSONArray("route_range") != null
+        val ranges = prefixes("route_range")
         return TunOptions(
             mtu = root.optInt("effective_mtu", root.optInt("mtu", 9000)).takeIf { it > 0 } ?: 9000,
             inet4 = inet4,
@@ -494,6 +474,9 @@ internal class PlatformCallbacksAdapter(
             dnsServers = dnsServers,
             inet4Routes = routeAddress.filter { !it.address().contains(':') },
             inet6Routes = routeAddress.filter { it.address().contains(':') },
+            hasRouteRanges = hasRouteRanges,
+            inet4Ranges = ranges.filter { !it.address().contains(':') },
+            inet6Ranges = ranges.filter { it.address().contains(':') },
             inet4ExcludeRoutes = routeExclude.filter { !it.address().contains(':') },
             inet6ExcludeRoutes = routeExclude.filter { it.address().contains(':') },
             includePackages = strings("include_package"),
@@ -504,22 +487,6 @@ internal class PlatformCallbacksAdapter(
             httpProxyBypassDomains = strings("http_proxy_bypass_domain"),
         )
     }
-}
-
-/** Next address inside a tun prefix (hijack DNS address). */
-private fun nextAddress(prefix: RoutePrefix): String? {
-    val address = prefix.address()
-    return runCatching {
-        val bytes = java.net.InetAddress.getByName(address).address
-        var carry = 1
-        for (index in bytes.indices.reversed()) {
-            val value = (bytes[index].toInt() and 0xff) + carry
-            bytes[index] = (value and 0xff).toByte()
-            carry = value shr 8
-            if (carry == 0) break
-        }
-        if (carry != 0) null else java.net.InetAddress.getByAddress(bytes).hostAddress
-    }.getOrNull()
 }
 
 /** Snapshot JSON helpers shared by CommandServer/CommandClient. */
