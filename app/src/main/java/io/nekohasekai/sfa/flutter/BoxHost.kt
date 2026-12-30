@@ -197,9 +197,10 @@ internal class BoxHost(
     suspend fun handleIntent(intent: Intent) {
         uiAttached.await()
         val state = intentState ?: error("The UI has not attached its Activity state")
+        var share: Intent? = null
         val value = if (intent.action in listOf(Intent.ACTION_SEND, Intent.ACTION_SEND_MULTIPLE)) {
             val token = UUID.randomUUID().toString()
-            state.shares[token] = IpcPayload.sanitizeIntent(intent)
+            share = IpcPayload.sanitizeIntent(intent)
             "sbr-share:$token"
         } else {
             val uri = intent.data ?: return
@@ -213,7 +214,7 @@ internal class BoxHost(
             uri.toString()
         }
         try {
-            state.enqueue(value)
+            state.enqueue(value, share)
         } finally {
             notifyIntent()
         }

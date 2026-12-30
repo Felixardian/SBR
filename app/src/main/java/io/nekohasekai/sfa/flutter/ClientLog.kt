@@ -38,12 +38,18 @@ object ClientLog {
 
     fun entries(): List<Map<String, Any?>> {
         val d = dir ?: return emptyList()
-        val lines = runCatching {
-            (KEEP downTo 1).flatMap { i ->
-                File(d, "client.$i.log").takeIf { it.exists() }?.readLines().orEmpty()
-            } + File(d, "client.log").takeIf { it.exists() }?.readLines().orEmpty()
-        }.getOrDefault(emptyList())
-        return lines.takeLast(200).mapIndexed { index, line ->
+        val lines = ArrayDeque<String>(200)
+        for (i in KEEP downTo 0) {
+            val file = File(d, if (i == 0) "client.log" else "client.$i.log")
+            if (!file.isFile) continue
+            runCatching {
+                file.forEachLine { line ->
+                    if (lines.size == 200) lines.removeFirst()
+                    lines.addLast(line)
+                }
+            }
+        }
+        return lines.mapIndexed { index, line ->
             val level = Regex("""\[(\w+)]""").find(line)?.groupValues?.get(1) ?: "info"
             mapOf(
                 "id" to -(index + 1),

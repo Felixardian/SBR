@@ -11,7 +11,9 @@ import java.net.InetAddress
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.CopyOnWriteArrayList
-import java.util.concurrent.Executors
+import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
 
 /**
  * Process-wide bridge between the libbox-shaped shim and the Rust
@@ -36,9 +38,15 @@ internal object RustCore {
     @Volatile
     var activeServer: CommandServer? = null
 
-    val pushExecutor = Executors.newSingleThreadExecutor { runnable ->
-        Thread(runnable, "rust-core-push").apply { isDaemon = true }
-    }
+    // The default-interface publisher is the only producer. Superseded
+    // generations are stale, so retain the newest work during native stalls.
+    val pushExecutor = ThreadPoolExecutor(
+        1, 1, 0L, TimeUnit.MILLISECONDS, ArrayBlockingQueue(8),
+        java.util.concurrent.ThreadFactory { task ->
+            Thread(task, "rust-core-push").apply { isDaemon = true }
+        },
+        ThreadPoolExecutor.DiscardOldestPolicy(),
+    )
 
     internal interface Subscriber {
         fun onClashMode(mode: String) {}

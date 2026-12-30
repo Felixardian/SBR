@@ -8,7 +8,11 @@ import java.lang.reflect.Method
 @SuppressLint("PrivateApi")
 object SystemServiceHelperCompat {
 
-    private val serviceCache = HashMap<String, IBinder?>()
+    private const val MAX_SERVICES = 64
+    private val serviceCache = object : LinkedHashMap<String, IBinder?>(16, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, IBinder?>) =
+            size > MAX_SERVICES
+    }
     private val getService: Method? = try {
         val cls = Class.forName("android.os.ServiceManager")
         cls.getMethod("getService", String::class.java)
@@ -17,6 +21,7 @@ object SystemServiceHelperCompat {
         null
     }
 
+    @Synchronized
     fun getSystemService(name: String): IBinder? {
         if (serviceCache.containsKey(name)) {
             return serviceCache[name]

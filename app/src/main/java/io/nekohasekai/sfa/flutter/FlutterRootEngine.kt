@@ -37,7 +37,7 @@ internal class FlutterRootEngine(
             activeBridge.enqueueExternalImport(payload)
         } else {
             synchronized(pendingExternalImports) {
-                pendingExternalImports.add(payload)
+                pendingExternalImports.offerImport(payload)
             }
         }
     }

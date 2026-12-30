@@ -10,13 +10,23 @@ import io.nekohasekai.sfa.constant.Status
 
 internal class ServiceBinder(private val status: MutableLiveData<ServiceStatusSnapshot>) : IService.Stub() {
     private val callbacks = RemoteCallbackList<IServiceCallback>()
-    private val eventExecutor = java.util.concurrent.Executors.newSingleThreadExecutor { runnable ->
-        Thread(runnable, "core-ipc-events").apply { isDaemon = true }
-    }
+    // Bound slow callbacks without blocking Main or calling beginBroadcast
+    // concurrently. Old state events yield to newer ones on saturation.
+    private val eventExecutor = java.util.concurrent.ThreadPoolExecutor(
+        1, 1, 0L, java.util.concurrent.TimeUnit.MILLISECONDS,
+        java.util.concurrent.ArrayBlockingQueue(128),
+        java.util.concurrent.ThreadFactory { task ->
+            Thread(task, "core-ipc-events").apply { isDaemon = true }
+        },
+        java.util.concurrent.ThreadPoolExecutor.DiscardOldestPolicy(),
+    )
 
     private var closed = false
-    private val eventSink: (String, String) -> Unit = { _, event ->
-        broadcast { it.onCoreEvent(event) }
+    private val eventSink: (String, String) -> Unit = { type, event ->
+        // Keep space for status, alerts and clear/stop notifications.
+        if (type == "serviceStopped" || type == "logsCleared" || eventExecutor.queue.remainingCapacity() > 8) {
+            broadcast { it.onCoreEvent(event) }
+        }
     }
 
     private val observer = Observer<ServiceStatusSnapshot> { snapshot ->

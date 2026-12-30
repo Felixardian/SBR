@@ -143,7 +143,7 @@ internal class FlutterReadOnlyBridge(
     fun enqueueExternalImport(payload: Map<String, String?>) {
         val text = payload["text"]?.takeIf { it.isNotBlank() } ?: return
         if (eventSink == null) {
-            synchronized(pendingExternalEvents) { pendingExternalEvents.add(payload) }
+            synchronized(pendingExternalEvents) { pendingExternalEvents.offerImport(payload) }
             return
         }
         emitEvent("external.import", mapOf("text" to text, "nameHint" to payload["nameHint"]))

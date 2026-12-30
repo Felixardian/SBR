@@ -45,6 +45,14 @@ internal class HubClient(
     private val nextId = AtomicLong(0)
     private val pending = ConcurrentHashMap<Long, Pending>()
 
+    private fun register(id: Long, gen: Long, future: CompletableFuture<Any?>) {
+        synchronized(lock) {
+            check(gen == generation && session != 0L) { "hub session is gone" }
+            check(pending.size < MAX_PENDING) { "hub request capacity exhausted" }
+            pending[id] = Pending(gen, future)
+        }
+    }
+
     // Guarded by lock.
     private var session: Long = 0
     private var generation: Long = 0
@@ -57,7 +65,7 @@ internal class HubClient(
             val (opened, gen) = ensureSession()
             val id = nextId.incrementAndGet()
             val future = CompletableFuture<Any?>()
-            pending[id] = Pending(gen, future)
+            register(id, gen, future)
             val message = JSONObject()
                 .put("jsonrpc", "2.0")
                 .put("id", id)
@@ -188,7 +196,7 @@ internal class HubClient(
     ): Any? {
         val id = nextId.incrementAndGet()
         val future = CompletableFuture<Any?>()
-        pending[id] = Pending(gen, future)
+        register(id, gen, future)
         val message = JSONObject()
             .put("jsonrpc", "2.0")
             .put("id", id)
@@ -280,6 +288,7 @@ internal class HubClient(
     }
 
     companion object {
+        private const val MAX_PENDING = 256
         /**
          * Generous bound for the slowest legitimate calls
          * (start/reload with provider/rule-set fetches,
