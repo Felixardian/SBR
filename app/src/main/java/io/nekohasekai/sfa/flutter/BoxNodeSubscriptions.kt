@@ -18,14 +18,6 @@ import org.json.JSONObject
 import java.io.File
 import java.util.UUID
 
-/**
- * Written when auto update is off. The core must treat a negative
- * update_interval as "never refresh on a timer" (manual update still
- * works); a missing interval means the core default of 24h, so omitting
- * the field cannot express "off". Until the core honours the negative
- * value it still falls back to 24h there.
- */
-internal const val PROVIDER_AUTO_UPDATE_DISABLED = "-1s"
 
 /** Upper bound echoed back to the form, so absurd handwritten values stay editable. */
 internal const val PROVIDER_INTERVAL_MAX_MINUTES = 60 * 24 * 365
@@ -41,52 +33,25 @@ internal fun subscriptionIdOrNew(previousId: String?): String =
     previousId?.takeIf { runCatching { UUID.fromString(it).toString() == it }.getOrDefault(false) }
         ?: UUID.randomUUID().toString()
 
-/**
- * The stored record that already belongs to the hand-written provider
- * being edited, if any. Provider identity is the config tag: the same
- * URL under two tags is two independent providers with independent
- * names, so a record is only adopted by tag, or by URL when that URL
- * belongs to exactly one config provider and one stored record (a
- * legacy record predating provider tags). With several providers on
- * one URL, URL matching would merge them into one record and rename
- * each other, so it never applies there.
- */
-internal fun providerEditOwnSource(sources: List<ProfileNodeSubscription>,
-                                   manualTag: String?, originalUrl: String,
-                                   editedUrl: String,
-                                   sameUrlProviderCount: Int = 1): ProfileNodeSubscription? {
-    if (manualTag.isNullOrEmpty()) return null
-    sources.firstOrNull { it.providerTag == manualTag }?.let { return it }
-    if (editedUrl != originalUrl || sameUrlProviderCount != 1) return null
-    return sources.singleOrNull { it.url.isNotEmpty() && it.url == originalUrl }
+/** A provider keeps its identity when its URL changes. */
+internal fun providerSourceForEntry(
+    sources: List<ProfileNodeSubscription>, tag: String
+): ProfileNodeSubscription? = sources.singleOrNull {
+    tag.isNotBlank() && it.isProvider && it.providerTag == tag
 }
 
-/**
- * The stored record for one config provider entry, matched by tag.
- * URL fallback only when the URL maps to a single config provider and
- * a single record; same-URL providers under different tags stay
- * independent and never share a record or display name.
- */
-internal fun providerSourceForEntry(sources: List<ProfileNodeSubscription>,
-                                    entries: List<Pair<String, String>>,
-                                    tag: String, url: String): ProfileNodeSubscription? {
-    sources.firstOrNull { it.isProvider && it.providerTag == tag }?.let { return it }
-    if (url.isEmpty() || entries.count { it.second == url } != 1) return null
-    return sources.singleOrNull { it.url == url }
+internal fun importExistingSource(
+    sources: List<ProfileNodeSubscription>, url: String, name: String, prefix: String?
+): ProfileNodeSubscription? {
+    val tag = prefix?.takeIf { it.isNotBlank() } ?: name
+    if (sources.any { it.isProvider && it.providerTag == tag }) {
+        return providerSourceForEntry(sources, tag)
+    }
+    return sources.singleOrNull { !it.isProvider && it.url == url && it.name == name }
 }
 
-/**
- * The stored record an import reuses, if any. Re-importing the same
- * URL under the same name/prefix updates that subscription; the same
- * URL under a different name is a new independent provider, so it
- * must not adopt the existing record or its settings.
- */
-internal fun importExistingSource(sources: List<ProfileNodeSubscription>, url: String,
-                                  name: String, prefix: String?): ProfileNodeSubscription? {
-    val candidates = sources.filter { it.url.isNotEmpty() && it.url == url }
-    if (!prefix.isNullOrEmpty()) return candidates.firstOrNull { it.providerTag == prefix }
-    return candidates.firstOrNull { it.name == name || it.providerTag == name }
-}
+private fun selectedProviderGroups(tags: List<String>): String =
+    JSONObject().put("selected", JSONArray(tags)).toString()
 
 /**
  * Parse a Go-style duration ("1h30m", "90m", "1.5h", "-1s") into minutes.
@@ -126,26 +91,11 @@ internal fun providerDurationMinutes(value: String): Double? {
     return sign * minutes
 }
 
-/**
- * Minutes to echo in the edit form for a handwritten update_interval.
- * Empty means the core default (24h); a disabled (negative) interval
- * echoes a plain default for when auto update is switched back on.
- */
+/** reF1nd schedules non-positive durations daily and floors short periods at one hour. */
 internal fun providerIntervalMinutes(value: String): Int {
-    if (value.isBlank()) return 24 * 60
-    val minutes = providerDurationMinutes(value) ?: return 60
-    if (minutes <= 0) return 60
-    return minutes.toInt().coerceIn(15, PROVIDER_INTERVAL_MAX_MINUTES)
-}
-
-/**
- * Whether a handwritten update_interval refreshes on a timer. Empty is
- * the core default (on, 24h); only an explicit non-positive value is off.
- */
-internal fun providerAutoUpdateEnabled(value: String): Boolean {
-    if (value.isBlank()) return true
-    val minutes = providerDurationMinutes(value) ?: return true
-    return minutes > 0
+    val minutes = providerDurationMinutes(value) ?: return 24 * 60
+    if (minutes <= 0) return 24 * 60
+    return minutes.toInt().coerceIn(60, PROVIDER_INTERVAL_MAX_MINUTES)
 }
 
 /**
@@ -275,21 +225,11 @@ internal class BoxNodeSubscriptions(
         }.orEmpty()
         val rawProviders = rawProviders(content)
         val providers = listed.optJSONArray("providers") ?: JSONArray()
-        val entries = (0 until providers.length()).map { index ->
-            val entry = providers.getJSONObject(index)
-            entry.optString("tag") to entry.optString("url")
-        }
         val result = (0 until providers.length()).map { index ->
             val entry = providers.getJSONObject(index)
             val tag = entry.optString("tag")
             val live = runtimeByTag[tag]
-            // Identity is the config tag. A stored record may predate
-            // providers (empty providerTag) yet belong to this entry by
-            // URL, but only when that URL is unambiguous: the same URL
-            // under two tags is two independent providers and must not
-            // share a record, name, or update state.
-            val source = providerSourceForEntry(profile.typed.subscriptions,
-                entries, tag, entry.optString("url"))
+            val source = providerSourceForEntry(profile.typed.subscriptions, tag)
             mapOf<String, Any>(
                 "tag" to tag,
                 "type" to entry.optString("type"),
@@ -314,8 +254,8 @@ internal class BoxNodeSubscriptions(
                 "canUpdate" to (live?.optBoolean("canUpdate")?.takeIf { it }
                     ?: entry.optString("type").let { it == "remote" || it.isEmpty() }),
                 "running" to (live != null),
-                "autoUpdate" to (source?.autoUpdate ?: providerAutoUpdateEnabled(entry.optString("updateInterval"))),
-                "interval" to (source?.interval ?: providerIntervalMinutes(entry.optString("updateInterval"))),
+                "autoUpdate" to (entry.optString("type") == "remote"),
+                "interval" to providerIntervalMinutes(entry.optString("updateInterval")),
                 "options" to optionsOf(rawProviders[tag]),
                 "hasSubscriptionInfo" to (live?.optBoolean("hasSubscriptionInfo") ?: false),
                 "upload" to (live?.optLong("upload") ?: 0L),
@@ -499,7 +439,7 @@ internal class BoxNodeSubscriptions(
                     // Adopt a hand-written entry only when it is the same
                     // provider by tag/name; the same URL under a new name
                     // is a separate provider and gets its own entry.
-                    it.optString("type") == "remote" && it.optString("url") == parsed.url &&
+                    it.optString("type") == "remote" &&
                         it.optString("tag") == (prefixArg(args) ?: parsed.name)
                 } != null) {
                 // A hand-written remote provider already serves this URL
@@ -508,7 +448,7 @@ internal class BoxNodeSubscriptions(
                 // overwriteExisting its stored settings are kept, like a
                 // known source.
                 val entry = rawProviders(content).values.first {
-                    it.optString("type") == "remote" && it.optString("url") == parsed.url &&
+                    it.optString("type") == "remote" &&
                         it.optString("tag") == (prefixArg(args) ?: parsed.name)
                 }
                 val tag = entry.optString("tag")
@@ -517,7 +457,7 @@ internal class BoxNodeSubscriptions(
                         prefixArg(args) ?: tag)
                     else ProfileNodeSubscription.read(listOf(ProfileNodeSubscription(
                         UUID.randomUUID().toString(), tag, parsed.url,
-                        providerAutoUpdateEnabled(entry.optString("update_interval")),
+                        true,
                         providerIntervalMinutes(entry.optString("update_interval")),
                         0L, emptyList(), 0, emptyList(),
                         ProfileNodeSubscription.MODE_PROVIDER, tag).toWire())).single()
@@ -652,10 +592,6 @@ internal class BoxNodeSubscriptions(
             if (source.autoUpdate) {
                 // The core clamps provider update intervals to at least one hour.
                 entry.put("update_interval", "${maxOf(source.interval, 60)}m")
-            } else {
-                // Omitting update_interval would mean the core 24h default,
-                // so "off" is written explicitly. See the constant.
-                entry.put("update_interval", PROVIDER_AUTO_UPDATE_DISABLED)
             }
             options.text("include").takeIf(String::isNotEmpty)?.let { entry.put("include", it) }
             options.text("exclude").takeIf(String::isNotEmpty)?.let { entry.put("exclude", it) }
@@ -720,8 +656,20 @@ internal class BoxNodeSubscriptions(
                                    options: Map<String, Any?> = emptyMap()): String {
         if (existing == null) return built
         val entry = JSONObject(built)
-        for (key in listOf("path", "initial_path")) {
-            if (!entry.has(key) && existing.has(key)) entry.put(key, existing.get(key))
+        val managedKeys = setOf("url", "type", "tag", "path", "user_agent", "include", "exclude",
+            "download_detour", "http_client", "health_check", "update_interval") + formManagedOverrideKeys.keys
+        for (key in existing.keys()) {
+            if (key !in managedKeys && !entry.has(key)) entry.put(key, existing.get(key))
+        }
+        if (!entry.has("path") && existing.optString("path").isNotBlank()) entry.put("path", existing.get("path"))
+        val oldInterval = existing.optString("update_interval")
+        if (entry.optString("type") == "remote" &&
+            providerIntervalMinutes(entry.optString("update_interval")) == providerIntervalMinutes(oldInterval)) {
+            if (oldInterval.isBlank() || (providerDurationMinutes(oldInterval) ?: 0.0) <= 0) {
+                entry.remove("update_interval")
+            } else {
+                entry.put("update_interval", oldInterval)
+            }
         }
         // health_check is a managed key for the core apply step, so the
         // merged section must be decided here: disabled keeps handwritten
@@ -780,7 +728,7 @@ internal class BoxNodeSubscriptions(
             val updated = Libbox.applyUIProviderSubscription(base,
                 mergeProviderEntry(rawProviders(content)[oldTag ?: snapshot.source.providerTag],
                     providerEntry(snapshot.source, tag, snapshot.options), snapshot.options),
-                JSONArray(snapshot.groups).toString())
+                selectedProviderGroups(snapshot.groups))
             val source = snapshot.source.copy(updatedAt = System.currentTimeMillis(), tags = emptyList(),
                 skipped = 0, warnings = emptyList(),
                 mode = ProfileNodeSubscription.MODE_PROVIDER, providerTag = tag)
@@ -879,7 +827,7 @@ internal class BoxNodeSubscriptions(
             effectiveId != null -> idSource!!
             manualEntry != null -> ProfileNodeSubscription("", manualEntry.optString("tag"),
                 manualEntry.optString("url"),
-                providerAutoUpdateEnabled(manualEntry.optString("update_interval")),
+                    true,
                 providerIntervalMinutes(manualEntry.optString("update_interval")),
                 0L, emptyList(), 0, emptyList(), ProfileNodeSubscription.MODE_PROVIDER, manualTag!!)
             else -> error("Missing subscription ID")
@@ -893,7 +841,7 @@ internal class BoxNodeSubscriptions(
             // written back verbatim and only group references change, so
             // it can never be converted into a remote subscription.
             val applied = Libbox.applyUIProviderSubscription(content,
-                manualEntry.toString(), JSONArray(groups).toString())
+                manualEntry.toString(), selectedProviderGroups(groups))
             ProfileContent.replaceLocked(profile, applied, subscriptions = sources,
                 beforeCommit = beforeCommit, beforeSave = beforeApply, applySelected = applySelected)
             return@withLock true
@@ -910,17 +858,8 @@ internal class BoxNodeSubscriptions(
         val edited = if (manualEntry != null) editedRaw.copy(
             mode = ProfileNodeSubscription.MODE_PROVIDER,
             providerTag = editedRaw.providerTag.ifEmpty { existingTag }) else editedRaw
-        // A hand-written provider may already have a stored record (same
-        // tag, or same URL when unambiguous); it is this provider's own
-        // record and gets adopted below. The same URL under another tag
-        // is an independent provider, never a duplicate: identity is
-        // the tag, and tag collisions are rejected by uniqueProviderTag.
         val ownSource = if (effectiveId == null && manualEntry != null)
-            providerEditOwnSource(sources, manualTag, manualEntry.optString("url"), edited.url,
-                sameUrlProviderCount = rawProviders(content).values.count {
-                    it.optString("url") == manualEntry.optString("url")
-                })
-            else null
+            providerSourceForEntry(sources, existingTag) else null
         val saved = if (edited.isProvider) {
             val tag = uniqueProviderTag(edited, content, sources,
                 explicit = options.text("prefix").isNotEmpty(), ownTag = existingTag)
@@ -932,7 +871,7 @@ internal class BoxNodeSubscriptions(
             val applied = Libbox.applyUIProviderSubscription(renamed,
                 mergeProviderEntry(rawProviders(content)[existingTag],
                     providerEntry(edited, tag, options, type = manualType, path = path), options),
-                JSONArray(groups).toString())
+                selectedProviderGroups(groups))
             edited.copy(providerTag = tag) to applied
         } else edited to content
         ProfileContent.replaceLocked(profile, saved.second,
