@@ -1,14 +1,21 @@
 # Singbox R
 
-Kotlin + Jetpack Compose + Miuix (0.9.4, pinned) Android client for sing-box,
-using the reF1nd core fork (Felixardian/sing-box, branch `SBR`, fork of SagerNet/sing-box):
-providers, rule-provider, pre-match, urltest fallback, loadbalance,
-network_type, MASQUE, CNS.
+Flutter + prism_ui Android client for the netlab-core kernel
+(Felixardian/netlab-core, pure-Rust sing-box rewrite, pinned by SHA in CI).
 
-Stash-style UI: light grey background, white grouped cards, hairline
-separators, right-aligned values, capsule navigation, iOS-green switches.
+- Single branch: `ui/prism-ui-migration` (default). The old Compose
+  `rust-core` branch was removed 2026-12-31.
+- Package `com.sbr.box.rusttest`, formal signing, overlay installs keep config.
+- Process separation: VPNService / kernel / TUN run in `:core`, UI separate,
+  Binder IPC between them.
+- Theme system (工具 → 主题): mode auto/light/dark, pure-black option,
+  theme colour presets + custom (default icon blue-mint gradient), colour
+  styles, floating/fixed dock, tab animation, liquid glass none/standard/
+  extreme, list-icon fill, font and text scaling.
+- Full-screen pages, swipe-back one level, home switch is the prism Switch
+  at top-right. Config fully visual plus raw JSON editor; node editor
+  follows the FlClash add-proxy pattern.
+- Memory page reports UI PSS excluding Graphics as the headline, with raw
+  TOTAL PSS / Graphics / Swap in detail; `:core` reported separately.
 
-Package `com.sbr.box` (since compose.12). Note: compose.12 also uses a new
-signing key, different from earlier compose builds — it cannot
-install over them; back up your configuration, uninstall the old app, then
-install. Data is not migrated.
+Current build: 2.0.0-rusttest.85 (1085), kernel `cb9e7ed`.
