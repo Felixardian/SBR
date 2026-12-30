@@ -371,6 +371,13 @@ class _ThemePage extends StatelessWidget {
                       sbrTheme.fixedBar ? 'fixed' : 'floating',
                       const {'floating': '悬浮', 'fixed': '固定'},
                     ),
+                    _setting(
+                      context,
+                      'tabAnimation',
+                      '选项卡动画',
+                      sbrTheme.fade ? 'fade' : 'slide',
+                      const {'slide': '滑动', 'fade': '淡入'},
+                    ),
                   ],
                 ),
               ],

@@ -182,4 +182,38 @@ void main() {
     expect(find.byType(prism.NavigationDock), findsOneWidget);
     await h.finish(t);
   });
+
+  testWidgets('07 only the incoming tab fades or slides', (t) async {
+    final h = await start(t);
+    for (final type in ['fade', 'slide']) {
+      await hit(t, 'row-tabAnimation');
+      await hit(t, 'pick-tabAnimation-$type');
+      expect(h.theme['tabAnimation'], type);
+      await h.back(t);
+      await t.pumpAndSettle();
+      await t.tap(find.text('首页'));
+      await t.pump();
+      await t.pump(const Duration(milliseconds: 60));
+      final tab = target('0:null');
+      expect(tab, findsOneWidget);
+      expect(target('3:null'), findsNothing);
+      final transition = find.ancestor(of: tab, matching: target('tab-$type'));
+      expect(transition, findsOneWidget);
+      if (type == 'fade') {
+        expect(
+          t.widget<FadeTransition>(transition).opacity.value,
+          inExclusiveRange(0, 1),
+        );
+      } else {
+        expect(
+          t.widget<SlideTransition>(transition).position.value.dy,
+          greaterThan(0),
+        );
+      }
+      await t.pumpAndSettle();
+      await h.open(t, '工具');
+      await h.open(t, '主题');
+    }
+    await h.finish(t);
+  });
 }
