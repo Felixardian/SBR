@@ -5,6 +5,7 @@
 // cards (shared superellipse), hairlines, values right-aligned, full-screen
 // pages; back is the Android system gesture only, one level.
 import 'dart:convert';
+import 'theme_settings.dart';
 
 import 'package:flutter/widgets.dart';
 // ignore: deprecated_member_use
@@ -27,32 +28,6 @@ String dedupeErrorMessage(Object error) {
       if (seen.add(segment)) segment,
   ].join('; ');
 }
-
-/// Theme colour: default blue-mint (index 0, the restored
-/// reference gradient); picking another colour re-tints the whole
-/// screen gradient, glow, cards and inset blocks. Cards are the
-/// theme colour's pale tint (blue-mint light by default), still
-/// lighter than every gradient stop, so boundaries hold.
-final sbrAccentIndex = ValueNotifier<int>(0);
-
-/// prism_ui colour style, persisted host-side (colorStyle).
-/// vivid: pale-tint cards on the reference gradient; tinted:
-/// deeper tint everywhere; soft: muted pastel; monochrome:
-/// greyscale. Default vivid.
-final sbrColorStyle = ValueNotifier<prism.ColorStyle>(prism.ColorStyle.vivid);
-const sbrColorStyles = [
-  (prism.ColorStyle.vivid, '鲜明'),
-  (prism.ColorStyle.tinted, '染色'),
-  (prism.ColorStyle.soft, '柔和'),
-  (prism.ColorStyle.monochrome, '单色'),
-];
-
-prism.ColorStyle sbrColorStyleFromName(String? name) => switch (name) {
-      'tinted' => prism.ColorStyle.tinted,
-      'soft' => prism.ColorStyle.soft,
-      'monochrome' => prism.ColorStyle.monochrome,
-      _ => prism.ColorStyle.vivid,
-    };
 
 /// Design tokens: the single source for spacing/type/radius/motion.
 /// Pages reference these instead of scattering literals, so the
@@ -108,11 +83,11 @@ abstract final class SbrSemantic {
 
   static Color resolve(Color base, Brightness brightness) {
     var color = base;
-    if (sbrColorStyle.value == prism.ColorStyle.monochrome) {
+    if (sbrTheme.style == prism.ColorStyle.monochrome) {
       final l = color.computeLuminance();
       final v = (90 + l * 110).round().clamp(0, 255);
       color = Color.fromARGB(255, v, v, v);
-    } else if (sbrColorStyle.value == prism.ColorStyle.soft) {
+    } else if (sbrTheme.style == prism.ColorStyle.soft) {
       color = Color.lerp(color, const Color(0xFF808080), 0.30)!;
     }
     if (brightness == Brightness.dark) {
@@ -180,18 +155,18 @@ BoxDecoration sbrPageDecoration(prism.ColorScheme colors) {
       color: prism.SurfaceLevel.page.colorOf(colors),
     );
   }
-  final seed = sbrAccentSeeds[sbrAccentIndex.value.clamp(0, 6)];
-  final stops = switch (sbrColorStyle.value) {
+  final seed = sbrAccentSeeds[sbrTheme.accent];
+  final stops = switch (sbrTheme.style) {
     prism.ColorStyle.monochrome => const [
         Color(0xFFD9D9D9), Color(0xFFE2E2E2), Color(0xFFE8E8E8)],
     prism.ColorStyle.tinted => [
-        for (final stop in _sbrGradients[sbrAccentIndex.value.clamp(0, 6)])
+        for (final stop in _sbrGradients[sbrTheme.accent])
           Color.lerp(stop, seed, 0.10)!],
     prism.ColorStyle.soft => [
-        for (final stop in _sbrGradients[sbrAccentIndex.value.clamp(0, 6)])
+        for (final stop in _sbrGradients[sbrTheme.accent])
           Color.lerp(stop, const Color(0xFFFFFFFF), 0.35)!],
     prism.ColorStyle.vivid =>
-      _sbrGradients[sbrAccentIndex.value.clamp(0, 6)],
+      _sbrGradients[sbrTheme.accent],
   };
   return BoxDecoration(
     gradient: LinearGradient(
@@ -208,10 +183,10 @@ Color? sbrGradientGlowColor(prism.ColorScheme colors) =>
     colors.brightness == Brightness.dark
         ? null
         : _sbrStyleSeed(
-                sbrAccentSeeds[sbrAccentIndex.value.clamp(0, 6)],
-                sbrColorStyle.value)
+                sbrAccentSeeds[sbrTheme.accent],
+                sbrTheme.style)
             .withValues(
-                alpha: sbrColorStyle.value == prism.ColorStyle.soft ? 0.2 : 0.35);
+                alpha: sbrTheme.style == prism.ColorStyle.soft ? 0.2 : 0.35);
 
 /// Host for secondary pages. Back navigation is owned solely by
 /// the Android system back gesture/button: left-edge left-to-right

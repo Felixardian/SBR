@@ -28,7 +28,10 @@ import 'package:sbr_flutter_ui/tool_detail_page.dart';
 import 'package:sbr_flutter_ui/prism_editor_kit.dart';
 import 'package:sbr_flutter_ui/sbr_glass.dart';
 
+import 'theme_settings.dart';
+
 part 'app_shell.dart';
+part 'theme_page.dart';
 part 'profile_domain.dart';
 part 'dashboard_page.dart';
 part 'profiles_page.dart';
@@ -221,12 +224,7 @@ class _SbrHomePageState extends State<SbrHomePage>
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     unawaited(_connect());
-    unawaited(_bridge.getThemeSettings().then((settings) {
-      final accent = settings['accentIndex'] as int?;
-      if (accent != null) sbrAccentIndex.value = accent;
-      sbrColorStyle.value =
-          sbrColorStyleFromName(settings['colorStyle'] as String?);
-    }).catchError((_) {}));
+    unawaited(sbrTheme.load(_bridge));
     unawaited(_loadTraffic(_trafficPeriod));
     unawaited(_loadMemory());
   }
@@ -954,7 +952,7 @@ class _SbrHomePageState extends State<SbrHomePage>
                       ),
                     ),
                   ),
-                  if (_editingProfile == null)
+                  if (_editingProfile == null && _moreRoute != 'theme')
                     SbrGlassControl.dock(
                       child: NavigationDock(
                         destinations: destinations,

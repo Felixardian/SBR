@@ -140,10 +140,10 @@ class SbrApp extends StatelessWidget {
     // deep blue text. Dark stays pure black + deep-grey cards.
     // Explicit schemes so seeded colours cannot drift surfaces.
     return ListenableBuilder(
-      listenable: Listenable.merge([sbrAccentIndex, sbrColorStyle]),
+      listenable: sbrTheme,
       builder: (context, _) {
-        final accent = sbrAccentIndex.value;
-        final style = sbrColorStyle.value;
+        final accent = sbrTheme.accent;
+        final style = sbrTheme.style;
         final seed = sbrAccentSeeds[accent.clamp(0, 6)];
         return PrismApp(
       title: 'Singbox R',

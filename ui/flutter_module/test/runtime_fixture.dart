@@ -10,6 +10,8 @@ class RuntimeFixture {
     'pss': 48234496,
     'nativeHeap': 16777216,
   };
+  final theme = <String, Object?>{'accentIndex': 0, 'colorStyle': 'vivid'};
+  bool failThemeWrite = false;
   bool batteryIgnored = false;
   bool useTestProfile = false;
   Future<void>? documentWait;
@@ -94,7 +96,14 @@ class RuntimeFixture {
         case 'settings.snapshot':
           return <String, Object?>{};
         case 'theme.snapshot':
-          return {'accentIndex': 0, 'colorStyle': 'vivid'};
+          return Map.of(theme);
+        case 'theme.update':
+          if (failThemeWrite)
+            throw PlatformException(code: 'theme_update_failed');
+          theme.addAll(
+            Map<String, Object?>.from(call.arguments['values'] as Map),
+          );
+          return Map.of(theme);
         case 'connections.start':
         case 'connections.stop':
         case 'logs.start':

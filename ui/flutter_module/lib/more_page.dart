@@ -171,63 +171,10 @@ extension _SbrMorePage on _SbrHomePageState {
     });
   }
 
-  Widget _buildThemeColor(dynamic colors) {
-    return ListView(
-      padding: const EdgeInsets.all(16),
-      children: [
-        _backRow(colors),
-        _groupTitle(colors, '主题色'),
-        SbrCard(
-          child: ValueListenableBuilder<int>(
-            valueListenable: sbrAccentIndex,
-            builder: (context, accent, _) => Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: [
-                for (var i = 0; i < sbrAccentNames.length; i++)
-                  Chip(
-                    label: sbrAccentNames[i],
-                    selected: accent == i,
-                    onPressed: () {
-                      sbrAccentIndex.value = i;
-                      unawaited(
-                        _bridge.updateThemeSettings({'accentIndex': i}),
-                      );
-                    },
-                  ),
-              ],
-            ),
-          ),
-        ),
-        _groupTitle(colors, '色彩风格'),
-        SbrCard(
-          child: ValueListenableBuilder<ColorStyle>(
-            valueListenable: sbrColorStyle,
-            builder: (context, style, _) => Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: [
-                for (final (value, label) in sbrColorStyles)
-                  Chip(
-                    label: label,
-                    selected: style == value,
-                    onPressed: () {
-                      sbrColorStyle.value = value;
-                      unawaited(
-                        _bridge.updateThemeSettings({'colorStyle': value.name}),
-                      );
-                    },
-                  ),
-              ],
-            ),
-          ),
-        ),
-      ],
-    );
-  }
-
   Widget _buildMore(dynamic colors) {
-    if (_moreRoute == 'theme') return _buildThemeColor(colors);
+    if (_moreRoute == 'theme') {
+      return _ThemePage(bridge: _bridge, onBack: _handleSystemBack);
+    }
     if (_moreRoute == 'traffic') {
       return _SbrDashboardPage(this)._buildTrafficPage(colors);
     }
@@ -892,7 +839,7 @@ extension _SbrMorePage on _SbrHomePageState {
               material.Icons.palette_rounded,
               SbrSemantic.purple,
               '主题',
-              value: sbrAccentNames[sbrAccentIndex.value.clamp(0, 6)],
+              value: sbrAccentNames[sbrTheme.accent],
               onTap: () => unawaited(_openMoreRoute('theme')),
             ),
             _iconRow(

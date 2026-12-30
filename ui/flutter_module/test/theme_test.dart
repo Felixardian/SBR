@@ -1,0 +1,68 @@
+import 'package:flutter/widgets.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:prism_ui/prism_ui.dart' as prism;
+import 'package:sbr_flutter_ui/main.dart';
+import 'runtime_fixture.dart';
+
+Finder target(String id) => find.byKey(ValueKey(id));
+
+Future<void> hit(WidgetTester t, String id) async {
+  final item = target(id);
+  expect(item, findsOneWidget, reason: id);
+  await t.ensureVisible(item);
+  await t.pumpAndSettle();
+  await t.tap(item);
+  await t.pumpAndSettle();
+}
+
+Future<RuntimeFixture> start(
+  WidgetTester t, {
+  RuntimeFixture? host,
+  double width = 390,
+  double height = 930,
+}) async {
+  final h = host ?? RuntimeFixture();
+  await h.mount(t, width: width, height: height);
+  await h.open(t, '工具');
+  await h.open(t, '主题');
+  await t.pumpAndSettle();
+  return h;
+}
+
+prism.ColorScheme palette(WidgetTester t) =>
+    prism.Theme.of(t.element(find.byType(SbrHomePage))).colorScheme;
+
+void main() {
+  testWidgets('01 live summary on full page restores the host palette', (
+    t,
+  ) async {
+    final h = RuntimeFixture();
+    h.theme.addAll({'colorStyle': 'tinted', 'accentIndex': 3});
+    await start(t, host: h);
+    expect(target('theme-phone'), findsOneWidget);
+    expect(find.byType(prism.NavigationDock), findsNothing);
+    expect(find.text('系统默认'), findsWidgets);
+    for (final label in ['染色', '悬浮', '跟随系统']) {
+      expect(
+        find.descendant(
+          of: target('theme-summary'),
+          matching: find.text(label),
+        ),
+        findsOneWidget,
+      );
+    }
+    expect(
+      palette(t).primary,
+      prism
+          .seededColorScheme(
+            seedColor: const Color(0xff1e7a34),
+            brightness: Brightness.light,
+            style: prism.ColorStyle.tinted,
+          )
+          .primary,
+    );
+    await h.back(t);
+    expect(find.text('主题'), findsOneWidget);
+    await h.finish(t);
+  });
+}

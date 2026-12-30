@@ -1,0 +1,241 @@
+part of 'main.dart';
+
+class _ThemePage extends StatelessWidget {
+  const _ThemePage({required this.bridge, required this.onBack});
+  final SbrBridgeClient bridge;
+  final VoidCallback onBack;
+
+  Future<void> save(BuildContext context, WireMap patch) async {
+    if (!await sbrTheme.save(bridge, patch) && context.mounted) {
+      material.ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const material.SnackBar(content: Text('主题未能保存，已恢复上次选择')));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.colorScheme;
+    return Column(
+      children: [
+        PrismPageHeader(title: '主题', onBack: onBack),
+        Expanded(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                _Summary(colors),
+                const SizedBox(height: 20),
+                SbrCard(
+                  child: Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      for (final (i, name) in sbrAccentNames.indexed)
+                        Chip(
+                          label: name,
+                          selected: sbrTheme.accent == i,
+                          onPressed: () => save(context, {'accentIndex': i}),
+                        ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 16),
+                SbrCard(
+                  child: Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      for (final (value, name) in sbrColorStyles)
+                        Chip(
+                          label: name,
+                          selected: sbrTheme.style == value,
+                          onPressed: () =>
+                              save(context, {'colorStyle': value.name}),
+                        ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _Summary extends StatelessWidget {
+  const _Summary(this.colors);
+  final ColorScheme colors;
+  @override
+  Widget build(BuildContext context) => Row(
+    key: const ValueKey('theme-summary'),
+    children: [
+      const SizedBox(width: 10),
+      SizedBox(
+        width: 91,
+        height: 166,
+        child: _Phone(colors, key: const ValueKey('theme-phone')),
+      ),
+      const SizedBox(width: 22),
+      Expanded(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              sbrTheme.fontLabel,
+              style: TextStyle(
+                fontSize: 21,
+                fontWeight: FontWeight.w700,
+                color: colors.onSurface,
+              ),
+            ),
+            const SizedBox(height: 12),
+            Wrap(
+              spacing: 6,
+              runSpacing: 7,
+              children: [
+                for (final (icon, label) in [
+                  (material.Icons.palette_outlined, sbrTheme.styleLabel),
+                  (material.Icons.dock_rounded, sbrTheme.barLabel),
+                  (material.Icons.text_fields_rounded, sbrTheme.scaleLabel),
+                ])
+                  DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: colors.surfaceBright.withValues(alpha: .84),
+                      borderRadius: BorderRadius.circular(32),
+                    ),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 11,
+                        vertical: 6,
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(icon, size: 15, color: colors.primary),
+                          const SizedBox(width: 5),
+                          Flexible(
+                            child: Text(
+                              label,
+                              style: TextStyle(
+                                fontSize: 13,
+                                color: colors.onSurface,
+                                fontWeight: FontWeight.w500,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    ],
+  );
+}
+
+/// A synthetic sketch. It never mirrors the screen or requests user data.
+class _Phone extends StatelessWidget {
+  const _Phone(this.colors, {super.key});
+  final ColorScheme colors;
+  @override
+  Widget build(BuildContext context) => ExcludeSemantics(
+    child: FittedBox(
+      child: Container(
+        width: 96,
+        height: 176,
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(20),
+          color: colors.onSurface.withValues(alpha: .65),
+          boxShadow: const [
+            BoxShadow(
+              color: Color(0x24000000),
+              blurRadius: 12,
+              offset: Offset(0, 5),
+            ),
+          ],
+        ),
+        padding: const EdgeInsets.all(3),
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(17),
+          child: DecoratedBox(
+            decoration: sbrPageDecoration(colors),
+            child: CustomPaint(painter: _Sketch(colors)),
+          ),
+        ),
+      ),
+    ),
+  );
+}
+
+class _Sketch extends CustomPainter {
+  const _Sketch(this.c);
+  final ColorScheme c;
+  @override
+  void paint(Canvas canvas, Size size) {
+    void pill(
+      double x,
+      double y,
+      double w,
+      double h,
+      Color color, [
+      double radius = 12,
+    ]) {
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(
+          Rect.fromLTWH(x, y, w, h),
+          Radius.circular(radius),
+        ),
+        Paint()..color = color,
+      );
+    }
+
+    final text = c.onSurface.withValues(alpha: .6);
+    final faint = c.onSurface.withValues(alpha: .18);
+    pill(34, 4, 22, 5, const Color(0xff15171c));
+    pill(7, 15, 37, 11, c.surfaceBright);
+    pill(12, 19, 23, 3, text);
+    pill(64, 15, 19, 11, c.primary);
+    pill(73, 16.5, 8, 8, c.onPrimary);
+    pill(6, 32, 78, 44, c.surfaceBright);
+    pill(12, 40, 18, 6, c.primary);
+    pill(12, 53, 42, 3, text);
+    pill(12, 61, 54, 3, faint);
+    pill(6, 81, 78, 50, c.surfaceBright);
+    pill(12, 89, 24, 4, text);
+    final chart = Path()
+      ..moveTo(13, 118)
+      ..lineTo(25, 111)
+      ..lineTo(36, 114)
+      ..lineTo(51, 101)
+      ..lineTo(61, 108)
+      ..lineTo(76, 98);
+    canvas.drawPath(
+      chart,
+      Paint()
+        ..color = c.primary
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 2.2
+        ..strokeJoin = StrokeJoin.round,
+    );
+    chart
+      ..lineTo(76, 122)
+      ..lineTo(13, 122)
+      ..close();
+    canvas.drawPath(chart, Paint()..color = c.primary.withValues(alpha: .12));
+    pill(9, 139, 72, 21, c.surfaceBright);
+    pill(14, 143, 20, 13, c.primary.withValues(alpha: .2));
+    for (var i = 0; i < 3; i++) {
+      pill(21 + i * 21, 146, 7, 7, i == 0 ? c.primary : text);
+    }
+  }
+
+  @override
+  bool shouldRepaint(_Sketch old) => old.c != c;
+}
