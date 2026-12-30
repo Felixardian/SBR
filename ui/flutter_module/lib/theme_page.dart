@@ -32,8 +32,9 @@ class _ThemePage extends StatelessWidget {
             options: options,
           ),
         );
-        if (choice != null && context.mounted)
+        if (choice != null && context.mounted) {
           await save(context, {field: choice});
+        }
       },
       child: Padding(
         key: ValueKey('row-$field'),

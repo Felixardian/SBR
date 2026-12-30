@@ -103,18 +103,22 @@ class ThemeSettings extends ChangeNotifier {
   Future<bool> save(SbrBridgeClient bridge, WireMap patch) {
     _pending.add(patch);
     notifyListeners();
+    var committed = false;
     final result = (_tail ?? Future<void>.value()).then((_) async {
       try {
         await bridge.updateThemeSettings(patch);
         _generation++;
         _saved.addAll(patch);
+        committed = true;
         return true;
       } catch (_) {
         return false;
       } finally {
         _pending.remove(patch);
         if (_pending.isEmpty) _tail = null;
-        notifyListeners();
+        // The optimistic value already painted. Only a rollback needs
+        // another rebuild and another Prism theme transition.
+        if (!committed) notifyListeners();
       }
     });
     _tail = result.then((_) {});

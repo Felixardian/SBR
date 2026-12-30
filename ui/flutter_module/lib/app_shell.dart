@@ -129,7 +129,7 @@ void main(List<String> args) {
 ColorScheme _scheme(Brightness brightness, {bool? pureBlack}) {
   final seed = sbrSeed;
   final style = sbrTheme.style;
-  if (brightness == Brightness.dark)
+  if (brightness == Brightness.dark) {
     return seededColorScheme(
       seedColor: seed,
       brightness: Brightness.dark,
@@ -139,10 +139,11 @@ ColorScheme _scheme(Brightness brightness, {bool? pureBlack}) {
           ? const Color(0xFF000000)
           : sbrDarkSurface(seed, style, .08),
       surfaceBright: sbrCardColor(seed, style, Brightness.dark),
-      surfaceContainer: sbrDarkSurface(seed,style,.11),
-      surfaceContainerHigh: sbrDarkSurface(seed,style,.17),
-      surfaceContainerHighest: sbrDarkSurface(seed,style,.26),
+      surfaceContainer: sbrDarkSurface(seed, style, .11),
+      surfaceContainerHigh: sbrDarkSurface(seed, style, .17),
+      surfaceContainerHighest: sbrDarkSurface(seed, style, .26),
     );
+  }
   return seededColorScheme(
     seedColor: seed,
     brightness: Brightness.light,
@@ -172,14 +173,21 @@ class SbrApp extends StatelessWidget {
           title: 'Singbox R',
           themeMode: sbrTheme.mode,
           textScale: sbrTheme.followScale ? null : sbrTheme.percent / 100,
-          theme: ThemeData(fontFamily: sbrTheme.family, colorScheme: _scheme(Brightness.light)),
-          darkTheme: ThemeData(fontFamily: sbrTheme.family, colorScheme: _scheme(Brightness.dark)),
+          theme: ThemeData(
+            fontFamily: sbrTheme.family,
+            colorScheme: _scheme(Brightness.light),
+          ),
+          darkTheme: ThemeData(
+            fontFamily: sbrTheme.family,
+            colorScheme: _scheme(Brightness.dark),
+          ),
           // Only SbrGlassScene owns the shared panel capture.
           liquidGlass: null,
-          // ignore: deprecated_member_use
           localizationsDelegates: const [
+            // ignore: deprecated_member_use
             GlobalMaterialLocalizations.delegate,
             GlobalWidgetsLocalizations.delegate,
+            // ignore: deprecated_member_use
             GlobalCupertinoLocalizations.delegate,
             SbrUiLocalizations.delegate,
           ],

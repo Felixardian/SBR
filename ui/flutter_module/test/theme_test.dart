@@ -2,6 +2,7 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:prism_ui/prism_ui.dart' as prism;
 import 'package:sbr_flutter_ui/main.dart';
+import 'package:sbr_flutter_ui/theme_settings.dart';
 import 'runtime_fixture.dart';
 
 Finder target(String id) => find.byKey(ValueKey(id));
@@ -303,4 +304,63 @@ void main() {
       await h.finish(t);
     },
   );
+  testWidgets(
+    'compact layouts, large system text and long font labels remain usable',
+    (t) async {
+      final h = RuntimeFixture();
+      h.theme.addAll({
+        'themeMode': 'dark',
+        'font': 'sans',
+        'accentIndex': 7,
+        'customColor': 0xffffff,
+        'bottomBar': 'fixed',
+      });
+      t.platformDispatcher.textScaleFactorTestValue = 1.6;
+      addTearDown(t.platformDispatcher.clearTextScaleFactorTestValue);
+      await start(t, host: h, width: 320, height: 710);
+      expect(
+        MediaQuery.textScalerOf(t.element(target('theme-phone'))).scale(10),
+        16,
+      );
+      expect(target('theme-phone'), findsOneWidget);
+      await hit(t, 'custom-color');
+      await t.enterText(target('rgb'), 'bad');
+      await t.pumpAndSettle();
+      expect(find.text('请输入六位十六进制数'), findsOneWidget);
+      await h.back(t);
+      await h.finish(t);
+    },
+  );
+
+  testWidgets('recreate app from cold values, with all settings non-default', (
+    t,
+  ) async {
+    final h = RuntimeFixture();
+    h.theme.addAll({
+      'themeMode': 'dark',
+      'font': 'mono',
+      'accentIndex': 7,
+      'customColor': 0x293993,
+      'colorStyle': 'tinted',
+      'bottomBar': 'fixed',
+      'glass': 'off',
+      'tabAnimation': 'fade',
+      'pureBlack': true,
+      'filledIcons': false,
+      'textPercent': 120,
+      'followScale': false,
+    });
+    sbrTheme.restore({});
+    await start(t, host: h);
+    expect(palette(t).surface, const Color(0xff000000));
+    expect(sbrTheme.fixedBar && sbrTheme.fade && sbrTheme.pureBlack, isTrue);
+    expect(sbrTheme.glass, 'off');
+    expect(sbrTheme.filledIcons, isFalse);
+    expect(sbrTheme.customHex, '293993');
+    expect(sbrTheme.scaleLabel, '120%');
+    expect(sbrTheme.style, prism.ColorStyle.tinted);
+    expect(sbrTheme.family, 'monospace');
+    expect(t.takeException(), isNull);
+    await h.finish(t);
+  });
 }

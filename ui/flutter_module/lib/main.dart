@@ -945,9 +945,14 @@ class _SbrHomePageState extends State<SbrHomePage>
                                                                 colors,
                                                               )))))))
                               : _selectedTab == 0
-                              ? _SbrDashboardPage(
-                                  this,
-                                )._buildHome(colors, snapshot, selectedProfile)
+                              ? MediaQuery.withClampedTextScaling(
+                                  // The two-line home tiles have a fixed 56dp
+                                  // slot. Keep their original geometry intact.
+                                  maxScaleFactor: 1.3,
+                                  child: _SbrDashboardPage(this)._buildHome(
+                                    colors, snapshot, selectedProfile,
+                                  ),
+                                )
                               : _selectedTab == 1
                               ? _SbrProfilesPage(
                                   this,
@@ -966,20 +971,20 @@ class _SbrHomePageState extends State<SbrHomePage>
                       destinations: destinations,
                       selectedIndex: dockIndex,
                       onSelected: (i) {
-                          if (_moreRoute != null) {
-                            unawaited(
-                              _SbrMorePage(this)._stopMoreRoute(_moreRoute!),
-                            );
-                            _moreRoute = null;
-                          }
-                          setState(() {
-                            _selectedTab = switch (i) {
-                              0 => 0,
-                              1 => 2,
-                              _ => 3,
-                            };
-                          });
-                        },
+                        if (_moreRoute != null) {
+                          unawaited(
+                            _SbrMorePage(this)._stopMoreRoute(_moreRoute!),
+                          );
+                          _moreRoute = null;
+                        }
+                        setState(() {
+                          _selectedTab = switch (i) {
+                            0 => 0,
+                            1 => 2,
+                            _ => 3,
+                          };
+                        });
+                      },
                     ),
                 ],
               ),
