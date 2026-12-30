@@ -144,13 +144,17 @@ class VPNService :
                     builder.excludeRoute(inet6RouteExcludeAddress.next().toIpPrefix())
                 }
             } else {
+                check(options.hasRouteRanges ||
+                    (!options.inet4RouteExcludeAddress.hasNext() && !options.inet6RouteExcludeAddress.hasNext())) {
+                    "Android < 13 requires a core with route_range for route exclusions"
+                }
                 val inet4RouteAddress = options.inet4RouteRange
                 if (inet4RouteAddress.hasNext()) {
                     while (inet4RouteAddress.hasNext()) {
                         val address = inet4RouteAddress.next()
                         builder.addRoute(address.address(), address.prefix())
                     }
-                } else if (options.inet4Address.hasNext()) {
+                } else if (!options.hasRouteRanges && options.inet4Address.hasNext()) {
                     builder.addRoute("0.0.0.0", 0)
                 }
 
@@ -160,7 +164,7 @@ class VPNService :
                         val address = inet6RouteAddress.next()
                         builder.addRoute(address.address(), address.prefix())
                     }
-                } else if (options.inet6Address.hasNext()) {
+                } else if (!options.hasRouteRanges && options.inet6Address.hasNext()) {
                     builder.addRoute("::", 0)
                 }
             }
