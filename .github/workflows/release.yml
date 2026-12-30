@@ -1,6 +1,5 @@
 name: Build Rust Test APK (arm64-v8a)
-# rust-core branch only: isolated applicationId com.sbr.box.rusttest,
-# version 2.0.0-rusttest.*. Never publishes over the compose line.
+# main branch only: applicationId com.sbr.box.rusttest, version 2.0.0-rusttest.*.
 on:
   workflow_dispatch:
 permissions:

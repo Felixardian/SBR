@@ -1,27 +1,13 @@
-name: Emulator interop (rust-core)
+name: Emulator interop
 # x86_64 emulator as a stand-in device: builds the Rust kernel for
 # x86_64, installs the debug APK, starts the real VPN service with
 # a template config, then reloads through 8 protocol outbounds
 # against official sing-box servers on the runner host.
 # Harness: scripts/emulator-interop/run.py.
 #
-# Triggers are deliberately narrow so ordinary rust-core pushes do
-# not pay for an emulator run: manual dispatch, plus pushes that
-# touch the harness / debug channel / kernel pin. (A schedule would
-# only ever run from the default branch, so it cannot cover
-# rust-core; dispatch after kernel-pin bumps that land elsewhere.)
+# Manual dispatch only.
 on:
   workflow_dispatch:
-  push:
-    branches: [rust-core]
-    paths:
-      - ".github/workflows/emulator-interop.yml"
-      - ".github/actions/build-rust-core/**"
-      - "scripts/emulator-interop/**"
-      - "app/src/debug/**"
-      - "interop-fetch/**"
-      - "app/src/main/java/io/nekohasekai/sfa/bg/VPNService.kt"
-      - "app/src/main/java/io/nekohasekai/libbox/**"
 permissions:
   contents: read
 concurrency:
