@@ -19,6 +19,7 @@ object ThemeState {
         "bottomBar" to choice("bottom_bar", "floating", "fixed"),
         "tabAnimation" to choice("tab_animation", "slide", "fade"),
         "glass" to choice("glass", "standard", "off", "ultra"),
+        "filledIcons" to Field("filled_icons", true) { it is Boolean },
     )
 
     private var prefs: SharedPreferences? = null

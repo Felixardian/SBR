@@ -54,6 +54,7 @@ class ThemeSettings extends ChangeNotifier {
     'ultra' => 'ultra',
     _ => 'standard',
   };
+  bool get filledIcons => _read('filledIcons') != false;
   bool get fade => _read('tabAnimation') == 'fade';
   bool get fixedBar => _read('bottomBar') == 'fixed';
   String get barLabel => fixedBar ? '固定' : '悬浮';

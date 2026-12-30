@@ -496,6 +496,28 @@ class SbrGroupCard extends StatelessWidget {
 /// Icon row: 30dp semantic squircle icon, label, right value,
 /// chevron. Tint resolves through [SbrSemantic] (dark/monochrome).
 class SbrIconRow extends StatelessWidget {
+  static final _outline = <IconData, IconData>{
+    material.Icons.account_tree_rounded: material.Icons.account_tree_outlined,
+    material.Icons.backup_rounded: material.Icons.backup_outlined,
+    material.Icons.description_rounded: material.Icons.description_outlined,
+    material.Icons.dns_rounded: material.Icons.dns_outlined,
+    material.Icons.download_rounded: material.Icons.download_outlined,
+    material.Icons.http_rounded: material.Icons.http_outlined,
+    material.Icons.hub_rounded: material.Icons.hub_outlined,
+    material.Icons.info_rounded: material.Icons.info_outlined,
+    material.Icons.layers_rounded: material.Icons.layers_outlined,
+    material.Icons.list_rounded: material.Icons.list_outlined,
+    material.Icons.location_on_rounded: material.Icons.location_on_outlined,
+    material.Icons.monitor_rounded: material.Icons.monitor_outlined,
+    material.Icons.palette_rounded: material.Icons.palette_outlined,
+    material.Icons.schedule_rounded: material.Icons.schedule_outlined,
+    material.Icons.settings_rounded: material.Icons.settings_outlined,
+    material.Icons.task_alt_rounded: material.Icons.task_alt_outlined,
+    material.Icons.tune_rounded: material.Icons.tune_outlined,
+    material.Icons.verified_user_rounded: material.Icons.verified_user_outlined,
+    material.Icons.workspace_premium_rounded: material.Icons.workspace_premium_outlined,
+  };
+
   const SbrIconRow({
     super.key,
     required this.icon,
@@ -518,7 +540,8 @@ class SbrIconRow extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: SbrTokens.pageMargin),
       minHeight: 52,
       minVerticalPadding: 11,
-      leading: Container(
+      leading: sbrTheme.filledIcons ? Container(
+        key: ValueKey('filled-$label'),
         width: 30,
         height: 30,
         decoration: BoxDecoration(
@@ -527,6 +550,11 @@ class SbrIconRow extends StatelessWidget {
         ),
         child: Icon(icon,
             color: const Color(0xFFFFFFFF), size: SbrTokens.iconRow),
+      ) : SizedBox.square(
+        key: ValueKey('outline-$label'),
+        dimension: 30,
+        child: Icon(_outline[icon] ?? icon, size: 23,
+            color: SbrSemantic.resolve(tint, colors.brightness)),
       ),
       horizontalTitleGap: SbrTokens.space12,
       title: Text(label,

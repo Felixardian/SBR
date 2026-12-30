@@ -383,6 +383,32 @@ class _ThemePage extends StatelessWidget {
                       'standard': '标准',
                       'ultra': '极致',
                     }),
+                    Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 18,
+                        vertical: 12,
+                      ),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              '填充列表图标',
+                              style: const TextStyle(fontSize: 16),
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          SbrGlassControl.toggle(
+                            child: Switch(
+                              key: const ValueKey('filled-icons'),
+                              semanticLabel: '填充列表图标',
+                              value: sbrTheme.filledIcons,
+                              onChanged: (enabled) =>
+                                  save(context, {'filledIcons': enabled}),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
                   ],
                 ),
               ],

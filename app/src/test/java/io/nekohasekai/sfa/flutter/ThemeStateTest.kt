@@ -48,6 +48,7 @@ class ThemeStateTest {
             "bottomBar" to "fixed",
             "tabAnimation" to "fade",
             "glass" to "ultra",
+            "filledIcons" to false,
         )
         ThemeState.update(changes)
         ThemeState.load(preferences())

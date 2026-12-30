@@ -255,4 +255,23 @@ void main() {
       await h.finish(t);
     },
   );
+
+  testWidgets(
+    '09 prefix fill changes visible list glyphs after returning and restarting',
+    (t) async {
+      final h = await start(t);
+      await hit(t, 'filled-icons');
+      expect(h.theme['filledIcons'], isFalse);
+      await h.back(t);
+      expect(target('outline-主题'), findsOneWidget);
+      expect(target('filled-主题'), findsNothing);
+      await h.finish(t);
+      await start(t, host: h);
+      await hit(t, 'filled-icons');
+      expect(h.theme['filledIcons'], isTrue);
+      await h.back(t);
+      expect(target('filled-主题'), findsOneWidget);
+      await h.finish(t);
+    },
+  );
 }
