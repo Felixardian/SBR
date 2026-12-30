@@ -126,93 +126,105 @@ void main(List<String> args) {
   runApp(const SbrApp());
 }
 
-/// ColorStyle (vivid default) + accent seed, persisted host-side;
-/// theme page updates these and the app rebuilds seeded schemes.
+ColorScheme _scheme(Brightness brightness) {
+  final seed = sbrAccentSeeds[sbrTheme.accent];
+  final style = sbrTheme.style;
+  if (brightness == Brightness.dark)
+    return seededColorScheme(
+      seedColor: seed,
+      brightness: Brightness.dark,
+      style: style,
+    ).copyWith(
+      surface: const Color(0xFF000000),
+      surfaceBright: sbrCardColor(seed, style, Brightness.dark),
+      surfaceContainer: sbrCardColor(seed, style, Brightness.dark),
+      surfaceContainerHigh: const Color(0xFF262D33),
+      surfaceContainerHighest: const Color(0xFF30383F),
+    );
+  return seededColorScheme(
+    seedColor: seed,
+    brightness: Brightness.light,
+    style: style,
+  ).copyWith(
+    // Theme pale-tint cards (blue-mint light by default),
+    // lighter than the gradient; inset blocks one step
+    // deeper so card > block > inset reads on every page.
+    surfaceBright: sbrCardColor(seed, style, Brightness.light),
+    surfaceContainer: sbrInsetColor(seed, style, 0.84),
+    surfaceContainerHigh: sbrInsetColor(seed, style, 0.78),
+    surfaceContainerHighest: sbrInsetColor(seed, style, 0.70),
+    outline: sbrInsetColor(seed, style, 0.55),
+    outlineVariant: sbrInsetColor(seed, style, 0.72),
+  );
+}
 
 class SbrApp extends StatelessWidget {
   const SbrApp({super.key});
 
   @override
   Widget build(BuildContext context) {
-    // Reference palette (user 2026-12-24): light blue-to-mint
-    // gradient backdrop with a top-right glow (painted in main),
-    // translucent white glass cards, light blue/mint inner blocks,
-    // deep blue text. Dark stays pure black + deep-grey cards.
-    // Explicit schemes so seeded colours cannot drift surfaces.
     return ListenableBuilder(
       listenable: sbrTheme,
       builder: (context, _) {
-        final accent = sbrTheme.accent;
-        final style = sbrTheme.style;
-        final seed = sbrAccentSeeds[accent.clamp(0, 6)];
         return PrismApp(
-      title: 'Singbox R',
-      // Card surfaces adapted to the fixed blue-mint gradient
-      // (.35-.42 palette): near-white cards (88% white) so the
-      // gradient shows through as glass, light blue/mint inner
-      // blocks. Seeded primary/text colours stay for contrast.
-      theme: ThemeData(colorScheme: seededColorScheme(
-        seedColor: seed, brightness: Brightness.light, style: style,
-      ).copyWith(
-        // Theme pale-tint cards (blue-mint light by default),
-        // lighter than the gradient; inset blocks one step
-        // deeper so card > block > inset reads on every page.
-        surfaceBright: sbrCardColor(seed, style, Brightness.light),
-        surfaceContainer: sbrInsetColor(seed, style, 0.84),
-        surfaceContainerHigh: sbrInsetColor(seed, style, 0.78),
-        surfaceContainerHighest: sbrInsetColor(seed, style, 0.70),
-        outline: sbrInsetColor(seed, style, 0.55),
-        outlineVariant: sbrInsetColor(seed, style, 0.72),
-      )),
-      darkTheme: ThemeData(colorScheme: seededColorScheme(
-        seedColor: seed, brightness: Brightness.dark, style: style,
-      ).copyWith(
-        surface: const Color(0xFF000000),
-        surfaceBright: sbrCardColor(seed, style, Brightness.dark),
-        surfaceContainer: sbrCardColor(seed, style, Brightness.dark),
-        surfaceContainerHigh: const Color(0xFF262D33),
-        surfaceContainerHighest: const Color(0xFF30383F),
-      )),
-      // Only SbrGlassScene owns the shared panel capture.
-      liquidGlass: null,
-      // ignore: deprecated_member_use
-      localizationsDelegates: const [GlobalMaterialLocalizations.delegate, GlobalWidgetsLocalizations.delegate, GlobalCupertinoLocalizations.delegate, SbrUiLocalizations.delegate],
-      supportedLocales: const [Locale('zh', 'CN'), Locale('en', 'US')],
-      debugShowCheckedModeBanner: false,
-      builder: (context, child) {
-        final size = MediaQuery.sizeOf(context);
-        return ViewScope(
-          size: size,
-          isMobile: size.width < 600,
-          // PrismApp provides no Material/ScaffoldMessenger ancestor;
-          // material pages (rule sets, groups, nodes, editors) need
-          // both, otherwise they throw and render as a grey page.
-          child: material.Theme(
-            data: material.ThemeData(
-              snackBarTheme: const material.SnackBarThemeData(
-                behavior: material.SnackBarBehavior.floating,
-                backgroundColor: Color(0xFF2C2C2E),
-                contentTextStyle: TextStyle(color: Color(0xFFFFFFFF), fontSize: 15),
-                actionTextColor: Color(0xFF64D2FF),
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.all(Radius.circular(16)),
+          title: 'Singbox R',
+          themeMode: sbrTheme.mode,
+          theme: ThemeData(colorScheme: _scheme(Brightness.light)),
+          darkTheme: ThemeData(colorScheme: _scheme(Brightness.dark)),
+          // Only SbrGlassScene owns the shared panel capture.
+          liquidGlass: null,
+          // ignore: deprecated_member_use
+          localizationsDelegates: const [
+            GlobalMaterialLocalizations.delegate,
+            GlobalWidgetsLocalizations.delegate,
+            GlobalCupertinoLocalizations.delegate,
+            SbrUiLocalizations.delegate,
+          ],
+          supportedLocales: const [Locale('zh', 'CN'), Locale('en', 'US')],
+          debugShowCheckedModeBanner: false,
+          builder: (context, child) {
+            final size = MediaQuery.sizeOf(context);
+            return ViewScope(
+              size: size,
+              isMobile: size.width < 600,
+              // PrismApp provides no Material/ScaffoldMessenger ancestor;
+              // material pages (rule sets, groups, nodes, editors) need
+              // both, otherwise they throw and render as a grey page.
+              child: material.Theme(
+                data: material.ThemeData(
+                  brightness: context.colorScheme.brightness,
+                  colorSchemeSeed: context.colorScheme.primary,
+                  snackBarTheme: const material.SnackBarThemeData(
+                    behavior: material.SnackBarBehavior.floating,
+                    backgroundColor: Color(0xFF2C2C2E),
+                    contentTextStyle: TextStyle(
+                      color: Color(0xFFFFFFFF),
+                      fontSize: 15,
+                    ),
+                    actionTextColor: Color(0xFF64D2FF),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.all(Radius.circular(16)),
+                    ),
+                  ),
+                ),
+                child: material.ScaffoldMessenger(
+                  // Keep the transparent SnackBar host outside the sampled scene.
+                  child: material.Scaffold(
+                    backgroundColor: const Color(0x00000000),
+                    body: material.Material(
+                      type: material.MaterialType.transparency,
+                      child: SbrGlassScene(child: child!),
+                    ),
+                  ),
                 ),
               ),
-            ),
-            child: material.ScaffoldMessenger(
-              // Keep the transparent SnackBar host outside the sampled scene.
-              child: material.Scaffold(
-                backgroundColor: const Color(0x00000000),
-                body: material.Material(
-                  type: material.MaterialType.transparency,
-                  child: SbrGlassScene(child: child!),
-                ),
-              ),
-            ),
+            );
+          },
+          home: const BannerHost(
+            stacked: false,
+            topInset: 8,
+            child: SbrHomePage(),
           ),
-        );
-      },
-      home: const BannerHost(stacked: false, topInset: 8, child: SbrHomePage()),
         );
       },
     );

@@ -65,4 +65,28 @@ void main() {
     expect(find.text('主题'), findsOneWidget);
     await h.finish(t);
   });
+
+  testWidgets(
+    '02 system brightness follows platform and overrides survive restart',
+    (t) async {
+      final h = await start(t);
+      expect(target('mode-system'), findsOneWidget);
+      t.platformDispatcher.platformBrightnessTestValue = Brightness.dark;
+      addTearDown(t.platformDispatcher.clearPlatformBrightnessTestValue);
+      await t.pumpAndSettle();
+      expect(palette(t).brightness, Brightness.dark);
+      await hit(t, 'mode-light');
+      expect(palette(t).brightness, Brightness.light);
+      await hit(t, 'mode-dark');
+      expect(h.theme['themeMode'], 'dark');
+      expect(palette(t).brightness, Brightness.dark);
+      await h.finish(t);
+      t.platformDispatcher.platformBrightnessTestValue = Brightness.light;
+      await start(t, host: h);
+      expect(palette(t).brightness, Brightness.dark);
+      await hit(t, 'mode-system');
+      expect(palette(t).brightness, Brightness.light);
+      await h.finish(t);
+    },
+  );
 }

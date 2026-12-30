@@ -3,33 +3,47 @@ package io.nekohasekai.sfa.flutter
 import android.content.Context
 import android.content.SharedPreferences
 
-/** Persisted theme preferences shared between the Android host and Flutter UI. */
+/** Typed theme.snapshot / theme.update schema. Keep existing on-disk keys. */
 object ThemeState {
-    var accentIndex: Int = 0
-        private set
-    /** "vivid", "tinted", "soft", or "monochrome". */
-    var colorStyle: String = "vivid"
-        private set
+    private class Field(val key: String, val default: Any, val accepts: (Any?) -> Boolean)
+
+    private fun choice(key: String, first: String, vararg others: String) =
+        Field(key, first) { it is String && (it == first || it in others) }
+
+    private val fields = mapOf(
+        "accentIndex" to Field("accent", 0) { it is Int && it in 0..6 },
+        "colorStyle" to choice("color_style", "vivid", "tinted", "soft", "monochrome"),
+        "themeMode" to choice("theme_mode", "system", "light", "dark"),
+    )
 
     private var prefs: SharedPreferences? = null
 
-    fun load(context: Context) {
-        prefs = context.getSharedPreferences("sbr_theme", Context.MODE_PRIVATE)
-        accentIndex = (prefs?.getInt("accent", 0) ?: 0).coerceIn(0..6)
+    fun load(context: Context) = load(context.getSharedPreferences("sbr_theme", Context.MODE_PRIVATE))
 
-        colorStyle = prefs?.getString("color_style", "vivid")?.takeIf { it in setOf("vivid","tinted","soft","monochrome") } ?: "vivid"
+    internal fun load(source: SharedPreferences) {
+        prefs = source
     }
 
-    fun setAccent(index: Int) {
-        require(index in 0..6)
-        accentIndex = index
-        prefs?.edit()?.putInt("accent", index)?.apply()
+    internal fun snapshot(): Map<String, Any> {
+        val stored = prefs?.all.orEmpty()
+        return fields.mapValues { (_, field) ->
+            stored[field.key]?.takeIf(field.accepts) ?: field.default
+        }
     }
 
-    fun updateColorStyle(value: String) {
-        require(value in setOf("vivid", "tinted", "soft", "monochrome"))
-        colorStyle = value
-        prefs?.edit()?.putString("color_style", value)?.apply()
+    internal fun update(values: Map<String, Any?>) {
+        require(values.isNotEmpty()) { "Empty theme update" }
+        val editor = checkNotNull(prefs).edit()
+        values.forEach { (key, value) ->
+            val field = requireNotNull(fields[key]) { "Unknown theme setting" }
+            require(field.accepts(value)) { "Invalid theme value for $key" }
+            when (value) {
+                is String -> editor.putString(field.key, value)
+                is Int -> editor.putInt(field.key, value)
+                is Boolean -> editor.putBoolean(field.key, value)
+                else -> error("Invalid theme type")
+            }
+        }
+        editor.apply()
     }
 }
-

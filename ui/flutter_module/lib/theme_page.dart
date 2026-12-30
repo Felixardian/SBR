@@ -13,6 +13,108 @@ class _ThemePage extends StatelessWidget {
     }
   }
 
+  Widget _heading(String title) => Padding(
+    padding: const EdgeInsets.only(bottom: 14),
+    child: Text(
+      title,
+      style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
+    ),
+  );
+
+  Widget _modePhone(ThemeMode mode) {
+    final light = _Phone(_scheme(Brightness.light));
+    final dark = _Phone(_scheme(Brightness.dark));
+    return switch (mode) {
+      ThemeMode.light => light,
+      ThemeMode.dark => dark,
+      ThemeMode.system => Stack(
+        fit: StackFit.expand,
+        children: [
+          light,
+          ClipRect(clipper: const _RightHalf(), child: dark),
+        ],
+      ),
+    };
+  }
+
+  Widget _choice(
+    BuildContext context, {
+    required String id,
+    required String label,
+    required bool selected,
+    required Widget thumb,
+    required WireMap patch,
+  }) {
+    final c = context.colorScheme;
+    return Expanded(
+      child: Semantics(
+        button: true,
+        selected: selected,
+        child: GestureDetector(
+          key: ValueKey(id),
+          behavior: HitTestBehavior.opaque,
+          onTap: () => save(context, patch),
+          child: Column(
+            children: [
+              Container(
+                width: 72,
+                height: 99,
+                padding: const EdgeInsets.all(6),
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(19),
+                  color: selected ? c.primary.withValues(alpha: .09) : null,
+                  border: Border.all(
+                    width: 2,
+                    color: selected ? c.primary : const Color(0x00000000),
+                  ),
+                ),
+                child: Stack(
+                  fit: StackFit.expand,
+                  clipBehavior: Clip.none,
+                  children: [
+                    thumb,
+                    if (selected)
+                      Positioned(
+                        right: -5,
+                        bottom: -4,
+                        child: DecoratedBox(
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            color: c.primary,
+                            border: Border.all(
+                              color: c.surfaceBright,
+                              width: 2,
+                            ),
+                          ),
+                          child: Padding(
+                            padding: const EdgeInsets.all(2),
+                            child: Icon(
+                              material.Icons.check_rounded,
+                              color: c.onPrimary,
+                              size: 15,
+                            ),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 6),
+              Text(
+                label,
+                style: TextStyle(
+                  fontSize: 14,
+                  color: selected ? c.primary : c.onSurface,
+                  fontWeight: selected ? FontWeight.w600 : FontWeight.normal,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final colors = context.colorScheme;
@@ -26,6 +128,32 @@ class _ThemePage extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 _Summary(colors),
+                const SizedBox(height: 20),
+                SbrCard(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      _heading('主题模式'),
+                      Row(
+                        children: [
+                          for (final (mode, label) in [
+                            (ThemeMode.system, '自动'),
+                            (ThemeMode.light, '浅色'),
+                            (ThemeMode.dark, '深色'),
+                          ])
+                            _choice(
+                              context,
+                              id: 'mode-${mode.name}',
+                              label: label,
+                              selected: sbrTheme.mode == mode,
+                              thumb: _modePhone(mode),
+                              patch: {'themeMode': mode.name},
+                            ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
                 const SizedBox(height: 20),
                 SbrCard(
                   child: Wrap(
@@ -238,4 +366,13 @@ class _Sketch extends CustomPainter {
 
   @override
   bool shouldRepaint(_Sketch old) => old.c != c;
+}
+
+class _RightHalf extends CustomClipper<Rect> {
+  const _RightHalf();
+  @override
+  Rect getClip(Size size) =>
+      Rect.fromLTWH(size.width / 2, 0, size.width / 2, size.height);
+  @override
+  bool shouldReclip(_RightHalf oldClipper) => false;
 }

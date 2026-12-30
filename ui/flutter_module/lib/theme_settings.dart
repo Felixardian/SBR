@@ -17,13 +17,19 @@ class ThemeSettings extends ChangeNotifier {
   WireMap _saved = {};
   final _pending = <WireMap>[];
   int _generation = 0;
-  Future<void> _tail = Future.value();
+  Future<void>? _tail;
   Object? _read(String key) {
     for (final patch in _pending.reversed) {
       if (patch.containsKey(key)) return patch[key];
     }
     return _saved[key];
   }
+
+  prism.ThemeMode get mode => switch (_read('themeMode')) {
+    'dark' => prism.ThemeMode.dark,
+    'light' => prism.ThemeMode.light,
+    _ => prism.ThemeMode.system,
+  };
 
   int get accent => switch (_read('accentIndex')) {
     int n when n >= 0 && n <= 6 => n,
@@ -58,7 +64,7 @@ class ThemeSettings extends ChangeNotifier {
   Future<bool> save(SbrBridgeClient bridge, WireMap patch) {
     _pending.add(patch);
     notifyListeners();
-    final result = _tail.then((_) async {
+    final result = (_tail ?? Future<void>.value()).then((_) async {
       try {
         await bridge.updateThemeSettings(patch);
         _generation++;
@@ -68,6 +74,7 @@ class ThemeSettings extends ChangeNotifier {
         return false;
       } finally {
         _pending.remove(patch);
+        if (_pending.isEmpty) _tail = null;
         notifyListeners();
       }
     });
