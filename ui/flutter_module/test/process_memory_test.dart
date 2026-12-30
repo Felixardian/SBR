@@ -13,6 +13,13 @@ void main() {
       expect(find.text('46.0 MB'), findsOneWidget);
       await host.open(tester, '内存信息');
       expect(find.text('界面进程 PSS'), findsOneWidget);
+      final curve = tester
+          .widgetList<CustomPaint>(find.byType(CustomPaint))
+          .singleWhere(
+            (paint) =>
+                paint.painter.runtimeType.toString() == '_MemoryCurvePainter',
+          );
+      expect((curve.painter as dynamic).samples, everyElement(46 << 20));
       expect(find.text('46.0 MB', findRichText: true), findsWidgets);
       expect(find.text('服务进程 · :core'), findsOneWidget);
       expect(find.text('31.0 MB'), findsOneWidget);
