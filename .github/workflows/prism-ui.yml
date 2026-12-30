@@ -6,25 +6,12 @@ on:
     paths:
       - "ui/flutter_module/**"
       - "ui/android_add_to_app_smoke/**"
-      - "gradle/wrapper/gradle-wrapper.properties"
+      - "app/**"
+      - "gradle/**"
       - "settings.gradle.kts"
-      - "app/build.gradle.kts"
-      - "app/src/test/java/io/nekohasekai/sfa/flutter/**"
-      - "app/src/main/java/io/nekohasekai/sfa/flutter/**"
-      - "app/src/main/java/io/nekohasekai/sfa/**"
-      - "app/src/main/java/io/nekohasekai/sfa/bg/**"
-      - "app/src/main/aidl/**"
-      - "app/src/main/java/io/nekohasekai/libbox/**"
-      - "app/src/main/java/com/sbr/box/**"
-      - "app/src/main/AndroidManifest.xml"
-      - "app/src/main/java/io/nekohasekai/sfa/ui/**"
-      - "app/src/main/java/io/nekohasekai/sfa/compose/**"
-      - "app/src/main/java/io/nekohasekai/sfa/backend/log/**"
-      - "app/src/main/java/io/nekohasekai/sfa/backend/connections/**"
-      - "app/src/test/java/io/nekohasekai/sfa/compose/**"
-      - "app/src/test/java/io/nekohasekai/sfa/backend/log/**"
-      - "app/src/test/java/io/nekohasekai/sfa/backend/connections/**"
+      - "build.gradle.kts"
       - "gradle.properties"
+      - "version.properties"
       - ".github/workflows/prism-ui.yml"
       - ".github/actions/build-rust-core/**"
   pull_request:
@@ -32,26 +19,14 @@ on:
     paths:
       - "ui/flutter_module/**"
       - "ui/android_add_to_app_smoke/**"
-      - "gradle/wrapper/gradle-wrapper.properties"
+      - "app/**"
+      - "gradle/**"
       - "settings.gradle.kts"
-      - "app/build.gradle.kts"
-      - "app/src/test/java/io/nekohasekai/sfa/flutter/**"
-      - "app/src/main/java/io/nekohasekai/sfa/flutter/**"
-      - "app/src/main/java/io/nekohasekai/sfa/**"
-      - "app/src/main/java/io/nekohasekai/sfa/bg/**"
-      - "app/src/main/aidl/**"
-      - "app/src/main/java/io/nekohasekai/libbox/**"
-      - "app/src/main/java/com/sbr/box/**"
-      - "app/src/main/AndroidManifest.xml"
-      - "app/src/main/java/io/nekohasekai/sfa/ui/**"
-      - "app/src/main/java/io/nekohasekai/sfa/compose/**"
-      - "app/src/main/java/io/nekohasekai/sfa/backend/log/**"
-      - "app/src/main/java/io/nekohasekai/sfa/backend/connections/**"
-      - "app/src/test/java/io/nekohasekai/sfa/compose/**"
-      - "app/src/test/java/io/nekohasekai/sfa/backend/log/**"
-      - "app/src/test/java/io/nekohasekai/sfa/backend/connections/**"
+      - "build.gradle.kts"
       - "gradle.properties"
+      - "version.properties"
       - ".github/workflows/prism-ui.yml"
+      - ".github/actions/build-rust-core/**"
   workflow_dispatch:
 
 permissions:
@@ -100,7 +75,18 @@ jobs:
       - uses: actions/checkout@v5
         with:
           persist-credentials: false
+          fetch-depth: 2
+      - name: Check kernel pin changed
+        id: pin
+        run: |
+          if git diff --name-only HEAD^ HEAD | grep -qE '^(\.github/actions/build-rust-core/|version\.properties$)'; then
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            echo "Kernel pin unchanged, skipping kernel build."
+          fi
       - name: Build pinned netlab-core for Android arm64
+        if: steps.pin.outputs.changed == 'true' 
         uses: ./.github/actions/build-rust-core
         with:
           token: ${{ secrets.SING_BOX_RUST_TOKEN }}
@@ -163,6 +149,7 @@ jobs:
             -Pkotlin.compiler.execution.strategy=in-process
 
       - name: Upload SBR debug APK
+        if: github.event_name == 'workflow_dispatch'
         uses: actions/upload-artifact@v4
         with:
           name: SBR-other-debug-arm64
