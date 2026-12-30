@@ -4,6 +4,11 @@ import io.nekohasekai.sfa.backend.model.Connection
 
 /** Immutable snapshots let a conflated UI consumer compare against its last delivery. */
 internal class ConnectionStore {
+    private companion object {
+        const val HISTORY_LIMIT = 2_000
+        const val HISTORY_TTL_MS = 300_000L
+    }
+
     enum class Type { NEW, UPDATE, CLOSED }
     data class Event(
         val type: Type,
@@ -43,8 +48,31 @@ internal class ConnectionStore {
                 mutable()[event.id] = next
             }
         }
-        val expired = current().filterValues { it.closedAt?.let { closed -> now - closed > 300_000 } == true }.keys
-        if (expired.isNotEmpty()) mutable().keys.removeAll(expired)
+        // Active rows are the basis for future deltas, never eviction candidates.
+        // Do not copy the snapshot or sort on ordinary unchanged polls.
+        val rows = current()
+        var closedCount = 0
+        var expired: MutableList<String>? = null
+        for ((id, row) in rows) {
+            val at = row.closedAt ?: continue
+            if (now - at > HISTORY_TTL_MS) {
+                (expired ?: mutableListOf<String>().also { expired = it }).add(id)
+            } else {
+                closedCount++
+            }
+        }
+        expired?.let { ids ->
+            val target = mutable()
+            ids.forEach { target.remove(it) }
+        }
+        if (closedCount > HISTORY_LIMIT) {
+            val target = mutable()
+            // Stable sort breaks ties by insertion order even on out-of-order resets.
+            target.entries.filter { it.value.closedAt != null }
+                .sortedBy { it.value.closedAt }
+                .take(closedCount - HISTORY_LIMIT)
+                .forEach { target.remove(it.key) }
+        }
         return (changed ?: snapshot).also { snapshot = it }
     }
 }
