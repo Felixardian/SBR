@@ -78,7 +78,7 @@ class _ProviderManagementPageState extends State<ProviderManagementPage> {
     );
     final tag = TextEditingController(text: provider?.tag ?? '');
     final interval = TextEditingController(
-      text: (provider?.interval ?? 360).toString(),
+      text: (provider?.interval ?? 1440).toString(),
     );
     final selectedGroups = (provider?.groups ?? const <String>[]).toSet();
     final availableGroups =
@@ -92,7 +92,6 @@ class _ProviderManagementPageState extends State<ProviderManagementPage> {
         '  ',
       ).convert(provider?.options ?? const {}),
     );
-    var auto = provider?.autoUpdate ?? true;
     String? dialogError;
     final values = await showFullScreenEditor<Map<String, Object?>>(
       context: context,
@@ -143,14 +142,9 @@ class _ProviderManagementPageState extends State<ProviderManagementPage> {
                         if (selectedType == 'remote' && !unknownType) ...[
                           EditorTextRow(label: '订阅 URL', controller: url),
                           EditorTextRow(
-                            label: '更新间隔（分钟，至少 15）',
+                            label: '更新间隔（分钟，至少 60）',
                             controller: interval,
                             keyboardType: TextInputType.number,
-                          ),
-                          EditorSwitchRow(
-                            title: '自动更新',
-                            value: auto,
-                            onChanged: (v) => update(() => auto = v),
                           ),
                         ],
                         if (selectedType == 'local' && !unknownType)
@@ -215,9 +209,9 @@ class _ProviderManagementPageState extends State<ProviderManagementPage> {
                     if (parsed is! Map<String, dynamic>) {
                       throw const FormatException('高级选项必须是 JSON 对象');
                     }
-                    final mins = int.tryParse(interval.text) ?? 360;
-                    if (selectedType == 'remote' && editable && mins < 15) {
-                      throw const FormatException('更新间隔至少 15 分钟');
+                    final mins = int.tryParse(interval.text.trim()) ?? 1440;
+                    if (selectedType == 'remote' && editable && mins < 60) {
+                      throw const FormatException('更新间隔至少 60 分钟');
                     }
                     if (tag.text.trim().isEmpty) {
                       throw const FormatException('Tag 不能为空');
@@ -243,7 +237,7 @@ class _ProviderManagementPageState extends State<ProviderManagementPage> {
                       'path': path.text.trim(),
                       'tag': tag.text.trim(),
                       'interval': mins,
-                      'autoUpdate': auto,
+                      'autoUpdate': selectedType == 'remote',
                       'type': selectedType,
                       'groups': selectedGroups.toList(),
                       'options': optionMap,
@@ -278,19 +272,12 @@ class _ProviderManagementPageState extends State<ProviderManagementPage> {
         final outbounds = root['outbounds'];
         if (outbounds is List) {
           for (final item in outbounds) {
-            if (item is! Map || item['use_all_providers'] == true) continue;
-            final refs = item['providers'] is List
-                ? (item['providers'] as List)
-                      .whereType<String>()
-                      .where((v) => v != provider.tag)
-                      .toList()
-                : <String>[];
-            if (selectedGroups.contains(item['tag'])) refs.add(provider.tag);
-            if (refs.isEmpty) {
-              item.remove('providers');
-            } else {
-              item['providers'] = refs;
-            }
+              if (item is! Map || item['use_all_providers'] == true ||
+                  !selectedGroups.contains(item['tag'])) continue;
+              final refs = List<Object?>.from(item['providers'] as List? ?? const []);
+              if (!refs.contains(provider.tag)) {
+                item['providers'] = [...refs, provider.tag];
+              }
           }
         }
         await widget.bridge.saveProfileContent(
