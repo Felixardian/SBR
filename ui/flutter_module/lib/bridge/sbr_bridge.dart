@@ -1169,6 +1169,8 @@ class SbrBridgeClient {
     await _methods.invokeMethod<bool>('logs.clear');
   }
 
+  Future<int?> getTodayBytes() => _methods.invokeMethod<int>('traffic.todayBytes');
+
   Future<SbrTrafficSnapshot> getTrafficSnapshot(String period) async {
     if (!const {'today', 'week', 'month'}.contains(period)) {
       throw ArgumentError.value(period, 'period');

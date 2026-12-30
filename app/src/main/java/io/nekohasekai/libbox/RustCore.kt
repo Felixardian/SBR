@@ -11,7 +11,9 @@ import java.net.InetAddress
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.CopyOnWriteArrayList
-import java.util.concurrent.Executors
+import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
 
 /**
  * Process-wide bridge between the libbox-shaped shim and the Rust
@@ -31,21 +33,22 @@ import java.util.concurrent.Executors
  */
 internal object RustCore {
     private const val TAG = "RustCore"
-    private const val LOG_LIMIT = 3000
+    private val logRevision = java.util.concurrent.atomic.AtomicLong()
 
     @Volatile
     var activeServer: CommandServer? = null
 
-    /** Log lines retained for late Log subscribers (libbox replays). */
-    private val logBuffer = ArrayDeque<LogEntry>()
-    private val logLock = Any()
-
-    val pushExecutor = Executors.newSingleThreadExecutor { runnable ->
-        Thread(runnable, "rust-core-push").apply { isDaemon = true }
-    }
+    // The default-interface publisher is the only producer. Superseded
+    // generations are stale, so retain the newest work during native stalls.
+    val pushExecutor = ThreadPoolExecutor(
+        1, 1, 0L, TimeUnit.MILLISECONDS, ArrayBlockingQueue(8),
+        java.util.concurrent.ThreadFactory { task ->
+            Thread(task, "rust-core-push").apply { isDaemon = true }
+        },
+        ThreadPoolExecutor.DiscardOldestPolicy(),
+    )
 
     internal interface Subscriber {
-        fun onLog(entry: LogEntry) {}
         fun onClashMode(mode: String) {}
         fun onSelect(group: String, member: String) {}
         fun onLogsCleared() {}
@@ -62,19 +65,17 @@ internal object RustCore {
         subscribers.remove(subscriber)
     }
 
-    fun bufferedLogs(): List<LogEntry> = synchronized(logLock) { logBuffer.toList() }
-
+    // Callback threads must never call back into the kernel. Only signal a change.
     internal fun dispatchLog(level: Int, message: String) {
-        // Mirror to logcat: if the log page is blank on device, this
-        // distinguishes "kernel never logged" from "UI never showed".
         Log.i(TAG, "[$level] $message")
-        val entry = LogEntry(level, message)
-        synchronized(logLock) {
-            logBuffer.addLast(entry)
-            while (logBuffer.size > LOG_LIMIT) logBuffer.removeFirst()
-        }
-        for (subscriber in subscribers) {
-            runCatching { subscriber.onLog(entry) }
+        logRevision.incrementAndGet()
+    }
+
+    fun readLogs(server: CommandServer, since: Long): JSONObject {
+        val handle = server.requireRunningHandle()
+        val version = logRevision.get()
+        return LogTail.snapshot(version, since, server.logLevel) {
+            SingBoxNative.nativeLogs(handle)
         }
     }
 
@@ -87,7 +88,7 @@ internal object RustCore {
     }
 
     internal fun dispatchLogsCleared() {
-        synchronized(logLock) { logBuffer.clear() }
+        logRevision.incrementAndGet()
         for (subscriber in subscribers) runCatching { subscriber.onLogsCleared() }
     }
 

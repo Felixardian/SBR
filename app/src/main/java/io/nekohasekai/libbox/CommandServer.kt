@@ -7,7 +7,6 @@ import com.sbr.box.core.parseKernelGeneration
 import io.nekohasekai.sfa.bg.DefaultNetworkMonitor
 import org.json.JSONArray
 import org.json.JSONObject
-import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.ScheduledThreadPoolExecutor
 import java.util.concurrent.TimeUnit
@@ -125,9 +124,10 @@ class CommandServer(
     private var lastSentInterface: SentDefaultInterface? = null
     @Volatile
     private var lastAppliedSequence: Long = 0
-    private val interfaceRetryExecutor = Executors.newSingleThreadScheduledExecutor { runnable ->
+    private val interfaceRetryExecutor = java.util.concurrent.ScheduledThreadPoolExecutor(1) { runnable ->
         Thread(runnable, "rust-core-interface-retry").apply { isDaemon = true }
-    }
+    }.apply { removeOnCancelPolicy = true }
+    private var pendingRetry: java.util.concurrent.ScheduledFuture<*>? = null
 
     private data class InterfacePush(
         val handle: Long,
@@ -250,15 +250,21 @@ class CommandServer(
             }
             Log.w(TAG, "updateDefaultInterface failed, retry ${attempt + 1} in ${retryDelay}ms", error)
             runCatching {
-                interfaceRetryExecutor.schedule(
-                    {
-                        RustCore.pushExecutor.execute {
-                            attemptInterfacePush(push, generation, attempt + 1)
-                        }
-                    },
-                    retryDelay,
-                    TimeUnit.MILLISECONDS,
-                )
+                synchronized(interfaceRetryExecutor) {
+                    if (generation != interfaceGeneration.get()) return@runCatching
+                    pendingRetry?.cancel(false)
+                    pendingRetry = interfaceRetryExecutor.schedule(
+                        {
+                            if (generation == interfaceGeneration.get()) {
+                                RustCore.pushExecutor.execute {
+                                    attemptInterfacePush(push, generation, attempt + 1)
+                                }
+                            }
+                        },
+                        retryDelay,
+                        TimeUnit.MILLISECONDS,
+                    )
+                }
             }.onFailure { Log.w(TAG, "interface push retry scheduling failed", it) }
         }
     }

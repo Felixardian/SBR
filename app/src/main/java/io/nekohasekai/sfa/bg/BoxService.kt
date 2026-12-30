@@ -86,6 +86,7 @@ class BoxService(private val service: Service, private val platformInterface: Pl
         // leaves the service honestly in Stopping/Starting, and
         // an explicit stop cancels a queued start.
         private val lifecycleLock = Any()
+        private const val MAX_RELOADS = 8
         private val lifecycleQueue = SerialLifecycleQueue { error ->
             Log.e(TAG, "Lifecycle body failed", error)
         }
@@ -486,7 +487,7 @@ class BoxService(private val service: Service, private val platformInterface: Pl
     // Always-on traffic accounting for the running core; see TrafficLedger.kt.
     private val trafficRecorder = TrafficRecorder(service)
     private val idleModeScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private val idleModeUpdates = Channel<Boolean>(Channel.UNLIMITED)
+    private val idleModeUpdates = Channel<Boolean>(Channel.CONFLATED)
 
     init {
         hostedInThisProcess = true
@@ -700,8 +701,9 @@ class BoxService(private val service: Service, private val platformInterface: Pl
         check(generation > 0L && !isGenerationCancelled(generation) &&
             (snapshot.status == Status.Started || snapshot.status == Status.Starting)
         ) { "Wait for the local service to finish starting or stopping" }
-        profileApplications.incrementAndGet()
+        val applications = profileApplications.incrementAndGet()
         try {
+            check(applications <= MAX_RELOADS) { "Service reload queue is full" }
             if (lifecycleQueue.isExecutingOnCurrentThread) {
                 reloadProfile(generation)
             } else {

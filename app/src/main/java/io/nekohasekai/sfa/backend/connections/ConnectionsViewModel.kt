@@ -92,6 +92,7 @@ class ConnectionsViewModel :
 
     fun setVisible(visible: Boolean) {
         _visibleCount.value = (_visibleCount.value + if (visible) 1 else -1).coerceAtLeast(0)
+        if (_visibleCount.value == 0) clearConnections()
     }
 
     override fun onCleared() {
@@ -129,6 +130,7 @@ class ConnectionsViewModel :
     // CommandClient invokes this on the native stream thread. Apply before returning
     // so batches and disconnects cannot overtake queued conversion jobs.
     override fun writeConnectionEvents(events: ConnectionEvents) = synchronized(connectionsLock) {
+        if (_visibleCount.value == 0) return@synchronized
         val iterator = events.iterator()
         val updates = sequence {
             while (iterator.hasNext()) {

@@ -414,10 +414,20 @@ internal class TrafficStore(context: Context) :
         db.rawQuery("PRAGMA busy_timeout = 5000", null).use { it.moveToFirst() }
     }
 
+    private var lastPrunedDay = -1
+
     fun write(deltas: List<TrafficDelta>) {
         if (deltas.isEmpty()) return
         val db = writableDatabase
         synchronized(writeLock) {
+            val today = TrafficMeta.dayHour(System.currentTimeMillis()).first
+            if (today != lastPrunedDay) {
+                val now = Calendar.getInstance()
+                prune(TrafficMeta.retentionCutoff(
+                    now.get(Calendar.YEAR), now.get(Calendar.MONTH) + 1, now.get(Calendar.DAY_OF_MONTH),
+                ))
+                lastPrunedDay = today
+            }
             db.beginTransaction()
             try {
                 // minSdk 24 predates UPSERT syntax, so update-then-insert.
@@ -429,8 +439,18 @@ internal class TrafficStore(context: Context) :
                     "INSERT OR IGNORE INTO traffic (day, hour, host, outbound, iface, direct, app, up, down, requests) " +
                         "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 )
+                // Limit newly created detail rows per hour. Older databases are
+                // never truncated. Fold overflow by hour and direction, not by host.
+                val counts = mutableMapOf<Pair<Int, Int>, Int>()
                 for (delta in deltas) {
-                    val key = delta.key
+                    val bucket = delta.key.day to delta.key.hour
+                    val count = counts.getOrPut(bucket) {
+                        db.rawQuery(
+                            "SELECT COUNT(*) FROM traffic WHERE day = ? AND hour = ?",
+                            arrayOf(bucket.first.toString(), bucket.second.toString()),
+                        ).use { it.moveToFirst(); it.getInt(0) }
+                    }
+                    val key = if (count >= 4096) delta.key.summary() else delta.key
                     update.bindLong(1, delta.up)
                     update.bindLong(2, delta.down)
                     update.bindLong(3, delta.requests.toLong())
@@ -452,7 +472,7 @@ internal class TrafficStore(context: Context) :
                         insert.bindLong(8, delta.up)
                         insert.bindLong(9, delta.down)
                         insert.bindLong(10, delta.requests.toLong())
-                        insert.executeInsert()
+                        if (insert.executeInsert() != -1L) counts[bucket] = count + 1
                     }
                 }
                 db.setTransactionSuccessful()
@@ -623,7 +643,8 @@ internal class TrafficRecorder(context: Context) : CommandClient.Handler {
     )
     private val aggregator = TrafficAggregator()
     private val lock = Any()
-    private val pending = LinkedHashMap<TrafficKey, TrafficDelta>()
+    private val pending = PendingTraffic()
+    private val flushing = java.util.concurrent.atomic.AtomicBoolean()
 
     @Volatile private var running = false
     @Volatile private var lastIface = "unknown"
@@ -728,19 +749,25 @@ internal class TrafficRecorder(context: Context) : CommandClient.Handler {
         synchronized(lock) {
             val deltas = aggregator.apply(events.reset, updates, day, hour, iface)
             for (delta in deltas) {
-                pending[delta.key] = pending[delta.key]?.plus(delta) ?: delta
+                pending.merge(delta)
             }
-            shouldFlush = pending.size >= FLUSH_KEY_THRESHOLD || (!running && pending.isNotEmpty())
+            shouldFlush = pending.size >= FLUSH_KEY_THRESHOLD || (!running && pending.size != 0)
         }
-        if (shouldFlush) scope.launch { flush() }
+        if (shouldFlush && flushing.compareAndSet(false, true)) {
+            scope.launch {
+                try {
+                    flush()
+                } finally {
+                    flushing.set(false)
+                }
+            }
+        }
     }
 
     private fun flush() {
         val batch = synchronized(lock) {
-            if (pending.isEmpty()) return
-            val drained = pending.values.toList()
-            pending.clear()
-            drained
+            if (pending.size == 0) return
+            pending.drain()
         }
         runCatching { store.write(batch) }
             .onFailure { error ->
@@ -749,7 +776,7 @@ internal class TrafficRecorder(context: Context) : CommandClient.Handler {
                 // the next flush (or stop) retries it.
                 synchronized(lock) {
                     for (delta in batch) {
-                        pending[delta.key] = pending[delta.key]?.plus(delta) ?: delta
+                        pending.merge(delta)
                     }
                 }
             }

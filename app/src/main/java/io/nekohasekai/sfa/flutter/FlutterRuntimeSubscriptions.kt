@@ -27,8 +27,8 @@ internal class FlutterRuntimeSubscriptions(
     private var groupsJob: Job? = null
     private var connectionsJob: Job? = null
     private var logsJob: Job? = null
-    private var connectionsVisible = false
-    private var logsVisible = false
+    @Volatile private var connectionsVisible = false
+    @Volatile private var logsVisible = false
 
     fun onListen() {
         statusJob?.cancel()
@@ -81,6 +81,7 @@ internal class FlutterRuntimeSubscriptions(
     }
 
     fun startConnections() {
+        if (connectionsVisible && connectionsJob?.isActive == true) return
         connectionsViewModel.updateServiceStatus(host.serviceStatus.value)
         if (!connectionsVisible) {
             connectionsVisible = true
@@ -89,6 +90,7 @@ internal class FlutterRuntimeSubscriptions(
         connectionsJob?.cancel()
         connectionsJob = scope.launch {
             connectionsViewModel.uiState.collect { state ->
+                if (!connectionsVisible) return@collect
                 emitEvent(
                     "connections.snapshot",
                     FlutterWireFormat.connectionsToWire(state.allConnections, state.isLoading),
@@ -107,11 +109,13 @@ internal class FlutterRuntimeSubscriptions(
     }
 
     fun connectionsSnapshot(): Map<String, Any?> {
+        if (!connectionsVisible) return FlutterWireFormat.connectionsToWire(emptyMap(), false)
         val state = connectionsViewModel.uiState.value
         return FlutterWireFormat.connectionsToWire(state.allConnections, state.isLoading)
     }
 
     fun startLogs() {
+        if (logsVisible && logsJob?.isActive == true) return
         logViewModel.updateServiceStatus(host.serviceStatus.value)
         if (!logsVisible) {
             logsVisible = true
@@ -120,6 +124,7 @@ internal class FlutterRuntimeSubscriptions(
         logsJob?.cancel()
         logsJob = scope.launch {
             logViewModel.uiState.collect { state ->
+                if (!logsVisible) return@collect
                 emitEvent(
                     "logs.snapshot",
                     FlutterWireFormat.logsToWire(state.logs, state.defaultLogLevel?.label),
@@ -138,11 +143,12 @@ internal class FlutterRuntimeSubscriptions(
     }
 
     fun logsSnapshot(): Map<String, Any?> {
+        if (!logsVisible) return FlutterWireFormat.logsToWire(emptyList(), null)
         val state = logViewModel.uiState.value
         val wire = FlutterWireFormat.logsToWire(state.logs, state.defaultLogLevel?.label)
         @Suppress("UNCHECKED_CAST")
         val kernel = wire["logs"] as List<Map<String, Any?>>
-        return wire + ("logs" to (ClientLog.entries() + kernel))
+        return wire + ("logs" to (ClientLog.entries() + kernel).takeLast(io.nekohasekai.libbox.LOG_WINDOW))
     }
 
     fun clearLogs() {

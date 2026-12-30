@@ -82,7 +82,7 @@ open class CommandClient(
 
         fun clearLogs() {}
 
-        fun appendLogs(message: List<LogEntry>) {}
+        fun replaceLogs(message: List<LogEntry>) {}
 
         fun updateGroups(newGroups: MutableList<OutboundGroup>) {}
 
@@ -305,7 +305,7 @@ open class CommandClient(
                 return
             }
             val logs = messageList.toList()
-            getAllHandlers().forEach { it.appendLogs(logs) }
+            getAllHandlers().forEach { it.replaceLogs(logs) }
         }
 
         override fun writeStatus(message: StatusMessage) {

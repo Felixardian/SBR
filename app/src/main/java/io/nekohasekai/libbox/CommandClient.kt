@@ -17,7 +17,7 @@ import java.util.concurrent.locks.ReentrantLock
  * - Streaming client (handler + options): subscribes to the
  *   in-process Rust service. Status/groups/outbounds/connections
  *   are snapshot-polled once a second (the kernel exposes pull
- *   snapshots, not streams); logs/clash-mode/select arrive as
+ *   snapshots, not streams); logs are pulled on change, clash-mode/select arrive as
  *   pushes. Connection events are diffed from successive
  *   connection snapshots.
  * - Standalone client (no handler): one-shot operations against
@@ -71,6 +71,7 @@ class CommandClient internal constructor(
         val executor: ScheduledExecutorService,
     ) {
         val groupsCoalescer = PollCoalescer()
+        var logVersion = -1L
     }
 
     @Volatile
@@ -99,25 +100,6 @@ class CommandClient internal constructor(
                 )
             } else if (gate.isConnected(active.generation)) {
                 when (event.optString("type")) {
-                    "logBatch" -> if (wants(Libbox.CommandLog)) {
-                        val entries = event.optJSONArray("entries") ?: JSONArray()
-                        val logs = buildList {
-                            val missed = event.optLong("dropped")
-                            if (missed > 0L) add(LogEntry(3, "IPC skipped $missed log entries"))
-                            for (i in 0 until entries.length()) {
-                                val entry = entries.optJSONObject(i) ?: continue
-                                add(LogEntry(entry.optInt("level"), entry.optString("message")))
-                            }
-                        }
-                        if (gate.isConnected(active.generation)) handler?.writeLogs(logIterator(logs))
-                    }
-                    "log" -> if (wants(Libbox.CommandLog)) {
-                        handler?.writeLogs(
-                            logIterator(
-                                listOf(LogEntry(event.optInt("level"), event.optString("message"))),
-                            ),
-                        )
-                    }
                     "clashMode" -> if (wants(Libbox.CommandClashMode)) {
                         handler?.updateClashMode(event.optString("mode"))
                     }
@@ -136,12 +118,6 @@ class CommandClient internal constructor(
     private var lastOutboundsJson: String? = null
 
     private val subscriber = object : RustCore.Subscriber {
-        override fun onLog(entry: LogEntry) {
-            val active = currentSession() ?: return
-            if (!gate.isConnected(active.generation) || !wants(Libbox.CommandLog)) return
-            handler?.writeLogs(logIterator(listOf(entry)))
-        }
-
         override fun onClashMode(mode: String) {
             val active = currentSession() ?: return
             if (!gate.isConnected(active.generation) || !wants(Libbox.CommandClashMode)) return
@@ -299,35 +275,6 @@ class CommandClient internal constructor(
             // Each step re-checks the generation: a disconnect
             // or reconnect mid-setup stops this connect from
             // emitting into the handler.
-            if (wants(Libbox.CommandLog)) {
-                if (ipcMode) {
-                    runCatching {
-                        val init = CoreIpcClient.executeObject("logInit")
-                        if (!gate.isCurrent(generation)) return@runCatching
-                        handler?.setDefaultLogLevel(init.optInt("level"))
-                        val logs = init.optJSONArray("logs") ?: JSONArray()
-                        val buffered = (0 until logs.length()).map { index ->
-                            val item = logs.getJSONObject(index)
-                            LogEntry(item.optInt("level"), item.optString("message"))
-                        }
-                        if (buffered.isNotEmpty() && gate.isCurrent(generation)) {
-                            handler?.writeLogs(logIterator(buffered))
-                        }
-                    }.onFailure { Log.w(TAG, "logInit failed", it) }
-                } else {
-                    val current = RustCore.activeServer
-                    if (current == null || !current.running) {
-                        disconnectInternal(true, "service stopped", generation)
-                        return
-                    }
-                    handler?.setDefaultLogLevel(current.logLevel)
-                    val buffered = RustCore.bufferedLogs()
-                    if (buffered.isNotEmpty() && gate.isCurrent(generation)) {
-                        handler?.writeLogs(logIterator(buffered))
-                    }
-                }
-            }
-            if (!gate.isCurrent(generation)) return
             if (wants(Libbox.CommandClashMode)) {
                 runCatching {
                     val root = if (ipcMode) {
@@ -416,6 +363,7 @@ class CommandClient internal constructor(
         pollLock.lock()
         try {
             if (!gate.isCurrent(active.generation)) return
+            if (wants(Libbox.CommandLog)) pollLogs(active)
             if (active.ipcMode) {
                 try {
                     if (wants(Libbox.CommandStatus)) pollStatusIpc(active)
@@ -461,6 +409,29 @@ class CommandClient internal constructor(
                 expectedGen = active.generation,
             )
         }
+    }
+
+    private fun pollLogs(active: Session) {
+        // Only the visible log client asks. A quiet tick returns just a revision.
+        runCatching {
+            val reply = if (active.ipcMode) {
+                CoreIpcClient.executeObject("logInit", JSONObject().put("since", active.logVersion))
+            } else {
+                RustCore.readLogs(RustCore.requireServer(), active.logVersion)
+            }
+            val rows = reply.optJSONArray("logs") ?: return
+            val window = List(rows.length()) { i ->
+                val row = rows.getJSONObject(i)
+                LogEntry(row.getInt("level"), row.getString("message")).apply {
+                    receivedAt = row.optLong("receivedAt")
+                }
+            }
+            if (!gate.isConnected(active.generation)) return
+            handler?.setDefaultLogLevel(reply.getInt("level"))
+            if (!gate.isConnected(active.generation)) return
+            handler?.writeLogs(logIterator(window))
+            active.logVersion = reply.getLong("version")
+        }.onFailure { Log.w(TAG, "log tail unavailable", it) }
     }
 
     private fun pollStatusIpc(active: Session) {

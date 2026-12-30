@@ -4,6 +4,7 @@ import android.content.Context
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import io.nekohasekai.sfa.backend.dashboard.groups.GroupsViewModel
+import io.nekohasekai.sfa.bg.TrafficMeta
 import io.nekohasekai.sfa.bg.TrafficGroup
 import io.nekohasekai.sfa.bg.TrafficStore
 import kotlinx.coroutines.CoroutineScope
@@ -60,6 +61,24 @@ internal class FlutterDashboardBridge(
                         result.error("exit_info_failed", error.message ?: "Unable to query exit IP", null)
                     }
                 }
+        }
+    }
+
+    // Do not rebuild the daily rankings, chart and app list for a one-line tile.
+    fun handleTodayBytes(result: MethodChannel.Result) {
+        scope.launch {
+            val bytes = withContext(Dispatchers.IO) {
+                runCatching {
+                    val file = context.getDatabasePath(FlutterReadOnlyBridge.TRAFFIC_DATABASE_NAME)
+                    if (!file.isFile) return@runCatching null
+                    TrafficStore(context).use { store ->
+                        val day = TrafficMeta.dayHour(System.currentTimeMillis()).first
+                        val totals = store.todayTotals(day)
+                        (totals["up"] as Long) + (totals["down"] as Long)
+                    }
+                }.getOrNull()
+            }
+            withContext(Dispatchers.Main.immediate) { result.success(bytes) }
         }
     }
 

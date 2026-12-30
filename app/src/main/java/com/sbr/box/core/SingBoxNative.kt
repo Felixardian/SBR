@@ -289,6 +289,8 @@ object SingBoxNative {
     fun nativeStatus(handle: Long): String =
         callString("service.status", serviceParams(handle))
 
+    fun nativeLogs(handle: Long): String = callString("service.logs", serviceParams(handle))
+
     fun nativeClearLogs(handle: Long) = callVoid("service.clearLogs", serviceParams(handle))
 
     /** Kernel memory statistics JSON (connections/DNS/rules/fakeip...). */

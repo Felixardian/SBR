@@ -20,9 +20,6 @@ Map<String, int> _homeStats = const {};
 List<Map<String, Object?>> _configGroups = const [];
 String? _configDocumentRevision;
 String? _configDocumentContent;
-// 1s ticker so the uptime row counts while the service runs.
-Timer? _uptimeTimer;
-int? _uptimeStartedAt;
 // Pressed state for the liquid-glass glow on the top corners.
 bool _capsulePressed = false;
 bool _modeSwitchBusy = false;
@@ -325,22 +322,8 @@ extension _SbrDashboardPage on _SbrHomePageState {
     );
   }
 
-  // rust-core StashCard: prism Card, 28 squircle radius. Non-pressable
-  // cards are inert so prism does not grey their content as disabled.
-  Widget _card(
-    dynamic colors,
-    Widget child, {
-    EdgeInsets padding = const EdgeInsets.all(20),
-    VoidCallback? onPressed,
-  }) {
-    return Card(
-      inert: onPressed == null,
-      onPressed: onPressed,
-      radius: 16,
-      padding: padding,
-      child: child,
-    );
-  }
+  Widget _card(dynamic colors, Widget child, {VoidCallback? onPressed}) =>
+      SbrCard(onPressed: onPressed, child: child);
 
   Widget _infoTile(
     dynamic colors,
@@ -349,10 +332,8 @@ extension _SbrDashboardPage on _SbrHomePageState {
     VoidCallback onTap,
   ) {
     return ElasticPress(
-      child: Card(
+      child: SbrCard(
         onPressed: onTap,
-        radius: 16,
-        padding: const EdgeInsets.all(20),
         child: SizedBox(
           height: 56,
           child: Column(
@@ -378,26 +359,6 @@ extension _SbrDashboardPage on _SbrHomePageState {
         ),
       ),
     );
-  }
-
-  /// Keeps a 1s rebuild ticking while running so 运行时间 counts up
-  /// from the host-provided startedAt (rust-core did the same loop).
-  void _syncUptime(SbrHomeSnapshot? snapshot) {
-    final startedAt = snapshot?.runtimeStatus == 'Started'
-        ? snapshot!.startedAtSeconds
-        : 0;
-    if (startedAt <= 0) {
-      _uptimeTimer?.cancel();
-      _uptimeTimer = null;
-      _uptimeStartedAt = null;
-      return;
-    }
-    if (_uptimeStartedAt == startedAt && _uptimeTimer != null) return;
-    _uptimeStartedAt = startedAt;
-    _uptimeTimer?.cancel();
-    _uptimeTimer = Timer.periodic(const Duration(seconds: 1), (_) {
-      if (mounted) setState(() {});
-    });
   }
 
   String _uptimeLabel(SbrHomeSnapshot? snapshot) {
@@ -433,7 +394,6 @@ extension _SbrDashboardPage on _SbrHomePageState {
     final running = snapshot?.runtimeStatus == 'Started';
     _syncExitInfo(snapshot, selectedProfile);
     _syncModes(selectedProfile);
-    _syncUptime(snapshot);
     final busy =
         _serviceActionBusy ||
         snapshot?.runtimeStatus == 'Starting' ||
@@ -455,10 +415,6 @@ extension _SbrDashboardPage on _SbrHomePageState {
         : busy
         ? SbrSemantic.orange
         : colors.onSurfaceVariant;
-    final todayTraffic =
-        _trafficPeriod == 'today' && _traffic?.available == true
-        ? _formatBytes(_traffic!.totalUp + _traffic!.totalDown)
-        : null;
 
     Widget modeCapsule(String mode) {
       final selected = mode == _currentMode;
@@ -646,12 +602,15 @@ extension _SbrDashboardPage on _SbrHomePageState {
                       ),
                     ),
                     const SizedBox(height: 4),
-                    Text(
-                      _uptimeLabel(snapshot),
-                      style: TextStyle(
-                        color: colors.onSurface,
-                        fontSize: 16,
-                        fontWeight: FontWeight.w600,
+                    ValueListenableBuilder<int>(
+                      valueListenable: _homeSeconds,
+                      builder: (_, tick, child) => Text(
+                        _uptimeLabel(snapshot),
+                        style: TextStyle(
+                          color: colors.onSurface,
+                          fontSize: 16,
+                          fontWeight: FontWeight.w600,
+                        ),
                       ),
                     ),
                   ],
@@ -780,15 +739,19 @@ extension _SbrDashboardPage on _SbrHomePageState {
         Row(
           children: [
             Expanded(
-              child: _infoTile(
-                colors,
-                '流量统计',
-                todayTraffic != null ? '今天 $todayTraffic' : '查看',
-                () {
-                  _moreReturnTab = 0;
-                  setState(() => _selectedTab = 3);
-                  unawaited(_SbrMorePage(this)._openMoreRoute('traffic'));
-                },
+              child: ValueListenableBuilder<int?>(
+                valueListenable: _todayBytes,
+                builder: (_, total, child) => _infoTile(
+                  colors,
+                  '流量统计',
+                  total == null ? '查看' : '今天 ${_formatBytes(total)}',
+                  () {
+                    _moreReturnTab = 0;
+                    setState(() => _selectedTab = 3);
+                    unawaited(_SbrMorePage(this)._openMoreRoute('traffic'));
+                    unawaited(_loadTraffic(_trafficPeriod));
+                  },
+                ),
               ),
             ),
             const SizedBox(width: 16),
@@ -879,7 +842,6 @@ extension _SbrDashboardPage on _SbrHomePageState {
               ),
             ],
           ),
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
           onPressed: () {
             _moreReturnTab = 0;
             setState(() => _selectedTab = 3);
@@ -908,7 +870,6 @@ extension _SbrDashboardPage on _SbrHomePageState {
                 TextButton(onPressed: _connect, child: const Text('重试')),
               ],
             ),
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
           ),
         ],
       ],
@@ -1206,10 +1167,7 @@ extension _SbrDashboardPage on _SbrHomePageState {
             ),
           )
         else
-          Card(
-            inert: true,
-            radius: 20,
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+          SbrCard(
             child: Column(
               children: [
                 for (var i = 0; i < rows.length; i++) ...[
@@ -1378,10 +1336,7 @@ extension _SbrDashboardPage on _SbrHomePageState {
             ),
           ),
         ),
-        Card(
-          inert: true,
-          radius: 24,
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 2),
+        SbrCard(
           child: Column(
             children: [
               for (var i = 0; i < rows.length; i++) ...[
@@ -1401,7 +1356,6 @@ extension _SbrDashboardPage on _SbrHomePageState {
   }
 
   Widget _buildMemoryPage(dynamic colors) {
-    _syncMemoryTimer();
     final rss = _memoryBytes('rss');
     final rssMb = rss / (1024 * 1024);
     return ListView(
@@ -1422,7 +1376,6 @@ extension _SbrDashboardPage on _SbrHomePageState {
                 _selectedTab = _moreReturnTab;
                 _moreReturnTab = 3;
                 _syncMemoryTimer();
-                unawaited(_loadMemory());
               }),
               child: Container(
                 width: 44,
@@ -1517,10 +1470,7 @@ extension _SbrDashboardPage on _SbrHomePageState {
           ),
         ),
         const SizedBox(height: 20),
-        Card(
-          inert: true,
-          radius: 24,
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+        SbrCard(
           child: Column(
             children: [
               _memoryIconRow(

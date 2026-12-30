@@ -19,7 +19,6 @@ import kotlinx.coroutines.withContext
 class LogViewModel :
     BaseViewModel<LogUiState>(),
     CommandClient.Handler {
-    private val buffer = LogBuffer()
     override fun createInitialState() = LogUiState()
 
     private val commandClient =
@@ -31,14 +30,20 @@ class LogViewModel :
     private val serviceStatusFlow = MutableStateFlow(Status.Stopped)
     private val visibleFlow = MutableStateFlow(false)
 
-    fun setVisible(visible: Boolean) { visibleFlow.value = visible }
+    fun setVisible(visible: Boolean) {
+        visibleFlow.value = visible
+        if (!visible) updateState { LogUiState() }
+    }
 
     init {
         viewModelScope.launch {
             // Keep each combine within the typed overloads. The six-flow
             // vararg overload exposes Array<Any?> and loses the flow value types.
+            val interactive = combine(
+                AppLifecycleObserver.isForeground, AppLifecycleObserver.isScreenOn,
+            ) { foreground, screenOn -> foreground && screenOn }
             val remoteState = combine(
-                AppLifecycleObserver.isForeground,
+                interactive,
                 RemoteControlManager.remoteServer,
                 RemoteControlManager.isConnected,
             ) { foreground, remoteServer, remoteConnected ->
@@ -84,18 +89,11 @@ class LogViewModel :
         // The level the core reports is the config log.level; the log
         // stream itself carries every level, so filter here instead of
         // showing trace for a config that never asked for it.
-        val configured = LogLevel.from(level)
-        viewModelScope.launch(Dispatchers.Main) {
-            buffer.retainMaxPriority(configured.priority)
-            updateState { copy(defaultLogLevel = configured, logs = buffer.snapshot()) }
-        }
+        if (visibleFlow.value) updateState { copy(defaultLogLevel = LogLevel.from(level)) }
     }
 
     override fun clearLogs() {
-        viewModelScope.launch(Dispatchers.Main) {
-            buffer.clear()
-            updateState { copy(logs = emptyList()) }
-        }
+        updateState { copy(logs = emptyList()) }
     }
 
     fun requestClearLogs() {
@@ -114,14 +112,11 @@ class LogViewModel :
         }
     }
 
-    override fun appendLogs(message: List<LogEntry>) {
-        val entries = message.map { LogEntryData(LogLevel.from(it.level), it.message) }
-        viewModelScope.launch(Dispatchers.Main) {
-            // Read the configured level on Main so it is ordered after
-            // setDefaultLogLevel's update on the same queue.
-            val configured = uiState.value.defaultLogLevel
-            buffer.append(entries.filter { configured == null || configured.allows(it.level) })
-            updateState { copy(logs = buffer.snapshot()) }
+    override fun replaceLogs(message: List<LogEntry>) {
+        if (!visibleFlow.value) return
+        val entries = message.map { LogEntryData(LogLevel.from(it.level), it.message, it.receivedAt) }
+        updateState {
+            if (!visibleFlow.value) this else copy(logs = LogTailView.project(entries, defaultLogLevel))
         }
     }
 

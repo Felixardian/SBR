@@ -235,6 +235,7 @@ class TunOptions internal constructor(
 // ------------------------------------------------------------------
 
 class LogEntry {
+    var receivedAt: Long = 0
     var level: Int = 0
     var message: String = ""
     constructor()

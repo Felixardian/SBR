@@ -368,7 +368,6 @@ extension _SbrProxyPage on _SbrHomePageState {
                 ),
               ],
             ),
-            padding: const EdgeInsets.all(16),
           ),
         );
       } else if (groups.isNotEmpty) {

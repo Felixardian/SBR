@@ -24,6 +24,7 @@ internal object BoxIntentState {
     // Pending inputs persisted before the SBR rename use this prefix.
     private const val LEGACY_SHARE_PREFIX = "bbox-share:"
     private val access = Mutex()
+    private const val MAX_INPUTS = 64
     private val states = mutableMapOf<String, State>()
 
     suspend fun attach(context: Context, token: String): State = withContext(Dispatchers.Main.immediate) {
@@ -69,9 +70,14 @@ internal object BoxIntentState {
         private var discarded = false
 
         /** Keep the delivery identity durable before exposing input to either Flutter session. */
-        suspend fun enqueue(uri: String): Input = withContext(Dispatchers.Main.immediate) {
+        suspend fun enqueue(uri: String, share: Intent? = null): Input = withContext(Dispatchers.Main.immediate) {
             access.withLock {
                 check(!discarded) { "The Activity input state has been discarded" }
+                check(pending.size + inFlight.size < MAX_INPUTS) { "UI input queue is full" }
+                if (share != null) {
+                    check(shares.size < MAX_INPUTS) { "UI share queue is full" }
+                    shares[requireNotNull(shareKeyOf(uri))] = share
+                }
                 val input = Input(UUID.randomUUID().toString(), uri)
                 pending.addLast(input)
                 // Persistence failure keeps accepted input in memory for a later retry/exit barrier.
@@ -179,6 +185,10 @@ internal object BoxIntentState {
             val version = snapshot.getInt("version")
             require(version == 1 || version == 2) { "Unsupported UI intent snapshot" }
             val shared = snapshot.getJSONObject("shares")
+            // Never truncate unacknowledged durable inputs on recovery.
+            require(shared.length() <= MAX_INPUTS &&
+                snapshot.getJSONArray("inFlight").length().toLong() +
+                snapshot.getJSONArray("pending").length() <= MAX_INPUTS) { "UI input backlog exceeds capacity" }
             for (key in shared.keys()) shares[key] = decodeShare(shared.getJSONObject(key))
             fun inputs(array: JSONArray): List<Input> = (0 until array.length()).map { index ->
                 if (version == 1) Input(UUID.randomUUID().toString(), array.getString(index))

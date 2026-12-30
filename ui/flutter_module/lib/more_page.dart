@@ -127,35 +127,26 @@ extension _SbrMorePage on _SbrHomePageState {
 
   Future<void> _openMoreRoute(String route) async {
     if (_moreRoute == 'editor') _moreReturnRoute = 'editor';
-    setState(() => _moreRoute = route);
-    try {
-      if (route == 'connections') {
-        await _bridge.startConnections();
-        final value = await _bridge.getConnectionsSnapshot();
-        if (mounted && _moreRoute == route) {
-          setState(() => _connections = value);
-        }
-      } else if (route == 'logs') {
-        await _bridge.startLogs();
-        final value = await _bridge.getLogsSnapshot();
-        if (mounted && _moreRoute == route) {
-          setState(() {
-            _logs = value;
-            _visibleLogs = value.logs;
-            _logsPaused = false;
-          });
-        }
-      }
-    } catch (error) {
-      if (mounted) setState(() => _error = error);
-    }
+    setState(() {
+      _moreRoute = route;
+      if (route == 'logs') _logsPaused = false;
+    });
+    _syncRuntimeStream();
   }
 
   Future<void> _stopMoreRoute(String route) async {
+    if (_activeStream == route) {
+      _activeStream = null;
+      _streamGeneration++;
+      unawaited(_stopStream(route));
+    }
     if (route == 'connections') {
-      await _bridge.stopConnections();
+      _connections = null;
+      _connectionPrevTotals.clear();
+      _connectionRates.clear();
     } else if (route == 'logs') {
-      await _bridge.stopLogs();
+      _logs = null;
+      _logsPaused = false;
     }
   }
 
@@ -183,57 +174,48 @@ extension _SbrMorePage on _SbrHomePageState {
       children: [
         _backRow(colors),
         _groupTitle(colors, '主题色'),
-        Card(
-          inert: true,
-          radius: 16,
-          padding: EdgeInsets.zero,
-          child: Padding(
-            padding: const EdgeInsets.all(12),
-            child: ValueListenableBuilder<int>(
-              valueListenable: sbrAccentIndex,
-              builder: (context, accent, _) => Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: [
-                  for (var i = 0; i < sbrAccentNames.length; i++)
-                    Chip(
-                      label: sbrAccentNames[i],
-                      selected: accent == i,
-                      onPressed: () {
-                        sbrAccentIndex.value = i;
-                        unawaited(_bridge.updateThemeSettings({'accentIndex': i}));
-                      },
-                    ),
-                ],
-              ),
+        SbrCard(
+          child: ValueListenableBuilder<int>(
+            valueListenable: sbrAccentIndex,
+            builder: (context, accent, _) => Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                for (var i = 0; i < sbrAccentNames.length; i++)
+                  Chip(
+                    label: sbrAccentNames[i],
+                    selected: accent == i,
+                    onPressed: () {
+                      sbrAccentIndex.value = i;
+                      unawaited(
+                        _bridge.updateThemeSettings({'accentIndex': i}),
+                      );
+                    },
+                  ),
+              ],
             ),
           ),
         ),
         _groupTitle(colors, '色彩风格'),
-        Card(
-          inert: true,
-          radius: 16,
-          padding: EdgeInsets.zero,
-          child: Padding(
-            padding: const EdgeInsets.all(12),
-            child: ValueListenableBuilder<ColorStyle>(
-              valueListenable: sbrColorStyle,
-              builder: (context, style, _) => Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: [
-                  for (final (value, label) in sbrColorStyles)
-                    Chip(
-                      label: label,
-                      selected: style == value,
-                      onPressed: () {
-                        sbrColorStyle.value = value;
-                        unawaited(_bridge
-                            .updateThemeSettings({'colorStyle': value.name}));
-                      },
-                    ),
-                ],
-              ),
+        SbrCard(
+          child: ValueListenableBuilder<ColorStyle>(
+            valueListenable: sbrColorStyle,
+            builder: (context, style, _) => Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                for (final (value, label) in sbrColorStyles)
+                  Chip(
+                    label: label,
+                    selected: style == value,
+                    onPressed: () {
+                      sbrColorStyle.value = value;
+                      unawaited(
+                        _bridge.updateThemeSettings({'colorStyle': value.name}),
+                      );
+                    },
+                  ),
+              ],
             ),
           ),
         ),
@@ -532,10 +514,7 @@ extension _SbrMorePage on _SbrHomePageState {
                 ),
               ),
             ),
-            Card(
-              inert: true,
-              radius: 20,
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+            SbrCard(
               child: Column(
                 children: [
                   for (var i = 0; i < entry.value.length; i++) ...[
@@ -726,7 +705,7 @@ extension _SbrMorePage on _SbrHomePageState {
               GestureDetector(
                 onTap: () => setState(() {
                   _logsPaused = !_logsPaused;
-                  if (!_logsPaused) _visibleLogs = _logs?.logs ?? const [];
+                  _syncRuntimeStream();
                 }),
                 child: Container(
                   margin: const EdgeInsets.only(left: 8),
@@ -741,19 +720,10 @@ extension _SbrMorePage on _SbrHomePageState {
               GestureDetector(
                 onTap: () async {
                   try {
+                    final generation = _streamGeneration;
                     await _bridge.clearLogs();
-                    if (mounted) {
-                      setState(() {
-                        _visibleLogs = const [];
-                        _logs = null;
-                      });
-                    }
-                    final fresh = await _bridge.getLogsSnapshot();
-                    if (mounted) {
-                      setState(() {
-                        _logs = fresh;
-                        _visibleLogs = fresh.logs;
-                      });
+                    if (mounted && _moreRoute == 'logs' && generation == _streamGeneration) {
+                      setState(() => _logs = const SbrLogsSnapshot(defaultLevel: null, logs: []));
                     }
                   } catch (error) {
                     if (mounted) setState(() => _error = error);

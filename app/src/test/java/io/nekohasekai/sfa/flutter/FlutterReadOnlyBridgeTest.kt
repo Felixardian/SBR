@@ -78,7 +78,7 @@ class FlutterReadOnlyBridgeTest {
     fun bridgeAdvertisesOnlyNarrowProfileWrites() {
         // Profile writes delegate to existing BoxProfiles operations only.
         assertEquals(
-            listOf("theme.snapshot", "settings.snapshot", "home.snapshot", "profiles.snapshot", "profiles.detail", "providers.snapshot", "traffic.snapshot", "connections.snapshot", "logs.snapshot", "rules.metadata", "remote.snapshot", "stun.snapshot", "tailscale.snapshot", "warp.snapshot", "about.snapshot", "dashboard.exitInfo"),
+            listOf("theme.snapshot", "settings.snapshot", "home.snapshot", "profiles.snapshot", "profiles.detail", "providers.snapshot", "traffic.snapshot", "traffic.todayBytes", "connections.snapshot", "logs.snapshot", "rules.metadata", "remote.snapshot", "stun.snapshot", "tailscale.snapshot", "warp.snapshot", "about.snapshot", "dashboard.exitInfo"),
             FlutterReadOnlyBridge.READ_CAPABILITIES,
         )
         assertEquals(

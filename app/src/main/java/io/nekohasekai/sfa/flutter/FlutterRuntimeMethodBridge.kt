@@ -150,11 +150,13 @@ internal object AppIconCache {
             eldest: MutableMap.MutableEntry<String, ByteArray>,
         ): Boolean = size > MAX_ENTRIES
     }
-    private val missing = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+    private val missing = linkedSetOf<String>()
 
     fun clear() {
-        synchronized(cache) { cache.clear() }
-        missing.clear()
+        synchronized(cache) {
+            cache.clear()
+            missing.clear()
+        }
     }
 
     fun appInfo(context: android.content.Context, packageName: String): Map<String, Any?> {
@@ -166,7 +168,7 @@ internal object AppIconCache {
     }
 
     private fun iconPng(context: android.content.Context, packageName: String): ByteArray? {
-        if (packageName.isBlank() || packageName in missing) return null
+        if (packageName.isBlank() || synchronized(cache) { packageName in missing }) return null
         synchronized(cache) { cache[packageName] }?.let { return it }
         val bytes = runCatching {
             val drawable = context.packageManager.getApplicationIcon(packageName)
@@ -183,8 +185,10 @@ internal object AppIconCache {
             out.toByteArray()
         }.getOrNull()
         if (bytes == null) {
-            if (missing.size > MAX_ENTRIES) missing.clear()
-            missing.add(packageName)
+            synchronized(cache) {
+                if (missing.size >= MAX_ENTRIES) missing.remove(missing.first())
+                missing.add(packageName)
+            }
         } else {
             synchronized(cache) { cache[packageName] = bytes }
         }

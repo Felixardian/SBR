@@ -66,12 +66,101 @@ class _SbrHomePageState extends State<SbrHomePage>
   Object? _error;
   bool _loading = true;
   int _selectedTab = 0;
+  bool _foreground = true;
+  final _homeSeconds = ValueNotifier<int>(0);
+  final _todayBytes = ValueNotifier<int?>(null);
+  Timer? _homeTimer;
+  bool _readingTotal = false;
+
+  void _syncHomeTimer() {
+    final active = _foreground && _selectedTab == 0 && _editingProfile == null &&
+        _snapshot?.runtimeStatus == 'Started';
+    if (!active) {
+      _homeTimer?.cancel();
+      _homeTimer = null;
+      return;
+    }
+    _homeTimer ??= Timer.periodic(const Duration(seconds: 1), (timer) {
+      _homeSeconds.value++;
+      if (!_readingTotal) unawaited(_readTodayBytes(timer));
+    });
+  }
+
+  Future<void> _readTodayBytes(Timer owner) async {
+    _readingTotal = true;
+    try {
+      final value = await _bridge.getTodayBytes();
+      if (mounted && owner == _homeTimer && value != null) {
+        _todayBytes.value = value;
+      }
+    } catch (_) {
+      // An older host may lack this lightweight method. Keep the last total.
+    } finally {
+      _readingTotal = false;
+    }
+  }
+
   final Set<String> _expandedGroups = <String>{};
   String _trafficPeriod = 'today';
   SbrTrafficSnapshot? _traffic;
   Object? _trafficError;
   bool _trafficLoading = true;
   String? _moreRoute;
+  String? _activeStream;
+  int _streamGeneration = 0;
+  int _streamDeliveries = 0;
+
+  // MethodChannel preserves send order. Issue stop immediately, even if the
+  // last start/snapshot is still awaiting a reply. Never replay an old result.
+  void _syncRuntimeStream() {
+    final target = _foreground && _selectedTab == 3 &&
+            (_moreRoute == 'connections' || (_moreRoute == 'logs' && !_logsPaused))
+        ? _moreRoute
+        : null;
+    if (target == _activeStream) return;
+    final previous = _activeStream;
+    _activeStream = target;
+    final generation = ++_streamGeneration;
+    if (previous != null) unawaited(_stopStream(previous));
+    if (target != null) unawaited(_startStream(target, generation));
+  }
+
+  Future<void> _stopStream(String route) async {
+    try {
+      if (route == 'connections') {
+        await _bridge.stopConnections();
+      } else {
+        await _bridge.stopLogs();
+      }
+    } catch (_) {
+      // Event-channel cancellation also detaches the native collectors.
+    }
+  }
+
+  Future<void> _startStream(String route, int generation) async {
+    final deliveries = _streamDeliveries;
+    bool current() => mounted && generation == _streamGeneration && route == _activeStream;
+    try {
+      if (route == 'connections') {
+        await _bridge.startConnections();
+        if (!current()) return;
+        final value = await _bridge.getConnectionsSnapshot();
+        if (current() && deliveries == _streamDeliveries) {
+          setState(() => _connections = value);
+        }
+      } else {
+        await _bridge.startLogs();
+        if (!current()) return;
+        final value = await _bridge.getLogsSnapshot();
+        if (current() && deliveries == _streamDeliveries) {
+          setState(() => _logs = value);
+        }
+      }
+    } catch (error) {
+      if (current()) setState(() => _error = error);
+    }
+  }
+
   // Sub-pages opened from home/profiles/proxy (traffic, editor,
   // nodes) return there on back instead of landing on tools.
   int _moreReturnTab = 3;
@@ -117,7 +206,7 @@ class _SbrHomePageState extends State<SbrHomePage>
   Object? _profileDocumentError;
   WireMap? _routeRuleMetadata;
   WireMap? _dnsRuleMetadata;
-  List<SbrLogSummary> _visibleLogs = const [];
+  List<SbrLogSummary> get _visibleLogs => _logs?.logs ?? const [];
 
   @override
   void initState() {
@@ -201,6 +290,9 @@ class _SbrHomePageState extends State<SbrHomePage>
       if (!mounted || _trafficPeriod != period) return;
       setState(() {
         _traffic = snapshot;
+        if (period == 'today' && snapshot.available) {
+          _todayBytes.value = snapshot.totalUp + snapshot.totalDown;
+        }
         _trafficLoading = false;
       });
     } catch (error) {
@@ -280,7 +372,7 @@ class _SbrHomePageState extends State<SbrHomePage>
   // Sample RSS every 2s while the memory page is open so the
   // red curve is real; stops when leaving the page.
   void _syncMemoryTimer() {
-    final open = _moreRoute == 'memory';
+    final open = _foreground && _selectedTab == 3 && _moreRoute == 'memory';
     if (open && _memoryTimer == null) {
       _memoryTimer = Timer.periodic(
         const Duration(seconds: 2),
@@ -473,6 +565,8 @@ class _SbrHomePageState extends State<SbrHomePage>
           unawaited(_SbrProfileDomain(this)._refreshProfiles());
           break;
         case 'connections.snapshot':
+          if (_activeStream != 'connections') return;
+          _streamDeliveries++;
           final snapshot = SbrConnectionsSnapshot.fromWire(event.payload);
           final now = DateTime.now();
           final seen = <String>{};
@@ -493,11 +587,10 @@ class _SbrHomePageState extends State<SbrHomePage>
           setState(() => _connections = snapshot);
           break;
         case 'logs.snapshot':
+          if (_activeStream != 'logs') return;
+          _streamDeliveries++;
           final logs = SbrLogsSnapshot.fromWire(event.payload);
-          setState(() {
-            _logs = logs;
-            if (!_logsPaused) _visibleLogs = logs.logs;
-          });
+          setState(() => _logs = logs);
           break;
         case 'remote.snapshot':
           setState(() => _remoteSnapshot = event.payload);
@@ -538,6 +631,10 @@ class _SbrHomePageState extends State<SbrHomePage>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    _foreground = state == AppLifecycleState.resumed;
+    _syncHomeTimer();
+    _syncMemoryTimer();
+    _syncRuntimeStream();
     if (state == AppLifecycleState.paused ||
         state == AppLifecycleState.hidden ||
         state == AppLifecycleState.detached) {
@@ -552,10 +649,14 @@ class _SbrHomePageState extends State<SbrHomePage>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _foreground = false;
+    _syncRuntimeStream();
+    _memoryView++;
     _memoryTimer?.cancel();
-    _uptimeTimer?.cancel();
-    _uptimeTimer = null;
-    _uptimeStartedAt = null;
+    _homeTimer?.cancel();
+    _homeTimer = null;
+    _homeSeconds.dispose();
+    _todayBytes.dispose();
     unawaited(_events?.cancel());
     _profileEditorController?.dispose();
     super.dispose();
@@ -563,6 +664,9 @@ class _SbrHomePageState extends State<SbrHomePage>
 
   @override
   Widget build(BuildContext context) {
+    _syncHomeTimer();
+    _syncMemoryTimer();
+    _syncRuntimeStream();
     final colors = context.colorScheme;
     final snapshot = _snapshot;
     final selectedProfile = snapshot == null
@@ -881,6 +985,7 @@ class _SbrHomePageState extends State<SbrHomePage>
           _moreReturnTab = 3;
         }
       });
+      _syncMemoryTimer();
       unawaited(_SbrMorePage(this)._stopMoreRoute(route));
       return;
     }
