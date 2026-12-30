@@ -317,7 +317,7 @@ class _SbrHomePageState extends State<SbrHomePage>
   // Sample RSS every 2s while the memory page is open so the
   // red curve is real; stops when leaving the page.
   void _syncMemoryTimer() {
-    final open = _moreRoute == 'memory';
+    final open = _foreground && _selectedTab == 3 && _moreRoute == 'memory';
     if (open && _memoryTimer == null) {
       _memoryTimer = Timer.periodic(
         const Duration(seconds: 2),
@@ -577,6 +577,7 @@ class _SbrHomePageState extends State<SbrHomePage>
   void didChangeAppLifecycleState(AppLifecycleState state) {
     _foreground = state == AppLifecycleState.resumed;
     _syncHomeTimer();
+    _syncMemoryTimer();
     if (state == AppLifecycleState.paused ||
         state == AppLifecycleState.hidden ||
         state == AppLifecycleState.detached) {
@@ -591,6 +592,7 @@ class _SbrHomePageState extends State<SbrHomePage>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _memoryView++;
     _memoryTimer?.cancel();
     _homeTimer?.cancel();
     _homeTimer = null;
@@ -604,6 +606,7 @@ class _SbrHomePageState extends State<SbrHomePage>
   @override
   Widget build(BuildContext context) {
     _syncHomeTimer();
+    _syncMemoryTimer();
     final colors = context.colorScheme;
     final snapshot = _snapshot;
     final selectedProfile = snapshot == null
@@ -922,6 +925,7 @@ class _SbrHomePageState extends State<SbrHomePage>
           _moreReturnTab = 3;
         }
       });
+      _syncMemoryTimer();
       unawaited(_SbrMorePage(this)._stopMoreRoute(route));
       return;
     }

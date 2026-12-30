@@ -1380,7 +1380,6 @@ extension _SbrDashboardPage on _SbrHomePageState {
   }
 
   Widget _buildMemoryPage(dynamic colors) {
-    _syncMemoryTimer();
     final rss = _memoryBytes('rss');
     final rssMb = rss / (1024 * 1024);
     return ListView(
@@ -1401,7 +1400,6 @@ extension _SbrDashboardPage on _SbrHomePageState {
                 _selectedTab = _moreReturnTab;
                 _moreReturnTab = 3;
                 _syncMemoryTimer();
-                unawaited(_loadMemory());
               }),
               child: Container(
                 width: 44,
