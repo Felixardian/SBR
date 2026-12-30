@@ -238,7 +238,8 @@ internal class BoxHost(
 
     suspend fun requestIgnoreBatteryOptimization(): Boolean {
         if (isIgnoringBatteryOptimizations()) return true
-        withContext(Dispatchers.Main) { requestUi("permission.battery", null) }
+        val opened = withContext(Dispatchers.Main) { requestUi("permission.battery", null) }
+        if (opened != true) reportError("无法打开电池优化设置，请在系统设置中手动允许后台运行")
         return isIgnoringBatteryOptimizations()
     }
 
@@ -543,21 +544,11 @@ internal class BoxHost(
                 serviceLaunched = true
                 ContextCompat.startForegroundService(this@BoxHost, BoxService.startIntent(this@BoxHost))
                 Settings.startedByUser = true
-                // Keep-alive guidance: without a battery-optimization
-                // exemption Samsung freezes the service screen-off.
-                // Guide once on first start; the settings page keeps
-                // a permanent entry with live status.
-                if (!isIgnoringBatteryOptimizations()) {
-                    if (!Settings.batteryGuideShown) {
-                        Settings.batteryGuideShown = true
-                        // Do not jump to the system battery page in
-                        // the middle of starting: it looks exactly
-                        // like the app flashed away to the desktop.
-                        // Guide to the settings entry instead; the
-                        // user opens the system page from there.
+                // Offer the existing settings entry once. No permission UI during startup.
+                runCatching {
+                    if (!Settings.batteryGuideShown && !isIgnoringBatteryOptimizations()) {
                         reportError("息屏保活需要忽略电池优化：请到 系统设置>忽略电池优化 中开启；三星还需在 设置>电池 中将本应用设为不受限制并关闭深度睡眠")
-                    } else {
-                        reportError("电池优化未豁免，息屏可能被系统停止：可在 系统设置>忽略电池优化 中开启，三星另设电池为不受限制")
+                        Settings.batteryGuideShown = true
                     }
                 }
                 // Second-layer watchdog (the service has its own 180s

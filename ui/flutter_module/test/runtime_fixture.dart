@@ -10,6 +10,7 @@ class RuntimeFixture {
     'pss': 48234496,
     'nativeHeap': 16777216,
   };
+  bool batteryIgnored = false;
   bool useTestProfile = false;
   Future<void>? documentWait;
   final calls = <String>[];
@@ -87,6 +88,11 @@ class RuntimeFixture {
           return {'isLoading': false, 'connections': []};
         case 'logs.snapshot':
           return {'defaultLevel': 'Info', 'logs': []};
+        case 'app.batteryStatus':
+        case 'app.batteryRequest':
+          return batteryIgnored;
+        case 'settings.snapshot':
+          return <String, Object?>{};
         case 'theme.snapshot':
           return {'accentIndex': 0, 'colorStyle': 'vivid'};
         case 'connections.start':

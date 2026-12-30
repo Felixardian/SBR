@@ -255,7 +255,11 @@ class BoxService(private val service: Service, private val platformInterface: Pl
         private const val START_TIMEOUT_MS = 180_000L
 
         @OptIn(DelicateCoroutinesApi::class)
-        fun start(onFailure: ((Throwable) -> Unit)? = null) = GlobalScope.launch(Dispatchers.Main.immediate) {
+        fun start(
+            recovery: Boolean = false,
+            onFailure: ((Throwable) -> Unit)? = null,
+        ) = GlobalScope.launch(Dispatchers.Main.immediate) {
+            val requestedAt = SystemClock.elapsedRealtimeNanos()
             // Tile/boot/widget entry point: failures here (service-mode
             // detection, foreground-service start restrictions) must be
             // logged, not crash the process as an uncaught GlobalScope
@@ -266,7 +270,17 @@ class BoxService(private val service: Service, private val platformInterface: Pl
                 withContext(Dispatchers.IO) {
                     Settings.rebuildServiceMode()
                 }
+                if (recovery) {
+                    val allowed = RecoveryPolicy.canStart(
+                        requested = Settings.startedByUser,
+                        selected = Settings.selectedProfile,
+                        vpn = Settings.serviceMode == io.nekohasekai.sfa.constant.ServiceMode.VPN,
+                        authorized = { android.net.VpnService.prepare(Application.application) == null },
+                    )
+                    if (!allowed) return@launch
+                }
                 val intent = startIntent(Application.application)
+                if (recovery) intent.putExtra(INTENT_TIME, requestedAt)
                 ContextCompat.startForegroundService(Application.application, intent)
             } catch (error: Exception) {
                 Log.e(TAG, "Unable to start service", error)

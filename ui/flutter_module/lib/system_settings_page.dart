@@ -22,23 +22,26 @@ class SystemSettingsPage extends StatefulWidget {
   State<SystemSettingsPage> createState() => _SystemSettingsPageState();
 }
 
-class _SystemSettingsPageState extends State<SystemSettingsPage> {
+class _SystemSettingsPageState extends State<SystemSettingsPage>
+    with WidgetsBindingObserver {
   WireMap? _settings;
   Object? _error;
   bool _saving = false;
   bool? _batteryIgnored;
+  bool _requestingBattery = false;
+  int _batteryRead = 0;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     unawaited(_load());
   }
 
   Future<void> _load() async {
     try {
       final value = await widget.bridge.getSystemSettings();
-      final battery = await widget.bridge.batteryOptimizationIgnored();
-      if (mounted) setState(() => _batteryIgnored = battery);
+      if (mounted) await _refreshBattery();
       if (mounted)
         setState(() {
           _settings = value;
@@ -205,13 +208,40 @@ class _SystemSettingsPageState extends State<SystemSettingsPage> {
     );
   }
 
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) unawaited(_refreshBattery());
+  }
+
+  Future<void> _refreshBattery() async {
+    final read = ++_batteryRead;
+    try {
+      final battery = await widget.bridge.batteryOptimizationIgnored();
+      if (mounted && read == _batteryRead) {
+        setState(() => _batteryIgnored = battery);
+      }
+    } catch (_) {
+      // Retain the last known status if a host query was interrupted.
+    }
+  }
+
   Future<void> _requestBattery() async {
-    await widget.bridge.requestBatteryOptimizationExemption();
-    // The system page returns without a result; re-read status
-    // after a short delay so the row reflects the user's choice.
-    await Future<void>.delayed(const Duration(milliseconds: 600));
-    final battery = await widget.bridge.batteryOptimizationIgnored();
-    if (mounted) setState(() => _batteryIgnored = battery);
+    if (_requestingBattery || _batteryIgnored == true) return;
+    _requestingBattery = true;
+    try {
+      await widget.bridge.requestBatteryOptimizationExemption();
+      if (mounted) await _refreshBattery();
+    } catch (error) {
+      if (mounted) setState(() => _error = error);
+    } finally {
+      _requestingBattery = false;
+    }
   }
 
   Widget _switch(String title, String key, String subtitle, WireMap settings) =>
