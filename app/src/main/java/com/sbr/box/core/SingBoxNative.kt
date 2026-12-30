@@ -301,6 +301,9 @@ object SingBoxNative {
     fun nativeTailscaleStatus(handle: Long): String =
         callString("service.tailscaleStatus", serviceParams(handle))
 
+    fun nativeTrimMemory(handle: Long, level: Int) =
+        callVoid("service.trimMemory", serviceParams(handle).put("level", level))
+
     /** Clear releasable kernel caches; returns JSON describing what was freed. */
     fun nativeClearMemoryCaches(handle: Long): String =
         callString("service.clearMemoryCaches", serviceParams(handle))

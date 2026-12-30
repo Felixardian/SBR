@@ -802,6 +802,11 @@ class CommandServer(
         return runCatching { SingBoxNative.nativeMemoryStats(currentHandle) }.getOrNull()
     }
 
+    internal fun trimMemory(level: Int) = synchronized(startLock) {
+        if (closed.get() || !running || handle == 0L || RustCore.activeServer !== this) return@synchronized
+        SingBoxNative.nativeTrimMemory(handle, level)
+    }
+
     /** Clear releasable kernel caches; JSON result or null when not running. */
     fun clearMemoryCaches(): String? {
         val currentHandle = handle

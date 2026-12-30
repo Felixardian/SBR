@@ -58,6 +58,7 @@ internal object CoreIpcTimeouts {
         "logInit",
         "tailscaleStatus",
         "memoryStats",
+        "trimMemory",
         "listProviders",
         "select",
         "setClashMode",

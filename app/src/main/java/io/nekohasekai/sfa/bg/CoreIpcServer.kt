@@ -218,6 +218,10 @@ internal object CoreIpcServer {
                 val kernel = runCatching { RustCore.activeServer?.memoryStats()?.let { JSONObject(it) } }.getOrNull()
                 sample.put("kernel", kernel)
             }
+            "trimMemory" -> {
+                RustCore.activeServer?.trimMemory(request.getInt("level"))
+                null
+            }
             "clearMemoryCaches" -> server().clearMemoryCaches()?.let { JSONObject(it) }
             "listProviders" -> JSONObject(server().listUIProviders())
             "updateProvider" -> {

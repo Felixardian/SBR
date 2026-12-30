@@ -635,6 +635,14 @@ class _SbrHomePageState extends State<SbrHomePage>
     PaintingBinding.instance.imageCache.clear();
     PaintingBinding.instance.imageCache.clearLiveImages();
     _appIcons.clear();
+    _connectionPrevTotals.clear();
+    _connectionRates.clear();
+    if (_activeStream != 'connections') _connections = null;
+    if (_moreRoute != 'logs') _logs = null;
+    if (_moreRoute != 'memory') {
+      _memoryHistory.clear();
+      _memoryCleanResult = null;
+    }
   }
 
   @override

@@ -13,7 +13,12 @@ import android.os.PowerManager
 import android.util.Log
 import androidx.core.content.getSystemService
 import androidx.work.WorkManager
+import io.nekohasekai.libbox.CoreIpcClient
 import io.nekohasekai.libbox.Libbox
+import io.nekohasekai.libbox.RustCore
+import io.nekohasekai.sfa.flutter.AppIconCache
+import io.nekohasekai.sfa.utils.MemoryPressure
+import kotlinx.coroutines.CoroutineScope
 import io.nekohasekai.libbox.SetupOptions
 import io.nekohasekai.sfa.bg.AppChangeReceiver
 import io.nekohasekai.sfa.bg.CrashReportManager
@@ -34,6 +39,31 @@ import java.util.Locale
 import io.nekohasekai.sfa.Application as BoxApplication
 
 class Application : Application() {
+    private val pressureScope = CoroutineScope(Dispatchers.IO)
+    private val pressure = MemoryPressure(
+        schedule = { work -> pressureScope.launch { work() } },
+        trim = { level ->
+            if (isCoreProcess) {
+                RustCore.activeServer?.trimMemory(level)
+            } else if (CoreIpcClient.isBound) {
+                CoreIpcClient.execute("trimMemory", JSONObject().put("level", level))
+            }
+        },
+    )
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (!isCoreProcess && level >= 5) AppIconCache.clear()
+        pressure.offer(level)
+    }
+
+    @Suppress("DEPRECATION", "OVERRIDE_DEPRECATION")
+    override fun onLowMemory() {
+        super.onLowMemory()
+        if (!isCoreProcess) AppIconCache.clear()
+        pressure.offer(80)
+    }
+
     private val setupAccess = Mutex()
     private var workingDir: File? = null
     private var setupCompleted = false

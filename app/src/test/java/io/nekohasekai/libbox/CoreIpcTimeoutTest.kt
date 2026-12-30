@@ -20,6 +20,7 @@ class CoreIpcTimeoutTest {
             "logInit",
             "clashMode",
             "tailscaleStatus",
+            "trimMemory",
         )) {
             assertEquals(op, 5_000L, CoreIpcTimeouts.timeoutMs(op))
         }
