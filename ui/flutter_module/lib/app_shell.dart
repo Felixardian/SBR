@@ -171,8 +171,9 @@ class SbrApp extends StatelessWidget {
         return PrismApp(
           title: 'Singbox R',
           themeMode: sbrTheme.mode,
-          theme: ThemeData(colorScheme: _scheme(Brightness.light)),
-          darkTheme: ThemeData(colorScheme: _scheme(Brightness.dark)),
+          textScale: sbrTheme.followScale ? null : sbrTheme.percent / 100,
+          theme: ThemeData(fontFamily: sbrTheme.family, colorScheme: _scheme(Brightness.light)),
+          darkTheme: ThemeData(fontFamily: sbrTheme.family, colorScheme: _scheme(Brightness.dark)),
           // Only SbrGlassScene owns the shared panel capture.
           liquidGlass: null,
           // ignore: deprecated_member_use
@@ -194,6 +195,7 @@ class SbrApp extends StatelessWidget {
               // both, otherwise they throw and render as a grey page.
               child: material.Theme(
                 data: material.ThemeData(
+                  fontFamily: sbrTheme.family,
                   brightness: context.colorScheme.brightness,
                   colorSchemeSeed: context.colorScheme.primary,
                   snackBarTheme: const material.SnackBarThemeData(

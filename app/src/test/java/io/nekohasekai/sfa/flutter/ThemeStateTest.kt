@@ -49,6 +49,9 @@ class ThemeStateTest {
             "tabAnimation" to "fade",
             "glass" to "ultra",
             "filledIcons" to false,
+            "font" to "mono",
+            "textPercent" to 125,
+            "followScale" to false,
         )
         ThemeState.update(changes)
         ThemeState.load(preferences())

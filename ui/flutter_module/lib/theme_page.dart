@@ -411,6 +411,77 @@ class _ThemePage extends StatelessWidget {
                     ),
                   ],
                 ),
+                const SizedBox(height: 16),
+                SbrGroupCard(
+                  rows: [
+                    _setting(context, 'font', '字体', sbrTheme.font, themeFonts),
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(18, 14, 18, 16),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Row(
+                            children: [
+                              const Expanded(
+                                child: Text(
+                                  '文本缩放',
+                                  style: TextStyle(fontSize: 16),
+                                ),
+                              ),
+                              const SizedBox(width: 10),
+                              Flexible(
+                                child: Text(
+                                  sbrTheme.scaleLabel,
+                                  textAlign: TextAlign.end,
+                                  style: TextStyle(
+                                    color: colors.onSurfaceVariant,
+                                    fontSize: 15,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 14),
+                          Wrap(
+                            spacing: 8,
+                            runSpacing: 8,
+                            children: [
+                              for (final system in [true, false])
+                                Chip(
+                                  key: ValueKey(
+                                    system ? 'scale-system' : 'scale-custom',
+                                  ),
+                                  label: system ? '跟随系统' : '自定义',
+                                  selected: system == sbrTheme.followScale,
+                                  onPressed: () =>
+                                      save(context, {'followScale': system}),
+                                ),
+                            ],
+                          ),
+                          if (!sbrTheme.followScale) ...[
+                            const SizedBox(height: 12),
+                            Slider(
+                              key: const ValueKey('scale-slider'),
+                              value: sbrTheme.percent.toDouble(),
+                              min: 80,
+                              max: 130,
+                              divisions: 10,
+                              label: sbrTheme.scaleLabel,
+                              onChanged: (v) {
+                                if (v.round() != sbrTheme.percent)
+                                  save(context, {'textPercent': v.round()});
+                              },
+                            ),
+                            const Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [Text('80%'), Text('130%')],
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
               ],
             ),
           ),
@@ -652,8 +723,13 @@ class _ThemeOptions extends StatelessWidget {
                     children: [
                       Expanded(
                         child: Text(
-                          entry.value,
+                          field == 'font'
+                              ? '${entry.value}  Aa 123'
+                              : entry.value,
                           style: TextStyle(
+                            fontFamily: field == 'font'
+                                ? themeFamily(entry.key)
+                                : null,
                             color: entry.key == value ? c.primary : c.onSurface,
                             fontSize: 16,
                           ),

@@ -4,6 +4,20 @@ import 'bridge/sbr_bridge.dart';
 
 final sbrTheme = ThemeSettings();
 
+const themeFonts = <String, String>{
+  'system': '系统默认',
+  'sans': '紧凑无衬线',
+  'serif': '衬线体',
+  'mono': '等宽体',
+};
+
+String? themeFamily(String id) => switch (id) {
+  'sans' => 'sans-serif-condensed',
+  'serif' => 'serif',
+  'mono' => 'monospace',
+  _ => null,
+};
+
 const sbrColorStyles = [
   (prism.ColorStyle.vivid, '鲜明'),
   (prism.ColorStyle.tinted, '染色'),
@@ -58,8 +72,17 @@ class ThemeSettings extends ChangeNotifier {
   bool get fade => _read('tabAnimation') == 'fade';
   bool get fixedBar => _read('bottomBar') == 'fixed';
   String get barLabel => fixedBar ? '固定' : '悬浮';
-  String get fontLabel => '系统默认';
-  String get scaleLabel => '跟随系统';
+  String get font => themeFonts.containsKey(_read('font'))
+      ? _read('font') as String
+      : 'system';
+  String? get family => themeFamily(font);
+  String get fontLabel => themeFonts[font]!;
+  bool get followScale => _read('followScale') != false;
+  int get percent => switch (_read('textPercent')) {
+    int n when n >= 80 && n <= 130 => n,
+    _ => 100,
+  };
+  String get scaleLabel => followScale ? '跟随系统' : '$percent%';
 
   void restore(WireMap snapshot) {
     _generation++;

@@ -274,4 +274,33 @@ void main() {
       await h.finish(t);
     },
   );
+
+  testWidgets(
+    '10 font and percentage really change app text and restore on a narrow display',
+    (t) async {
+      final h = await start(t, width: 320, height: 740);
+      await hit(t, 'row-font');
+      await hit(t, 'pick-font-mono');
+      expect(h.theme['font'], 'mono');
+      BuildContext home() => t.element(find.byType(SbrHomePage));
+      expect(prism.Theme.of(home()).fontFamily, 'monospace');
+      await hit(t, 'scale-custom');
+      final slider = target('scale-slider');
+      await t.ensureVisible(slider);
+      await t.pumpAndSettle();
+      await t.drag(slider, const Offset(300, 0));
+      await t.pumpAndSettle();
+      expect(h.theme['textPercent'], 130);
+      expect(MediaQuery.textScalerOf(home()).scale(10), 13);
+      await h.finish(t);
+      await start(t, host: h, width: 320, height: 740);
+      expect(MediaQuery.textScalerOf(home()).scale(10), 13);
+      expect(prism.Theme.of(home()).fontFamily, 'monospace');
+      t.platformDispatcher.textScaleFactorTestValue = 1.15;
+      addTearDown(t.platformDispatcher.clearTextScaleFactorTestValue);
+      await hit(t, 'scale-system');
+      expect(MediaQuery.textScalerOf(home()).scale(10), 11.5);
+      await h.finish(t);
+    },
+  );
 }

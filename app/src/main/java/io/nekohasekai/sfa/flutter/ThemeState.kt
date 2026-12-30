@@ -20,6 +20,9 @@ object ThemeState {
         "tabAnimation" to choice("tab_animation", "slide", "fade"),
         "glass" to choice("glass", "standard", "off", "ultra"),
         "filledIcons" to Field("filled_icons", true) { it is Boolean },
+        "font" to choice("font", "system", "sans", "serif", "mono"),
+        "textPercent" to Field("text_percent", 100) { it is Int && it in 80..130 },
+        "followScale" to Field("follow_scale", true) { it is Boolean },
     )
 
     private var prefs: SharedPreferences? = null
