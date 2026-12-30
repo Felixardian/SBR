@@ -44,6 +44,7 @@ class ThemeStateTest {
             "colorStyle" to "tinted",
             "themeMode" to "dark",
             "pureBlack" to true,
+            "customColor" to 0x117733,
         )
         ThemeState.update(changes)
         ThemeState.load(preferences())

@@ -13,6 +13,66 @@ class _ThemePage extends StatelessWidget {
     }
   }
 
+  Widget _swatch(
+    BuildContext context,
+    int index,
+    String name,
+    Color color,
+    VoidCallback onTap,
+  ) {
+    final selected = index == sbrTheme.accent;
+    final c = context.colorScheme;
+    final custom = index == 7;
+    final fill = custom && !selected ? c.surfaceContainerHigh : color;
+    return Expanded(
+      child: Semantics(
+        label: name,
+        button: true,
+        selected: selected,
+        child: GestureDetector(
+          key: ValueKey(custom ? 'custom-color' : 'seed-$index'),
+          behavior: HitTestBehavior.opaque,
+          onTap: onTap,
+          child: SizedBox(
+            height: 44,
+            child: Center(
+              child: Container(
+                constraints: const BoxConstraints(maxWidth: 36, maxHeight: 36),
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  border: Border.all(
+                    color: selected ? c.primary : const Color(0),
+                    width: 2,
+                  ),
+                ),
+                padding: const EdgeInsets.all(2),
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: fill,
+                    shape: BoxShape.circle,
+                  ),
+                  child: Center(
+                    child: custom || selected
+                        ? Icon(
+                            custom
+                                ? material.Icons.colorize_rounded
+                                : material.Icons.check_rounded,
+                            size: 16,
+                            color: fill.computeLuminance() > .18
+                                ? const Color(0xff111111)
+                                : const Color(0xffffffff),
+                          )
+                        : null,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget _heading(String title) => Padding(
     padding: const EdgeInsets.only(bottom: 14),
     child: Text(
@@ -188,16 +248,54 @@ class _ThemePage extends StatelessWidget {
                 ),
                 const SizedBox(height: 16),
                 SbrCard(
-                  child: Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      for (final (i, name) in sbrAccentNames.indexed)
-                        Chip(
-                          label: name,
-                          selected: sbrTheme.accent == i,
-                          onPressed: () => save(context, {'accentIndex': i}),
-                        ),
+                      Row(
+                        children: [
+                          Expanded(child: _heading('主题色彩')),
+                          Padding(
+                            padding: const EdgeInsets.only(bottom: 14),
+                            child: Text(
+                              sbrSeedLabel,
+                              style: TextStyle(
+                                color: colors.onSurfaceVariant,
+                                fontSize: 13,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      Row(
+                        children: [
+                          for (final (index, name) in sbrAccentNames.indexed)
+                            _swatch(
+                              context,
+                              index,
+                              name,
+                              sbrAccentSeeds[index],
+                              () => save(context, {'accentIndex': index}),
+                            ),
+                          _swatch(
+                            context,
+                            7,
+                            '自定义颜色',
+                            Color(0xff000000 | sbrTheme.customColor),
+                            () async {
+                              final rgb = await _themeRoute<int>(
+                                context,
+                                const _ColorEditor(),
+                              );
+                              if (rgb != null && context.mounted) {
+                                await save(context, {
+                                  'accentIndex': 7,
+                                  'customColor': rgb,
+                                });
+                              }
+                            },
+                          ),
+                        ],
+                      ),
                     ],
                   ),
                 ),
@@ -408,3 +506,16 @@ class _RightHalf extends CustomClipper<Rect> {
   @override
   bool shouldReclip(_RightHalf oldClipper) => false;
 }
+
+// Theme pickers occupy a full route, including on compact handsets.
+Future<T?> _themeRoute<T>(BuildContext context, Widget page) =>
+    Navigator.of(context).push<T>(
+      PageRouteBuilder<T>(
+        pageBuilder: (_, _, _) => page,
+        transitionDuration: MediaQuery.disableAnimationsOf(context)
+            ? Duration.zero
+            : SbrTokens.motionFast,
+        transitionsBuilder: (_, animation, _, child) =>
+            _slidePage(child, animation),
+      ),
+    );

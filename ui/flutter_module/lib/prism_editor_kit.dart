@@ -109,8 +109,8 @@ Color _sbrStyleSeed(Color seed, prism.ColorStyle style) => switch (style) {
 /// accent x style). Dark: deep grey with a whisper of theme.
 Color sbrCardColor(Color seed, prism.ColorStyle style, Brightness brightness) {
   if (brightness == Brightness.dark) {
-    return Color.lerp(const Color(0xFF232A30), _sbrStyleSeed(seed, style),
-        style == prism.ColorStyle.monochrome ? 0 : 0.07)!;
+    return Color.lerp(const Color(0xFF242424), _sbrStyleSeed(seed, style),
+        style == prism.ColorStyle.tinted ? 0.17 : 0.10)!;
   }
   final factor = switch (style) {
     prism.ColorStyle.tinted => 0.85,
@@ -139,6 +139,28 @@ const sbrAccentSeeds = [
   Color(0xFF007A75),
 ];
 const sbrAccentNames = ['蓝薄荷', 'iOS 蓝', '紫', '绿', '橙', '红', '青'];
+Color get sbrSeed => sbrTheme.custom
+    ? Color(0xff000000 | sbrTheme.customColor)
+    : sbrAccentSeeds[sbrTheme.accent];
+
+String get sbrSeedLabel => sbrTheme.custom
+    ? '#${sbrTheme.customHex}'
+    : sbrAccentNames[sbrTheme.accent];
+
+Color sbrDarkSurface(Color seed, prism.ColorStyle style, double depth) {
+  final tint = _sbrStyleSeed(seed, style);
+  final mix = style == prism.ColorStyle.tinted ? .55 : .36;
+  return Color.lerp(const Color(0xff0a0b0d),
+      Color.lerp(const Color(0xffa0a0a0), tint, mix)!, depth)!;
+}
+
+List<Color> get _gradientStops {
+  if (!sbrTheme.custom) return _sbrGradients[sbrTheme.accent];
+  // Keep a lightness gap below cards even for near-white RGB choices.
+  final tint = material.HSLColor.fromColor(sbrSeed).withLightness(.46).toColor();
+  return [for (final t in [.69, .75, .81]) Color.lerp(tint, const Color(0xffffffff), t)!];
+}
+
 const _sbrGradients = [
   [Color(0xFFC9E7F1), Color(0xFFD3EEE6), Color(0xFFD9F1DF)],
   [Color(0xFFBFDDF8), Color(0xFFCBE6FA), Color(0xFFD8EFFC)],
@@ -155,18 +177,18 @@ BoxDecoration sbrPageDecoration(prism.ColorScheme colors) {
       color: colors.surface,
     );
   }
-  final seed = sbrAccentSeeds[sbrTheme.accent];
+  final seed = sbrSeed;
   final stops = switch (sbrTheme.style) {
     prism.ColorStyle.monochrome => const [
         Color(0xFFD9D9D9), Color(0xFFE2E2E2), Color(0xFFE8E8E8)],
     prism.ColorStyle.tinted => [
-        for (final stop in _sbrGradients[sbrTheme.accent])
+        for (final stop in _gradientStops)
           Color.lerp(stop, seed, 0.10)!],
     prism.ColorStyle.soft => [
-        for (final stop in _sbrGradients[sbrTheme.accent])
+        for (final stop in _gradientStops)
           Color.lerp(stop, const Color(0xFFFFFFFF), 0.35)!],
     prism.ColorStyle.vivid =>
-      _sbrGradients[sbrTheme.accent],
+      _gradientStops,
   };
   return BoxDecoration(
     gradient: LinearGradient(
@@ -183,7 +205,7 @@ Color? sbrGradientGlowColor(prism.ColorScheme colors) =>
     colors.brightness == Brightness.dark
         ? null
         : _sbrStyleSeed(
-                sbrAccentSeeds[sbrTheme.accent],
+                sbrSeed,
                 sbrTheme.style)
             .withValues(
                 alpha: sbrTheme.style == prism.ColorStyle.soft ? 0.2 : 0.35);

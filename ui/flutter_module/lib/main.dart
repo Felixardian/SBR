@@ -32,6 +32,7 @@ import 'theme_settings.dart';
 
 part 'app_shell.dart';
 part 'theme_page.dart';
+part 'theme_color.dart';
 part 'profile_domain.dart';
 part 'dashboard_page.dart';
 part 'profiles_page.dart';

@@ -11,10 +11,11 @@ object ThemeState {
         Field(key, first) { it is String && (it == first || it in others) }
 
     private val fields = mapOf(
-        "accentIndex" to Field("accent", 0) { it is Int && it in 0..6 },
+        "accentIndex" to Field("accent", 0) { it is Int && it in 0..7 },
         "colorStyle" to choice("color_style", "vivid", "tinted", "soft", "monochrome"),
         "themeMode" to choice("theme_mode", "system", "light", "dark"),
         "pureBlack" to Field("pure_black", false) { it is Boolean },
+        "customColor" to Field("custom_color", 0x0066cc) { it is Int && it in 0..0xffffff },
     )
 
     private var prefs: SharedPreferences? = null

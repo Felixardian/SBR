@@ -32,8 +32,15 @@ class ThemeSettings extends ChangeNotifier {
   };
 
   bool get pureBlack => _read('pureBlack') == true;
+  int get customColor => switch (_read('customColor')) {
+    int rgb when rgb >= 0 && rgb <= 0xffffff => rgb,
+    _ => 0x0066cc,
+  };
+  bool get custom => accent == 7;
+  String get customHex =>
+      customColor.toRadixString(16).padLeft(6, '0').toUpperCase();
   int get accent => switch (_read('accentIndex')) {
-    int n when n >= 0 && n <= 6 => n,
+    int n when n >= 0 && n <= 7 => n,
     _ => 0,
   };
   prism.ColorStyle get style =>

@@ -839,7 +839,7 @@ extension _SbrMorePage on _SbrHomePageState {
               material.Icons.palette_rounded,
               SbrSemantic.purple,
               '主题',
-              value: sbrAccentNames[sbrTheme.accent],
+              value: sbrSeedLabel,
               onTap: () => unawaited(_openMoreRoute('theme')),
             ),
             _iconRow(

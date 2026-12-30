@@ -105,4 +105,36 @@ void main() {
     expect(palette(t).surface, isNot(const Color(0xff000000)));
     await h.finish(t);
   });
+
+  testWidgets('04 swatches, custom RGB, cancellation and write rollback', (
+    t,
+  ) async {
+    final h = await start(t);
+    final before = palette(t);
+    await hit(t, 'seed-4');
+    final picked = palette(t);
+    expect(picked.primary, isNot(before.primary));
+    expect(picked.surfaceBright, isNot(before.surfaceBright));
+    expect(h.theme['accentIndex'], 4);
+    await hit(t, 'custom-color');
+    expect(find.text('自定义颜色'), findsOneWidget);
+    await h.back(t);
+    expect(h.theme['accentIndex'], 4);
+    await hit(t, 'custom-color');
+    await t.enterText(target('rgb'), 'AC117F');
+    await t.pumpAndSettle();
+    await hit(t, 'use-color');
+    expect(h.theme['customColor'], 0xac117f);
+    expect(h.theme['accentIndex'], 7);
+    final custom = palette(t).primary;
+    expect(custom, isNot(picked.primary));
+    await h.finish(t);
+    await start(t, host: h);
+    expect(palette(t).primary, custom);
+    h.failThemeWrite = true;
+    await hit(t, 'seed-0');
+    expect(palette(t).primary, custom);
+    expect(find.textContaining('未能保存'), findsOneWidget);
+    await h.finish(t);
+  });
 }
