@@ -10,6 +10,8 @@ class RuntimeFixture {
     'pss': 48234496,
     'nativeHeap': 16777216,
   };
+  bool useTestProfile = false;
+  Future<void>? documentWait;
   final calls = <String>[];
   int count(String name) => calls.where((entry) => entry == name).length;
   late MockStreamHandlerEventSink events;
@@ -43,11 +45,33 @@ class RuntimeFixture {
             'networkType': 'wifi',
             'groups': {'isLoading': false, 'groups': []},
             'profiles': {
-              'selectedProfileId': 0,
-              'selectionState': 'none',
-              'profiles': [],
+              'selectedProfileId': useTestProfile ? 77 : 0,
+              'selectionState': useTestProfile ? 'valid' : 'none',
+              'profiles': [
+                if (useTestProfile) {'id': 77, 'name': 'test', 'interval': 0},
+              ],
             },
           };
+        case 'profiles.overview':
+          return {
+            'revision': 'v1',
+            'stats': {'rules': 7},
+            'modes': ['Rule'],
+            'groups': [],
+          };
+        case 'profiles.detail':
+          await documentWait;
+          return {
+            'schemaVersion': 1,
+            'document': {
+              'content': '{}',
+              'formatted': '{}',
+              'revision': 'v1',
+              'stats': {},
+            },
+          };
+        case 'rules.metadata':
+          return {'schemaVersion': 1, 'active': [], 'disabled': []};
         case 'traffic.snapshot':
           return {
             'schemaVersion': 1,

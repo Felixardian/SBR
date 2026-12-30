@@ -4,6 +4,8 @@ import io.nekohasekai.sfa.backend.connections.ConnectionsViewModel
 import io.nekohasekai.sfa.backend.dashboard.groups.GroupsViewModel
 import io.nekohasekai.sfa.backend.log.LogViewModel
 import kotlinx.coroutines.CoroutineScope
+import io.nekohasekai.sfa.utils.CommandTarget
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
@@ -18,8 +20,6 @@ import kotlinx.coroutines.launch
 internal class FlutterRuntimeSubscriptions(
     private val host: BoxHost,
     private val groupsViewModel: GroupsViewModel,
-    private val connectionsViewModel: ConnectionsViewModel,
-    private val logViewModel: LogViewModel,
     private val scope: CoroutineScope,
     private val emitEvent: (String, Map<String, Any?>) -> Unit,
 ) {
@@ -27,8 +27,8 @@ internal class FlutterRuntimeSubscriptions(
     private var groupsJob: Job? = null
     private var connectionsJob: Job? = null
     private var logsJob: Job? = null
-    @Volatile private var connectionsVisible = false
-    @Volatile private var logsVisible = false
+    private val connections = PageModel(ConnectionsViewModel::class.java)
+    private val logs = PageModel(LogViewModel::class.java)
 
     fun onListen() {
         statusJob?.cancel()
@@ -39,8 +39,8 @@ internal class FlutterRuntimeSubscriptions(
                 // it learns the service Started; without this the proxy
                 // page stayed empty while running (.34 device report).
                 groupsViewModel.updateServiceStatus(status)
-                connectionsViewModel.updateServiceStatus(status)
-                logViewModel.updateServiceStatus(status)
+                connections.current?.updateServiceStatus(status)
+                logs.current?.updateServiceStatus(status)
                 emitEvent(
                     "runtime.status",
                     mapOf(
@@ -66,31 +66,19 @@ internal class FlutterRuntimeSubscriptions(
         groupsJob?.cancel()
         statusJob = null
         groupsJob = null
-        connectionsJob?.cancel()
-        logsJob?.cancel()
-        connectionsJob = null
-        logsJob = null
-        if (connectionsVisible) {
-            connectionsVisible = false
-            connectionsViewModel.setVisible(false)
-        }
-        if (logsVisible) {
-            logsVisible = false
-            logViewModel.setVisible(false)
-        }
+        stopConnections()
+        stopLogs()
     }
 
     fun startConnections() {
-        if (connectionsVisible && connectionsJob?.isActive == true) return
-        connectionsViewModel.updateServiceStatus(host.serviceStatus.value)
-        if (!connectionsVisible) {
-            connectionsVisible = true
-            connectionsViewModel.setVisible(true)
-        }
+        if (connectionsJob?.isActive == true) return
+        val model = connections.acquire()
+        model.updateServiceStatus(host.serviceStatus.value)
+        if (connectionsJob == null) model.setVisible(true)
         connectionsJob?.cancel()
         connectionsJob = scope.launch {
-            connectionsViewModel.uiState.collect { state ->
-                if (!connectionsVisible) return@collect
+            model.uiState.collect { state ->
+                if (connections.current !== model) return@collect
                 emitEvent(
                     "connections.snapshot",
                     FlutterWireFormat.connectionsToWire(state.allConnections, state.isLoading),
@@ -102,29 +90,24 @@ internal class FlutterRuntimeSubscriptions(
     fun stopConnections() {
         connectionsJob?.cancel()
         connectionsJob = null
-        if (connectionsVisible) {
-            connectionsVisible = false
-            connectionsViewModel.setVisible(false)
-        }
+        connections.current?.setVisible(false)
+        connections.release()
     }
 
     fun connectionsSnapshot(): Map<String, Any?> {
-        if (!connectionsVisible) return FlutterWireFormat.connectionsToWire(emptyMap(), false)
-        val state = connectionsViewModel.uiState.value
+        val state = connections.current?.uiState?.value ?: return FlutterWireFormat.connectionsToWire(emptyMap(), false)
         return FlutterWireFormat.connectionsToWire(state.allConnections, state.isLoading)
     }
 
     fun startLogs() {
-        if (logsVisible && logsJob?.isActive == true) return
-        logViewModel.updateServiceStatus(host.serviceStatus.value)
-        if (!logsVisible) {
-            logsVisible = true
-            logViewModel.setVisible(true)
-        }
+        if (logsJob?.isActive == true) return
+        val model = logs.acquire()
+        model.updateServiceStatus(host.serviceStatus.value)
+        if (logsJob == null) model.setVisible(true)
         logsJob?.cancel()
         logsJob = scope.launch {
-            logViewModel.uiState.collect { state ->
-                if (!logsVisible) return@collect
+            model.uiState.collect { state ->
+                if (logs.current !== model) return@collect
                 emitEvent(
                     "logs.snapshot",
                     FlutterWireFormat.logsToWire(state.logs, state.defaultLogLevel?.label),
@@ -136,15 +119,12 @@ internal class FlutterRuntimeSubscriptions(
     fun stopLogs() {
         logsJob?.cancel()
         logsJob = null
-        if (logsVisible) {
-            logsVisible = false
-            logViewModel.setVisible(false)
-        }
+        logs.current?.setVisible(false)
+        logs.release()
     }
 
     fun logsSnapshot(): Map<String, Any?> {
-        if (!logsVisible) return FlutterWireFormat.logsToWire(emptyList(), null)
-        val state = logViewModel.uiState.value
+        val state = logs.current?.uiState?.value ?: return FlutterWireFormat.logsToWire(emptyList(), null)
         val wire = FlutterWireFormat.logsToWire(state.logs, state.defaultLogLevel?.label)
         @Suppress("UNCHECKED_CAST")
         val kernel = wire["logs"] as List<Map<String, Any?>>
@@ -153,7 +133,13 @@ internal class FlutterRuntimeSubscriptions(
 
     fun clearLogs() {
         ClientLog.clear()
-        logViewModel.requestClearLogs()
+        val viewer = logs.current
+        if (viewer != null) {
+            viewer.requestClearLogs()
+        } else {
+            // Clearing while paused must not create a new stream.
+            scope.launch(Dispatchers.IO) { runCatching { CommandTarget.standaloneClient().clearLogs() } }
+        }
     }
 
     fun close() = onCancel()

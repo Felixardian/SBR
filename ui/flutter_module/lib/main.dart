@@ -192,6 +192,14 @@ class _SbrHomePageState extends State<SbrHomePage>
   bool _profileActionBusy = false;
   bool _serviceActionBusy = false;
   String? _selectingNode;
+  int? _modeProfileId;
+  int _overviewGeneration = 0;
+  List<String> _modes = const ['Rule'];
+  String _currentMode = 'Rule';
+  Map<String, int> _homeStats = const {};
+  List<WireMap> _configGroups = const [];
+  String? _configDocumentRevision;
+  int _editorGeneration = 0;
   SbrProfileSummary? _editingProfile;
   bool _generalEditorMode = false;
   bool _dnsEditorMode = false;

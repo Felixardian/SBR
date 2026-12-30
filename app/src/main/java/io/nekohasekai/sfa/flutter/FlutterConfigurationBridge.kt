@@ -299,6 +299,13 @@ internal class FlutterConfigurationBridge(
                     }
                 }
             }
+            "profiles.overview" -> scope.launch {
+                runCatching {
+                    val id = requireNotNull(call.argument<Number>("id")).toLong()
+                    withContext(Dispatchers.IO) { profiles.overview(id) }
+                }.onSuccess { result.success(it) }
+                    .onFailure { result.error("profile_overview_failed", "Unable to read summary", null) }
+            }
             "profiles.detail" -> scope.launch {
                 runCatching {
                     val id = requireNotNull(call.argument<Number>("id")) { "Profile ID is required" }.toLong()

@@ -54,11 +54,16 @@ extension _SbrProxyPage on _SbrHomePageState {
   // the profile document back under its revision guard.
   Future<void> _setGroupDefault(String groupTag, String member) async {
     final profileId = _snapshot?.profiles.selectedProfileId ?? -1;
-    final content = _configDocumentContent;
     final revision = _configDocumentRevision;
-    if (profileId <= 0 || content == null || revision == null) return;
+    if (profileId <= 0 || _modeProfileId != profileId || revision == null) return;
     try {
-      final root = jsonDecode(content);
+      final document = await _bridge.getProfileDocument(profileId);
+      if (!mounted || _snapshot?.profiles.selectedProfileId != profileId) return;
+      if (document.revision != revision) {
+        setState(() => _modeProfileId = null);
+        throw StateError('配置已更新，请重试');
+      }
+      final root = jsonDecode(document.content);
       if (root is! Map) return;
       final outbounds = root['outbounds'];
       if (outbounds is List) {

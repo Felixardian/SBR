@@ -10,16 +10,6 @@ bool _exitLoading = false;
 bool _exitFailed = false;
 String? _exitRequestedKey;
 int _exitGeneration = 0;
-int? _modeProfileId;
-List<String> _modes = const ['Rule'];
-String _currentMode = 'Rule';
-// Real counts parsed from the selected profile document (same fetch
-// that reads clash_mode): rules/ruleSets/dnsServers/localNodes plus
-// the config-defined groups shown on the proxy page while stopped.
-Map<String, int> _homeStats = const {};
-List<Map<String, Object?>> _configGroups = const [];
-String? _configDocumentRevision;
-String? _configDocumentContent;
 // Pressed state for the liquid-glass glow on the top corners.
 bool _capsulePressed = false;
 bool _modeSwitchBusy = false;
@@ -101,94 +91,28 @@ extension _SbrDashboardPage on _SbrHomePageState {
     _homeStats = const {};
     _configGroups = const [];
     _configDocumentRevision = null;
-    _configDocumentContent = null;
+    final generation = ++_overviewGeneration;
     if (id == null) return;
-    scheduleMicrotask(() => unawaited(_loadModes(id)));
+    scheduleMicrotask(() => unawaited(_loadModes(id, generation)));
   }
 
-  Future<void> _loadModes(int id) async {
+  Future<void> _loadModes(int id, int generation) async {
+    if (!mounted || generation != _overviewGeneration) return;
     try {
-      final document = await _bridge.getProfileDocument(id);
-      if (!mounted || _modeProfileId != id) return;
-      final decoded = jsonDecode(document.content);
-      final found = <String>[];
-      void collect(Object? value) {
-        if (value is Map) {
-          final mode = value['clash_mode'];
-          if (mode is String &&
-              mode.isNotEmpty &&
-              mode != 'Rule' &&
-              !found.contains(mode)) {
-            found.add(mode);
-          }
-          for (final child in value.values) {
-            collect(child);
-          }
-        } else if (value is List) {
-          for (final child in value) {
-            collect(child);
-          }
-        }
-      }
-
-      String? defaultMode;
-      var localNodes = 0;
-      final configGroups = <Map<String, Object?>>[];
-      if (decoded is Map) {
-        collect(decoded['route']);
-        collect(decoded['dns']);
-        final clashApi = (decoded['experimental'] as Map?)?['clash_api'];
-        if (clashApi is Map && clashApi['default_mode'] is String) {
-          defaultMode = clashApi['default_mode'] as String;
-        }
-        final outbounds = decoded['outbounds'];
-        if (outbounds is List) {
-          for (final item in outbounds) {
-            if (item is! Map) continue;
-            final type = item['type'];
-            if (type is! String) continue;
-            if (const {'selector', 'urltest', 'loadbalance'}.contains(type)) {
-              configGroups.add(Map<String, Object?>.from(item));
-            } else if (!const {'direct', 'block', 'dns'}.contains(type)) {
-              localNodes++;
-            }
-          }
-        }
-      }
-      int stat(String key) =>
-          document.stats[key] is int ? document.stats[key] as int : 0;
-      final modes = ['Rule', ...found];
+      final summary = await _bridge.getProfileOverview(id);
+      if (!mounted || generation != _overviewGeneration || _modeProfileId != id) return;
+      final modes = List<String>.from(summary['modes'] as List);
+      final preferred = summary['defaultMode'];
+      final counts = Map<String, int>.from(summary['stats'] as Map);
+      final groups = (summary['groups'] as List)
+          .map((item) => Map<String, Object?>.from(item as Map))
+          .toList();
       setState(() {
         _modes = modes;
-        _currentMode = defaultMode != null && modes.contains(defaultMode)
-            ? defaultMode
-            : 'Rule';
-        _homeStats = {
-          'rules': stat('rules'),
-          'ruleSets': stat('ruleSets'),
-          'dnsServers': stat('dnsServers'),
-          'dnsRules': stat('dnsRules'),
-          'providers': stat('providers'),
-          'inbounds': stat('inbounds'),
-          'groups': stat('groups'),
-          'localNodes': localNodes,
-          for (final section in const [
-            'endpoints',
-            'http_clients',
-            'certificate_providers',
-            'services',
-            'network_namespaces',
-          ])
-            section: decoded is Map && decoded[section] is List
-                ? (decoded[section] as List).length
-                : 0,
-          'ntp': decoded is Map && decoded['ntp'] is Map ? 1 : 0,
-          'certificate':
-              decoded is Map && decoded['certificate'] is Map ? 1 : 0,
-        };
-        _configGroups = configGroups;
-        _configDocumentRevision = document.revision;
-        _configDocumentContent = document.content;
+        _currentMode = preferred is String && modes.contains(preferred) ? preferred : 'Rule';
+        _homeStats = counts;
+        _configGroups = groups;
+        _configDocumentRevision = summary['revision'] as String;
       });
     } catch (_) {
       // Keep the Rule-only capsule; config read errors surface

@@ -141,26 +141,33 @@ extension _SbrProfileDomain on _SbrHomePageState {
       }
     }
   
-    Future<void> _openGeneralEditor(SbrProfileSummary profile) async {
+    int _releaseEditor() {
       _profileEditorController?.dispose();
+      _profileEditorController = null;
+      _profileDocument = null;
+      _routeRuleMetadata = null;
+      _dnsRuleMetadata = null;
+      return ++_editorGeneration;
+    }
+
+    Future<void> _openGeneralEditor(SbrProfileSummary profile) async {
+      final generation = _releaseEditor();
       setState(() {
         _editingProfile = profile;
         _generalEditorMode = true;
-        _profileDocument = null;
-        _profileEditorController = null;
         _profileDocumentLoading = true;
         _profileDocumentSaving = false;
         _profileDocumentError = null;
       });
       try {
         final document = await _bridge.getProfileDocument(profile.id);
-        if (!mounted || _editingProfile?.id != profile.id) return;
+        if (!mounted || generation != _editorGeneration || _editingProfile?.id != profile.id) return;
         setState(() {
           _profileDocument = document;
           _profileDocumentLoading = false;
         });
       } catch (error) {
-        if (!mounted || _editingProfile?.id != profile.id) return;
+        if (!mounted || generation != _editorGeneration || _editingProfile?.id != profile.id) return;
         setState(() {
           _profileDocumentError = error;
           _profileDocumentLoading = false;
@@ -204,13 +211,11 @@ extension _SbrProfileDomain on _SbrHomePageState {
         setState(() => _error = StateError('请先选择一个配置'));
         return;
       }
-      _profileEditorController?.dispose();
+      _releaseEditor();
       setState(() {
         _editingProfile = profile;
         _generalEditorMode = false;
         _dnsEditorMode = true;
-        _profileDocument = null;
-        _profileEditorController = null;
         _profileDocumentLoading = true;
         _profileDocumentSaving = false;
         _profileDocumentError = null;
@@ -224,21 +229,21 @@ extension _SbrProfileDomain on _SbrHomePageState {
       final profiles = snapshot?.profiles.profiles ?? const <SbrProfileSummary>[];
       final profile = profiles.where((item) => item.id == snapshot?.profiles.selectedProfileId).firstOrNull;
       if (profile == null) { setState(() => _error = StateError('请先选择一个配置')); return; }
-      _profileEditorController?.dispose();
+      final generation = _releaseEditor();
       setState(() {
         _editingProfile = profile; _generalEditorMode = false; _dnsEditorMode = false;
         _dnsRulesEditorMode = false; _inboundsEditorMode = false; _routeRulesEditorMode = true;
-        _profileDocument = null; _profileEditorController = null; _profileDocumentLoading = true;
+        _profileDocumentLoading = true;
         _profileDocumentSaving = false; _profileDocumentError = null;
-        _routeRuleMetadata = null;
       });
       try {
         final document = await _bridge.getProfileDocument(profile.id);
+        if (!mounted || generation != _editorGeneration) return;
         final metadata = await _bridge.getRuleMetadata(id: profile.id, kind: 'route');
-        if (!mounted || _editingProfile?.id != profile.id || !_routeRulesEditorMode) return;
+        if (!mounted || generation != _editorGeneration || _editingProfile?.id != profile.id || !_routeRulesEditorMode) return;
         setState(() { _profileDocument = document; _routeRuleMetadata = metadata; _profileDocumentLoading = false; });
       } catch (error) {
-        if (!mounted || _editingProfile?.id != profile.id || !_routeRulesEditorMode) return;
+        if (!mounted || generation != _editorGeneration || _editingProfile?.id != profile.id || !_routeRulesEditorMode) return;
         setState(() { _profileDocumentError = error; _profileDocumentLoading = false; });
       }
     }
@@ -275,25 +280,23 @@ extension _SbrProfileDomain on _SbrHomePageState {
         setState(() => _error = StateError('请先选择一个配置'));
         return;
       }
-      _profileEditorController?.dispose();
+      final generation = _releaseEditor();
       setState(() {
         _editingProfile = profile;
         _generalEditorMode = false;
         _dnsEditorMode = false;
         _dnsRulesEditorMode = false;
         _inboundsEditorMode = true;
-        _profileDocument = null;
-        _profileEditorController = null;
         _profileDocumentLoading = true;
         _profileDocumentSaving = false;
         _profileDocumentError = null;
       });
       try {
         final document = await _bridge.getProfileDocument(profile.id);
-        if (!mounted || _editingProfile?.id != profile.id || !_inboundsEditorMode) return;
+        if (!mounted || generation != _editorGeneration || _editingProfile?.id != profile.id || !_inboundsEditorMode) return;
         setState(() { _profileDocument = document; _profileDocumentLoading = false; });
       } catch (error) {
-        if (!mounted || _editingProfile?.id != profile.id) return;
+        if (!mounted || generation != _editorGeneration || _editingProfile?.id != profile.id) return;
         setState(() { _profileDocumentError = error; _profileDocumentLoading = false; });
       }
     }
@@ -335,30 +338,28 @@ extension _SbrProfileDomain on _SbrHomePageState {
         setState(() => _error = StateError('请先选择一个配置'));
         return;
       }
-      _profileEditorController?.dispose();
+      final generation = _releaseEditor();
       setState(() {
         _editingProfile = profile;
         _generalEditorMode = false;
         _dnsEditorMode = false;
         _dnsRulesEditorMode = true;
-        _profileDocument = null;
-        _profileEditorController = null;
         _profileDocumentLoading = true;
         _profileDocumentSaving = false;
         _profileDocumentError = null;
-        _dnsRuleMetadata = null;
       });
       try {
         final document = await _bridge.getProfileDocument(profile.id);
+        if (!mounted || generation != _editorGeneration) return;
         final metadata = await _bridge.getRuleMetadata(id: profile.id, kind: 'dns');
-        if (!mounted || _editingProfile?.id != profile.id || !_dnsRulesEditorMode) return;
+        if (!mounted || generation != _editorGeneration || _editingProfile?.id != profile.id || !_dnsRulesEditorMode) return;
         setState(() {
           _profileDocument = document;
           _dnsRuleMetadata = metadata;
           _profileDocumentLoading = false;
         });
       } catch (error) {
-        if (!mounted || _editingProfile?.id != profile.id) return;
+        if (!mounted || generation != _editorGeneration || _editingProfile?.id != profile.id) return;
         setState(() {
           _profileDocumentError = error;
           _profileDocumentLoading = false;
@@ -436,16 +437,17 @@ extension _SbrProfileDomain on _SbrHomePageState {
     }
   
     Future<void> _reloadDnsDocument(SbrProfileSummary profile) async {
+      final generation = _editorGeneration;
       try {
         final document = await _bridge.getProfileDocument(profile.id);
-        if (!mounted || _editingProfile?.id != profile.id || !_dnsEditorMode) return;
+        if (!mounted || generation != _editorGeneration || _editingProfile?.id != profile.id || !_dnsEditorMode) return;
         setState(() {
           _profileDocument = document;
           _profileDocumentLoading = false;
           _profileDocumentSaving = false;
         });
       } catch (error) {
-        if (!mounted || _editingProfile?.id != profile.id) return;
+        if (!mounted || generation != _editorGeneration || _editingProfile?.id != profile.id) return;
         setState(() {
           _profileDocumentError = error;
           _profileDocumentLoading = false;
@@ -507,6 +509,7 @@ extension _SbrProfileDomain on _SbrHomePageState {
       final profile=_editingProfile,document=_profileDocument;
       if(profile==null||document==null||_profileDocumentSaving)return;
       setState(()=>_profileDocumentSaving=true);
+      final generation = _editorGeneration;
       try {
         final result=await _bridge.setRuleEnabled(
           id:profile.id,revision:document.revision,kind:kind,enabled:enabled,
@@ -514,8 +517,9 @@ extension _SbrProfileDomain on _SbrHomePageState {
         );
         final profiles=SbrProfilesSnapshot.fromWire(result['profiles']);
         final refreshed=await _bridge.getProfileDocument(profile.id);
+        if (!mounted || generation != _editorGeneration) return;
         final metadata=await _bridge.getRuleMetadata(id:profile.id,kind:kind);
-        if(!mounted)return;
+        if (!mounted || generation != _editorGeneration) return;
         setState((){
           if(_snapshot!=null)_snapshot=_snapshot!.copyWith(profiles:profiles);
           _profileDocument=refreshed;
@@ -523,59 +527,61 @@ extension _SbrProfileDomain on _SbrHomePageState {
           _profileDocumentSaving=false;
         });
       } catch(error) {
-        if(mounted)setState(()=>_profileDocumentSaving=false);
-        if(mounted)setState(()=>_profileDocumentError=error);
+        if (mounted && generation == _editorGeneration) setState(()=>_profileDocumentSaving=false);
+        if (mounted && generation == _editorGeneration) setState(()=>_profileDocumentError=error);
       }
     }
   
     Future<void> _saveRuleRemark(String kind,String ruleJson,String remark) async {
       final profile=_editingProfile;
       if(profile==null)return;
+      final generation = _editorGeneration;
       try {
         await _bridge.saveRuleRemark(kind:kind,ruleJson:ruleJson,remark:remark);
+        if (!mounted || generation != _editorGeneration) return;
         final metadata=await _bridge.getRuleMetadata(id:profile.id,kind:kind);
-        if(!mounted)return;
+        if (!mounted || generation != _editorGeneration) return;
         setState(() {
           if(kind=='route') _routeRuleMetadata=metadata; else _dnsRuleMetadata=metadata;
         });
       } catch(error) {
-        if(mounted)setState(()=>_profileDocumentError=error);
+        if (mounted && generation == _editorGeneration) setState(()=>_profileDocumentError=error);
       }
     }
   
     Future<void> _deleteDisabledRule(String kind,int disabledIndex,String ruleJson) async {
       final profile=_editingProfile;
       if(profile==null)return;
+      final generation = _editorGeneration;
       try {
         await _bridge.deleteDisabledRule(kind:kind,disabledIndex:disabledIndex,ruleJson:ruleJson);
+        if (!mounted || generation != _editorGeneration) return;
         final metadata=await _bridge.getRuleMetadata(id:profile.id,kind:kind);
-        if(!mounted)return;
+        if (!mounted || generation != _editorGeneration) return;
         setState(()=>kind=='route'?_routeRuleMetadata=metadata:_dnsRuleMetadata=metadata);
       } catch(error) {
-        if(mounted)setState(()=>_profileDocumentError=error);
+        if (mounted && generation == _editorGeneration) setState(()=>_profileDocumentError=error);
       }
     }
   
     Future<void> _openProfileEditor(SbrProfileSummary profile) async {
-      _profileEditorController?.dispose();
+      final generation = _releaseEditor();
       setState(() {
         _editingProfile = profile;
-        _profileDocument = null;
-        _profileEditorController = null;
         _profileDocumentLoading = true;
         _profileDocumentSaving = false;
         _profileDocumentError = null;
       });
       try {
         final document = await _bridge.getProfileDocument(profile.id);
-        if (!mounted || _editingProfile?.id != profile.id) return;
+        if (!mounted || generation != _editorGeneration || _editingProfile?.id != profile.id) return;
         setState(() {
           _profileDocument = document;
           _profileEditorController = JsonHighlightController(text: document.formatted);
           _profileDocumentLoading = false;
         });
       } catch (error) {
-        if (!mounted || _editingProfile?.id != profile.id) return;
+        if (!mounted || generation != _editorGeneration || _editingProfile?.id != profile.id) return;
         setState(() {
           _profileDocumentError = error;
           _profileDocumentLoading = false;
@@ -584,7 +590,7 @@ extension _SbrProfileDomain on _SbrHomePageState {
     }
   
     void _closeProfileEditor() {
-      _profileEditorController?.dispose();
+      _releaseEditor();
       setState(() {
         _editingProfile = null;
         _generalEditorMode = false;
@@ -593,8 +599,6 @@ extension _SbrProfileDomain on _SbrHomePageState {
         _inboundsEditorMode = false;
         _routeRulesEditorMode = false;
         _sectionEditorMode = null;
-        _profileDocument = null;
-        _profileEditorController = null;
         _profileDocumentError = null;
         _profileDocumentLoading = false;
         _profileDocumentSaving = false;
@@ -664,7 +668,7 @@ extension _SbrProfileDomain on _SbrHomePageState {
       final profiles = snapshot?.profiles.profiles ?? const <SbrProfileSummary>[];
       final profile = profiles.where((item) => item.id == snapshot?.profiles.selectedProfileId).firstOrNull;
       if (profile == null) return;
-      _profileEditorController?.dispose();
+      final generation = _releaseEditor();
       setState(() {
         _editingProfile = profile;
         _generalEditorMode = false;
@@ -673,21 +677,19 @@ extension _SbrProfileDomain on _SbrHomePageState {
         _inboundsEditorMode = false;
         _routeRulesEditorMode = false;
         _sectionEditorMode = section;
-        _profileDocument = null;
-        _profileEditorController = null;
         _profileDocumentLoading = true;
         _profileDocumentSaving = false;
         _profileDocumentError = null;
       });
       try {
         final document = await _bridge.getProfileDocument(profile.id);
-        if (!mounted || _editingProfile?.id != profile.id || _sectionEditorMode != section) return;
+        if (!mounted || generation != _editorGeneration || _editingProfile?.id != profile.id || _sectionEditorMode != section) return;
         setState(() {
           _profileDocument = document;
           _profileDocumentLoading = false;
         });
       } catch (error) {
-        if (!mounted || _editingProfile?.id != profile.id) return;
+        if (!mounted || generation != _editorGeneration || _editingProfile?.id != profile.id) return;
         setState(() {
           _profileDocumentError = error;
           _profileDocumentLoading = false;

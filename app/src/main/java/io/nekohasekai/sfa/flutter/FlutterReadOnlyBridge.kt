@@ -10,8 +10,6 @@ import io.nekohasekai.libbox.Libbox
 import io.nekohasekai.sfa.backend.base.GlobalEventBus
 import io.nekohasekai.sfa.backend.base.UiEvent
 import io.nekohasekai.sfa.backend.dashboard.groups.GroupsViewModel
-import io.nekohasekai.sfa.backend.connections.ConnectionsViewModel
-import io.nekohasekai.sfa.backend.log.LogViewModel
 import io.nekohasekai.sfa.backend.tools.STUNTestViewModel
 import io.nekohasekai.sfa.backend.tools.TailscaleStatusViewModel
 import io.nekohasekai.sfa.database.Settings
@@ -45,8 +43,6 @@ internal class FlutterReadOnlyBridge(
     private val context: Context,
     private val host: BoxHost,
     private val groupsViewModel: GroupsViewModel,
-    connectionsViewModel: ConnectionsViewModel,
-    logViewModel: LogViewModel,
     private val profiles: BoxProfiles,
     private val subscriptions: BoxNodeSubscriptions,
     private val ruleSets: BoxRuleSets<RuleSetUpdateProfile>,
@@ -73,8 +69,6 @@ internal class FlutterReadOnlyBridge(
     private val runtimeSubscriptions = FlutterRuntimeSubscriptions(
         host = host,
         groupsViewModel = groupsViewModel,
-        connectionsViewModel = connectionsViewModel,
-        logViewModel = logViewModel,
         scope = scope,
         emitEvent = ::emitEvent,
     )
@@ -308,7 +302,7 @@ internal class FlutterReadOnlyBridge(
         const val METHOD_CHANNEL = "sbr/host.v1"
         const val EVENT_CHANNEL = "sbr/events.v1"
         const val TRAFFIC_DATABASE_NAME = "traffic.db"
-        val READ_CAPABILITIES = listOf("theme.snapshot", "settings.snapshot", "home.snapshot", "profiles.snapshot", "profiles.detail", "providers.snapshot", "traffic.snapshot", "traffic.todayBytes", "connections.snapshot", "logs.snapshot", "rules.metadata", "remote.snapshot", "stun.snapshot", "tailscale.snapshot", "warp.snapshot", "about.snapshot", "dashboard.exitInfo")
+        val READ_CAPABILITIES = listOf("theme.snapshot", "settings.snapshot", "home.snapshot", "profiles.snapshot", "profiles.overview", "profiles.detail", "providers.snapshot", "traffic.snapshot", "traffic.todayBytes", "connections.snapshot", "logs.snapshot", "rules.metadata", "remote.snapshot", "stun.snapshot", "tailscale.snapshot", "warp.snapshot", "about.snapshot", "dashboard.exitInfo")
         val WRITE_CAPABILITIES = listOf("theme.update", "settings.update", "service.start", "service.stop", "logs.clear", "app.memoryClear", "app.batteryRequest", "groups.select", "groups.urlTest", "mode.set", "profiles.select", "profiles.rename", "profiles.delete", "profiles.update", "profiles.create", "profiles.importUrl", "profiles.copy", "profiles.saveContent", "profiles.saveGeneral", "profiles.importFile", "profiles.exportFile", "profiles.importSharedText", "profiles.importNodeLinks", "providers.save", "providers.import", "providers.delete", "providers.update", "rulesets.update", "dns.saveOptions", "dns.saveServer", "dns.deleteServer", "rules.setEnabled", "rules.saveRemark", "rules.deleteDisabled", "remote.start", "remote.stop", "remote.save", "remote.delete", "remote.restore", "remote.connect", "remote.disconnect", "stun.start", "stun.update", "stun.cancel", "diagnostics.execute", "tailscale.update", "tailscale.start", "tailscale.stop", "tailscale.openAuthUrl", "warp.register")
 
         internal suspend fun settingsToWire(): Map<String, Any> =
