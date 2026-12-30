@@ -3,7 +3,7 @@
 Flutter + prism_ui Android client for the netlab-core kernel
 (Felixardian/netlab-core, pure-Rust sing-box rewrite, pinned by SHA in CI).
 
-- Single branch: `ui/prism-ui-migration` (default). The old Compose
+- Single branch: `main` (default). The old Compose
   `rust-core` branch was removed 2026-12-31.
 - Package `com.sbr.box.rusttest`, formal signing, overlay installs keep config.
 - Process separation: VPNService / kernel / TUN run in `:core`, UI separate,

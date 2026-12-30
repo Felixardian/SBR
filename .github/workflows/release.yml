@@ -15,8 +15,8 @@ jobs:
     steps:
       - name: Refuse to run outside ui branch
         run: |
-          if [[ "$GITHUB_REF" != "refs/heads/ui/prism-ui-migration" ]]; then
-            echo "::error::Prism UI release must be dispatched from ui/prism-ui-migration (got $GITHUB_REF)"
+          if [[ "$GITHUB_REF" != "refs/heads/main" ]]; then
+            echo "::error::Prism UI release must be dispatched from main (got $GITHUB_REF)"
             exit 1
           fi
       - uses: actions/checkout@v5

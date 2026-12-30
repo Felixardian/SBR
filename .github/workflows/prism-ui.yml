@@ -2,7 +2,7 @@ name: Prism UI module CI
 
 on:
   push:
-    branches: [ui/prism-ui-migration]
+    branches: [main]
     paths:
       - "ui/flutter_module/**"
       - "ui/android_add_to_app_smoke/**"
@@ -28,7 +28,7 @@ on:
       - ".github/workflows/prism-ui.yml"
       - ".github/actions/build-rust-core/**"
   pull_request:
-    branches: [ui/prism-ui-migration]
+    branches: [main]
     paths:
       - "ui/flutter_module/**"
       - "ui/android_add_to_app_smoke/**"
