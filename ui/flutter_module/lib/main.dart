@@ -66,6 +66,40 @@ class _SbrHomePageState extends State<SbrHomePage>
   Object? _error;
   bool _loading = true;
   int _selectedTab = 0;
+  bool _foreground = true;
+  final _homeSeconds = ValueNotifier<int>(0);
+  final _todayBytes = ValueNotifier<int?>(null);
+  Timer? _homeTimer;
+  bool _readingTotal = false;
+
+  void _syncHomeTimer() {
+    final active = _foreground && _selectedTab == 0 && _editingProfile == null &&
+        _snapshot?.runtimeStatus == 'Started';
+    if (!active) {
+      _homeTimer?.cancel();
+      _homeTimer = null;
+      return;
+    }
+    _homeTimer ??= Timer.periodic(const Duration(seconds: 1), (timer) {
+      _homeSeconds.value++;
+      if (!_readingTotal) unawaited(_readTodayBytes(timer));
+    });
+  }
+
+  Future<void> _readTodayBytes(Timer owner) async {
+    _readingTotal = true;
+    try {
+      final value = await _bridge.getTodayBytes();
+      if (mounted && owner == _homeTimer && value != null) {
+        _todayBytes.value = value;
+      }
+    } catch (_) {
+      // An older host may lack this lightweight method. Keep the last total.
+    } finally {
+      _readingTotal = false;
+    }
+  }
+
   final Set<String> _expandedGroups = <String>{};
   String _trafficPeriod = 'today';
   SbrTrafficSnapshot? _traffic;
@@ -201,6 +235,9 @@ class _SbrHomePageState extends State<SbrHomePage>
       if (!mounted || _trafficPeriod != period) return;
       setState(() {
         _traffic = snapshot;
+        if (period == 'today' && snapshot.available) {
+          _todayBytes.value = snapshot.totalUp + snapshot.totalDown;
+        }
         _trafficLoading = false;
       });
     } catch (error) {
@@ -538,6 +575,8 @@ class _SbrHomePageState extends State<SbrHomePage>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    _foreground = state == AppLifecycleState.resumed;
+    _syncHomeTimer();
     if (state == AppLifecycleState.paused ||
         state == AppLifecycleState.hidden ||
         state == AppLifecycleState.detached) {
@@ -553,9 +592,10 @@ class _SbrHomePageState extends State<SbrHomePage>
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _memoryTimer?.cancel();
-    _uptimeTimer?.cancel();
-    _uptimeTimer = null;
-    _uptimeStartedAt = null;
+    _homeTimer?.cancel();
+    _homeTimer = null;
+    _homeSeconds.dispose();
+    _todayBytes.dispose();
     unawaited(_events?.cancel());
     _profileEditorController?.dispose();
     super.dispose();
@@ -563,6 +603,7 @@ class _SbrHomePageState extends State<SbrHomePage>
 
   @override
   Widget build(BuildContext context) {
+    _syncHomeTimer();
     final colors = context.colorScheme;
     final snapshot = _snapshot;
     final selectedProfile = snapshot == null
