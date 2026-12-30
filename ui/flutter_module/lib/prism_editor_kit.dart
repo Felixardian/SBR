@@ -5,6 +5,7 @@
 // cards (shared superellipse), hairlines, values right-aligned, full-screen
 // pages; back is the Android system gesture only, one level.
 import 'dart:convert';
+import 'theme_settings.dart';
 
 import 'package:flutter/widgets.dart';
 // ignore: deprecated_member_use
@@ -27,32 +28,6 @@ String dedupeErrorMessage(Object error) {
       if (seen.add(segment)) segment,
   ].join('; ');
 }
-
-/// Theme colour: default blue-mint (index 0, the restored
-/// reference gradient); picking another colour re-tints the whole
-/// screen gradient, glow, cards and inset blocks. Cards are the
-/// theme colour's pale tint (blue-mint light by default), still
-/// lighter than every gradient stop, so boundaries hold.
-final sbrAccentIndex = ValueNotifier<int>(0);
-
-/// prism_ui colour style, persisted host-side (colorStyle).
-/// vivid: pale-tint cards on the reference gradient; tinted:
-/// deeper tint everywhere; soft: muted pastel; monochrome:
-/// greyscale. Default vivid.
-final sbrColorStyle = ValueNotifier<prism.ColorStyle>(prism.ColorStyle.vivid);
-const sbrColorStyles = [
-  (prism.ColorStyle.vivid, '鲜明'),
-  (prism.ColorStyle.tinted, '染色'),
-  (prism.ColorStyle.soft, '柔和'),
-  (prism.ColorStyle.monochrome, '单色'),
-];
-
-prism.ColorStyle sbrColorStyleFromName(String? name) => switch (name) {
-      'tinted' => prism.ColorStyle.tinted,
-      'soft' => prism.ColorStyle.soft,
-      'monochrome' => prism.ColorStyle.monochrome,
-      _ => prism.ColorStyle.vivid,
-    };
 
 /// Design tokens: the single source for spacing/type/radius/motion.
 /// Pages reference these instead of scattering literals, so the
@@ -108,11 +83,11 @@ abstract final class SbrSemantic {
 
   static Color resolve(Color base, Brightness brightness) {
     var color = base;
-    if (sbrColorStyle.value == prism.ColorStyle.monochrome) {
+    if (sbrTheme.style == prism.ColorStyle.monochrome) {
       final l = color.computeLuminance();
       final v = (90 + l * 110).round().clamp(0, 255);
       color = Color.fromARGB(255, v, v, v);
-    } else if (sbrColorStyle.value == prism.ColorStyle.soft) {
+    } else if (sbrTheme.style == prism.ColorStyle.soft) {
       color = Color.lerp(color, const Color(0xFF808080), 0.30)!;
     }
     if (brightness == Brightness.dark) {
@@ -134,8 +109,8 @@ Color _sbrStyleSeed(Color seed, prism.ColorStyle style) => switch (style) {
 /// accent x style). Dark: deep grey with a whisper of theme.
 Color sbrCardColor(Color seed, prism.ColorStyle style, Brightness brightness) {
   if (brightness == Brightness.dark) {
-    return Color.lerp(const Color(0xFF232A30), _sbrStyleSeed(seed, style),
-        style == prism.ColorStyle.monochrome ? 0 : 0.07)!;
+    return Color.lerp(const Color(0xFF242424), _sbrStyleSeed(seed, style),
+        style == prism.ColorStyle.tinted ? 0.17 : 0.10)!;
   }
   final factor = switch (style) {
     prism.ColorStyle.tinted => 0.85,
@@ -164,6 +139,28 @@ const sbrAccentSeeds = [
   Color(0xFF007A75),
 ];
 const sbrAccentNames = ['蓝薄荷', 'iOS 蓝', '紫', '绿', '橙', '红', '青'];
+Color get sbrSeed => sbrTheme.custom
+    ? Color(0xff000000 | sbrTheme.customColor)
+    : sbrAccentSeeds[sbrTheme.accent];
+
+String get sbrSeedLabel => sbrTheme.custom
+    ? '#${sbrTheme.customHex}'
+    : sbrAccentNames[sbrTheme.accent];
+
+Color sbrDarkSurface(Color seed, prism.ColorStyle style, double depth) {
+  final tint = _sbrStyleSeed(seed, style);
+  final mix = style == prism.ColorStyle.tinted ? .55 : .36;
+  return Color.lerp(const Color(0xff0a0b0d),
+      Color.lerp(const Color(0xffa0a0a0), tint, mix)!, depth)!;
+}
+
+List<Color> get _gradientStops {
+  if (!sbrTheme.custom) return _sbrGradients[sbrTheme.accent];
+  // Keep a lightness gap below cards even for near-white RGB choices.
+  final tint = material.HSLColor.fromColor(sbrSeed).withLightness(.46).toColor();
+  return [for (final t in [.69, .75, .81]) Color.lerp(tint, const Color(0xffffffff), t)!];
+}
+
 const _sbrGradients = [
   [Color(0xFFC9E7F1), Color(0xFFD3EEE6), Color(0xFFD9F1DF)],
   [Color(0xFFBFDDF8), Color(0xFFCBE6FA), Color(0xFFD8EFFC)],
@@ -177,21 +174,21 @@ const _sbrGradients = [
 BoxDecoration sbrPageDecoration(prism.ColorScheme colors) {
   if (colors.brightness == Brightness.dark) {
     return BoxDecoration(
-      color: prism.SurfaceLevel.page.colorOf(colors),
+      color: colors.surface,
     );
   }
-  final seed = sbrAccentSeeds[sbrAccentIndex.value.clamp(0, 6)];
-  final stops = switch (sbrColorStyle.value) {
+  final seed = sbrSeed;
+  final stops = switch (sbrTheme.style) {
     prism.ColorStyle.monochrome => const [
         Color(0xFFD9D9D9), Color(0xFFE2E2E2), Color(0xFFE8E8E8)],
     prism.ColorStyle.tinted => [
-        for (final stop in _sbrGradients[sbrAccentIndex.value.clamp(0, 6)])
+        for (final stop in _gradientStops)
           Color.lerp(stop, seed, 0.10)!],
     prism.ColorStyle.soft => [
-        for (final stop in _sbrGradients[sbrAccentIndex.value.clamp(0, 6)])
+        for (final stop in _gradientStops)
           Color.lerp(stop, const Color(0xFFFFFFFF), 0.35)!],
     prism.ColorStyle.vivid =>
-      _sbrGradients[sbrAccentIndex.value.clamp(0, 6)],
+      _gradientStops,
   };
   return BoxDecoration(
     gradient: LinearGradient(
@@ -208,10 +205,10 @@ Color? sbrGradientGlowColor(prism.ColorScheme colors) =>
     colors.brightness == Brightness.dark
         ? null
         : _sbrStyleSeed(
-                sbrAccentSeeds[sbrAccentIndex.value.clamp(0, 6)],
-                sbrColorStyle.value)
+                sbrSeed,
+                sbrTheme.style)
             .withValues(
-                alpha: sbrColorStyle.value == prism.ColorStyle.soft ? 0.2 : 0.35);
+                alpha: sbrTheme.style == prism.ColorStyle.soft ? 0.2 : 0.35);
 
 /// Host for secondary pages. Back navigation is owned solely by
 /// the Android system back gesture/button: left-edge left-to-right
@@ -499,6 +496,28 @@ class SbrGroupCard extends StatelessWidget {
 /// Icon row: 30dp semantic squircle icon, label, right value,
 /// chevron. Tint resolves through [SbrSemantic] (dark/monochrome).
 class SbrIconRow extends StatelessWidget {
+  static final _outline = <IconData, IconData>{
+    material.Icons.account_tree_rounded: material.Icons.account_tree_outlined,
+    material.Icons.backup_rounded: material.Icons.backup_outlined,
+    material.Icons.description_rounded: material.Icons.description_outlined,
+    material.Icons.dns_rounded: material.Icons.dns_outlined,
+    material.Icons.download_rounded: material.Icons.download_outlined,
+    material.Icons.http_rounded: material.Icons.http_outlined,
+    material.Icons.hub_rounded: material.Icons.hub_outlined,
+    material.Icons.info_rounded: material.Icons.info_outlined,
+    material.Icons.layers_rounded: material.Icons.layers_outlined,
+    material.Icons.list_rounded: material.Icons.list_outlined,
+    material.Icons.location_on_rounded: material.Icons.location_on_outlined,
+    material.Icons.monitor_rounded: material.Icons.monitor_outlined,
+    material.Icons.palette_rounded: material.Icons.palette_outlined,
+    material.Icons.schedule_rounded: material.Icons.schedule_outlined,
+    material.Icons.settings_rounded: material.Icons.settings_outlined,
+    material.Icons.task_alt_rounded: material.Icons.task_alt_outlined,
+    material.Icons.tune_rounded: material.Icons.tune_outlined,
+    material.Icons.verified_user_rounded: material.Icons.verified_user_outlined,
+    material.Icons.workspace_premium_rounded: material.Icons.workspace_premium_outlined,
+  };
+
   const SbrIconRow({
     super.key,
     required this.icon,
@@ -521,7 +540,8 @@ class SbrIconRow extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: SbrTokens.pageMargin),
       minHeight: 52,
       minVerticalPadding: 11,
-      leading: Container(
+      leading: sbrTheme.filledIcons ? Container(
+        key: ValueKey('filled-$label'),
         width: 30,
         height: 30,
         decoration: BoxDecoration(
@@ -530,6 +550,11 @@ class SbrIconRow extends StatelessWidget {
         ),
         child: Icon(icon,
             color: const Color(0xFFFFFFFF), size: SbrTokens.iconRow),
+      ) : SizedBox.square(
+        key: ValueKey('outline-$label'),
+        dimension: 30,
+        child: Icon(_outline[icon] ?? icon, size: 23,
+            color: SbrSemantic.resolve(tint, colors.brightness)),
       ),
       horizontalTitleGap: SbrTokens.space12,
       title: Text(label,

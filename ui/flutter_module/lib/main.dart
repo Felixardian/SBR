@@ -28,7 +28,12 @@ import 'package:sbr_flutter_ui/tool_detail_page.dart';
 import 'package:sbr_flutter_ui/prism_editor_kit.dart';
 import 'package:sbr_flutter_ui/sbr_glass.dart';
 
+import 'theme_settings.dart';
+
 part 'app_shell.dart';
+part 'theme_page.dart';
+part 'theme_bar.dart';
+part 'theme_color.dart';
 part 'profile_domain.dart';
 part 'dashboard_page.dart';
 part 'profiles_page.dart';
@@ -38,12 +43,19 @@ part 'general_config_editor.dart';
 part 'localizations.dart';
 
 // FadeTransition on two overlapping full pages can leave large offscreen
-// targets alive after a switch. Mount only the incoming page and translate
+// targets alive after a switch. Mount and animate only the incoming page
 // it inside the content bounds. The header and glass dock stay stationary.
 Widget _incomingPage(Widget? current, List<Widget> previous) =>
     ClipRect(child: Center(child: current));
 
+Widget _fadePage(Widget child, Animation<double> animation) => FadeTransition(
+  key: const ValueKey('tab-fade'),
+  opacity: animation,
+  child: child,
+);
+
 Widget _slidePage(Widget child, Animation<double> animation) => SlideTransition(
+  key: const ValueKey('tab-slide'),
   position: animation.drive(
     Tween<Offset>(begin: const Offset(0, 0.02), end: Offset.zero),
   ),
@@ -221,12 +233,7 @@ class _SbrHomePageState extends State<SbrHomePage>
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     unawaited(_connect());
-    unawaited(_bridge.getThemeSettings().then((settings) {
-      final accent = settings['accentIndex'] as int?;
-      if (accent != null) sbrAccentIndex.value = accent;
-      sbrColorStyle.value =
-          sbrColorStyleFromName(settings['colorStyle'] as String?);
-    }).catchError((_) {}));
+    unawaited(sbrTheme.load(_bridge));
     unawaited(_loadTraffic(_trafficPeriod));
     unawaited(_loadMemory());
   }
@@ -900,7 +907,7 @@ class _SbrHomePageState extends State<SbrHomePage>
                         reverseDuration: Duration.zero,
                         switchInCurve: Curves.easeOutCubic,
                         layoutBuilder: _incomingPage,
-                        transitionBuilder: _slidePage,
+                        transitionBuilder: sbrTheme.fade ? _fadePage : _slidePage,
                         child: KeyedSubtree(
                           key: ValueKey('$_selectedTab:$_moreRoute'),
                           child: _editingProfile != null
@@ -938,9 +945,14 @@ class _SbrHomePageState extends State<SbrHomePage>
                                                                 colors,
                                                               )))))))
                               : _selectedTab == 0
-                              ? _SbrDashboardPage(
-                                  this,
-                                )._buildHome(colors, snapshot, selectedProfile)
+                              ? MediaQuery.withClampedTextScaling(
+                                  // The two-line home tiles have a fixed 56dp
+                                  // slot. Keep their original geometry intact.
+                                  maxScaleFactor: 1.3,
+                                  child: _SbrDashboardPage(this)._buildHome(
+                                    colors, snapshot, selectedProfile,
+                                  ),
+                                )
                               : _selectedTab == 1
                               ? _SbrProfilesPage(
                                   this,
@@ -954,27 +966,25 @@ class _SbrHomePageState extends State<SbrHomePage>
                       ),
                     ),
                   ),
-                  if (_editingProfile == null)
-                    SbrGlassControl.dock(
-                      child: NavigationDock(
-                        destinations: destinations,
-                        selectedIndex: dockIndex,
-                        onSelected: (i) {
-                          if (_moreRoute != null) {
-                            unawaited(
-                              _SbrMorePage(this)._stopMoreRoute(_moreRoute!),
-                            );
-                            _moreRoute = null;
-                          }
-                          setState(() {
-                            _selectedTab = switch (i) {
-                              0 => 0,
-                              1 => 2,
-                              _ => 3,
-                            };
-                          });
-                        },
-                      ),
+                  if (_editingProfile == null && _moreRoute != 'theme')
+                    _BottomNavigation(
+                      destinations: destinations,
+                      selectedIndex: dockIndex,
+                      onSelected: (i) {
+                        if (_moreRoute != null) {
+                          unawaited(
+                            _SbrMorePage(this)._stopMoreRoute(_moreRoute!),
+                          );
+                          _moreRoute = null;
+                        }
+                        setState(() {
+                          _selectedTab = switch (i) {
+                            0 => 0,
+                            1 => 2,
+                            _ => 3,
+                          };
+                        });
+                      },
                     ),
                 ],
               ),

@@ -1,3 +1,4 @@
+import 'package:sbr_flutter_ui/theme_settings.dart';
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart' as material;
 import 'package:flutter/widgets.dart';
@@ -21,9 +22,8 @@ void main() {
       seedColor: const Color(0xFF0066CC), brightness: Brightness.light,
     );
     for (final (style, label) in sbrColorStyles) {
-      sbrColorStyle.value = style;
       for (var i = 0; i < sbrAccentNames.length; i++) {
-        sbrAccentIndex.value = i;
+        sbrTheme.restore({'colorStyle': style.name, 'accentIndex': i});
         final card =
             sbrCardColor(sbrAccentSeeds[i], style, Brightness.light);
         // Never plain white: cards carry the theme tint.
@@ -43,8 +43,7 @@ void main() {
             reason: '$label/${sbrAccentNames[i]} inset');
       }
     }
-    sbrAccentIndex.value = 0;
-    sbrColorStyle.value = prism.ColorStyle.vivid;
+    sbrTheme.restore({});
   });
 
   testWidgets('edge swipe alone never fires back (system gesture owns it)', (
