@@ -43,6 +43,7 @@ class ThemeStateTest {
             "accentIndex" to 2,
             "colorStyle" to "tinted",
             "themeMode" to "dark",
+            "pureBlack" to true,
         )
         ThemeState.update(changes)
         ThemeState.load(preferences())

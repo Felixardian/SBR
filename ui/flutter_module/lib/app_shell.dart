@@ -126,7 +126,7 @@ void main(List<String> args) {
   runApp(const SbrApp());
 }
 
-ColorScheme _scheme(Brightness brightness) {
+ColorScheme _scheme(Brightness brightness, {bool? pureBlack}) {
   final seed = sbrAccentSeeds[sbrTheme.accent];
   final style = sbrTheme.style;
   if (brightness == Brightness.dark)
@@ -135,7 +135,9 @@ ColorScheme _scheme(Brightness brightness) {
       brightness: Brightness.dark,
       style: style,
     ).copyWith(
-      surface: const Color(0xFF000000),
+      surface: (pureBlack ?? sbrTheme.pureBlack)
+          ? const Color(0xFF000000)
+          : Color.lerp(const Color(0xFF101217), sbrCardColor(seed,style,Brightness.dark), .22)!,
       surfaceBright: sbrCardColor(seed, style, Brightness.dark),
       surfaceContainer: sbrCardColor(seed, style, Brightness.dark),
       surfaceContainerHigh: const Color(0xFF262D33),

@@ -89,4 +89,20 @@ void main() {
       await h.finish(t);
     },
   );
+
+  testWidgets('03 black applies only in dark and survives reload', (t) async {
+    final h = await start(t);
+    final light = palette(t).surface;
+    await hit(t, 'black-on');
+    expect(h.theme['pureBlack'], isTrue);
+    expect(palette(t).surface, light);
+    await hit(t, 'mode-dark');
+    expect(palette(t).surface, const Color(0xff000000));
+    await h.finish(t);
+    await start(t, host: h);
+    expect(palette(t).surface, const Color(0xff000000));
+    await hit(t, 'black-off');
+    expect(palette(t).surface, isNot(const Color(0xff000000)));
+    await h.finish(t);
+  });
 }

@@ -154,7 +154,39 @@ class _ThemePage extends StatelessWidget {
                     ],
                   ),
                 ),
-                const SizedBox(height: 20),
+                const SizedBox(height: 16),
+                SbrCard(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      _heading('纯黑模式'),
+                      Row(
+                        children: [
+                          for (final black in [false, true])
+                            _choice(
+                              context,
+                              id: black ? 'black-on' : 'black-off',
+                              label: black ? '纯黑' : '标准',
+                              selected: sbrTheme.pureBlack == black,
+                              thumb: _Phone(
+                                _scheme(Brightness.dark, pureBlack: black),
+                              ),
+                              patch: {'pureBlack': black},
+                            ),
+                        ],
+                      ),
+                      const SizedBox(height: 8),
+                      Text(
+                        '仅在深色模式下生效',
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: colors.onSurfaceVariant,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 16),
                 SbrCard(
                   child: Wrap(
                     spacing: 8,

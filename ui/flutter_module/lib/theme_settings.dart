@@ -31,6 +31,7 @@ class ThemeSettings extends ChangeNotifier {
     _ => prism.ThemeMode.system,
   };
 
+  bool get pureBlack => _read('pureBlack') == true;
   int get accent => switch (_read('accentIndex')) {
     int n when n >= 0 && n <= 6 => n,
     _ => 0,

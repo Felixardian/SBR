@@ -152,7 +152,7 @@ const _sbrGradients = [
 BoxDecoration sbrPageDecoration(prism.ColorScheme colors) {
   if (colors.brightness == Brightness.dark) {
     return BoxDecoration(
-      color: prism.SurfaceLevel.page.colorOf(colors),
+      color: colors.surface,
     );
   }
   final seed = sbrAccentSeeds[sbrTheme.accent];
