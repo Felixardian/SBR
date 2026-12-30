@@ -5,6 +5,11 @@ import 'package:sbr_flutter_ui/bridge/sbr_bridge.dart';
 import 'package:sbr_flutter_ui/main.dart';
 
 class RuntimeFixture {
+  Map<String, int> memory = {
+    'rss': 64592281,
+    'pss': 48234496,
+    'nativeHeap': 16777216,
+  };
   final calls = <String>[];
   int count(String name) => calls.where((entry) => entry == name).length;
   late MockStreamHandlerEventSink events;
@@ -53,7 +58,7 @@ class RuntimeFixture {
         case 'traffic.todayBytes':
           return 4096 * count(call.method);
         case 'app.memory':
-          return {'rss': 64592281, 'pss': 48234496, 'nativeHeap': 16777216};
+          return memory;
         case 'connections.snapshot':
           return {'isLoading': false, 'connections': []};
         case 'logs.snapshot':

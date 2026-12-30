@@ -802,12 +802,12 @@ extension _SbrDashboardPage on _SbrHomePageState {
                       children: [
                         _metaChip(
                           colors,
-                          'PSS ${_formatBytes(_memoryBytes('pss'))}',
+                          'RSS ${_memoryLabel('rss')}',
                           accent: true,
                         ),
                         _metaChip(
                           colors,
-                          '原生堆 ${_formatBytes(_memoryBytes('nativeHeap'))}',
+                          '原生堆 ${_memoryLabel('nativeHeap')}',
                         ),
                       ],
                     ),
@@ -818,7 +818,7 @@ extension _SbrDashboardPage on _SbrHomePageState {
                 crossAxisAlignment: CrossAxisAlignment.end,
                 children: [
                   Text(
-                    _formatBytes(_memoryBytes('rss')),
+                    _memoryLabel('pss'),
                     style: TextStyle(
                       color: colors.onSurface,
                       fontSize: 15,
@@ -826,7 +826,7 @@ extension _SbrDashboardPage on _SbrHomePageState {
                     ),
                   ),
                   Text(
-                    '界面 RSS',
+                    '界面 PSS',
                     style: TextStyle(
                       color: colors.onSurfaceVariant,
                       fontSize: 11,
@@ -1284,7 +1284,7 @@ extension _SbrDashboardPage on _SbrHomePageState {
     );
   }
 
-  // Memory page (FlClash structure, full-screen): total RSS +
+  // Memory page (FlClash structure, full-screen): total PSS +
   // red curve, cleanup broom, rule/shared-buffer card,
   // expandable diagnostics, script & network group (kernel
   // stats, estimates labelled), process memory group.
@@ -1355,9 +1355,11 @@ extension _SbrDashboardPage on _SbrHomePageState {
     return value == null ? '未提供' : _formatBytes(value);
   }
 
+  String _memoryLabel(String key) =>
+      _memoryInfo?[key] is int ? _formatBytes(_memoryBytes(key)) : '—';
+
   Widget _buildMemoryPage(dynamic colors) {
-    final rss = _memoryBytes('rss');
-    final rssMb = rss / (1024 * 1024);
+    final pssMb = _memoryBytes('pss') / (1024 * 1024);
     return ListView(
       key: const PageStorageKey('memory'),
       padding: EdgeInsets.fromLTRB(
@@ -1424,7 +1426,7 @@ extension _SbrDashboardPage on _SbrHomePageState {
         ),
         const SizedBox(height: 24),
         Text(
-          '界面进程 RSS',
+          '界面进程 PSS',
           style: TextStyle(
             color: colors.onSurfaceVariant,
             fontSize: 16,
@@ -1436,7 +1438,7 @@ extension _SbrDashboardPage on _SbrHomePageState {
           text: TextSpan(
             children: [
               TextSpan(
-                text: rssMb.toStringAsFixed(1),
+                text: pssMb.toStringAsFixed(1),
                 style: TextStyle(
                   color: colors.onSurface,
                   fontSize: 34,
@@ -1495,14 +1497,14 @@ extension _SbrDashboardPage on _SbrHomePageState {
           ),
         ),
         _memoryGroup(colors, '界面进程', [
-          ('RSS', _formatBytes(_memoryBytes('rss'))),
-          ('PSS', _formatBytes(_memoryBytes('pss'))),
+          ('RSS', _memoryLabel('rss')),
+          ('PSS', _memoryLabel('pss')),
           if (_memoryInfo?['cpuMs'] is int)
             ('累计 CPU 时间', '${_memoryInfo?['cpuMs']} ms'),
-          ('匿名页 RSS', _formatBytes(_memoryBytes('rssAnon'))),
-          ('文件映射 RSS', _formatBytes(_memoryBytes('rssFile'))),
-          ('共享内存 RSS', _formatBytes(_memoryBytes('rssShmem'))),
-          ('原生堆已用', _formatBytes(_memoryBytes('nativeHeap'))),
+          ('匿名页 RSS', _memoryLabel('rssAnon')),
+          ('文件映射 RSS', _memoryLabel('rssFile')),
+          ('共享内存 RSS', _memoryLabel('rssShmem')),
+          ('原生堆已用', _memoryLabel('nativeHeap')),
         ]),
         if (_memoryInfo?['core_pss'] is int)
           _memoryGroup(colors, '服务进程 · :core', [
@@ -1516,7 +1518,7 @@ extension _SbrDashboardPage on _SbrHomePageState {
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 4),
           child: Text(
-            '曲线显示界面进程 RSS。服务进程单独采样，共享页会重复计入两个进程的 RSS。',
+            '曲线为界面进程 TOTAL PSS。:core 单独采样，两个进程的 RSS 含重复共享页。',
             style: TextStyle(color: colors.onSurfaceVariant, fontSize: 12),
           ),
         ),
@@ -1566,7 +1568,7 @@ extension _SbrDashboardPage on _SbrHomePageState {
   }
 }
 
-/// Red RSS curve with dashed peak line and end dot (FlClash style).
+/// Red PSS curve with dashed peak line and end dot (FlClash style).
 class _MemoryCurvePainter extends CustomPainter {
   _MemoryCurvePainter(this.samples);
 

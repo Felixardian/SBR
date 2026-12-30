@@ -356,9 +356,9 @@ class _SbrHomePageState extends State<SbrHomePage>
       if (!mounted || view != _memoryView) return;
       setState(() {
         _memoryInfo = info;
-        final rss = info['rss'];
-        if (rss is int && rss > 0) {
-          _memoryHistory.add(rss);
+        final pss = info['pss'];
+        if (pss is int && pss > 0) {
+          _memoryHistory.add(pss);
           while (_memoryHistory.length > 60) {
             _memoryHistory.removeAt(0);
           }
@@ -369,7 +369,7 @@ class _SbrHomePageState extends State<SbrHomePage>
     }
   }
 
-  // Sample RSS every 2s while the memory page is open so the
+  // Sample UI TOTAL PSS every 2s while the memory page is open so the
   // red curve is real; stops when leaving the page.
   void _syncMemoryTimer() {
     final open = _foreground && _selectedTab == 3 && _moreRoute == 'memory';
@@ -387,7 +387,7 @@ class _SbrHomePageState extends State<SbrHomePage>
 
   Future<void> _cleanMemory() async {
     if (_memoryCleaning) return;
-    final beforeRss = _memoryBytes('rss');
+    final beforePss = _memoryBytes('pss');
     final beforeGraphics = _memoryBytes('graphics');
     setState(() {
       _memoryCleaning = true;
@@ -407,12 +407,12 @@ class _SbrHomePageState extends State<SbrHomePage>
     await Future<void>.delayed(const Duration(milliseconds: 600));
     await _loadMemory(fresh: true);
     if (!mounted) return;
-    final afterRss = _memoryBytes('rss');
+    final afterPss = _memoryBytes('pss');
     final afterGraphics = _memoryBytes('graphics');
     setState(() {
       _memoryCleaning = false;
       _memoryCleanResult =
-          'RSS ${_formatBytes(beforeRss)} → ${_formatBytes(afterRss)}'
+          'PSS ${_formatBytes(beforePss)} → ${_formatBytes(afterPss)}'
           ' · Graphics ${_formatBytes(beforeGraphics)} → ${_formatBytes(afterGraphics)}';
     });
   }

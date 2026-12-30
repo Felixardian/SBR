@@ -2,6 +2,7 @@ package io.nekohasekai.sfa.flutter
 
 import io.nekohasekai.sfa.backend.dashboard.groups.GroupsViewModel
 import io.nekohasekai.sfa.utils.CommandTarget
+import io.nekohasekai.sfa.utils.ProcessMemory
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -196,29 +197,13 @@ internal object AppIconCache {
     }
 }
 
-/** UI RSS/PSS/heaps in bytes; :core is sampled separately through Binder. */
+/** UI TOTAL PSS/RSS/heaps in bytes; :core is sampled separately through Binder. */
 internal object AppMemoryInfo {
     fun read(): Map<String, Any?> {
-        val status = runCatching {
-            java.io.File("/proc/self/status").useLines { lines ->
-                lines.mapNotNull { line ->
-                    val key = line.substringBefore(':')
-                    if (key in setOf("VmRSS", "RssAnon", "RssFile", "RssShmem")) {
-                        key to (line.filter { it.isDigit() }.toLongOrNull()?.times(1024) ?: 0L)
-                    } else null
-                }.toMap()
-            }
-        }.getOrNull() ?: emptyMap()
-        val memoryInfo = android.os.Debug.MemoryInfo()
-        android.os.Debug.getMemoryInfo(memoryInfo)
+        val sample = ProcessMemory.read()
+        val memoryInfo = sample.memoryInfo
         val runtime = Runtime.getRuntime()
-        return mapOf(
-            "rss" to (status["VmRSS"] ?: 0L),
-            "cpuMs" to android.os.Process.getElapsedCpuTime(),
-            "rssAnon" to (status["RssAnon"] ?: 0L),
-            "rssFile" to (status["RssFile"] ?: 0L),
-            "rssShmem" to (status["RssShmem"] ?: 0L),
-            "pss" to memoryInfo.totalPss.toLong() * 1024,
+        return sample.fields + mapOf(
             "pssNative" to memoryInfo.nativePss.toLong() * 1024,
             "pssDalvik" to memoryInfo.dalvikPss.toLong() * 1024,
             "pssOther" to memoryInfo.otherPss.toLong() * 1024,
