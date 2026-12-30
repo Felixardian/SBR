@@ -1,6 +1,7 @@
 package io.nekohasekai.libbox
 
 import android.util.Log
+import com.sbr.box.BuildConfig
 import com.sbr.box.core.SingBoxNative
 import org.json.JSONArray
 import org.json.JSONObject
@@ -78,8 +79,8 @@ object Libbox {
         setup(options)
     }
 
-    fun version(): String = runCatching { SingBoxNative.nativeVersion() }
-        .getOrElse { "sing-box-rust (native library unavailable: ${it.message})" }
+    // Reading metadata must not initialize SingBoxNative in the UI process.
+    fun version(): String = BuildConfig.CORE_VERSION_NAME
 
     fun goVersion(): String = "n/a (Rust kernel, no Go runtime)"
 
