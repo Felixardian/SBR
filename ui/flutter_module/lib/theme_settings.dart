@@ -49,7 +49,8 @@ class ThemeSettings extends ChangeNotifier {
           .firstOrNull ??
       prism.ColorStyle.vivid;
   String get styleLabel => sbrColorStyles.firstWhere((e) => e.$1 == style).$2;
-  String get barLabel => '悬浮';
+  bool get fixedBar => _read('bottomBar') == 'fixed';
+  String get barLabel => fixedBar ? '固定' : '悬浮';
   String get fontLabel => '系统默认';
   String get scaleLabel => '跟随系统';
 

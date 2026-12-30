@@ -364,6 +364,13 @@ class _ThemePage extends StatelessWidget {
                           value.name: label,
                       },
                     ),
+                    _setting(
+                      context,
+                      'bottomBar',
+                      '底栏',
+                      sbrTheme.fixedBar ? 'fixed' : 'floating',
+                      const {'floating': '悬浮', 'fixed': '固定'},
+                    ),
                   ],
                 ),
               ],
@@ -538,7 +545,11 @@ class _Sketch extends CustomPainter {
       ..lineTo(13, 122)
       ..close();
     canvas.drawPath(chart, Paint()..color = c.primary.withValues(alpha: .12));
-    pill(9, 139, 72, 21, c.surfaceBright);
+    if (sbrTheme.fixedBar) {
+      pill(0, 136, 90, 34, c.surfaceBright, 0);
+    } else {
+      pill(9, 139, 72, 21, c.surfaceBright);
+    }
     pill(14, 143, 20, 13, c.primary.withValues(alpha: .2));
     for (var i = 0; i < 3; i++) {
       pill(21 + i * 21, 146, 7, 7, i == 0 ? c.primary : text);

@@ -45,6 +45,7 @@ class ThemeStateTest {
             "themeMode" to "dark",
             "pureBlack" to true,
             "customColor" to 0x117733,
+            "bottomBar" to "fixed",
         )
         ThemeState.update(changes)
         ThemeState.load(preferences())

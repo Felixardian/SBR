@@ -161,4 +161,25 @@ void main() {
     }
     await h.finish(t);
   });
+
+  testWidgets('06 fixed bar spans viewport and keeps working after restart', (
+    t,
+  ) async {
+    final h = await start(t);
+    await hit(t, 'row-bottomBar');
+    await hit(t, 'pick-bottomBar-fixed');
+    expect(h.theme['bottomBar'], 'fixed');
+    await h.back(t);
+    expect(find.byType(prism.NavigationDock), findsNothing);
+    expect(t.getSize(target('fixed-bar')).width, 390);
+    await h.open(t, '首页');
+    expect(find.text('尚未选择配置'), findsOneWidget);
+    await h.finish(t);
+    await start(t, host: h);
+    await hit(t, 'row-bottomBar');
+    await hit(t, 'pick-bottomBar-floating');
+    await h.back(t);
+    expect(find.byType(prism.NavigationDock), findsOneWidget);
+    await h.finish(t);
+  });
 }

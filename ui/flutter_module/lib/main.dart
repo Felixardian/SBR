@@ -32,6 +32,7 @@ import 'theme_settings.dart';
 
 part 'app_shell.dart';
 part 'theme_page.dart';
+part 'theme_bar.dart';
 part 'theme_color.dart';
 part 'profile_domain.dart';
 part 'dashboard_page.dart';
@@ -954,11 +955,10 @@ class _SbrHomePageState extends State<SbrHomePage>
                     ),
                   ),
                   if (_editingProfile == null && _moreRoute != 'theme')
-                    SbrGlassControl.dock(
-                      child: NavigationDock(
-                        destinations: destinations,
-                        selectedIndex: dockIndex,
-                        onSelected: (i) {
+                    _BottomNavigation(
+                      destinations: destinations,
+                      selectedIndex: dockIndex,
+                      onSelected: (i) {
                           if (_moreRoute != null) {
                             unawaited(
                               _SbrMorePage(this)._stopMoreRoute(_moreRoute!),
@@ -973,7 +973,6 @@ class _SbrHomePageState extends State<SbrHomePage>
                             };
                           });
                         },
-                      ),
                     ),
                 ],
               ),

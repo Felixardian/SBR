@@ -16,6 +16,7 @@ object ThemeState {
         "themeMode" to choice("theme_mode", "system", "light", "dark"),
         "pureBlack" to Field("pure_black", false) { it is Boolean },
         "customColor" to Field("custom_color", 0x0066cc) { it is Int && it in 0..0xffffff },
+        "bottomBar" to choice("bottom_bar", "floating", "fixed"),
     )
 
     private var prefs: SharedPreferences? = null
