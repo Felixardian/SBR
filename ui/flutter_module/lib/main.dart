@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/widgets.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
@@ -196,12 +197,13 @@ class _SbrHomePageState extends State<SbrHomePage>
   String _logLevel = 'all';
   int _trafficRankTab = 0;
   bool _logsPaused = false;
-  WireMap? _memoryInfo;
+  final _memorySample = ValueNotifier<WireMap?>(null);
+  WireMap? get _memoryInfo => _memorySample.value;
   final List<int> _memoryHistory = [];
   Timer? _memoryTimer;
   Future<void>? _memoryFlight;
   int _memoryView = 0;
-  bool _memoryCleaning = false;
+  final _memoryCleaning = ValueNotifier(false);
   String? _memoryCleanResult;
   bool _profileActionBusy = false;
   bool _serviceActionBusy = false;
@@ -235,7 +237,6 @@ class _SbrHomePageState extends State<SbrHomePage>
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     unawaited(_connect());
-    unawaited(sbrTheme.load(_bridge));
     unawaited(_loadTraffic(_trafficPeriod));
     unawaited(_loadMemory());
   }
@@ -372,16 +373,13 @@ class _SbrHomePageState extends State<SbrHomePage>
     try {
       final info = await _bridge.getAppMemory();
       if (!mounted || !_foreground || view != _memoryView) return;
-      setState(() {
-        _memoryInfo = info;
-        final pss = _uiPss;
-        if (pss != null) {
-          _memoryHistory.add(pss);
-          while (_memoryHistory.length > 60) {
-            _memoryHistory.removeAt(0);
-          }
-        }
-      });
+      final pss = _adjustedPss(info);
+      if (pss != null) {
+        _memoryHistory.add(pss);
+        if (_memoryHistory.length > 60) _memoryHistory.removeAt(0);
+      }
+      // Publish once, after the curve and headline agree. No page setState.
+      _memorySample.value = info;
     } catch (_) {
       // Old host build without app.memory: card shows placeholder.
     }
@@ -398,20 +396,20 @@ class _SbrHomePageState extends State<SbrHomePage>
       );
     } else if (!open && _memoryTimer != null) {
       _memoryView++;
-      _memoryCleaning = false;
+      _memoryCleaning.value = false;
       _memoryTimer?.cancel();
       _memoryTimer = null;
     }
   }
 
   Future<void> _cleanMemory() async {
-    if (_memoryCleaning || !_foreground) return;
+    if (_memoryCleaning.value || !_foreground) return;
     final view = _memoryView;
     bool current() => mounted && _foreground && view == _memoryView;
     final beforePss = _uiPssLabel;
     final beforeGraphics = _memoryLabel('graphics');
     setState(() {
-      _memoryCleaning = true;
+      _memoryCleaning.value = true;
       _memoryCleanResult = null;
     });
     // Dart side: decoded bitmaps + icon bytes.
@@ -431,7 +429,7 @@ class _SbrHomePageState extends State<SbrHomePage>
     await _loadMemory(fresh: true);
     if (!current()) return;
     setState(() {
-      _memoryCleaning = false;
+      _memoryCleaning.value = false;
       _memoryCleanResult =
           'PSS − 图形 $beforePss → $_uiPssLabel'
           ' · Graphics $beforeGraphics → ${_memoryLabel('graphics')}';
@@ -440,9 +438,9 @@ class _SbrHomePageState extends State<SbrHomePage>
 
   // Keep raw TOTAL PSS intact. Swap and the breakdown overlap these
   // counters. Never subtract them or mix :core into the UI history.
-  int? get _uiPss {
-    final total = _memoryInfo?['pss'];
-    final graphics = _memoryInfo?['graphics'];
+  int? _adjustedPss(WireMap? sample) {
+    final total = sample?['pss'];
+    final graphics = sample?['graphics'];
     if (total is! int || graphics is! int || graphics < 0 || graphics > total) {
       return null;
     }
@@ -450,7 +448,7 @@ class _SbrHomePageState extends State<SbrHomePage>
   }
 
   String? get _uiPssMb {
-    final bytes = _uiPss;
+    final bytes = _adjustedPss(_memoryInfo);
     return bytes == null ? null : (bytes / (1 << 20)).toStringAsFixed(1);
   }
 
@@ -715,6 +713,8 @@ class _SbrHomePageState extends State<SbrHomePage>
     _homeTimer = null;
     _homeSeconds.dispose();
     _todayBytes.dispose();
+    _memorySample.dispose();
+    _memoryCleaning.dispose();
     unawaited(_events?.cancel());
     _profileEditorController?.dispose();
     super.dispose();

@@ -728,20 +728,22 @@ extension _SbrDashboardPage on _SbrHomePageState {
                       ),
                     ),
                     const SizedBox(height: 6),
-                    Wrap(
-                      spacing: 6,
-                      runSpacing: 4,
-                      children: [
-                        _metaChip(
-                          colors,
-                          'RSS ${_memoryLabel('rss')}',
-                          accent: true,
-                        ),
-                        _metaChip(
-                          colors,
-                          '原生堆 ${_memoryLabel('nativeHeap')}',
-                        ),
-                      ],
+                    _watchMemory(
+                      () => Wrap(
+                        spacing: 6,
+                        runSpacing: 4,
+                        children: [
+                          _metaChip(
+                            colors,
+                            'RSS ${_memoryLabel('rss')}',
+                            accent: true,
+                          ),
+                          _metaChip(
+                            colors,
+                            '原生堆 ${_memoryLabel('nativeHeap')}',
+                          ),
+                        ],
+                      ),
                     ),
                   ],
                 ),
@@ -749,12 +751,14 @@ extension _SbrDashboardPage on _SbrHomePageState {
               Column(
                 crossAxisAlignment: CrossAxisAlignment.end,
                 children: [
-                  Text(
-                    _uiPssLabel,
-                    style: TextStyle(
-                      color: colors.onSurface,
-                      fontSize: 15,
-                      fontWeight: FontWeight.w700,
+                  _watchMemory(
+                    () => Text(
+                      _uiPssLabel,
+                      style: TextStyle(
+                        color: colors.onSurface,
+                        fontSize: 15,
+                        fontWeight: FontWeight.w700,
+                      ),
                     ),
                   ),
                   Text(
@@ -1217,6 +1221,9 @@ extension _SbrDashboardPage on _SbrHomePageState {
     );
   }
 
+  Widget _watchMemory(Widget Function() build) =>
+      ListenableBuilder(listenable: _memorySample, builder: (_, _) => build());
+
   // Memory page (FlClash structure, full-screen): UI PSS excluding Graphics +
   // red curve, cleanup broom, rule/shared-buffer card,
   // expandable diagnostics, script & network group (kernel
@@ -1288,8 +1295,33 @@ extension _SbrDashboardPage on _SbrHomePageState {
     return value == null ? '未提供' : _formatBytes(value);
   }
 
-  Widget _buildMemoryPage(dynamic colors) {
+  Widget _memoryHeadline(dynamic colors) {
     final headline = _uiPssMb;
+    return RichText(
+      text: TextSpan(
+        children: [
+          TextSpan(
+            text: headline ?? '—',
+            style: TextStyle(
+              color: colors.onSurface,
+              fontSize: 34,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+          TextSpan(
+            text: headline == null ? '' : ' MB',
+            style: TextStyle(
+              color: colors.onSurfaceVariant,
+              fontSize: 17,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildMemoryPage(dynamic colors) {
     final list = ListView(
       scrollCacheExtent: const ScrollCacheExtent.pixels(0),
       addAutomaticKeepAlives: false,
@@ -1332,26 +1364,29 @@ extension _SbrDashboardPage on _SbrHomePageState {
                 style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700),
               ),
             ),
-            GestureDetector(
-              behavior: HitTestBehavior.opaque,
-              onTap: _memoryCleaning ? null : () => unawaited(_cleanMemory()),
-              child: Container(
-                width: 44,
-                height: 44,
-                decoration: BoxDecoration(
-                  color: colors.surfaceBright,
-                  shape: BoxShape.circle,
+            ValueListenableBuilder<bool>(
+              valueListenable: _memoryCleaning,
+              builder: (_, busy, _) => GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: busy ? null : () => unawaited(_cleanMemory()),
+                child: Container(
+                  width: 44,
+                  height: 44,
+                  decoration: BoxDecoration(
+                    color: colors.surfaceBright,
+                    shape: BoxShape.circle,
+                  ),
+                  child: busy
+                      ? const Padding(
+                          padding: EdgeInsets.all(12),
+                          child: ActivityIndicator(size: 20),
+                        )
+                      : Icon(
+                          material.Icons.cleaning_services_rounded,
+                          size: 22,
+                          color: colors.onSurface,
+                        ),
                 ),
-                child: _memoryCleaning
-                    ? const Padding(
-                        padding: EdgeInsets.all(12),
-                        child: ActivityIndicator(size: 20),
-                      )
-                    : Icon(
-                        material.Icons.cleaning_services_rounded,
-                        size: 22,
-                        color: colors.onSurface,
-                      ),
               ),
             ),
           ],
@@ -1366,28 +1401,7 @@ extension _SbrDashboardPage on _SbrHomePageState {
           ),
         ),
         const SizedBox(height: 4),
-        RichText(
-          text: TextSpan(
-            children: [
-              TextSpan(
-                text: headline ?? '—',
-                style: TextStyle(
-                  color: colors.onSurface,
-                  fontSize: 34,
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
-              TextSpan(
-                text: headline == null ? '' : ' MB',
-                style: TextStyle(
-                  color: colors.onSurfaceVariant,
-                  fontSize: 17,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-            ],
-          ),
-        ),
+        _watchMemory(() => _memoryHeadline(colors)),
         if (_memoryCleanResult != null) ...[
           const SizedBox(height: 6),
           Text(
@@ -1398,61 +1412,70 @@ extension _SbrDashboardPage on _SbrHomePageState {
         const SizedBox(height: 12),
         SizedBox(
           height: 110,
-          child: CustomPaint(
-            willChange: true,
-            painter: _MemoryCurvePainter(List.of(_memoryHistory)),
-            size: Size.infinite,
+          child: _watchMemory(
+            () => CustomPaint(
+              willChange: true,
+              painter: _MemoryCurvePainter(List.of(_memoryHistory)),
+              size: Size.infinite,
+            ),
           ),
         ),
         const SizedBox(height: 20),
-        SbrCard(
-          child: Column(
-            children: [
-              _memoryIconRow(
-                colors,
-                material.Icons.list_alt_rounded,
-                SbrSemantic.purple,
-                '规则程序（含主表）',
-                _statBytes('ruleProgramBytesEstimate'),
-              ),
-              const Padding(
-                padding: EdgeInsets.only(left: 58),
-                child: Divider(height: 1),
-              ),
-              _memoryIconRow(
-                colors,
-                material.Icons.memory_rounded,
-                SbrSemantic.red,
-                '共享空闲缓冲',
-                _statBytes('sharedIdleBufferBytes'),
-              ),
-            ],
+        _watchMemory(
+          () => SbrCard(
+            child: Column(
+              children: [
+                _memoryIconRow(
+                  colors,
+                  material.Icons.list_alt_rounded,
+                  SbrSemantic.purple,
+                  '规则程序（含主表）',
+                  _statBytes('ruleProgramBytesEstimate'),
+                ),
+                const Padding(
+                  padding: EdgeInsets.only(left: 58),
+                  child: Divider(height: 1),
+                ),
+                _memoryIconRow(
+                  colors,
+                  material.Icons.memory_rounded,
+                  SbrSemantic.red,
+                  '共享空闲缓冲',
+                  _statBytes('sharedIdleBufferBytes'),
+                ),
+              ],
+            ),
           ),
         ),
-        _memoryGroup(colors, '界面进程', [
-          ('RSS', _memoryLabel('rss')),
-          ('PSS − 图形', _uiPssLabel),
-          ('TOTAL PSS', _memoryLabel('pss')),
-          ('Graphics', _memoryLabel('graphics')),
-          ('Swap', _memoryLabel('swap')),
-          ('PSS · Native', _memoryLabel('pssNative')),
-          ('PSS · Dalvik', _memoryLabel('pssDalvik')),
-          ('PSS · Other', _memoryLabel('pssOther')),
-          if (_memoryInfo?['cpuMs'] is int)
-            ('累计 CPU 时间', '${_memoryInfo?['cpuMs']} ms'),
-          ('匿名页 RSS', _memoryLabel('rssAnon')),
-          ('文件映射 RSS', _memoryLabel('rssFile')),
-          ('共享内存 RSS', _memoryLabel('rssShmem')),
-          ('原生堆已用', _memoryLabel('nativeHeap')),
-        ]),
-        if (_memoryInfo?['core_pss'] is int)
-          _memoryGroup(colors, '服务进程 · :core', [
-            if (_memoryInfo?['core_rss'] is int)
-              ('RSS', _memoryLabel('core_rss')),
-            ('PSS', _memoryLabel('core_pss')),
-            if (_memoryInfo?['core_cpuMs'] is int)
-              ('累计 CPU 时间', '${_memoryInfo?['core_cpuMs']} ms'),
+        _watchMemory(
+          () => _memoryGroup(colors, '界面进程', [
+            ('RSS', _memoryLabel('rss')),
+            ('PSS − 图形', _uiPssLabel),
+            ('TOTAL PSS', _memoryLabel('pss')),
+            ('Graphics', _memoryLabel('graphics')),
+            ('Swap', _memoryLabel('swap')),
+            ('PSS · Native', _memoryLabel('pssNative')),
+            ('PSS · Dalvik', _memoryLabel('pssDalvik')),
+            ('PSS · Other', _memoryLabel('pssOther')),
+            if (_memoryInfo?['cpuMs'] is int)
+              ('累计 CPU 时间', '${_memoryInfo?['cpuMs']} ms'),
+            ('匿名页 RSS', _memoryLabel('rssAnon')),
+            ('文件映射 RSS', _memoryLabel('rssFile')),
+            ('共享内存 RSS', _memoryLabel('rssShmem')),
+            ('原生堆已用', _memoryLabel('nativeHeap')),
           ]),
+        ),
+        _watchMemory(
+          () => _memoryInfo?['core_pss'] is! int
+              ? const SizedBox.shrink()
+              : _memoryGroup(colors, '服务进程 · :core', [
+                  if (_memoryInfo?['core_rss'] is int)
+                    ('RSS', _memoryLabel('core_rss')),
+                  ('PSS', _memoryLabel('core_pss')),
+                  if (_memoryInfo?['core_cpuMs'] is int)
+                    ('累计 CPU 时间', '${_memoryInfo?['core_cpuMs']} ms'),
+                ]),
+        ),
         const SizedBox(height: 12),
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 4),
@@ -1566,8 +1589,5 @@ class _MemoryCurvePainter extends CustomPainter {
 
   @override
   bool shouldRepaint(_MemoryCurvePainter oldDelegate) =>
-      oldDelegate.samples.length != samples.length ||
-      (samples.isNotEmpty &&
-          oldDelegate.samples.isNotEmpty &&
-          oldDelegate.samples.last != samples.last);
+      !listEquals(oldDelegate.samples, samples);
 }

@@ -85,6 +85,43 @@ void main() {
     await draw('home-black', {'themeMode': 'dark', 'pureBlack': true});
     await draw('home-fixed', {'bottomBar': 'fixed'});
     await draw('home-repeat', {'themeMode': 'light', 'glass': 'standard'});
+    // The detail shots deliberately use a synthetic breakdown and a moving
+    // adjusted curve. Do not infer device counters from these fixtures.
+    sbrTheme.restore({'themeMode': 'light', 'glass': 'off'});
+    await t.pumpAndSettle();
+    h.memory.addAll({
+      'rss': 245 << 20,
+      'pss': 350 << 20,
+      'graphics': 200 << 20,
+      'pssNative': 40 << 20,
+      'pssDalvik': 10 << 20,
+      'pssOther': 300 << 20,
+      'rssAnon': 140 << 20,
+      'rssFile': 101 << 20,
+      'rssShmem': 4 << 20,
+      'swap': 8 << 20,
+      'nativeHeap': 32 << 20,
+      'cpuMs': 740,
+      'core_rss': 90 << 20,
+      'core_pss': 58 << 20,
+      'core_cpuMs': 280,
+    });
+    await h.open(t, '内存信息');
+    await t.pumpAndSettle();
+    for (final value in [340, 359, 342, 353, 350]) {
+      h.memory['pss'] = value << 20;
+      h.memory['pssOther'] = (value - 50) << 20;
+      await t.pump(const Duration(seconds: 2));
+      await t.pump();
+    }
+    t.view.physicalSize = const Size(390, 1900);
+    for (final mode in ['light', 'dark']) {
+      await draw('detail-$mode-off', {'themeMode': mode, 'glass': 'off'});
+      expect(find.text('150.0 MB', findRichText: true), findsNWidgets(2));
+    }
+    await h.back(t);
+    t.view.physicalSize = const Size(390, 1210);
+    await t.pumpAndSettle();
     await h.open(t, '工具');
     await h.open(t, '主题');
     t.view.physicalSize = const Size(390, 1550);
