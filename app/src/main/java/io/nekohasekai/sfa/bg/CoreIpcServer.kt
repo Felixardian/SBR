@@ -4,7 +4,6 @@ import android.os.ParcelFileDescriptor
 import android.util.Log
 import com.sbr.box.core.SingBoxNative
 import io.nekohasekai.libbox.CommandServer
-import io.nekohasekai.libbox.LogEntry
 import io.nekohasekai.libbox.RustCore
 import org.json.JSONArray
 import org.json.JSONObject
@@ -24,7 +23,7 @@ import java.util.concurrent.TimeUnit
  * them directly. The reply envelope is streamed through a pipe
  * (see IService.execute) so snapshots of any size are safe.
  *
- * Push events (logs, clash mode, selector changes, log clear,
+ * Push events (clash mode, selector changes, log clear,
  * service stop) are forwarded from [RustCore.Subscriber] to the
  * registered UI callbacks as small JSON objects.
  */
@@ -44,15 +43,6 @@ internal object CoreIpcServer {
     }
 
     private val subscriber = object : RustCore.Subscriber {
-        override fun onLog(entry: LogEntry) {
-            emit(
-                JSONObject()
-                    .put("type", "log")
-                    .put("level", entry.level)
-                    .put("message", entry.message),
-            )
-        }
-
         override fun onClashMode(mode: String) {
             emit(JSONObject().put("type", "clashMode").put("mode", mode))
         }
@@ -161,20 +151,7 @@ internal object CoreIpcServer {
             "snapshotOutbounds" -> JSONArray(SingBoxNative.nativeOutbounds(handle()))
             "snapshotConnections" -> server().connectionSnapshot()
             "clashMode" -> JSONObject(SingBoxNative.nativeClashMode(handle()))
-            "logInit" -> {
-                val active = server()
-                val logs = JSONArray()
-                RustCore.bufferedLogs().forEach { entry ->
-                    logs.put(
-                        JSONObject()
-                            .put("level", entry.level)
-                            .put("message", entry.message),
-                    )
-                }
-                JSONObject()
-                    .put("level", active.logLevel)
-                    .put("logs", logs)
-            }
+            "logInit" -> RustCore.readLogs(server(), request.optLong("since", -1L))
             "select" -> {
                 SingBoxNative.nativeSelectOutbound(
                     handle(),

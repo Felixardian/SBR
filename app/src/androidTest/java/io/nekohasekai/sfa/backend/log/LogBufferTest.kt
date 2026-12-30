@@ -21,13 +21,11 @@ class LogBufferTest {
 
     @Test
     fun logBufferRetainsConfiguredLevelOnly() {
-        val buffer = LogBuffer()
-        buffer.append(listOf(
+        val entries = listOf(
             LogEntryData(LogLevel.INFO, "info"),
             LogEntryData(LogLevel.TRACE, "trace"),
             LogEntryData(LogLevel.ERROR, "error"),
-        ))
-        buffer.retainMaxPriority(LogLevel.INFO.priority)
-        assertEquals(listOf("info", "error"), buffer.snapshot().map { it.entry.message })
+        )
+        assertEquals(listOf("info", "error"), LogTailView.project(entries, LogLevel.INFO).map { it.entry.message })
     }
 }

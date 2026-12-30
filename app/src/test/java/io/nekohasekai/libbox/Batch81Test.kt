@@ -2,7 +2,6 @@ package io.nekohasekai.libbox
 
 import android.os.IBinder
 import io.nekohasekai.sfa.aidl.IService
-import io.nekohasekai.sfa.bg.PendingLogs
 import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
@@ -60,25 +59,10 @@ class Batch81Test {
     }
 
     @Test
-    fun boundedLogBatchesKeepOrderAndExposeLoss() {
-        val queue = PendingLogs()
-        repeat(300) { queue.offer(JSONObject().put("i", it).toString()) }
-        val delivered = mutableListOf<Int>()
-        var skipped = 0
-        while (!queue.empty) {
-            val batch = JSONObject(checkNotNull(queue.take()))
-            skipped += batch.getInt("dropped")
-            val entries = batch.getJSONArray("entries")
-            assertTrue(entries.length() <= 32)
-            repeat(entries.length()) { delivered += entries.getJSONObject(it).getInt("i") }
-        }
-        assertEquals(44, skipped)
-        assertEquals((44 until 300).toList(), delivered)
-        queue.offer("x".repeat(33_000))
-        assertEquals(1, JSONObject(checkNotNull(queue.take())).getInt("dropped"))
-        queue.offer("{}")
-        queue.clear()
-        assertNull(queue.take())
+    fun unchangedLogVersionSkipsNativeReadAndPayload() {
+        val reply = LogTail.snapshot(42, 42, 4) { error("quiet tick must not touch Rust") }
+        assertFalse(reply.has("logs"))
+        assertEquals(42L, reply.getLong("version"))
     }
 
     private fun service(): IService {

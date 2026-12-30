@@ -308,7 +308,6 @@ object CoreIpcClient {
 data class LogEntry(val level:Int,val message:String)
 object RustCore {
     interface Subscriber {
-        fun onLog(entry:LogEntry)
         fun onClashMode(mode:String)
         fun onSelect(group:String,member:String)
         fun onLogsCleared()

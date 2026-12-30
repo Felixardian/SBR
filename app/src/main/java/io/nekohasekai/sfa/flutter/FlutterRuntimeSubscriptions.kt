@@ -142,7 +142,7 @@ internal class FlutterRuntimeSubscriptions(
         val wire = FlutterWireFormat.logsToWire(state.logs, state.defaultLogLevel?.label)
         @Suppress("UNCHECKED_CAST")
         val kernel = wire["logs"] as List<Map<String, Any?>>
-        return wire + ("logs" to (ClientLog.entries() + kernel))
+        return wire + ("logs" to (ClientLog.entries() + kernel).takeLast(io.nekohasekai.libbox.LOG_WINDOW))
     }
 
     fun clearLogs() {

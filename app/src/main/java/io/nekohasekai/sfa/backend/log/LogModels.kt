@@ -1,6 +1,8 @@
 package io.nekohasekai.sfa.backend.log
 
-data class LogEntryData(val level: LogLevel, val message: String)
+import io.nekohasekai.libbox.LOG_WINDOW
+
+data class LogEntryData(val level: LogLevel, val message: String, val receivedAt: Long = 0)
 data class ProcessedLogEntry(val id: Long, val entry: LogEntryData, val receivedAt: Long)
 data class LogUiState(
     val logs: List<ProcessedLogEntry> = emptyList(),
@@ -19,26 +21,17 @@ enum class LogLevel(val label: String, val priority: Int) {
     fun allows(level: LogLevel): Boolean = level.priority <= priority
 }
 
-/** Bounded, unfiltered records. Filtering and pause snapshots belong to Flutter. */
-internal class LogBuffer(private val limit: Int = 3000, private val now: () -> Long = System::currentTimeMillis) {
-    private val records = ArrayDeque<ProcessedLogEntry>()
-    private var nextId = 0L
+/** Stateless projection. The existing UI state owns the sole display window. */
+internal object LogTailView {
     private val ansi = Regex("\u001B\\[[;\\d]*m")
 
-    init { require(limit > 0) }
-
-    fun append(entries: List<LogEntryData>) {
-        for (entry in entries.takeLast(limit)) {
-            if (records.size == limit) records.removeFirst()
-            records.addLast(ProcessedLogEntry(++nextId, entry.copy(message = entry.message.replace(ansi, "")), now()))
+    fun project(entries: List<LogEntryData>, configured: LogLevel?): List<ProcessedLogEntry> =
+        entries.takeLast(LOG_WINDOW).mapIndexedNotNull { index, entry ->
+            if (configured != null && !configured.allows(entry.level)) return@mapIndexedNotNull null
+            ProcessedLogEntry(
+                index.toLong() + 1,
+                entry.copy(message = entry.message.replace(ansi, "")),
+                entry.receivedAt,
+            )
         }
-    }
-
-    /** Drop records more verbose than [maxPriority] (config level). */
-    fun retainMaxPriority(maxPriority: Int) {
-        records.removeAll { it.entry.level.priority > maxPriority }
-    }
-
-    fun clear() = records.clear()
-    fun snapshot(): List<ProcessedLogEntry> = records.toList()
 }
