@@ -105,6 +105,7 @@ void configureGraphicsMemoryCache() {
   final imageCache = PaintingBinding.instance.imageCache;
   imageCache.maximumSize = 64;
   imageCache.maximumSizeBytes = 8 << 20;
+  SbrGpuResources.setLimit(SbrGpuResources.foregroundBytes);
 }
 
 void main(List<String> args) {
@@ -161,8 +162,25 @@ ColorScheme _scheme(Brightness brightness, {bool? pureBlack}) {
   );
 }
 
-class SbrApp extends StatelessWidget {
+class SbrApp extends StatefulWidget {
   const SbrApp({super.key});
+
+  @override
+  State<SbrApp> createState() => _SbrAppState();
+}
+
+class _SbrAppState extends State<SbrApp> {
+  bool _glassReady = false;
+
+  @override
+  void initState() {
+    super.initState();
+    // Paint the UI immediately, but never capture the default glass scene
+    // before the host has had a chance to return the persisted off setting.
+    unawaited(sbrTheme.load(SbrBridgeClient()).then((_) {
+      if (mounted) setState(() => _glassReady = true);
+    }));
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -226,7 +244,9 @@ class SbrApp extends StatelessWidget {
                     body: material.Material(
                       type: material.MaterialType.transparency,
                       child: SbrGlassScene(
-                        mode: GlassMode.values.byName(sbrTheme.glass),
+                        mode: _glassReady
+                            ? GlassMode.values.byName(sbrTheme.glass)
+                            : GlassMode.off,
                         child: child!,
                       ),
                     ),
