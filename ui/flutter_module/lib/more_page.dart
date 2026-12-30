@@ -174,57 +174,48 @@ extension _SbrMorePage on _SbrHomePageState {
       children: [
         _backRow(colors),
         _groupTitle(colors, '主题色'),
-        Card(
-          inert: true,
-          radius: 16,
-          padding: EdgeInsets.zero,
-          child: Padding(
-            padding: const EdgeInsets.all(12),
-            child: ValueListenableBuilder<int>(
-              valueListenable: sbrAccentIndex,
-              builder: (context, accent, _) => Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: [
-                  for (var i = 0; i < sbrAccentNames.length; i++)
-                    Chip(
-                      label: sbrAccentNames[i],
-                      selected: accent == i,
-                      onPressed: () {
-                        sbrAccentIndex.value = i;
-                        unawaited(_bridge.updateThemeSettings({'accentIndex': i}));
-                      },
-                    ),
-                ],
-              ),
+        SbrCard(
+          child: ValueListenableBuilder<int>(
+            valueListenable: sbrAccentIndex,
+            builder: (context, accent, _) => Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                for (var i = 0; i < sbrAccentNames.length; i++)
+                  Chip(
+                    label: sbrAccentNames[i],
+                    selected: accent == i,
+                    onPressed: () {
+                      sbrAccentIndex.value = i;
+                      unawaited(
+                        _bridge.updateThemeSettings({'accentIndex': i}),
+                      );
+                    },
+                  ),
+              ],
             ),
           ),
         ),
         _groupTitle(colors, '色彩风格'),
-        Card(
-          inert: true,
-          radius: 16,
-          padding: EdgeInsets.zero,
-          child: Padding(
-            padding: const EdgeInsets.all(12),
-            child: ValueListenableBuilder<ColorStyle>(
-              valueListenable: sbrColorStyle,
-              builder: (context, style, _) => Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: [
-                  for (final (value, label) in sbrColorStyles)
-                    Chip(
-                      label: label,
-                      selected: style == value,
-                      onPressed: () {
-                        sbrColorStyle.value = value;
-                        unawaited(_bridge
-                            .updateThemeSettings({'colorStyle': value.name}));
-                      },
-                    ),
-                ],
-              ),
+        SbrCard(
+          child: ValueListenableBuilder<ColorStyle>(
+            valueListenable: sbrColorStyle,
+            builder: (context, style, _) => Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                for (final (value, label) in sbrColorStyles)
+                  Chip(
+                    label: label,
+                    selected: style == value,
+                    onPressed: () {
+                      sbrColorStyle.value = value;
+                      unawaited(
+                        _bridge.updateThemeSettings({'colorStyle': value.name}),
+                      );
+                    },
+                  ),
+              ],
             ),
           ),
         ),
@@ -523,10 +514,7 @@ extension _SbrMorePage on _SbrHomePageState {
                 ),
               ),
             ),
-            Card(
-              inert: true,
-              radius: 20,
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+            SbrCard(
               child: Column(
                 children: [
                   for (var i = 0; i < entry.value.length; i++) ...[

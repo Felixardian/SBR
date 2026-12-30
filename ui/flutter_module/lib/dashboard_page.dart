@@ -322,22 +322,8 @@ extension _SbrDashboardPage on _SbrHomePageState {
     );
   }
 
-  // rust-core StashCard: prism Card, 28 squircle radius. Non-pressable
-  // cards are inert so prism does not grey their content as disabled.
-  Widget _card(
-    dynamic colors,
-    Widget child, {
-    EdgeInsets padding = const EdgeInsets.all(20),
-    VoidCallback? onPressed,
-  }) {
-    return Card(
-      inert: onPressed == null,
-      onPressed: onPressed,
-      radius: 16,
-      padding: padding,
-      child: child,
-    );
-  }
+  Widget _card(dynamic colors, Widget child, {VoidCallback? onPressed}) =>
+      SbrCard(onPressed: onPressed, child: child);
 
   Widget _infoTile(
     dynamic colors,
@@ -346,10 +332,8 @@ extension _SbrDashboardPage on _SbrHomePageState {
     VoidCallback onTap,
   ) {
     return ElasticPress(
-      child: Card(
+      child: SbrCard(
         onPressed: onTap,
-        radius: 16,
-        padding: const EdgeInsets.all(20),
         child: SizedBox(
           height: 56,
           child: Column(
@@ -858,7 +842,6 @@ extension _SbrDashboardPage on _SbrHomePageState {
               ),
             ],
           ),
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
           onPressed: () {
             _moreReturnTab = 0;
             setState(() => _selectedTab = 3);
@@ -887,7 +870,6 @@ extension _SbrDashboardPage on _SbrHomePageState {
                 TextButton(onPressed: _connect, child: const Text('重试')),
               ],
             ),
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
           ),
         ],
       ],
@@ -1185,10 +1167,7 @@ extension _SbrDashboardPage on _SbrHomePageState {
             ),
           )
         else
-          Card(
-            inert: true,
-            radius: 20,
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+          SbrCard(
             child: Column(
               children: [
                 for (var i = 0; i < rows.length; i++) ...[
@@ -1357,10 +1336,7 @@ extension _SbrDashboardPage on _SbrHomePageState {
             ),
           ),
         ),
-        Card(
-          inert: true,
-          radius: 24,
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 2),
+        SbrCard(
           child: Column(
             children: [
               for (var i = 0; i < rows.length; i++) ...[
@@ -1494,10 +1470,7 @@ extension _SbrDashboardPage on _SbrHomePageState {
           ),
         ),
         const SizedBox(height: 20),
-        Card(
-          inert: true,
-          radius: 24,
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+        SbrCard(
           child: Column(
             children: [
               _memoryIconRow(

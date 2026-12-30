@@ -2,7 +2,7 @@
 // (DNS/rules/rule-sets/inbounds/general/nodes/groups/connections/
 // logs/settings/tools) builds from these so no material Card/ListTile/
 // AppBar styling survives. Layout follows rust-core: grouped glass
-// cards (squircle 28), hairlines, values right-aligned, full-screen
+// cards (shared superellipse), hairlines, values right-aligned, full-screen
 // pages; back is the Android system gesture only, one level.
 import 'dart:convert';
 
@@ -11,6 +11,9 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter/material.dart' as material;
 import 'package:prism_ui/prism_ui.dart' as prism;
 import 'package:sbr_flutter_ui/sbr_glass.dart';
+import 'package:sbr_flutter_ui/sbr_card.dart';
+
+export 'package:sbr_flutter_ui/sbr_card.dart';
 
 /// Collapse repeated `; `-separated segments in an error
 /// message. Kernel validation reports one problem per
@@ -77,7 +80,7 @@ abstract final class SbrTokens {
   static const FontWeight weightSemibold = FontWeight.w600;
   static const FontWeight weightBold = FontWeight.w700;
   // Radius
-  static const double radiusCard = 16;
+  static const double radiusCard = SbrCardTokens.radius;
   static const double radiusInset = 12;
   static const double radiusIcon = 8;
   static const double radiusPill = 999;
@@ -447,39 +450,48 @@ class SbrGroupCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = prism.Theme.of(context).colorScheme;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        for (var i = 0; i < rows.length; i++) ...[
-          if (i > 0)
-            Container(
-              color: colors.surfaceBright,
-              child: Padding(
-                padding: EdgeInsets.only(left: hairlineInset),
-                child: const prism.Divider(height: 1),
+    return SbrCardFrame(
+      child: RepaintBoundary(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            for (var i = 0; i < rows.length; i++) ...[
+              if (i > 0)
+                Container(
+                  color: colors.surfaceBright,
+                  child: Padding(
+                    padding: EdgeInsets.only(left: hairlineInset),
+                    child: const prism.Divider(height: 1),
+                  ),
+                ),
+              Builder(
+                builder: (context) {
+                  final row = rows[i];
+                  final onTap = switch (row) {
+                    SbrPressRow r => r.onTap,
+                    SbrIconRow r => r.onTap,
+                    _ => null,
+                  };
+                  final child = row is SbrPressRow ? row.child : row;
+                  return prism.Card(
+                    inert: onTap == null,
+                    onPressed: onTap,
+                    shape: prism.AppShape.vertical(
+                      top: i == 0 ? SbrTokens.radiusCard : 0,
+                      bottom: i == rows.length - 1 ? SbrTokens.radiusCard : 0,
+                    ),
+                    padding: EdgeInsets.zero,
+                    child: DefaultTextStyle.merge(
+                      style: SbrCardTokens.figures,
+                      child: child,
+                    ),
+                  );
+                },
               ),
-            ),
-          Builder(builder: (context) {
-            final row = rows[i];
-            final onTap = switch (row) {
-              SbrPressRow r => r.onTap,
-              SbrIconRow r => r.onTap,
-              _ => null,
-            };
-            final child = row is SbrPressRow ? row.child : row;
-            return prism.Card(
-              inert: onTap == null,
-              onPressed: onTap,
-              shape: prism.AppShape.vertical(
-                top: i == 0 ? SbrTokens.radiusCard : 0,
-                bottom: i == rows.length - 1 ? SbrTokens.radiusCard : 0,
-              ),
-              padding: EdgeInsets.zero,
-              child: child,
-            );
-          }),
-        ],
-      ],
+            ],
+          ],
+        ),
+      ),
     );
   }
 }
@@ -554,14 +566,14 @@ class SbrEmptyPanel extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = prism.Theme.of(context).colorScheme;
-    return prism.Card(
-      inert: true,
-      radius: SbrTokens.radiusCard,
-      padding: const EdgeInsets.all(SbrTokens.pageMargin),
-      child: Text(message,
-          style: TextStyle(
-              color: colors.onSurfaceVariant,
-              fontSize: SbrTokens.typeBody)),
+    return SbrCard(
+      child: Text(
+        message,
+        style: TextStyle(
+          color: colors.onSurfaceVariant,
+          fontSize: SbrTokens.typeBody,
+        ),
+      ),
     );
   }
 }
@@ -601,37 +613,52 @@ class EditorGroup extends StatelessWidget {
               ],
             ),
           ),
-        for (var i = 0; i < visible.length; i++) ...[
-          if (i > 0)
-            Container(
-              color: colors.surfaceBright,
-              child: const Padding(
-                padding: EdgeInsets.only(left: 16),
-                child: prism.Divider(height: 1),
+        if (visible.isNotEmpty)
+          SbrCardFrame(
+            child: RepaintBoundary(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  for (var i = 0; i < visible.length; i++) ...[
+                    if (i > 0)
+                      Container(
+                        color: colors.surfaceBright,
+                        child: const Padding(
+                          padding: EdgeInsets.only(left: 16),
+                          child: prism.Divider(height: 1),
+                        ),
+                      ),
+                    Builder(
+                      builder: (context) {
+                        final row = visible[i];
+                        // Rows own their tap/swipe/drag (EditorRow handles
+                        // onTap itself): extracting onTap here only worked
+                        // for direct EditorRows, so EditorSelectRow /
+                        // EditorCheckboxRow (which build an EditorRow
+                        // internally) were dead to taps (.39 condition
+                        // editor). Card stays inert to avoid double-firing.
+                        return prism.Card(
+                          inert: true,
+                          onPressed: null,
+                          shape: prism.AppShape.vertical(
+                            top: i == 0 ? SbrTokens.radiusCard : 0,
+                            bottom: i == visible.length - 1
+                                ? SbrTokens.radiusCard
+                                : 0,
+                          ),
+                          padding: EdgeInsets.zero,
+                          child: DefaultTextStyle.merge(
+                            style: SbrCardTokens.figures,
+                            child: row,
+                          ),
+                        );
+                      },
+                    ),
+                  ],
+                ],
               ),
             ),
-          Builder(
-            builder: (context) {
-              final row = visible[i];
-              // Rows own their tap/swipe/drag (EditorRow handles
-              // onTap itself): extracting onTap here only worked
-              // for direct EditorRows, so EditorSelectRow /
-              // EditorCheckboxRow (which build an EditorRow
-              // internally) were dead to taps (.39 condition
-              // editor). Card stays inert to avoid double-firing.
-              return prism.Card(
-                inert: true,
-                onPressed: null,
-                shape: prism.AppShape.vertical(
-                  top: i == 0 ? 16 : 0,
-                  bottom: i == visible.length - 1 ? 16 : 0,
-                ),
-                padding: EdgeInsets.zero,
-                child: row,
-              );
-            },
           ),
-        ],
       ],
     );
   }
