@@ -13,6 +13,58 @@ class _ThemePage extends StatelessWidget {
     }
   }
 
+  SbrPressRow _setting(
+    BuildContext context,
+    String field,
+    String label,
+    String value,
+    Map<String, String> options,
+  ) {
+    final c = context.colorScheme;
+    return SbrPressRow(
+      onTap: () async {
+        final choice = await _themeRoute<String>(
+          context,
+          _ThemeOptions(
+            field: field,
+            label: label,
+            value: value,
+            options: options,
+          ),
+        );
+        if (choice != null && context.mounted)
+          await save(context, {field: choice});
+      },
+      child: Padding(
+        key: ValueKey('row-$field'),
+        padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 17),
+        child: Row(
+          children: [
+            Expanded(child: Text(label, style: const TextStyle(fontSize: 16))),
+            const SizedBox(width: 8),
+            Flexible(
+              child: Align(
+                alignment: Alignment.centerRight,
+                child: Text(
+                  options[value]!,
+                  key: ValueKey('value-$field'),
+                  textAlign: TextAlign.end,
+                  style: TextStyle(fontSize: 15, color: c.onSurfaceVariant),
+                ),
+              ),
+            ),
+            const SizedBox(width: 4),
+            Icon(
+              material.Icons.chevron_right_rounded,
+              size: 18,
+              color: c.onSurfaceVariant,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _swatch(
     BuildContext context,
     int index,
@@ -300,20 +352,19 @@ class _ThemePage extends StatelessWidget {
                   ),
                 ),
                 const SizedBox(height: 16),
-                SbrCard(
-                  child: Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
-                    children: [
-                      for (final (value, name) in sbrColorStyles)
-                        Chip(
-                          label: name,
-                          selected: sbrTheme.style == value,
-                          onPressed: () =>
-                              save(context, {'colorStyle': value.name}),
-                        ),
-                    ],
-                  ),
+                SbrGroupCard(
+                  rows: [
+                    _setting(
+                      context,
+                      'colorStyle',
+                      '配色风格',
+                      sbrTheme.style.name,
+                      {
+                        for (final (value, label) in sbrColorStyles)
+                          value.name: label,
+                      },
+                    ),
+                  ],
                 ),
               ],
             ),
@@ -519,3 +570,59 @@ Future<T?> _themeRoute<T>(BuildContext context, Widget page) =>
             _slidePage(child, animation),
       ),
     );
+
+class _ThemeOptions extends StatelessWidget {
+  const _ThemeOptions({
+    required this.field,
+    required this.label,
+    required this.value,
+    required this.options,
+  });
+  final String field, label, value;
+  final Map<String, String> options;
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colorScheme;
+    return EditorFullScreenPage(
+      title: label,
+      child: SbrGroupCard(
+        rows: [
+          for (final entry in options.entries)
+            SbrPressRow(
+              onTap: () => Navigator.pop(context, entry.key),
+              child: Semantics(
+                selected: entry.key == value,
+                button: true,
+                child: Padding(
+                  key: ValueKey('pick-$field-${entry.key}'),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 20,
+                    vertical: 18,
+                  ),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          entry.value,
+                          style: TextStyle(
+                            color: entry.key == value ? c.primary : c.onSurface,
+                            fontSize: 16,
+                          ),
+                        ),
+                      ),
+                      if (entry.key == value)
+                        Icon(
+                          material.Icons.check_rounded,
+                          size: 21,
+                          color: c.primary,
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}

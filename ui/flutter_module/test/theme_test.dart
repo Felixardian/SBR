@@ -137,4 +137,28 @@ void main() {
     expect(find.textContaining('未能保存'), findsOneWidget);
     await h.finish(t);
   });
+
+  testWidgets('05 style row aligns right and applies every ColorStyle', (
+    t,
+  ) async {
+    final h = await start(t);
+    for (final style in prism.ColorStyle.values) {
+      await hit(t, 'row-colorStyle');
+      expect(find.text('配色风格'), findsOneWidget);
+      await hit(t, 'pick-colorStyle-${style.name}');
+      expect(h.theme['colorStyle'], style.name);
+      expect(t.getCenter(target('value-colorStyle')).dx, greaterThan(245));
+      expect(
+        palette(t).primary,
+        prism
+            .seededColorScheme(
+              seedColor: const Color(0xff0066cc),
+              brightness: Brightness.light,
+              style: style,
+            )
+            .primary,
+      );
+    }
+    await h.finish(t);
+  });
 }
