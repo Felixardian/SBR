@@ -247,7 +247,13 @@ extension _SbrDashboardPage on _SbrHomePageState {
   }
 
   Widget _card(dynamic colors, Widget child, {VoidCallback? onPressed}) =>
-      SbrCard(onPressed: onPressed, child: child);
+      SbrCard(
+        onPressed: onPressed,
+        // ListView already isolates each row. Keep a separate boundary for
+        // the ticking status content so the shadow doesn't repaint each second.
+        isolateContent: _selectedTab != 0,
+        child: child,
+      );
 
   Widget _infoTile(
     dynamic colors,
@@ -257,6 +263,7 @@ extension _SbrDashboardPage on _SbrHomePageState {
   ) {
     return ElasticPress(
       child: SbrCard(
+        isolateContent: false,
         onPressed: onTap,
         child: SizedBox(
           height: 56,
@@ -394,7 +401,9 @@ extension _SbrDashboardPage on _SbrHomePageState {
       );
     }
 
-    return ListView(
+    final list = ListView(
+      scrollCacheExtent: const ScrollCacheExtent.pixels(0),
+      addAutomaticKeepAlives: false,
       key: const PageStorageKey('home'),
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 28),
       children: [
@@ -463,12 +472,11 @@ extension _SbrDashboardPage on _SbrHomePageState {
         ),
         const SizedBox(height: 16),
         // Status card: badge, dual exit IPs, uptime, outbound row.
-        _card(
-          colors,
+        SbrCard(
           onPressed: running && !_exitLoading
               ? () => unawaited(_refreshExitInfo())
               : null,
-          Column(
+          child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Row(
@@ -798,6 +806,7 @@ extension _SbrDashboardPage on _SbrHomePageState {
         ],
       ],
     );
+    return SbrRasterBudget(child: list);
   }
 
   // Traffic detail as its own full-screen page (rust-core
@@ -1281,7 +1290,9 @@ extension _SbrDashboardPage on _SbrHomePageState {
 
   Widget _buildMemoryPage(dynamic colors) {
     final headline = _uiPssMb;
-    return ListView(
+    final list = ListView(
+      scrollCacheExtent: const ScrollCacheExtent.pixels(0),
+      addAutomaticKeepAlives: false,
       key: const PageStorageKey('memory'),
       padding: EdgeInsets.fromLTRB(
         16,
@@ -1388,6 +1399,7 @@ extension _SbrDashboardPage on _SbrHomePageState {
         SizedBox(
           height: 110,
           child: CustomPaint(
+            willChange: true,
             painter: _MemoryCurvePainter(List.of(_memoryHistory)),
             size: Size.infinite,
           ),
@@ -1453,6 +1465,7 @@ extension _SbrDashboardPage on _SbrHomePageState {
         ),
       ],
     );
+    return SbrRasterBudget(child: list);
   }
 
   Widget _memoryIconRow(

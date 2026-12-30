@@ -20,12 +20,18 @@ void main() {
     );
   });
 
-  // Use logical geometry at DPR 1 in flutter_tester. Only the cost model
-  // uses the target DPR, so this never captures or allocates a QHD texture.
+  // The view uses target geometry. No screenshots or GPU counters are
+  // needed for these estimates.
   for (final running in [false, true]) {
     testWidgets('QHD portrait glass off, running=$running', (t) async {
       final h = RuntimeFixture()..theme['glass'] = 'off';
-      await h.mount(t, width: 400, height: 3120 / 3.6, running: running);
+      await h.mount(
+        t,
+        width: 400,
+        height: 3120 / 3.6,
+        dpr: 3.6,
+        running: running,
+      );
       await t.pumpAndSettle();
       final count = prism.LiquidGlassHost.debugCaptures;
       Map<String, Object> read(String scene) {

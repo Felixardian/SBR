@@ -26,10 +26,11 @@ class RuntimeFixture {
     bool running = false,
     double width = 390,
     double height = 1450,
+    double dpr = 1,
     Widget child = const SbrApp(),
   }) async {
-    tester.view.physicalSize = Size(width, height);
-    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = Size(width, height) * dpr;
+    tester.view.devicePixelRatio = dpr;
     addTearDown(tester.view.reset);
     final messenger =
         TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;

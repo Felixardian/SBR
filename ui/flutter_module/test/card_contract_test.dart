@@ -19,16 +19,17 @@ void main() {
         final surface = tester.widget<prism.Card>(card);
         expect(surface.radius, 30);
         expect(surface.shape, isA<RoundedSuperellipseBorder>());
-        expect(SbrCardTokens.shadows, hasLength(3));
+        expect(SbrCardTokens.shadows, hasLength(2));
         expect(SbrCardTokens.shadows.every((s) => s.color.a < 0.10), isTrue);
         expect(
           surface.padding,
           const EdgeInsets.symmetric(horizontal: 20, vertical: 18),
         );
-        expect(
-          find.descendant(of: card, matching: find.byType(RepaintBoundary)),
-          findsWidgets,
+        final nested = find.descendant(
+          of: card,
+          matching: find.byType(RepaintBoundary),
         );
+        expect(nested, name == '状态' ? findsOneWidget : findsNothing);
         final style = DefaultTextStyle.of(tester.element(text)).style;
         expect(style.fontFeatures?.any((f) => f.feature == 'tnum'), isTrue);
       }

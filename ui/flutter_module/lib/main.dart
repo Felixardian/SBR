@@ -28,6 +28,7 @@ import 'package:sbr_flutter_ui/tool_detail_page.dart';
 import 'package:sbr_flutter_ui/prism_editor_kit.dart';
 import 'package:sbr_flutter_ui/sbr_glass.dart';
 
+import 'raster_budget.dart';
 import 'theme_settings.dart';
 
 part 'app_shell.dart';
@@ -79,6 +80,7 @@ class _SbrHomePageState extends State<SbrHomePage>
   bool _loading = true;
   int _selectedTab = 0;
   bool _foreground = true;
+  bool _gpuTrimmed = false;
   final _homeSeconds = ValueNotifier<int>(0);
   final _todayBytes = ValueNotifier<int?>(null);
   Timer? _homeTimer;
@@ -680,12 +682,20 @@ class _SbrHomePageState extends State<SbrHomePage>
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     _foreground = state == AppLifecycleState.resumed;
+    if (_foreground && _gpuTrimmed) {
+      _gpuTrimmed = false;
+      SbrGpuResources.setLimit(SbrGpuResources.foregroundBytes);
+    }
     _syncHomeTimer();
     _syncMemoryTimer();
     _syncRuntimeStream();
     if (state == AppLifecycleState.paused ||
         state == AppLifecycleState.hidden ||
         state == AppLifecycleState.detached) {
+      if (!_gpuTrimmed) {
+        _gpuTrimmed = true;
+        SbrGpuResources.setLimit(0);
+      }
       // Background: release decoded bitmaps incl. live images and
       // cached icon bytes; all refetch on return.
       PaintingBinding.instance.imageCache.clear();

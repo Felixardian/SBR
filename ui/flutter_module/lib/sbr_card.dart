@@ -13,24 +13,34 @@ abstract final class SbrCardTokens {
     fontFeatures: [FontFeature.tabularFigures()],
   );
   static const shadows = [
-    BoxShadow(color: Color(0x0B102840), offset: Offset(0, 0.5), blurRadius: 1),
-    BoxShadow(color: Color(0x09102840), offset: Offset(0, 2), blurRadius: 6),
+    // One contact shadow replaces the old 1dp and 6dp passes.
+    BoxShadow(color: Color(0x10102840), offset: Offset(0, 1), blurRadius: 2),
     BoxShadow(
       color: Color(0x12102840),
       offset: Offset(0, 10),
-      blurRadius: 26,
-      spreadRadius: -5,
+      blurRadius: 23,
+      spreadRadius: -4,
     ),
   ];
 }
 
 class SbrCard extends StatelessWidget {
-  const SbrCard({super.key, required this.child, this.onPressed});
+  const SbrCard({
+    super.key,
+    required this.child,
+    this.onPressed,
+    this.isolateContent = true,
+  });
+  final bool isolateContent;
   final Widget child;
   final VoidCallback? onPressed;
 
   @override
   Widget build(BuildContext context) {
+    final content = DefaultTextStyle.merge(
+      style: SbrCardTokens.figures,
+      child: child,
+    );
     return SbrCardFrame(
       child: prism.Card(
         inert: onPressed == null,
@@ -38,12 +48,7 @@ class SbrCard extends StatelessWidget {
         radius: SbrCardTokens.radius,
         shape: SbrCardTokens.shape,
         padding: SbrCardTokens.padding,
-        child: RepaintBoundary(
-          child: DefaultTextStyle.merge(
-            style: SbrCardTokens.figures,
-            child: child,
-          ),
-        ),
+        child: isolateContent ? RepaintBoundary(child: content) : content,
       ),
     );
   }

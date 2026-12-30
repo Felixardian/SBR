@@ -204,6 +204,14 @@ class MainActivity : FragmentActivity() {
         if (::host.isInitialized) host.updateForeground(false)
     }
 
+    override fun onStop() {
+        // Trim the engine's render targets before the fragment hides its
+        // surface. Surface teardown then drops the compositor raster cache.
+        FlutterEngineCache.getInstance().get(FlutterRootEngine.ENGINE_ID)
+            ?.dartExecutor?.notifyLowMemoryWarning()
+        super.onStop()
+    }
+
     override fun onDestroy() {
         backCallback.remove()
         super.onDestroy()

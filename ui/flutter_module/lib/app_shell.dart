@@ -105,6 +105,7 @@ void configureGraphicsMemoryCache() {
   final imageCache = PaintingBinding.instance.imageCache;
   imageCache.maximumSize = 64;
   imageCache.maximumSizeBytes = 8 << 20;
+  SbrGpuResources.setLimit(SbrGpuResources.foregroundBytes);
 }
 
 void main(List<String> args) {
