@@ -372,8 +372,8 @@ class _SbrHomePageState extends State<SbrHomePage>
       if (!mounted || !_foreground || view != _memoryView) return;
       setState(() {
         _memoryInfo = info;
-        final pss = info['pss'];
-        if (pss is int && pss > 0) {
+        final pss = _uiPss;
+        if (pss != null) {
           _memoryHistory.add(pss);
           while (_memoryHistory.length > 60) {
             _memoryHistory.removeAt(0);
@@ -385,7 +385,7 @@ class _SbrHomePageState extends State<SbrHomePage>
     }
   }
 
-  // Sample UI TOTAL PSS every 2s while the memory page is open so the
+  // Sample UI PSS excluding Graphics every 2s while the memory page is open so the
   // red curve is real; stops when leaving the page.
   void _syncMemoryTimer() {
     final open = _foreground && _selectedTab == 3 && _moreRoute == 'memory';
@@ -406,8 +406,8 @@ class _SbrHomePageState extends State<SbrHomePage>
     if (_memoryCleaning || !_foreground) return;
     final view = _memoryView;
     bool current() => mounted && _foreground && view == _memoryView;
-    final beforePss = _memoryBytes('pss');
-    final beforeGraphics = _memoryBytes('graphics');
+    final beforePss = _uiPssLabel;
+    final beforeGraphics = _memoryLabel('graphics');
     setState(() {
       _memoryCleaning = true;
       _memoryCleanResult = null;
@@ -428,19 +428,38 @@ class _SbrHomePageState extends State<SbrHomePage>
     if (!current()) return;
     await _loadMemory(fresh: true);
     if (!current()) return;
-    final afterPss = _memoryBytes('pss');
-    final afterGraphics = _memoryBytes('graphics');
     setState(() {
       _memoryCleaning = false;
       _memoryCleanResult =
-          'PSS ${_formatBytes(beforePss)} → ${_formatBytes(afterPss)}'
-          ' · Graphics ${_formatBytes(beforeGraphics)} → ${_formatBytes(afterGraphics)}';
+          'PSS − 图形 $beforePss → $_uiPssLabel'
+          ' · Graphics $beforeGraphics → ${_memoryLabel('graphics')}';
     });
   }
 
-  int _memoryBytes(String key) {
-    final value = _memoryInfo?[key];
-    return value is int ? value : 0;
+  // Keep raw TOTAL PSS intact. Swap and the breakdown overlap these
+  // counters. Never subtract them or mix :core into the UI history.
+  int? get _uiPss {
+    final total = _memoryInfo?['pss'];
+    final graphics = _memoryInfo?['graphics'];
+    if (total is! int || graphics is! int || graphics < 0 || graphics > total) {
+      return null;
+    }
+    return total - graphics;
+  }
+
+  String? get _uiPssMb {
+    final bytes = _uiPss;
+    return bytes == null ? null : (bytes / (1 << 20)).toStringAsFixed(1);
+  }
+
+  String get _uiPssLabel {
+    final mb = _uiPssMb;
+    return mb == null ? '—' : '$mb MB';
+  }
+
+  String _memoryLabel(String key) {
+    final bytes = _memoryInfo?[key];
+    return bytes is int && bytes >= 0 ? _formatBytes(bytes) : '—';
   }
 
   String _formatRate(double bytesPerSecond) =>

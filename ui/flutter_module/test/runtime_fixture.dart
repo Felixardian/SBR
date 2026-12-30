@@ -8,6 +8,7 @@ class RuntimeFixture {
   Map<String, int> memory = {
     'rss': 64592281,
     'pss': 48234496,
+    'graphics': 0,
     'nativeHeap': 16777216,
   };
   final theme = <String, Object?>{'accentIndex': 0, 'colorStyle': 'vivid'};

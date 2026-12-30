@@ -31,6 +31,10 @@ internal object ProcessMemory {
         )
     }
 
+    // Vendor builds can omit summary counters. Missing is distinct from zero.
+    internal fun summaryBytes(kib: String?): Long? =
+        kib?.toLongOrNull()?.takeIf { it in 0..Long.MAX_VALUE / 1024L }?.times(1024L)
+
     internal fun residentBytes(lines: Sequence<String>): Map<String, Long> = buildMap {
         for (line in lines) {
             val name = residentKeys[line.substringBefore(':')] ?: continue
