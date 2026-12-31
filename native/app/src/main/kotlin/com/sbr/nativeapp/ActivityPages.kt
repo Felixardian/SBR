@@ -11,6 +11,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.*
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Color
@@ -166,30 +167,86 @@ import androidx.compose.ui.unit.*
             Gap(12)
             DestinationUsage(a, period, d.today)
             Gap(16)
-            if (d.running && period == 0) Group { Column(Modifier.padding(16.dp)) { Wave(d.meter.history) } }
+            SessionUsage(a)
+            Gap(16)
+            Group {
+                Column(Modifier.padding(16.dp)) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Label("实时速率", 15, weight = FontWeight.Medium)
+                        val rate = d.meter.current
+                        Label("↑ ${amount(rate?.up ?: 0)}/s  ↓ ${amount(rate?.down ?: 0)}/s", 13, palette.dim)
+                    }
+                    Gap(8)
+                    if (d.meter.history.size >= 2) Wave(d.meter.history)
+                    else Label(if (d.running) "正在采样…" else "连接后显示实时速率曲线", 14, palette.dim,
+                        modifier = Modifier.padding(vertical = 12.dp))
+                }
+            }
+            Gap(16)
+            Group { FormRow("连接", d.connected.toString(), Glyph.NET) { a.open(Page.NETWORK) } }
+            Hint("用量为本机隧道累计（上行 + 下行），按日记账；本月含今天，上个月为完整自然月。")
+        }
+    }
+}
+
+@Composable private fun SessionUsage(a: MainActivity) {
+    val d = a.state
+    val up = d.meter.last?.up ?: 0
+    val down = d.meter.last?.down ?: 0
+    val total = up + down
+    Group {
+        Column(Modifier.fillMaxWidth().padding(16.dp)) {
+            Label("本次会话", 14, palette.dim)
+            Gap(4)
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Label("上行", 14, palette.dim)
+                Label(amount(up), 16, weight = FontWeight.SemiBold)
+            }
+            Gap(6)
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Label("下行", 14, palette.dim)
+                Label(amount(down), 16, weight = FontWeight.SemiBold)
+            }
+            if (total > 0) {
+                Gap(12)
+                // Up/down share bar, so the split is visible at a glance.
+                Row(Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(4.dp))) {
+                    val upShare = up.toFloat() / total
+                    if (upShare > 0f) Box(Modifier.weight(upShare).fillMaxHeight().background(palette.primary))
+                    if (upShare < 1f) Box(Modifier.weight(1f - upShare).fillMaxHeight().background(palette.mint))
+                }
+                Gap(6)
+                Label("上行占 ${up * 100 / total}% · 下行占 ${down * 100 / total}%", 12, palette.dim)
+            } else {
+                Gap(6)
+                Label(if (d.running) "暂无会话流量" else "未连接，连接后统计本次会话", 13, palette.dim)
+            }
         }
     }
 }
 
 @Composable private fun DestinationUsage(a: MainActivity, period: Int, today: Long) {
     var total by remember(period) { mutableLongStateOf(0L) }
-    LaunchedEffect(period, today) { total = if (period == 0) today else a.traffic(period - 1) }
-    if (total == 0L && !a.running) {
-        Group { Label("暂无流量记录，运行服务后开始统计", 15, palette.dim, modifier = Modifier.padding(horizontal = 20.dp, vertical = 30.dp), lines = 3) }
-        return
+    var loaded by remember(period) { mutableStateOf(period == 0) }
+    LaunchedEffect(period, today) {
+        total = if (period == 0) today else a.traffic(period - 1)
+        loaded = true
     }
     Group {
         Column(Modifier.fillMaxWidth().heightIn(min = 126.dp).padding(16.dp)) {
-            Label("用量", 14, palette.dim)
-            Label(amount(total), 26, weight = FontWeight.SemiBold)
+            Label(listOf("今日用量", "本月用量", "上月用量")[period], 14, palette.dim)
+            Label(if (loaded) amount(total) else "…", 26, weight = FontWeight.SemiBold)
             Gap(6)
-            Label("本次上行  ${amount(a.state.meter.last?.up ?: 0)}    下行  ${amount(a.state.meter.last?.down ?: 0)}", 14)
-            Gap(24)
-            if (total == 0L) Hint("暂无流量记录")
+            Label(when {
+                !loaded -> "正在读取本机记账…"
+                total == 0L && !a.running -> "暂无流量记录，运行服务后开始统计"
+                total == 0L -> "暂无流量记录"
+                period == 0 -> "今天累计，含本次会话"
+                period == 1 -> "本月累计，含今天"
+                else -> "上个自然月累计"
+            }, 14, palette.dim)
         }
     }
-    Gap(16)
-    Group { FormRow("连接", a.state.connected.toString(), Glyph.NET) { a.open(Page.NETWORK) } }
 }
 
 @Composable internal fun Memory(a: MainActivity) {

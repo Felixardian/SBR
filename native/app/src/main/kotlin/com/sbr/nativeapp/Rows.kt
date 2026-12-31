@@ -192,7 +192,7 @@ internal fun onAccent(p: Palette) = if (p.primary.luminance() > .18f) Color(0xff
 }
 
 @Composable internal fun Chip(text: String, accent: Boolean = false, action: (() -> Unit)? = null) {
-    Box(Modifier.clip(CircleShape).background(palette.card).press(action)
+    Box(Modifier.clip(CircleShape).background(if (accent) palette.primary.copy(.18f) else palette.card).press(action)
         .padding(horizontal = 16.dp, vertical = 8.dp), Alignment.Center) {
         Label(text, 15, if (accent) palette.primary else palette.ink, FontWeight.SemiBold)
     }

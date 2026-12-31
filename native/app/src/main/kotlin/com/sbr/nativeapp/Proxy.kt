@@ -61,14 +61,6 @@ fun proxyPreview(root: JSONObject): ProxyPreview {
     val scope = rememberCoroutineScope()
     var expanded by rememberSaveable(profile?.id) { mutableStateOf(intArrayOf()) }
     var providers by rememberSaveable { mutableStateOf(false) }
-    var lastMapVisit by rememberSaveable { mutableIntStateOf(a.mapVisits) }
-    LaunchedEffect(a.mapVisits) {
-        if (lastMapVisit != a.mapVisits) {
-            providers = false
-            lastMapVisit = a.mapVisits
-            list.scrollToItem(0)
-        }
-    }
     val groups = data?.groups.orEmpty()
     val all = groups.isNotEmpty() && expanded.size == groups.size
     Column {

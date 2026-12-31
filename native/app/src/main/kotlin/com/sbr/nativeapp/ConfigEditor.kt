@@ -245,25 +245,36 @@ private fun fields(section: Page): List<Pair<String, String>> = when (section) {
     val isNode = ref?.section == Page.NODES || ref?.section == Page.ENDPOINTS
     var endpoint by remember(profile, ref) { mutableStateOf(ref?.endpoint == true || ref?.section == Page.ENDPOINTS) }
     var memberships by remember(profile, ref) { mutableStateOf(emptyList<Membership>()) }
+    var detours by remember(profile, ref) { mutableStateOf(emptyList<String>()) }
+    var resolvers by remember(profile, ref) { mutableStateOf(emptyList<String>()) }
     var selected by remember(profile, ref) { mutableStateOf(emptySet<Int>()) }
     val scope = rememberCoroutineScope()
     LaunchedEffect(profile, ref) {
         if (profile == null) return@LaunchedEffect
         try {
             val source = a.profileJson(profile.id)
-            val (text, groups) = withContext(Dispatchers.Default) {
-                if (ref == null) source to emptyList()
+            val loaded = withContext(Dispatchers.Default) {
+                if (ref == null) Triple(source, emptyList<Membership>(), emptyList<String>() to emptyList<String>())
                 else {
                     val root = JSONObject(source)
                     val node = if (isNode && ref.index < 0) {
                         (if (endpoint) NodeSchemas.endpoints else NodeSchemas.outbounds).first().initial()
                     } else Document.entry(root, ref)
-                    node.toString(2) to if (isNode) Document.memberships(root, ref) else emptyList()
+                    fun tags(array: org.json.JSONArray?) = array.objects()
+                        .mapNotNull { (it.opt("tag") as? String)?.takeIf(String::isNotBlank) }
+                    val self = node.optString("tag")
+                    val refs = (tags(root.optJSONArray("outbounds")) + tags(root.optJSONArray("endpoints")))
+                        .filter { it != self }.distinct() to
+                        tags(root.optJSONObject("dns")?.optJSONArray("servers")).distinct()
+                    Triple(prettyJson(node.toString()),
+                        if (isNode) Document.memberships(root, ref) else emptyList(), refs)
                 }
             }
-            draft = text
-            memberships = groups
-            selected = groups.filter { it.checked }.map { it.index }.toSet()
+            draft = loaded.first
+            memberships = loaded.second
+            detours = loaded.third.first
+            resolvers = loaded.third.second
+            selected = loaded.second.filter { it.checked }.map { it.index }.toSet()
             ready = true
         } catch (e: CancellationException) { throw e }
         catch (_: Exception) { failure = "未能读取配置。请返回并重新打开。" }
@@ -277,7 +288,8 @@ private fun fields(section: Page): List<Pair<String, String>> = when (section) {
             spec.applyEdits(obj, edits, validate, ::strictObject).toString(2)
         } catch (e: Exception) {
             val field = spec.required.find { it.title == e.message }
-            failure = if (field != null) "请填写${field.title}" else "请检查端口、数值和 JSON 设置项。"
+            val safe = e.message?.takeIf { it.startsWith("端口") || it.startsWith("数值") || it.startsWith("JSON") }
+            failure = if (field != null) "请填写${field.title}" else safe ?: "请检查端口、数值和 JSON 设置项。"
             null
         }
     }
@@ -315,7 +327,7 @@ private fun fields(section: Page): List<Pair<String, String>> = when (section) {
                 val snapshot = draft
                 scope.launch {
                     try {
-                        val formatted = withContext(Dispatchers.Default) { strictObject(snapshot).toString(2) }
+                        val formatted = withContext(Dispatchers.Default) { strictObject(snapshot); prettyJson(snapshot) }
                         if (snapshot == draft) { draft = formatted; dirty = true; failure = "" }
                     } catch (e: CancellationException) { throw e }
                     catch (_: Exception) { failure = "JSON 格式无效，请先修正语法。" }
@@ -338,13 +350,16 @@ private fun fields(section: Page): List<Pair<String, String>> = when (section) {
             val obj = remember(draft) { JSONObject(draft) }
             val spec = NodeSchemas.find(obj.optString("type"), endpoint)
             key(spec.type, endpoint) {
-                NodeForm(spec, obj, ref, edits, memberships, selected, select = { index ->
+                NodeForm(spec, obj, ref, edits, memberships, selected, detours, resolvers, select = { index ->
                     selected = if (index in selected) selected - index else selected + index
                     dirty = true
                 }, changeType = { next ->
                     val tag = edits["tag"] ?: obj.optString("tag")
-                    val retained = edits.filterKeys { it in setOf("server", "server_port") &&
-                        next.fields.any { f -> f.key == it } }
+                    val common = setOf("server", "server_port", "username", "user", "password",
+                        "uuid", "private_key", "network", "detour")
+                    val retained = (edits + spec.fields.associate { it.key to it.read(obj) }
+                        .filterValues(String::isNotBlank))
+                        .filterKeys { it in common && next.fields.any { f -> f.key == it } }
                     draft = next.initial().put("tag", tag).toString(2)
                     endpoint = next.endpoint
                     edits.clear()

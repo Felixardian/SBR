@@ -5,7 +5,22 @@ import org.json.JSONObject
 
 internal enum class ValueKind { TEXT, SECRET, PORT, NUMBER, FLAG, LIST, OBJECT, ARRAY }
 
-internal data class NodeField(val key: String, val title: String, val kind: ValueKind = ValueKind.TEXT) {
+internal data class NodeField(val key: String, val title: String, val kind: ValueKind = ValueKind.TEXT,
+    val choices: List<String> = emptyList()) {
+    /** Inline validation for the form; null means acceptable (blank optional included). */
+    fun problem(raw: String, required: Boolean): String? {
+        val text = raw.trim()
+        if (text.isEmpty()) return if (required) "必填" else null
+        return when (kind) {
+            ValueKind.PORT -> if (text.toIntOrNull()?.let { it in 1..65535 } == true) null else "端口需为 1–65535"
+            ValueKind.NUMBER -> if ((text.toLongOrNull() ?: -1) >= 0) null else "需为非负整数"
+            ValueKind.OBJECT -> if (runCatching { JSONObject(text) }.isSuccess) null else "JSON 对象无效"
+            ValueKind.ARRAY -> if (runCatching { JSONArray(text) }.isSuccess) null else "JSON 数组无效"
+            ValueKind.LIST -> if (text.split(',').map(String::trim).filter(String::isNotEmpty)
+                .distinct().size == text.split(',').map(String::trim).count(String::isNotEmpty)) null else "有重复项"
+            else -> null
+        }
+    }
     val parent get() = key.substringBeforeLast('.', "")
     val leaf get() = key.substringAfterLast('.')
     fun read(node: JSONObject): String {
@@ -15,6 +30,8 @@ internal data class NodeField(val key: String, val title: String, val kind: Valu
         return when {
             value is JSONArray && kind == ValueKind.LIST -> owner.strings(leaf).joinToString(", ")
             value is JSONObject && kind == ValueKind.FLAG -> value.optBoolean("enabled").toString()
+            value is JSONObject || value is JSONArray ->
+                runCatching { prettyJson(value.toString()).trim() }.getOrDefault(value.toString())
             else -> value.toString()
         }
     }
@@ -29,8 +46,10 @@ internal data class NodeField(val key: String, val title: String, val kind: Valu
         val value: Any? = if (text.isEmpty()) null else when (kind) {
             ValueKind.TEXT -> text
             ValueKind.SECRET -> raw
-            ValueKind.PORT -> text.toInt().also { require(it in 1..65535) }
-            ValueKind.NUMBER -> text.toLong().also { require(it >= 0) }
+            ValueKind.PORT -> text.toIntOrNull()?.also { require(it in 1..65535) { "端口需为 1–65535" } }
+                ?: throw IllegalArgumentException("端口需为 1–65535")
+            ValueKind.NUMBER -> text.toLongOrNull()?.also { require(it >= 0) { "数值需为非负整数" } }
+                ?: throw IllegalArgumentException("数值需为非负整数")
             ValueKind.FLAG -> obj.optJSONObject(leaf)?.put("enabled", text.toBooleanStrict())
                 ?: text.toBooleanStrict()
             ValueKind.LIST -> text.split(',').map(String::trim).filter(String::isNotEmpty)
@@ -92,6 +111,8 @@ internal object NodeSchemas {
     private fun list(key: String, title: String) = NodeField(key, title, ValueKind.LIST)
     private fun obj(key: String, title: String) = NodeField(key, title, ValueKind.OBJECT)
     private fun array(key: String, title: String) = NodeField(key, title, ValueKind.ARRAY)
+    private fun choice(key: String, title: String, vararg values: String) =
+        NodeField(key, title, ValueKind.TEXT, values.toList())
 
     private val tag = text("tag", "名称")
     private val server = text("server", "服务器")
@@ -102,14 +123,14 @@ internal object NodeSchemas {
     private val credentials = listOf(user, password)
     private val uuid = secret("uuid", "UUID")
     private val version = number("version", "协议版本")
-    private val network = list("network", "网络类型")
+    private val network = NodeField("network", "网络类型", ValueKind.LIST, listOf("tcp", "udp"))
     private val tls = flag("tls.enabled", "启用 TLS")
     private val sni = text("tls.server_name", "服务器名称 · SNI")
     private val tlsOptions = listOf(sni, list("tls.alpn", "ALPN"), flag("tls.insecure", "跳过证书验证"))
     private val transport = obj("transport", "传输层")
     private val multiplex = obj("multiplex", "多路复用")
     private val uot = flag("udp_over_tcp", "UDP over TCP")
-    private val packet = text("packet_encoding", "数据包编码")
+    private val packet = choice("packet_encoding", "数据包编码", "packetaddr", "xudp")
     private val v2 = listOf(network, tls) + tlsOptions + listOf(transport, multiplex)
     private val hop = listOf(list("server_ports", "跳跃端口范围"), text("hop_interval", "跳跃间隔"))
     private val speed = listOf(number("up_mbps", "上传速率 · Mbps"), number("down_mbps", "下载速率 · Mbps"))
@@ -123,24 +144,24 @@ internal object NodeSchemas {
         NodeSpec(type, name, listOf(tag) + base, auth, options, extra + if (dialer) dial else emptyList(), endpoint)
 
     val outbounds = listOf(
-        protocol("shadowsocks", "Shadowsocks", host + text("method", "加密方式"), listOf(password),
+        protocol("shadowsocks", "Shadowsocks", host + choice("method", "加密方式", "2022-blake3-aes-128-gcm", "2022-blake3-aes-256-gcm", "2022-blake3-chacha20-poly1305", "aes-128-gcm", "aes-256-gcm", "chacha20-ietf-poly1305", "xchacha20-ietf-poly1305", "none"), listOf(password),
             listOf(text("plugin", "插件"), text("plugin_opts", "插件参数"), network, uot, multiplex)),
-        protocol("vless", "VLESS", host + uuid, options = listOf(text("flow", "流控"), packet) + v2,
+        protocol("vless", "VLESS", host + uuid, options = listOf(choice("flow", "流控", "xtls-rprx-vision"), packet) + v2,
             extra = listOf(obj("tls.reality", "REALITY"), obj("tls.utls", "uTLS"))),
-        protocol("vmess", "VMess", host + uuid, options = listOf(text("security", "加密方式"),
+        protocol("vmess", "VMess", host + uuid, options = listOf(choice("security", "加密方式", "auto", "aes-128-gcm", "chacha20-poly1305", "none", "zero"),
             number("alter_id", "额外 ID"), packet) + v2,
             extra = listOf(flag("global_padding", "全局填充"), flag("authenticated_length", "认证长度"))),
         protocol("trojan", "Trojan", host + password, options = v2),
         protocol("hysteria2", "Hysteria 2", host + tls, listOf(password),
-            tlsOptions + obj("obfs", "混淆") + speed + hop + network, listOf(text("bbr_profile", "BBR 配置"))),
+            tlsOptions + obj("obfs", "混淆") + speed + hop + network, listOf(choice("bbr_profile", "BBR 配置", "standard", "conservative", "aggressive"))),
         protocol("tuic", "TUIC", host + uuid + tls, listOf(password),
-            tlsOptions + listOf(text("congestion_control", "拥塞控制"), text("udp_relay_mode", "UDP 转发模式"),
+            tlsOptions + listOf(choice("congestion_control", "拥塞控制", "cubic", "new_reno", "bbr"), choice("udp_relay_mode", "UDP 转发模式", "native", "quic"),
                 flag("udp_over_stream", "UDP 流传输"), text("heartbeat", "心跳间隔"), network),
             listOf(flag("zero_rtt_handshake", "零往返握手"))),
         protocol("anytls", "AnyTLS", host + password + tls, options = tlsOptions,
             extra = listOf(text("idle_session_check_interval", "空闲检查间隔"),
                 text("idle_session_timeout", "空闲会话超时"), number("min_idle_session", "最少空闲会话"))),
-        protocol("socks", "SOCKS", auth = credentials, options = listOf(text("version", "SOCKS 版本"), network, uot)),
+        protocol("socks", "SOCKS", auth = credentials, options = listOf(choice("version", "SOCKS 版本", "4", "4a", "5"), network, uot)),
         protocol("http", "HTTP", auth = credentials,
             options = listOf(version, text("path", "路径"), obj("headers", "请求头"), tls) + tlsOptions),
         protocol("ssh", "SSH", listOf(server), listOf(text("user", "用户"), password,
@@ -153,7 +174,7 @@ internal object NodeSchemas {
         protocol("naive", "Naive", host + tls, credentials,
             listOf(sni, obj("extra_headers", "附加请求头"), flag("quic", "QUIC"), uot)),
         protocol("snell", "Snell", host + version + secret("psk", "预共享密钥"), listOf(secret("userkey", "用户密钥")),
-            listOf(text("obfs_mode", "混淆模式"), text("obfs_host", "混淆主机"), network, flag("reuse", "复用连接"))),
+            listOf(choice("obfs_mode", "混淆模式", "http", "tls"), text("obfs_host", "混淆主机"), network, flag("reuse", "复用连接"))),
         protocol("cns", "CNS", auth = listOf(secret("key", "密钥"), password),
             options = listOf(text("flag", "标记"), network, obj("headers", "请求头"))),
         protocol("tailcat", "Tailcat", listOf(secret("private_key", "私钥"), text("server_public_key", "服务端公钥"),
@@ -163,7 +184,7 @@ internal object NodeSchemas {
             text("data_directory", "数据目录"), list("extra_args", "额外参数"), obj("torrc", "Tor 设置"))),
         protocol("bridge", "Bridge", listOf(text("interface", "接口")), options = listOf(text("bridge_name", "网桥名称")),
             extra = listOf(number("iproute2_table_index", "路由表索引"), number("iproute2_rule_index", "路由规则索引")), dialer = false),
-        protocol("direct", "直连", emptyList(), options = listOf(text("direct_domain_strategy", "域名策略"),
+        protocol("direct", "直连", emptyList(), options = listOf(choice("direct_domain_strategy", "域名策略", "prefer_ipv4", "prefer_ipv6", "ipv4_only", "ipv6_only"),
             number("proxy_protocol", "代理协议版本"))),
         protocol("block", "阻断", emptyList(), dialer = false),
         protocol("pass", "放行", emptyList(), dialer = false)

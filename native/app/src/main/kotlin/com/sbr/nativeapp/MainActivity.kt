@@ -250,12 +250,6 @@ class MainActivity : ComponentActivity() {
         super.onSaveInstanceState(outState)
     }
     val parentPage get() = route.getOrNull(route.lastIndex - 1) ?: Page.HOME
-    var mapVisits by mutableIntStateOf(0)
-        private set
-    fun openProxy() {
-        mapVisits++
-        open(Page.PROXY)
-    }
     fun open(to: Page) {
         if (page == to) return
         route = nextRoute(route, to)

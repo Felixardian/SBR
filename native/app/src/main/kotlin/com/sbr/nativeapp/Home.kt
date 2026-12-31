@@ -220,8 +220,8 @@ import kotlin.math.*
             .clip(RoundedCornerShape(28.dp))
             .semantics {
                 role = Role.Button
-                onClick("打开代理") { a.openProxy(); true }
-                contentDescription = "打开代理页，可双指缩放地图"
+                onClick("打开本地节点") { a.open(Page.NODES); true }
+                contentDescription = "打开本地节点页，可双指缩放地图"
                 stateDescription = "地图缩放 ${(view.zoom * 100).roundToInt()}%"
                 customActions = listOf(
                     CustomAccessibilityAction("放大地图") { zoomBy(1.5f); true },
@@ -248,7 +248,7 @@ import kotlin.math.*
                         }
                     } while (count > 0)
                 }
-            }.clickable(onClickLabel = "打开代理") { a.openProxy() }) {
+            }.clickable(onClickLabel = "打开本地节点") { a.open(Page.NODES) }) {
             Box(Modifier.matchParentSize().graphicsLayer {
                 scaleX = view.zoom
                 scaleY = view.zoom
