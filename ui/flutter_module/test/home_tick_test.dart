@@ -22,9 +22,9 @@ void main() {
         isTrue,
       );
       expect(identical(label, tester.widget<Text>(uptime)), isFalse);
-      expect(host.count('traffic.todayBytes'), 3);
+      expect(host.count('traffic.todayBytes'), 1);
       expect(host.count('traffic.snapshot'), 1);
-      expect(find.textContaining('今天 12'), findsOneWidget);
+      expect(find.textContaining('今天 4'), findsOneWidget);
       await host.open(tester, '网络');
       final before = host.count('traffic.todayBytes');
       await tester.pump(const Duration(seconds: 5));

@@ -118,9 +118,15 @@ class _SbrHomePageState extends State<SbrHomePage>
       return;
     }
     if (_homeTimer != null) return;
+    var tick = 0;
     _homeTimer = Timer.periodic(const Duration(seconds: 1), (timer) {
-      _homeSeconds.value++;
-      if (!_readingTotal && _cards.contains('traffic')) unawaited(_readTodayBytes(timer));
+      tick++;
+      if (_cards.contains('connection')) _homeSeconds.value++;
+      // Today total is a slow-moving aggregate; 10 s cadence keeps the
+      // per-second IPC to the metrics sample the waveform needs.
+      if (tick % 10 == 1 && !_readingTotal && _cards.contains('traffic')) {
+        unawaited(_readTodayBytes(timer));
+      }
       unawaited(_readMetrics(timer));
     });
     final owner = _homeTimer!;
@@ -148,7 +154,19 @@ class _SbrHomePageState extends State<SbrHomePage>
     try {
       final values = await _bridge.dashboardRead('metrics');
       if (!mounted || owner != _homeTimer) return;
-      _meter.value = _meter.value.next(values, _clock.elapsedMilliseconds);
+      final next = _meter.value.next(values, _clock.elapsedMilliseconds);
+      // Idle session: identical totals and DNS state need no repaint of
+      // the waveform, network or DNS cards every second.
+      final prev = _meter.value;
+      final idle = prev.up != null &&
+          prev.up == next.up &&
+          prev.down == next.down &&
+          prev.cache == next.cache &&
+          prev.ms == next.ms &&
+          prev.failed == next.failed &&
+          (prev.upHistory.isEmpty || prev.upHistory.last == 0) &&
+          (prev.downHistory.isEmpty || prev.downHistory.last == 0);
+      if (!idle) _meter.value = next;
     } catch (_) {
       if (mounted && owner == _homeTimer) _meter.value = const _HomeMeter();
     } finally {

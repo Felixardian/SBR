@@ -410,10 +410,12 @@ extension _SbrDashboardPage on _SbrHomePageState {
                         fit(status, 30, text, weight: FontWeight.w700),
                         const SizedBox(height: 4),
                         if (running) ...[
-                          ValueListenableBuilder<int>(
-                            valueListenable: _homeSeconds,
-                            builder: (_, tick, child) =>
-                                fit(_uptimeLabel(snapshot), 19, text),
+                          RepaintBoundary(
+                            child: ValueListenableBuilder<int>(
+                              valueListenable: _homeSeconds,
+                              builder: (_, tick, child) =>
+                                  fit(_uptimeLabel(snapshot), 19, text),
+                            ),
                           ),
                           const SizedBox(height: 3),
                           fit(
@@ -439,15 +441,20 @@ extension _SbrDashboardPage on _SbrHomePageState {
                   ),
                   if (running) ...[
                     const SizedBox(height: 10),
-                    ValueListenableBuilder<_HomeMeter>(
-                      valueListenable: _meter,
-                      builder: (_, m, child) => SizedBox(
-                        height: 36,
-                        child: CustomPaint(
-                          key: const Key('connection-waveform'),
-                          painter: _TrafficWaveformPainter(
-                            up: m.upHistory,
-                            down: m.downHistory,
+                    // Own boundary: the 1 s waveform must not repaint the
+                    // whole gradient connection card each sample.
+                    RepaintBoundary(
+                      child: ValueListenableBuilder<_HomeMeter>(
+                        valueListenable: _meter,
+                        builder: (_, m, child) => SizedBox(
+                          height: 36,
+                          child: CustomPaint(
+                            key: const Key('connection-waveform'),
+                            willChange: true,
+                            painter: _TrafficWaveformPainter(
+                              up: m.upHistory,
+                              down: m.downHistory,
+                            ),
                           ),
                         ),
                       ),
@@ -673,43 +680,45 @@ extension _SbrDashboardPage on _SbrHomePageState {
             ],
           ),
           const SizedBox(height: 14),
-          ValueListenableBuilder<_HomeMeter>(
-            valueListenable: _meter,
-            builder: (_, m, child) {
-              Widget value(String title, int? n, {bool speed = true}) =>
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.end,
-                      children: [
-                        Text(
-                          title,
-                          style: TextStyle(color: muted, fontSize: 13),
-                        ),
-                        const SizedBox(height: 4),
-                        fit(
-                          n == null
-                              ? '—'
-                              : '${_formatBytes(n)}${speed ? '/s' : ''}',
-                          17,
-                          ink,
-                        ),
-                      ],
-                    ),
-                  );
-              return Row(
-                children: [
-                  value('上行', m.uploadRate),
-                  const SizedBox(width: 10),
-                  value('下行', m.downloadRate),
-                  const SizedBox(width: 10),
-                  value(
-                    '总流量',
-                    m.up == null ? null : m.up! + m.down!,
-                    speed: false,
+          RepaintBoundary(
+            child: ValueListenableBuilder<_HomeMeter>(
+              valueListenable: _meter,
+              builder: (_, m, child) {
+                Widget value(String title, int? n, {bool speed = true}) =>
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.end,
+                        children: [
+                          Text(
+                            title,
+                            style: TextStyle(color: muted, fontSize: 13),
+                          ),
+                          const SizedBox(height: 4),
+                          fit(
+                            n == null
+                                ? '—'
+                                : '${_formatBytes(n)}${speed ? '/s' : ''}',
+                            17,
+                            ink,
+                          ),
+                        ],
+                      ),
+                    );
+                return Row(
+                  children: [
+                    value('上行', m.uploadRate),
+                    const SizedBox(width: 10),
+                    value('下行', m.downloadRate),
+                    const SizedBox(width: 10),
+                    value(
+                      '总流量',
+                      m.up == null ? null : m.up! + m.down!,
+                      speed: false,
                   ),
                 ],
-              );
-            },
+                );
+              },
+            ),
           ),
         ],
       ),

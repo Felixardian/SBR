@@ -94,7 +94,7 @@ void main() {
       for (var i = 0; i < 2593; i += 31) {
         atlas.tile(i);
       }
-      expect(atlas.cachedTiles, 16);
+      expect(atlas.cachedTiles, 6);
     },
   );
 

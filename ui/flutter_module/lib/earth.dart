@@ -22,7 +22,9 @@ class EarthAtlas {
   static Future<EarthAtlas> load() =>
       _pending ??= rootBundle.load('assets/earth.sbr').then(EarthAtlas.new);
 
-  final _tiles = LruCache<int, List<Path>>(16);
+  // A regional viewport intersects at most 2x2 five-degree tiles plus the
+  // world tile; six entries cover pan/zoom churn without retaining paths.
+  final _tiles = LruCache<int, List<Path>>(6);
   int get cachedTiles => _tiles.length;
   static void release() => _pending = null;
   int _offset(int index) => data.getUint32(4 + index * 4, Endian.little);
