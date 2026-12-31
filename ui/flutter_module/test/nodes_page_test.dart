@@ -406,7 +406,7 @@ void main() {
     await tester.tap(find.byTooltip('导入链接'));
     await tester.pumpAndSettle();
     await tester.pump(const Duration(milliseconds: 700));
-    await tester.enterText(find.byType(EditableText).first, 'vless://example');
+    await tester.enterText(find.byType(EditableText).last, 'vless://example');
     await tester.tap(find.text('识别'));
     await tester.pumpAndSettle();
     await tester.pump(const Duration(milliseconds: 700));
