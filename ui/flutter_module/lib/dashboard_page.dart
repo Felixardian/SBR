@@ -1,78 +1,100 @@
 // ignore_for_file: invalid_use_of_protected_member
 part of 'main.dart';
 
-// Dual exit-IP state lives outside _SbrHomePageState (main.dart is not
-// part of this change). Rows are shown only while the service runs;
-// stopping clears them so a stale exit never lingers.
-SbrExitInfo? _exitDomestic;
-SbrExitInfo? _exitForeign;
-bool _exitLoading = false;
-bool _exitFailed = false;
-String? _exitRequestedKey;
-int _exitGeneration = 0;
-// Pressed state for the liquid-glass glow on the top corners.
-bool _capsulePressed = false;
-bool _modeSwitchBusy = false;
+const _defaultCards = [
+  'connection',
+  'proxy',
+  'mode',
+  'network',
+  'insights',
+  'traffic',
+  'logs',
+  'memory',
+];
+const _cardLabels = {
+  'connection': '连接',
+  'proxy': '代理',
+  'mode': '出站',
+  'network': '网络',
+  'insights': '规则 / DNS',
+  'traffic': '流量统计',
+  'logs': '日志',
+  'memory': '内存信息',
+};
+
+List<String> parseDashboardLayout(Object? value) {
+  if (value is! String) return _defaultCards;
+  final ids = value.split(',').where(_cardLabels.containsKey).toSet().toList();
+  return ids.isEmpty && value.isNotEmpty ? _defaultCards : ids;
+}
+
+class _HomeMeter {
+  const _HomeMeter({
+    this.up,
+    this.down,
+    this.uploadRate,
+    this.downloadRate,
+    this.at = 0,
+    this.cache,
+    this.ms,
+    this.failed,
+  });
+  final int? up, down, uploadRate, downloadRate, cache, ms;
+  final int at;
+  final bool? failed;
+
+  _HomeMeter next(WireMap data, int now) {
+    final sent = data['up'] as int;
+    final received = data['down'] as int;
+    final dns = data['dns'] as Map?;
+    int? rate(int? previous, int total) =>
+        previous == null || total < previous || now <= at
+        ? null
+        : ((total - previous) * 1000 / (now - at)).round();
+    return _HomeMeter(
+      up: sent,
+      down: received,
+      at: now,
+      uploadRate: rate(up, sent),
+      downloadRate: rate(down, received),
+      cache: dns?['total'] as int?,
+      ms: dns?['latencyMs'] as int?,
+      failed: dns?['failed'] as bool?,
+    );
+  }
+}
 
 extension _SbrDashboardPage on _SbrHomePageState {
-  /// Signature of everything that can change the routed exit: the
-  /// selected profile plus the 国内/国外 selector choices (compose
-  /// re-queried on exactly those). Null while not running.
-  String? _exitKey(SbrHomeSnapshot? snapshot, SbrProfileSummary? profile) {
-    if (snapshot?.runtimeStatus != 'Started') return null;
-    String? selected(String marker) => snapshot!.groups.groups
-        .where((group) => group.tag.contains(marker))
-        .map((group) => group.selected)
-        .firstOrNull;
-    return '${profile?.id}|${selected('国内')}|${selected('国外')}';
-  }
-
-  /// Called from build: schedules (never runs) a query when the exit
-  /// signature changed, and clears the rows when stopped.
   void _syncExitInfo(SbrHomeSnapshot? snapshot, SbrProfileSummary? profile) {
-    final key = _exitKey(snapshot, profile);
-    if (key == null) {
-      if (_exitRequestedKey != null) {
-        _exitRequestedKey = null;
-        _exitGeneration++;
-        _exitDomestic = null;
-        _exitForeign = null;
-        _exitLoading = false;
-        _exitFailed = false;
-      }
+    if (snapshot?.runtimeStatus != 'Started' ||
+        !_foreground ||
+        !_cards.any((id) => id == 'connection' || id == 'proxy'))
       return;
-    }
+    final key = jsonEncode([
+      profile?.id,
+      snapshot!.startedAtSeconds,
+      _currentMode,
+      for (final group in snapshot.groups.groups) [group.tag, group.selected],
+    ]);
     if (key == _exitRequestedKey) return;
     _exitRequestedKey = key;
-    scheduleMicrotask(() => unawaited(_refreshExitInfo()));
-  }
-
-  Future<void> _refreshExitInfo() async {
-    if (_snapshot?.runtimeStatus != 'Started') return;
+    _exit = null;
+    _exitLoading = true;
     final generation = ++_exitGeneration;
-    if (mounted) {
+    scheduleMicrotask(() async {
+      if (!mounted || generation != _exitGeneration) return;
+      SbrExitSnapshot? result;
+      try {
+        result = await _bridge.getExitInfo();
+      } catch (_) {}
+      if (!mounted ||
+          generation != _exitGeneration ||
+          _snapshot?.runtimeStatus != 'Started')
+        return;
       setState(() {
-        _exitLoading = true;
-        _exitFailed = false;
+        _exit = result?.foreign ?? result?.domestic;
+        _exitLoading = false;
       });
-    }
-    SbrExitSnapshot? result;
-    try {
-      result = await _bridge.getExitInfo();
-    } catch (_) {
-      result = null;
-    }
-    // Drop stale answers: stopped or superseded while querying.
-    if (!mounted ||
-        generation != _exitGeneration ||
-        _snapshot?.runtimeStatus != 'Started') {
-      return;
-    }
-    setState(() {
-      _exitDomestic = result?.domestic;
-      _exitForeign = result?.foreign;
-      _exitLoading = false;
-      _exitFailed = result?.domestic == null || result?.foreign == null;
     });
   }
 
@@ -100,8 +122,14 @@ extension _SbrDashboardPage on _SbrHomePageState {
     if (!mounted || generation != _overviewGeneration) return;
     try {
       final summary = await _bridge.getProfileOverview(id);
-      if (!mounted || generation != _overviewGeneration || _modeProfileId != id) return;
-      final modes = List<String>.from(summary['modes'] as List);
+      if (!mounted || generation != _overviewGeneration || _modeProfileId != id)
+        return;
+      final modes = <String>{
+        'Rule',
+        ...(summary['modes'] as List).whereType<String>().where(
+          (e) => e.trim().isNotEmpty,
+        ),
+      }.toList();
       final preferred = summary['defaultMode'];
       final counts = Map<String, int>.from(summary['stats'] as Map);
       final groups = (summary['groups'] as List)
@@ -109,7 +137,9 @@ extension _SbrDashboardPage on _SbrHomePageState {
           .toList();
       setState(() {
         _modes = modes;
-        _currentMode = preferred is String && modes.contains(preferred) ? preferred : 'Rule';
+        _currentMode = preferred is String && modes.contains(preferred)
+            ? preferred
+            : 'Rule';
         _homeStats = counts;
         _configGroups = groups;
         _configDocumentRevision = summary['revision'] as String;
@@ -154,96 +184,12 @@ extension _SbrDashboardPage on _SbrHomePageState {
       });
     } catch (error) {
       if (!mounted) return;
-      material.ScaffoldMessenger.of(context).showSnackBar(
-        material.SnackBar(content: Text('切换模式失败：$error')),
-      );
+      material.ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(material.SnackBar(content: Text('切换模式失败：$error')));
     } finally {
       _modeSwitchBusy = false;
     }
-  }
-
-  Widget _badge(
-    dynamic colors,
-    String text,
-    Color color, {
-    bool filled = false,
-  }) {
-    return TonalChip(
-      label: text,
-      color: filled ? color : color.withValues(alpha: .14),
-      foregroundColor: filled ? material.Colors.white : color,
-    );
-  }
-
-  Widget _exitRow(dynamic colors, String label, SbrExitInfo? info) {
-    final detail = <String>[
-      label,
-      if (info != null)
-        [info.country, info.city].where((v) => v.isNotEmpty).join(' · '),
-      if (info != null && info.org.isNotEmpty) info.org,
-    ].where((v) => v.isNotEmpty).join(' · ');
-    return Row(
-      children: [
-        Container(
-          width: 44,
-          height: 44,
-          decoration: BoxDecoration(
-            color: colors.surfaceContainerHigh,
-            shape: BoxShape.circle,
-          ),
-          alignment: Alignment.center,
-          child: Text(
-            info != null && info.flagEmoji.isNotEmpty ? info.flagEmoji : '🌐',
-            style: const TextStyle(fontSize: 24),
-          ),
-        ),
-        const SizedBox(width: 12),
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                info?.ip ?? (_exitLoading ? '查询中…' : '查询失败'),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  color: colors.onSurface,
-                  fontSize: 17,
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
-              const SizedBox(height: 3),
-              Text(
-                detail,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(color: colors.onSurfaceVariant, fontSize: 13),
-              ),
-            ],
-          ),
-        ),
-        if (info != null)
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.end,
-            children: [
-              _badge(colors, info.typeLabel, colors.onSurfaceVariant),
-              const SizedBox(height: 4),
-              _badge(colors, info.qualityLabel, switch (info.qualityLabel) {
-                '优' => SbrSemantic.green,
-                '良' => SbrSemantic.blue,
-                '差' => SbrSemantic.red,
-                _ => colors.onSurfaceVariant,
-              }, filled: info.qualityLabel == '优'),
-            ],
-          )
-        else if (_exitLoading)
-          const SizedBox(
-            width: 16,
-            height: 16,
-            child: ActivityIndicator(size: 20),
-          ),
-      ],
-    );
   }
 
   Widget _card(dynamic colors, Widget child, {VoidCallback? onPressed}) =>
@@ -255,51 +201,11 @@ extension _SbrDashboardPage on _SbrHomePageState {
         child: child,
       );
 
-  Widget _infoTile(
-    dynamic colors,
-    String title,
-    String subtitle,
-    VoidCallback onTap,
-  ) {
-    return ElasticPress(
-      child: SbrCard(
-        isolateContent: false,
-        onPressed: onTap,
-        child: SizedBox(
-          height: 56,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Text(
-                title,
-                style: TextStyle(
-                  color: colors.onSurface,
-                  fontSize: 17,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-              Text(
-                subtitle,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(color: colors.onSurfaceVariant, fontSize: 13),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
   String _uptimeLabel(SbrHomeSnapshot? snapshot) {
     final startedAt = snapshot?.startedAtSeconds ?? 0;
     if (startedAt <= 0) return '—';
-    final total =
-        (DateTime.now().millisecondsSinceEpoch ~/ 1000 - startedAt).clamp(
-          0,
-          1 << 62,
-        );
+    final total = (DateTime.now().millisecondsSinceEpoch ~/ 1000 - startedAt)
+        .clamp(0, 1 << 62);
     final h = total ~/ 3600;
     final m = (total % 3600) ~/ 60;
     final s = total % 60;
@@ -317,35 +223,346 @@ extension _SbrDashboardPage on _SbrHomePageState {
         _ => '检测中',
       };
 
+  void _openTile(String route) {
+    _moreReturnTab = 0;
+    setState(() => _selectedTab = 3);
+    unawaited(_SbrMorePage(this)._openMoreRoute(route));
+    if (route == 'traffic') unawaited(_loadTraffic(_trafficPeriod));
+  }
+
   Widget _buildHome(
     dynamic colors,
     SbrHomeSnapshot? snapshot,
     SbrProfileSummary? selectedProfile,
   ) {
     final running = snapshot?.runtimeStatus == 'Started';
-    _syncExitInfo(snapshot, selectedProfile);
     _syncModes(selectedProfile);
+    _syncExitInfo(snapshot, selectedProfile);
     final busy =
         _serviceActionBusy ||
         snapshot?.runtimeStatus == 'Starting' ||
         snapshot?.runtimeStatus == 'Stopping';
-    const blue = SbrSemantic.blue;
-    const green = SbrSemantic.green;
-    final groups = snapshot?.groups.groups ?? const <SbrProxyGroup>[];
-    final firstGroup = groups.firstOrNull;
-    final statusText = snapshot == null
-        ? (_loading ? '连接中' : '不可用')
+    final status = snapshot == null
+        ? (_loading ? '正在加载' : '不可用')
         : switch (snapshot.runtimeStatus) {
-            'Started' => '运行中',
-            'Starting' => '启动中',
-            'Stopping' => '停止中',
-            _ => '未运行',
+            'Started' => '已连接',
+            'Starting' => '连接中',
+            'Stopping' => '断开中',
+            _ => '未连接',
           };
-    final statusColor = running
-        ? green
-        : busy
-        ? SbrSemantic.orange
-        : colors.onSurfaceVariant;
+    final Color ink = colors.onSurface,
+        muted = colors.onSurfaceVariant,
+        accent = colors.primary;
+    final dark = ink.computeLuminance() > .5;
+    Color tint(Color color, double amount) =>
+        Color.lerp(colors.surface, color, amount)!;
+    final blue = Color.lerp(const Color(0xff1964db), accent, .38)!;
+    final mint = Color.lerp(const Color(0xff008e85), accent, .2)!;
+
+    Widget fit(
+      String text,
+      double size,
+      Color color, {
+      FontWeight weight = FontWeight.w600,
+    }) => FittedBox(
+      fit: BoxFit.scaleDown,
+      alignment: Alignment.centerRight,
+      child: Text(
+        text,
+        maxLines: 1,
+        style: TextStyle(fontSize: size, fontWeight: weight, color: color),
+      ),
+    );
+    Widget heading(IconData icon, String label, {Color? color}) => Row(
+      children: [
+        Icon(icon, color: color ?? accent, size: 21),
+        const SizedBox(width: 8),
+        Flexible(
+          child: Text(
+            label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              color: ink,
+              fontSize: 16,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+        ),
+      ],
+    );
+
+    Widget topBar() => Row(
+      children: [
+        Flexible(
+          child: Align(
+            alignment: Alignment.centerLeft,
+            child: ElasticPress(
+              child: SbrGlassButton(
+                child: GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: () => setState(() => _selectedTab = 1),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 11,
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          material.Icons.layers_rounded,
+                          size: 19,
+                          color: accent,
+                        ),
+                        const SizedBox(width: 8),
+                        Flexible(
+                          child: Text(
+                            selectedProfile?.name ?? '尚未选择配置',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              color: ink,
+                              fontSize: 16,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        Icon(
+                          material.Icons.expand_more_rounded,
+                          color: muted,
+                          size: 18,
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+        const SizedBox(width: 12),
+        SbrGlassButton(
+          child: IconButton(
+            key: const Key('edit-dashboard'),
+            tooltip: '编辑卡片',
+            onPressed: () => setState(() => _homeDetail = 'layout'),
+            icon: Icon(material.Icons.edit_outlined, size: 21, color: ink),
+          ),
+        ),
+      ],
+    );
+
+    Widget connection() {
+      final text = running ? const Color(0xffffffff) : ink;
+      final symbol = running ? const Color(0xffffffff) : accent;
+      final power = Container(
+        width: 68,
+        height: 68,
+        decoration: BoxDecoration(
+          shape: BoxShape.circle,
+          color: symbol.withValues(alpha: running ? .18 : .10),
+          border: Border.all(width: 1.5, color: symbol.withValues(alpha: .32)),
+        ),
+        child: busy
+            ? const Center(child: ActivityIndicator(size: 24))
+            : Icon(
+                material.Icons.power_settings_new_rounded,
+                color: symbol,
+                size: 37,
+              ),
+      );
+      return Semantics(
+        button: true,
+        label: running ? '停止代理服务' : '启动代理服务',
+        child: SbrCard(
+          key: const Key('connection-card'),
+          padding: EdgeInsets.zero,
+          onPressed: busy || snapshot == null
+              ? null
+              : () => unawaited(_toggleService()),
+          child: DecoratedBox(
+            decoration: ShapeDecoration(
+              shape: SbrCardTokens.shape,
+              gradient: LinearGradient(
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+                colors: running
+                    ? [blue, mint]
+                    : [
+                        tint(accent, dark ? .09 : .04),
+                        tint(accent, dark ? .22 : .17),
+                      ],
+              ),
+            ),
+            child: Container(
+              constraints: const BoxConstraints(minHeight: 132),
+              padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 16),
+              child: Row(
+                children: [
+                  if (running) ...[power, const SizedBox(width: 14)],
+                  Expanded(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: running
+                          ? CrossAxisAlignment.end
+                          : CrossAxisAlignment.start,
+                      children: [
+                        fit(status, 30, text, weight: FontWeight.w700),
+                        const SizedBox(height: 4),
+                        if (running) ...[
+                          ValueListenableBuilder<int>(
+                            valueListenable: _homeSeconds,
+                            builder: (_, tick, child) =>
+                                fit(_uptimeLabel(snapshot), 19, text),
+                          ),
+                          const SizedBox(height: 3),
+                          fit(
+                            _exit?.ip ??
+                                (_exitLoading ? '获取出口 IP…' : '出口 IP 暂不可用'),
+                            14,
+                            text,
+                            weight: FontWeight.w500,
+                          ),
+                        ] else
+                          Text(
+                            busy ? '请稍候' : '轻点连接',
+                            style: TextStyle(color: muted, fontSize: 14),
+                          ),
+                      ],
+                    ),
+                  ),
+                  if (!running) ...[const SizedBox(width: 12), power],
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
+    Widget proxy() {
+      final exit = running ? _exit : null;
+      final hasGeo = exit?.latitude != null && exit?.longitude != null;
+      final label = exit?.country ?? '';
+      final Color sea = dark
+          ? tint(blue, .24)
+          : tint(const Color(0xff81bffc), .48);
+      final Color land = dark
+          ? tint(mint, .53)
+          : tint(const Color(0xffa7e1cf), .63);
+      final Color urban = dark
+          ? tint(const Color(0xff5fc398), .63)
+          : tint(const Color(0xff5bb6a3), .75);
+      final Color haze = colors.surface;
+      final count = _homeStats['localNodes'];
+      return SbrCard(
+        key: const Key('proxy-card'),
+        isolateContent: false,
+        padding: EdgeInsets.zero,
+        onPressed: () => _openTile('nodes'),
+        child: ClipPath(
+          clipper: const ShapeBorderClipper(shape: SbrCardTokens.shape),
+          child: SizedBox(
+            height: 166,
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                ExitMap(
+                  latitude: exit?.latitude,
+                  longitude: exit?.longitude,
+                  sea: sea,
+                  land: land,
+                  urban: urban,
+                  marker: blue,
+                ),
+                DecoratedBox(
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.bottomLeft,
+                      end: Alignment.topRight,
+                      colors: [
+                        haze.withValues(alpha: .96),
+                        haze.withValues(alpha: .04),
+                        haze.withValues(alpha: .92),
+                      ],
+                      stops: const [0, .49, 1],
+                    ),
+                  ),
+                ),
+                Positioned(
+                  left: 20,
+                  bottom: 16,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        '代理',
+                        style: TextStyle(
+                          color: ink,
+                          fontSize: 19,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        '总计 ${count ?? '—'}',
+                        style: TextStyle(color: ink, fontSize: 14),
+                      ),
+                    ],
+                  ),
+                ),
+                if (running)
+                  Positioned(
+                    top: 14,
+                    left: 40,
+                    right: 20,
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.end,
+                      children: [
+                        fit(
+                          label.isNotEmpty
+                              ? label
+                              : _exitLoading
+                              ? '定位中…'
+                              : _edition == null
+                              ? '离线定位库未安装'
+                              : '位置未知',
+                          label.isEmpty ? 16 : 26,
+                          ink,
+                          weight: FontWeight.w700,
+                        ),
+                        const SizedBox(height: 3),
+                        FractionallySizedBox(
+                          widthFactor: .86,
+                          child: Text(
+                            exit?.org.isNotEmpty == true
+                                ? exit!.org
+                                : _edition == null
+                                ? '在卡片编辑中下载'
+                                : hasGeo
+                                ? '未知服务商'
+                                : '',
+                            maxLines: 1,
+                            textAlign: TextAlign.end,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              color: ink,
+                              fontSize: 13,
+                              fontWeight: FontWeight.w500,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
 
     Widget modeCapsule(String mode) {
       final selected = mode == _currentMode;
@@ -401,390 +618,327 @@ extension _SbrDashboardPage on _SbrHomePageState {
       );
     }
 
+    Widget mode() => _card(
+      colors,
+      Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          heading(material.Icons.alt_route_rounded, '出站'),
+          const SizedBox(height: 12),
+          for (var start = 0; start < _modes.length; start += 3) ...[
+            if (start > 0) const SizedBox(height: 8),
+            Row(
+              children: [
+                for (
+                  var i = start;
+                  i < _modes.length && i < start + 3;
+                  i++
+                ) ...[
+                  if (i != start) const SizedBox(width: 8),
+                  Expanded(child: modeCapsule(_modes[i])),
+                ],
+              ],
+            ),
+          ],
+        ],
+      ),
+    );
+
+    Widget network() => _card(
+      colors,
+      Column(
+        children: [
+          Row(
+            children: [
+              Expanded(child: heading(material.Icons.swap_vert_rounded, '网络')),
+              Text(
+                _networkLabel(snapshot),
+                style: TextStyle(color: muted, fontSize: 13),
+              ),
+            ],
+          ),
+          const SizedBox(height: 14),
+          ValueListenableBuilder<_HomeMeter>(
+            valueListenable: _meter,
+            builder: (_, m, child) {
+              Widget value(String title, int? n, {bool speed = true}) =>
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.end,
+                      children: [
+                        Text(
+                          title,
+                          style: TextStyle(color: muted, fontSize: 13),
+                        ),
+                        const SizedBox(height: 4),
+                        fit(
+                          n == null
+                              ? '—'
+                              : '${_formatBytes(n)}${speed ? '/s' : ''}',
+                          17,
+                          ink,
+                        ),
+                      ],
+                    ),
+                  );
+              return Row(
+                children: [
+                  value('上行', m.uploadRate),
+                  const SizedBox(width: 10),
+                  value('下行', m.downloadRate),
+                  const SizedBox(width: 10),
+                  value(
+                    '总流量',
+                    m.up == null ? null : m.up! + m.down!,
+                    speed: false,
+                  ),
+                ],
+              );
+            },
+          ),
+        ],
+      ),
+      onPressed: () => _openTile('connections'),
+    );
+
+    Widget insight(bool dns) {
+      final title = dns ? 'DNS' : '规则';
+      return Expanded(
+        child: SbrCard(
+          key: Key(dns ? 'dns-card' : 'rules-card'),
+          isolateContent: false,
+          onPressed: () => setState(() => _homeDetail = dns ? 'dns' : 'rules'),
+          child: SizedBox(
+            height: running ? 110 : 44,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              mainAxisAlignment: running
+                  ? MainAxisAlignment.spaceBetween
+                  : MainAxisAlignment.center,
+              children: [
+                if (running)
+                  if (dns)
+                    ValueListenableBuilder<_HomeMeter>(
+                      valueListenable: _meter,
+                      builder: (_, m, child) => Column(
+                        crossAxisAlignment: CrossAxisAlignment.end,
+                        children: [
+                          fit(
+                            m.ms == null
+                                ? '—'
+                                : m.ms == 0
+                                ? '<1 ms'
+                                : '${m.ms} ms',
+                            25,
+                            ink,
+                            weight: FontWeight.w700,
+                          ),
+                          const SizedBox(height: 2),
+                          fit(
+                            m.cache == null
+                                ? '接口不可用'
+                                : '${m.failed == null
+                                      ? '待查询'
+                                      : m.failed!
+                                      ? '异常'
+                                      : '正常'} · 总计 ${m.cache}',
+                            12,
+                            m.failed == true ? colors.error : muted,
+                            weight: FontWeight.w500,
+                          ),
+                        ],
+                      ),
+                    )
+                  else
+                    Column(
+                      crossAxisAlignment: CrossAxisAlignment.end,
+                      children: [
+                        fit(
+                          _runningRuleCount?.toString() ?? '—',
+                          25,
+                          ink,
+                          weight: FontWeight.w700,
+                        ),
+                        const SizedBox(height: 2),
+                        fit('总计', 12, muted, weight: FontWeight.w500),
+                      ],
+                    ),
+                heading(
+                  dns
+                      ? material.Icons.dns_outlined
+                      : material.Icons.rule_rounded,
+                  title,
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
+
+    Widget shortcut(String id) {
+      final traffic = id == 'traffic';
+      return _card(
+        colors,
+        SizedBox(
+          height: 56,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.end,
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              heading(
+                traffic
+                    ? material.Icons.bar_chart_rounded
+                    : material.Icons.article_outlined,
+                _cardLabels[id]!,
+              ),
+              if (traffic)
+                ValueListenableBuilder<int?>(
+                  valueListenable: _todayBytes,
+                  builder: (_, n, child) => fit(
+                    n == null ? '查看' : '今天 ${_formatBytes(n)}',
+                    13,
+                    muted,
+                    weight: FontWeight.w500,
+                  ),
+                )
+              else
+                fit('查看', 13, muted, weight: FontWeight.w500),
+            ],
+          ),
+        ),
+        onPressed: () => _openTile(id),
+      );
+    }
+
+    Widget memory() => _card(
+      colors,
+      Row(
+        children: [
+          Container(
+            width: 44,
+            height: 44,
+            decoration: BoxDecoration(
+              color: colors.surfaceContainerHighest,
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: Icon(
+              material.Icons.memory_rounded,
+              size: 22,
+              color: colors.primary,
+            ),
+          ),
+          const SizedBox(width: 16),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  '内存信息',
+                  style: TextStyle(
+                    color: colors.onSurface,
+                    fontSize: 16,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                _watchMemory(
+                  () => Wrap(
+                    spacing: 6,
+                    runSpacing: 4,
+                    children: [
+                      _metaChip(
+                        colors,
+                        'RSS ${_memoryLabel('rss')}',
+                        accent: true,
+                      ),
+                      _metaChip(colors, '原生堆 ${_memoryLabel('nativeHeap')}'),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.end,
+            children: [
+              _watchMemory(
+                () => Text(
+                  _uiPssLabel,
+                  style: TextStyle(
+                    color: colors.onSurface,
+                    fontSize: 15,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+              Text(
+                'PSS − 图形',
+                style: TextStyle(color: colors.onSurfaceVariant, fontSize: 11),
+              ),
+            ],
+          ),
+          const SizedBox(width: 4),
+          Icon(
+            material.Icons.chevron_right_rounded,
+            size: 20,
+            color: colors.onSurfaceVariant,
+          ),
+        ],
+      ),
+      onPressed: () {
+        _moreReturnTab = 0;
+        setState(() => _selectedTab = 3);
+        unawaited(_loadMemory());
+        unawaited(_SbrMorePage(this)._openMoreRoute('memory'));
+      },
+    );
+
+    final widgets = <String, Widget Function()>{
+      'connection': connection,
+      'proxy': proxy,
+      'mode': mode,
+      'network': network,
+      'insights': () => Row(
+        children: [insight(false), const SizedBox(width: 14), insight(true)],
+      ),
+      'memory': memory,
+    };
+    final rows = <Widget>[];
+    for (var i = 0; i < _cards.length; i++) {
+      final id = _cards[i];
+      if (widgets.containsKey(id)) {
+        rows.add(widgets[id]!());
+      } else if (i + 1 < _cards.length && !widgets.containsKey(_cards[i + 1])) {
+        rows.add(
+          Row(
+            children: [
+              Expanded(child: shortcut(id)),
+              const SizedBox(width: 14),
+              Expanded(child: shortcut(_cards[++i])),
+            ],
+          ),
+        );
+      } else {
+        rows.add(shortcut(id));
+      }
+    }
     final list = ListView(
       scrollCacheExtent: const ScrollCacheExtent.pixels(0),
       addAutomaticKeepAlives: false,
       key: const PageStorageKey('home'),
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 28),
       children: [
-        // Top row: profile capsule left, big power switch right,
-        // both on prism liquid glass (pill style, press glow).
-        Row(
-          children: [
-            Flexible(
-              child: Align(
-                alignment: Alignment.centerLeft,
-                child: ElasticPress(
-                  child: Listener(
-                    onPointerDown: (_) =>
-                        setState(() => _capsulePressed = true),
-                    onPointerUp: (_) =>
-                        setState(() => _capsulePressed = false),
-                    onPointerCancel: (_) =>
-                        setState(() => _capsulePressed = false),
-                    child: SbrGlassButton(
-                      pressed: _capsulePressed,
-                      child: GestureDetector(
-                        behavior: HitTestBehavior.opaque,
-                        onTap: () => setState(() => _selectedTab = 1),
-                        child: IntrinsicWidth(
-                          child: Container(
-                          height: 40,
-                          alignment: Alignment.centerLeft,
-                          padding: const EdgeInsets.symmetric(horizontal: 16),
-                          child: Text(
-                            selectedProfile?.name ?? '尚未选择配置',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              color: colors.onSurface,
-                              fontSize: 15,
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              ),
+        topBar(),
+        for (final item in rows) ...[const SizedBox(height: 14), item],
+        if (rows.isEmpty)
+          Padding(
+            padding: const EdgeInsets.only(top: 28),
+            child: TextButton(
+              onPressed: () => setState(() => _homeDetail = 'layout'),
+              child: const Text('添加卡片'),
             ),
-            const SizedBox(width: 12),
-            // No glass seat: the prism Switch itself is the liquid-glass
-            // control (lens thumb on press); a wrapper pill only reads
-            // as an oversized seat around it.
-            SizedBox(
-              height: 40,
-              child: Center(
-                child: SbrGlassControl.toggle(
-                  child: Switch(
-                    value: running,
-                    semanticLabel: running ? '停止代理服务' : '启动代理服务',
-                    onChanged: busy || snapshot == null
-                        ? null
-                        : (_) => unawaited(_toggleService()),
-                  ),
-                ),
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 16),
-        // Status card: badge, dual exit IPs, uptime, outbound row.
-        SbrCard(
-          onPressed: running && !_exitLoading
-              ? () => unawaited(_refreshExitInfo())
-              : null,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  Container(
-                    width: 30,
-                    height: 30,
-                    decoration: BoxDecoration(
-                      color: blue.withValues(alpha: .12),
-                      borderRadius: BorderRadius.circular(9),
-                    ),
-                    child: const Icon(
-                      material.Icons.location_on_rounded,
-                      color: blue,
-                      size: 18,
-                    ),
-                  ),
-                  const SizedBox(width: 9),
-                  Text(
-                    '状态',
-                    style: TextStyle(
-                      color: colors.onSurface,
-                      fontSize: 17,
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  _badge(colors, statusText, statusColor),
-                ],
-              ),
-              if (running) ...[
-                const SizedBox(height: 16),
-                _exitRow(colors, '国内', _exitDomestic),
-                const SizedBox(height: 12),
-                _exitRow(colors, '国外', _exitForeign),
-                if (_exitFailed && !_exitLoading) ...[
-                  const SizedBox(height: 8),
-                  Text(
-                    '出口查询失败，点卡片重试',
-                    style: TextStyle(
-                      color: colors.onSurfaceVariant,
-                      fontSize: 13,
-                    ),
-                  ),
-                ],
-                const SizedBox(height: 16),
-                Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      '运行时间',
-                      style: TextStyle(
-                        color: colors.onSurfaceVariant,
-                        fontSize: 13,
-                      ),
-                    ),
-                    const SizedBox(height: 4),
-                    ValueListenableBuilder<int>(
-                      valueListenable: _homeSeconds,
-                      builder: (_, tick, child) => Text(
-                        _uptimeLabel(snapshot),
-                        style: TextStyle(
-                          color: colors.onSurface,
-                          fontSize: 16,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ],
-              const SizedBox(height: 12),
-              _SbrMorePage(this)._hairline(0),
-              Padding(
-                padding: const EdgeInsets.symmetric(vertical: 12),
-                child: Row(
-                  children: [
-                    Text(
-                      '出站',
-                      style: TextStyle(
-                        color: colors.onSurfaceVariant,
-                        fontSize: 15,
-                      ),
-                    ),
-                    const SizedBox(width: 16),
-                    Expanded(
-                      child: Text(
-                        firstGroup != null
-                            ? '${firstGroup.tag} → ${firstGroup.selected}'
-                            : running
-                            ? '正在加载代理组…'
-                            : snapshot?.runtimeStatus == 'Starting'
-                            ? '启动中…'
-                            : '轻点右上角开关连接',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        textAlign: TextAlign.end,
-                        style: TextStyle(color: colors.onSurface, fontSize: 15),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ],
           ),
-        ),
-        const SizedBox(height: 16),
-        // Outbound mode card: exactly the clash_mode values the
-        // config defines (Rule first); nothing is injected.
-        _card(
-          colors,
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                '出站',
-                style: TextStyle(
-                  color: colors.onSurface,
-                  fontSize: 17,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-              const SizedBox(height: 12),
-              Row(
-                children: [
-                  for (var i = 0; i < _modes.length; i++) ...[
-                    if (i > 0) const SizedBox(width: 8),
-                    Expanded(child: modeCapsule(_modes[i])),
-                  ],
-                ],
-              ),
-            ],
-          ),
-        ),
-        const SizedBox(height: 16),
-        // 代理 / 本地节点 / 网络 list card, values right-aligned.
-        _SbrMorePage(this)._groupCard(
-          rows: [
-            _SbrMorePage(this)._formRow(
-              colors,
-              '代理',
-              firstGroup?.selected ??
-                  '${_homeStats['groups'] ?? groups.length} 个策略组',
-              onTap: () => setState(() => _selectedTab = 2),
-            ),
-            _SbrMorePage(this)._formRow(
-              colors,
-              '本地节点',
-              '${_homeStats['localNodes'] ?? '—'}',
-              onTap: () {
-                _moreReturnTab = 0;
-                setState(() => _selectedTab = 3);
-                unawaited(_SbrMorePage(this)._openMoreRoute('nodes'));
-              },
-            ),
-            _SbrMorePage(this)._formRow(
-              colors,
-              '网络',
-              '${_networkLabel(snapshot)}${running ? ' · 运行中' : ''}',
-              onTap: () {
-                _moreReturnTab = 0;
-                setState(() => _selectedTab = 3);
-                unawaited(_SbrMorePage(this)._openMoreRoute('connections'));
-              },
-            ),
-          ],
-        ),
-        const SizedBox(height: 16),
-        Row(
-          children: [
-            Expanded(
-              child: _infoTile(
-                colors,
-                '规则',
-                '${_homeStats['rules'] ?? '—'} 条 · ${_homeStats['ruleSets'] ?? '—'} 规则集',
-                () =>
-                    unawaited(_SbrProfileDomain(this)._openRouteRulesEditor()),
-              ),
-            ),
-            const SizedBox(width: 16),
-            Expanded(
-              child: _infoTile(
-                colors,
-                'DNS',
-                '${_homeStats['dnsServers'] ?? '—'} 个服务器',
-                () => unawaited(_SbrProfileDomain(this)._openDnsEditor()),
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 16),
-        Row(
-          children: [
-            Expanded(
-              child: ValueListenableBuilder<int?>(
-                valueListenable: _todayBytes,
-                builder: (_, total, child) => _infoTile(
-                  colors,
-                  '流量统计',
-                  total == null ? '查看' : '今天 ${_formatBytes(total)}',
-                  () {
-                    _moreReturnTab = 0;
-                    setState(() => _selectedTab = 3);
-                    unawaited(_SbrMorePage(this)._openMoreRoute('traffic'));
-                    unawaited(_loadTraffic(_trafficPeriod));
-                  },
-                ),
-              ),
-            ),
-            const SizedBox(width: 16),
-            Expanded(
-              child: _infoTile(colors, '日志', '查看', () {
-                _moreReturnTab = 0;
-                setState(() => _selectedTab = 3);
-                unawaited(_SbrMorePage(this)._openMoreRoute('logs'));
-              }),
-            ),
-          ],
-        ),
-        const SizedBox(height: 16),
-        _card(
-          colors,
-          Row(
-            children: [
-              Container(
-                width: 44,
-                height: 44,
-                decoration: BoxDecoration(
-                  color: colors.surfaceContainerHighest,
-                  borderRadius: BorderRadius.circular(12),
-                ),
-                child: Icon(
-                  material.Icons.memory_rounded,
-                  size: 22,
-                  color: colors.primary,
-                ),
-              ),
-              const SizedBox(width: 16),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      '内存信息',
-                      style: TextStyle(
-                        color: colors.onSurface,
-                        fontSize: 16,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                    const SizedBox(height: 6),
-                    _watchMemory(
-                      () => Wrap(
-                        spacing: 6,
-                        runSpacing: 4,
-                        children: [
-                          _metaChip(
-                            colors,
-                            'RSS ${_memoryLabel('rss')}',
-                            accent: true,
-                          ),
-                          _metaChip(
-                            colors,
-                            '原生堆 ${_memoryLabel('nativeHeap')}',
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.end,
-                children: [
-                  _watchMemory(
-                    () => Text(
-                      _uiPssLabel,
-                      style: TextStyle(
-                        color: colors.onSurface,
-                        fontSize: 15,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                  ),
-                  Text(
-                    'PSS − 图形',
-                    style: TextStyle(
-                      color: colors.onSurfaceVariant,
-                      fontSize: 11,
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(width: 4),
-              Icon(
-                material.Icons.chevron_right_rounded,
-                size: 20,
-                color: colors.onSurfaceVariant,
-              ),
-            ],
-          ),
-          onPressed: () {
-            _moreReturnTab = 0;
-            setState(() => _selectedTab = 3);
-            unawaited(_loadMemory());
-            unawaited(_SbrMorePage(this)._openMoreRoute('memory'));
-          },
-        ),
         if (_error != null) ...[
           const SizedBox(height: 16),
           _card(
@@ -876,9 +1030,7 @@ extension _SbrDashboardPage on _SbrHomePageState {
         if (_trafficLoading)
           const SizedBox(
             height: 160,
-            child: Center(
-              child: ActivityIndicator(size: 20),
-            ),
+            child: Center(child: ActivityIndicator(size: 20)),
           )
         else if (_trafficError != null)
           _card(
@@ -932,10 +1084,7 @@ extension _SbrDashboardPage on _SbrHomePageState {
                       '↑ ${_formatBytes(_traffic!.totalUp)}',
                       accent: true,
                     ),
-                    _metaChip(
-                      colors,
-                      '↓ ${_formatBytes(_traffic!.totalDown)}',
-                    ),
+                    _metaChip(colors, '↓ ${_formatBytes(_traffic!.totalDown)}'),
                     _metaChip(
                       colors,
                       '代理 ${_formatBytes(_traffic!.proxyUp + _traffic!.proxyDown)}',

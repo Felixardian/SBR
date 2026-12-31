@@ -141,7 +141,7 @@ void main() {
 
   for (final mode in ['light', 'dark']) {
     testWidgets(
-      'home geometry, switch and off-mode sampling survive $mode and back',
+      'home geometry, pencil and off-mode sampling survive $mode and back',
       (t) async {
         final h = RuntimeFixture()
           ..theme.addAll({'glass': 'off', 'themeMode': mode});
@@ -149,17 +149,17 @@ void main() {
         final passes = prism.LiquidGlassHost.debugCaptures;
         await h.mount(t, height: 1500, width: 390);
         await t.pumpAndSettle();
-        final toggle = find.byType(prism.Switch);
+        final toggle = find.byKey(const Key('edit-dashboard'));
         final list = find.byKey(const PageStorageKey('home'));
         final bounds = t.getRect(toggle);
         final before = t.getRect(list);
         final surfaceCount = find.byType(SbrCardFrame).evaluate().length;
-        expect(surfaceCount, 8);
-        expect(t.widget<prism.Switch>(toggle).value, isFalse);
-        expect(t.widget<prism.Switch>(toggle).onChanged, isNotNull);
+        expect(surfaceCount, 9);
+        expect(find.byType(prism.Switch), findsNothing);
+        expect(find.byKey(const Key('connection-card')), findsOneWidget);
         expect(bounds.center.dx, greaterThan(300));
         expect(bounds.center.dy, lessThan(80));
-        for (final row in ['状态', '流量统计', '日志', '内存信息']) {
+        for (final row in ['未连接', '流量统计', '日志', '内存信息']) {
           expect(find.text(row), findsOneWidget);
         }
         await h.open(t, '内存信息');

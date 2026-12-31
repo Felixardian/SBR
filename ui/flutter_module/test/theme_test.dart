@@ -185,7 +185,9 @@ void main() {
     await h.finish(t);
   });
 
-  testWidgets('07 only the incoming tab fades or slides', (t) async {
+  testWidgets('07 dock honours fade and horizontal slide in settings', (
+    t,
+  ) async {
     final h = await start(t);
     for (final type in ['fade', 'slide']) {
       await hit(t, 'row-tabAnimation');
@@ -196,23 +198,23 @@ void main() {
       await t.tap(find.text('首页'));
       await t.pump();
       await t.pump(const Duration(milliseconds: 60));
-      final tab = target('0:null');
+      final tab = target('0:null:null');
+      final old = target('3:null:null');
       expect(tab, findsOneWidget);
-      expect(target('3:null'), findsNothing);
-      final transition = find.ancestor(of: tab, matching: target('tab-$type'));
-      expect(transition, findsOneWidget);
+      expect(old, findsOneWidget);
       if (type == 'fade') {
-        expect(
-          t.widget<FadeTransition>(transition).opacity.value,
-          inExclusiveRange(0, 1),
-        );
+        final fade = find
+            .ancestor(of: old, matching: find.byType(Opacity))
+            .first;
+        expect(t.widget<Opacity>(fade).opacity, inExclusiveRange(0, 1));
+        expect(t.getTopLeft(tab).dx, 0);
       } else {
-        expect(
-          t.widget<SlideTransition>(transition).position.value.dy,
-          greaterThan(0),
-        );
+        expect(t.getTopLeft(tab).dx, lessThan(0));
+        expect(t.getTopRight(tab).dx, closeTo(t.getTopLeft(old).dx, .01));
       }
       await t.pumpAndSettle();
+      expect(old, findsNothing);
+      expect(t.getTopLeft(tab).dx, 0);
       await h.open(t, '工具');
       await h.open(t, '主题');
     }

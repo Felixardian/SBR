@@ -29,6 +29,8 @@ import 'package:sbr_flutter_ui/tool_detail_page.dart';
 import 'package:sbr_flutter_ui/prism_editor_kit.dart';
 import 'package:sbr_flutter_ui/sbr_glass.dart';
 
+import 'earth.dart';
+import 'page_deck.dart';
 import 'raster_budget.dart';
 import 'theme_settings.dart';
 
@@ -38,31 +40,12 @@ part 'theme_bar.dart';
 part 'theme_color.dart';
 part 'profile_domain.dart';
 part 'dashboard_page.dart';
+part 'dashboard_detail.dart';
 part 'profiles_page.dart';
 part 'proxy_page.dart';
 part 'more_page.dart';
 part 'general_config_editor.dart';
 part 'localizations.dart';
-
-// FadeTransition on two overlapping full pages can leave large offscreen
-// targets alive after a switch. Mount and animate only the incoming page
-// it inside the content bounds. The header and glass dock stay stationary.
-Widget _incomingPage(Widget? current, List<Widget> previous) =>
-    ClipRect(child: Center(child: current));
-
-Widget _fadePage(Widget child, Animation<double> animation) => FadeTransition(
-  key: const ValueKey('tab-fade'),
-  opacity: animation,
-  child: child,
-);
-
-Widget _slidePage(Widget child, Animation<double> animation) => SlideTransition(
-  key: const ValueKey('tab-slide'),
-  position: animation.drive(
-    Tween<Offset>(begin: const Offset(0, 0.02), end: Offset.zero),
-  ),
-  child: child,
-);
 
 class SbrHomePage extends StatefulWidget {
   const SbrHomePage({super.key});
@@ -80,25 +63,97 @@ class _SbrHomePageState extends State<SbrHomePage>
   Object? _error;
   bool _loading = true;
   int _selectedTab = 0;
+  bool _providerTab = false;
   bool _foreground = true;
   bool _gpuTrimmed = false;
   final _homeSeconds = ValueNotifier<int>(0);
   final _todayBytes = ValueNotifier<int?>(null);
   Timer? _homeTimer;
   bool _readingTotal = false;
+  List<String> _cards = _defaultCards;
+  String? _edition, _homeDetail;
+  SbrExitInfo? _exit;
+  bool _exitLoading = false;
+  String? _exitRequestedKey;
+  int _exitGeneration = 0;
+  bool _modeSwitchBusy = false;
+  final _meter = ValueNotifier<_HomeMeter>(const _HomeMeter());
+  int? _runningRuleCount;
+  bool _sampling = false;
+  final _clock = Stopwatch()..start();
+  String? _session;
+
+  Future<void> _readLayout() async {
+    try {
+      final saved = await _bridge.dashboardLayout();
+      if (!mounted) return;
+      setState(() {
+        _cards = parseDashboardLayout(saved['cards']);
+        _edition = saved['edition'] as String?;
+      });
+    } catch (_) {
+      // Existing installations without this bridge get the full default order.
+    }
+  }
 
   void _syncHomeTimer() {
-    final active = _foreground && _selectedTab == 0 && _editingProfile == null &&
+    final session = _snapshot?.runtimeStatus == 'Started'
+        ? '${_snapshot?.profiles.selectedProfileId}/${_snapshot?.startedAtSeconds}' : null;
+    if (session != _session) {
+      _session = session;
+      _homeTimer?.cancel();
+      _homeTimer = null;
+      _meter.value = const _HomeMeter();
+      _runningRuleCount = null;
+      _exitGeneration++;
+      _exitRequestedKey = null;
+      _exit = null;
+      _exitLoading = false;
+    }
+    final active = _foreground && _selectedTab == 0 && _editingProfile == null && _homeDetail == null &&
         _snapshot?.runtimeStatus == 'Started';
     if (!active) {
       _homeTimer?.cancel();
       _homeTimer = null;
       return;
     }
-    _homeTimer ??= Timer.periodic(const Duration(seconds: 1), (timer) {
+    if (_homeTimer != null) return;
+    _homeTimer = Timer.periodic(const Duration(seconds: 1), (timer) {
       _homeSeconds.value++;
-      if (!_readingTotal) unawaited(_readTodayBytes(timer));
+      if (!_readingTotal && _cards.contains('traffic')) unawaited(_readTodayBytes(timer));
+      unawaited(_readMetrics(timer));
     });
+    final owner = _homeTimer!;
+    scheduleMicrotask(() {
+      if (!mounted || owner != _homeTimer) return;
+      unawaited(_readMetrics(owner));
+      if (_cards.contains('insights')) unawaited(_countRules(owner));
+    });
+  }
+
+  Future<void> _countRules(Timer owner) async {
+    try {
+      final page = await _bridge.dashboardRead('rules', limit: 0);
+      if (mounted && owner == _homeTimer) {
+        setState(() => _runningRuleCount = page['total'] as int?);
+      }
+    } catch (_) {
+      // Do not substitute counts from a different, selected profile.
+    }
+  }
+
+  Future<void> _readMetrics(Timer owner) async {
+    if (_sampling || !_cards.any((id) => id == 'network' || id == 'insights')) return;
+    _sampling = true;
+    try {
+      final values = await _bridge.dashboardRead('metrics');
+      if (!mounted || owner != _homeTimer) return;
+      _meter.value = _meter.value.next(values, _clock.elapsedMilliseconds);
+    } catch (_) {
+      if (mounted && owner == _homeTimer) _meter.value = const _HomeMeter();
+    } finally {
+      _sampling = false;
+    }
   }
 
   Future<void> _readTodayBytes(Timer owner) async {
@@ -237,6 +292,7 @@ class _SbrHomePageState extends State<SbrHomePage>
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     unawaited(_connect());
+    unawaited(_readLayout());
     unawaited(_loadTraffic(_trafficPeriod));
     unawaited(_loadMemory());
   }
@@ -664,6 +720,7 @@ class _SbrHomePageState extends State<SbrHomePage>
   // Graphics buffers were the dominant PSS share on device.
   @override
   void didHaveMemoryPressure() {
+    EarthAtlas.release();
     PaintingBinding.instance.imageCache.clear();
     PaintingBinding.instance.imageCache.clearLiveImages();
     _appIcons.clear();
@@ -711,6 +768,7 @@ class _SbrHomePageState extends State<SbrHomePage>
     _memoryTimer?.cancel();
     _homeTimer?.cancel();
     _homeTimer = null;
+    _meter.dispose();
     _homeSeconds.dispose();
     _todayBytes.dispose();
     _memorySample.dispose();
@@ -929,16 +987,12 @@ class _SbrHomePageState extends State<SbrHomePage>
                       // (left-edge left-to-right); it reaches
                       // _handleSystemBack via the root PopScope.
                       onBack: null,
-                      child: AnimatedSwitcher(
-                        duration: MediaQuery.disableAnimationsOf(context)
-                            ? Duration.zero
-                            : const Duration(milliseconds: 220),
-                        reverseDuration: Duration.zero,
-                        switchInCurve: Curves.easeOutCubic,
-                        layoutBuilder: _incomingPage,
-                        transitionBuilder: sbrTheme.fade ? _fadePage : _slidePage,
+                      child: PageDeck(
+                        index: dockIndex,
+                        reduced: MediaQuery.disableAnimationsOf(context),
+                        fade: sbrTheme.fade,
                         child: KeyedSubtree(
-                          key: ValueKey('$_selectedTab:$_moreRoute'),
+                          key: ValueKey('$_selectedTab:$_moreRoute:$_homeDetail'),
                           child: _editingProfile != null
                               ? (_sectionEditorMode != null
                                     ? _SbrProfileDomain(
@@ -973,10 +1027,11 @@ class _SbrHomePageState extends State<SbrHomePage>
                                                               )._buildProfileEditor(
                                                                 colors,
                                                               )))))))
+                              : _homeDetail != null
+                              ? _detailPage()
                               : _selectedTab == 0
                               ? MediaQuery.withClampedTextScaling(
-                                  // The two-line home tiles have a fixed 56dp
-                                  // slot. Keep their original geometry intact.
+                                  // Compact dashboard labels share a common scale limit.
                                   maxScaleFactor: 1.3,
                                   child: _SbrDashboardPage(this)._buildHome(
                                     colors, snapshot, selectedProfile,
@@ -995,7 +1050,7 @@ class _SbrHomePageState extends State<SbrHomePage>
                       ),
                     ),
                   ),
-                  if (_editingProfile == null && _moreRoute != 'theme')
+                  if (_editingProfile == null && _homeDetail == null && _moreRoute != 'theme')
                     _BottomNavigation(
                       destinations: destinations,
                       selectedIndex: dockIndex,
@@ -1034,6 +1089,10 @@ class _SbrHomePageState extends State<SbrHomePage>
     if (_profileDocumentSaving) return;
     if (_editingProfile != null) {
       _SbrProfileDomain(this)._closeProfileEditor();
+      return;
+    }
+    if (_homeDetail != null) {
+      setState(() => _homeDetail = null);
       return;
     }
     if (_selectedTab == 3 && _moreRoute != null) {

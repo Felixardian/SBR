@@ -8,7 +8,7 @@ void main() {
     (tester) async {
       final host = RuntimeFixture();
       await host.mount(tester, running: true);
-      final status = tester.widget<Text>(find.text('状态').first);
+      final status = tester.widget<Text>(find.text('已连接').first);
       final uptime = find.byWidgetPredicate(
         (w) => w is Text && RegExp(r'^\d\d:\d\d$').hasMatch(w.data ?? ''),
       );
@@ -18,7 +18,7 @@ void main() {
         await tester.pump();
       }
       expect(
-        identical(status, tester.widget<Text>(find.text('状态').first)),
+        identical(status, tester.widget<Text>(find.text('已连接').first)),
         isTrue,
       );
       expect(identical(label, tester.widget<Text>(uptime)), isFalse);

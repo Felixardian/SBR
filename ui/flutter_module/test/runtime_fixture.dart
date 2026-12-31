@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -12,6 +13,34 @@ class RuntimeFixture {
     'nativeHeap': 16777216,
   };
   final theme = <String, Object?>{'accentIndex': 0, 'colorStyle': 'vivid'};
+  String? savedLayout;
+  String name = 'test';
+  String? edition;
+  List<String> modes = ['Rule'];
+  Map<String, Object>? exit;
+  List<String> rules = [
+    'domain_suffix=example.org · outbound=Direct',
+    'clash_mode=Global · outbound=Auto',
+  ];
+  List<Map<String, Object>> dns = [
+    {
+      'name': 'cdn.example.org',
+      'type': 1,
+      'ttl': 60,
+      'transport': 'system',
+      'rcode': 0,
+      'answers': ['192.0.2.1'],
+    },
+    {
+      'name': 'media.example.net',
+      'type': 28,
+      'ttl': 42,
+      'transport': 'secure',
+      'rcode': 0,
+      'answers': ['2001:db8::1'],
+    },
+  ];
+  bool demo = false;
   bool failThemeWrite = false;
   bool batteryIgnored = false;
   bool useTestProfile = false;
@@ -53,15 +82,46 @@ class RuntimeFixture {
               'selectedProfileId': useTestProfile ? 77 : 0,
               'selectionState': useTestProfile ? 'valid' : 'none',
               'profiles': [
-                if (useTestProfile) {'id': 77, 'name': 'test', 'interval': 0},
+                if (useTestProfile) {'id': 77, 'name': name, 'interval': 0},
               ],
             },
           };
+        case 'dashboard.layout':
+          return {'cards': savedLayout, 'edition': edition};
+        case 'dashboard.saveLayout':
+          savedLayout = call.arguments['cards'] as String;
+          return true;
+        case 'dashboard.installGeo':
+          return edition = '2026-12';
+        case 'dashboard.exitInfo':
+          return {'schemaVersion': 1, 'foreign': exit};
+        case 'dashboard.rules':
+        case 'dashboard.dns':
+          final items = call.method == 'dashboard.dns' ? dns : rules;
+          final offset = call.arguments['offset'] as int;
+          final limit = call.arguments['limit'] as int;
+          return jsonEncode({
+            'entries': items.skip(offset).take(limit).toList(),
+            'total': items.length,
+          });
+        case 'dashboard.metrics':
+          final n = count(call.method);
+          return jsonEncode({
+            'up': 7864320 + n * 43632,
+            'down': 114573312 + n * 1597440,
+            'dns': {'total': dns.length, 'latencyMs': 26, 'failed': false},
+          });
+        case 'diagnostics.execute':
+          if (call.arguments['operation'] == 'dnsClear') dns.clear();
+          return 'ok';
+        case 'service.start':
+        case 'service.stop':
+          return true;
         case 'profiles.overview':
           return {
             'revision': 'v1',
-            'stats': {'rules': 7},
-            'modes': ['Rule'],
+            'stats': {'rules': 7, 'localNodes': 24},
+            'modes': modes,
             'groups': [],
           };
         case 'profiles.detail':
@@ -82,10 +142,13 @@ class RuntimeFixture {
             'schemaVersion': 1,
             'period': 'today',
             'available': true,
-            'stats': {'totalUp': 1024, 'totalDown': 2048},
+            'stats': {
+              'totalUp': demo ? 38204320 : 1024,
+              'totalDown': demo ? 865025120 : 2048,
+            },
           };
         case 'traffic.todayBytes':
-          return 4096 * count(call.method);
+          return demo ? 903229440 : 4096 * count(call.method);
         case 'app.memory':
           return memory;
         case 'connections.snapshot':

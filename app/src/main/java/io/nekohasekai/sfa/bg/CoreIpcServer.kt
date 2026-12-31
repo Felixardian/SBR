@@ -148,6 +148,20 @@ internal object CoreIpcServer {
                 )
             }
             "snapshotStatus" -> JSONObject(SingBoxNative.nativeStatus(handle()))
+            "dashboardMetrics" -> {
+                val h = handle()
+                val status = JSONObject(SingBoxNative.nativeStatus(h))
+                // The pinned kernel predates the optional observation method.
+                val dns = runCatching { JSONObject(SingBoxNative.nativeUiDnsCache(h, 0, 0)) }.getOrNull()
+                JSONObject().put("up", status.getLong("traffic_up")).put("down", status.getLong("traffic_down"))
+                    .put("dns", dns)
+            }
+            "dashboardDns" -> JSONObject(SingBoxNative.nativeUiDnsCache(handle(), request.getInt("offset"), request.getInt("limit")))
+            "dashboardRules" -> {
+                val active = server()
+                active.requireRunningHandle()
+                DashboardRules.snapshot(checkNotNull(active.config), request.getInt("offset"), request.getInt("limit"))
+            }
             "snapshotGroups" -> JSONArray(SingBoxNative.nativeGroups(handle()))
             "snapshotOutbounds" -> JSONArray(SingBoxNative.nativeOutbounds(handle()))
             "snapshotConnections" -> server().connectionSnapshot()

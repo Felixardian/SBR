@@ -688,7 +688,12 @@ Future<T?> _themeRoute<T>(BuildContext context, Widget page) =>
             ? Duration.zero
             : SbrTokens.motionFast,
         transitionsBuilder: (_, animation, _, child) =>
-            _slidePage(child, animation),
+            SlideTransition(
+              position: animation.drive(
+                Tween<Offset>(begin: const Offset(0, .02), end: Offset.zero),
+              ),
+              child: child,
+            ),
       ),
     );
 

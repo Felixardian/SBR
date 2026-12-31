@@ -1,0 +1,210 @@
+import 'dart:collection';
+import 'dart:io' show zlib;
+import 'dart:math' as math;
+import 'dart:typed_data';
+
+import 'package:flutter/services.dart' show rootBundle;
+import 'package:flutter/widgets.dart';
+
+/// Natural Earth 1:10m. The index and compressed tiles are shared between
+/// frames. Only intersecting tiles are inflated, never the whole planet.
+class EarthAtlas {
+  EarthAtlas(this.data) {
+    if (data.lengthInBytes < 4 + 2594 * 4 ||
+        data.getUint32(0) != 0x53425231 ||
+        _offset(2593) != data.lengthInBytes) {
+      throw const FormatException('Invalid SBR1 atlas');
+    }
+  }
+
+  final ByteData data;
+  static Future<EarthAtlas>? _pending;
+  static Future<EarthAtlas> load() =>
+      _pending ??= rootBundle.load('assets/earth.sbr').then(EarthAtlas.new);
+
+  final _tiles = LruCache<int, List<Path>>(16);
+  int get cachedTiles => _tiles.length;
+  static void release() => _pending = null;
+  int _offset(int index) => data.getUint32(4 + index * 4, Endian.little);
+
+  List<Path> tile(int id) => _tiles.get(id, () {
+    final start = _offset(id);
+    final end = _offset(id + 1);
+    if (start == end) return const [];
+    final compressed = Uint8List.sublistView(data, start, end);
+    final raw = ByteData.sublistView(
+      Uint8List.fromList(zlib.decode(compressed)),
+    );
+    var pos = 0;
+    int short() {
+      pos += 2;
+      return raw.getUint16(pos - 2, Endian.little);
+    }
+
+    final layers = <Path>[];
+    for (var layer = 0; layer < 3; layer++) {
+      final path = Path()..fillType = PathFillType.evenOdd;
+      final count = raw.getUint32(pos, Endian.little);
+      pos += 4;
+      for (var p = 0; p < count; p++) {
+        final rings = short();
+        for (var r = 0; r < rings; r++) {
+          final n = short();
+          path.moveTo(short().toDouble(), short().toDouble());
+          for (var i = 1; i < n; i++) {
+            path.lineTo(short().toDouble(), short().toDouble());
+          }
+          path.close();
+        }
+      }
+      layers.add(path);
+    }
+    if (pos != raw.lengthInBytes)
+      throw const FormatException('Bad tile length');
+    return layers;
+  });
+}
+
+/// Paths are independent of the app palette, pixel ratio and card size.
+class LruCache<K, V extends Object> {
+  LruCache(this.capacity) : assert(capacity > 0);
+  final int capacity;
+  final _items = LinkedHashMap<K, V>();
+  int get length => _items.length;
+  V get(K key, V Function() create) {
+    final value = _items.remove(key) ?? create();
+    _items[key] = value;
+    if (_items.length > capacity) _items.remove(_items.keys.first);
+    return value;
+  }
+}
+
+class ExitMap extends StatelessWidget {
+  const ExitMap({
+    super.key,
+    this.latitude,
+    this.longitude,
+    required this.sea,
+    required this.land,
+    required this.urban,
+    required this.marker,
+  });
+  final double? latitude, longitude;
+  final Color sea, land, urban, marker;
+
+  @override
+  Widget build(BuildContext context) => RepaintBoundary(
+    child: FutureBuilder<EarthAtlas>(
+      future: EarthAtlas.load(),
+      builder: (context, snapshot) => CustomPaint(
+        painter: EarthPainter(
+          atlas: snapshot.data,
+          latitude: latitude,
+          longitude: longitude,
+          sea: sea,
+          land: land,
+          urban: urban,
+          marker: marker,
+        ),
+        size: Size.infinite,
+      ),
+    ),
+  );
+}
+
+class EarthPainter extends CustomPainter {
+  const EarthPainter({
+    required this.atlas,
+    required this.latitude,
+    required this.longitude,
+    required this.sea,
+    required this.land,
+    required this.urban,
+    required this.marker,
+  });
+  final EarthAtlas? atlas;
+  final double? latitude, longitude;
+  final Color sea, land, urban, marker;
+  bool get regional =>
+      latitude != null &&
+      longitude != null &&
+      latitude!.abs() <= 90 &&
+      longitude!.abs() <= 180;
+
+  // Local equirectangular projection, with east-west scale corrected at
+  // the exit latitude. Longitudes are continuous across the date line.
+  double get _lat => regional ? latitude! : 12;
+  double get _lon => regional ? longitude! : 10;
+  double _scale(Size s) => regional ? s.height / 1.55 : s.width / 365;
+  double _xScale(Size s) =>
+      _scale(s) *
+      (regional ? math.max(.32, math.cos(_lat * math.pi / 180)) : 1);
+
+  Offset project(Size size, double lat, double lon) => Offset(
+    size.width / 2 + (lon - _lon) * _xScale(size),
+    size.height / 2 - (lat - _lat) * _scale(size),
+  );
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final rect = Offset.zero & size;
+    final paint = Paint()..color = sea;
+    canvas.drawRect(rect, paint);
+    if (atlas == null || size.isEmpty) return;
+    final sx = _xScale(size), sy = _scale(size);
+    final dx = size.width / (2 * sx), dy = size.height / (2 * sy);
+    canvas.save();
+    canvas.clipRect(rect);
+    final palette = [land, sea, urban];
+    void draw(int id, double left, double bottom, double span) {
+      final layers = atlas!.tile(id);
+      if (layers.isEmpty) return;
+      final origin = project(size, bottom, left);
+      canvas.save();
+      canvas.translate(origin.dx, origin.dy);
+      canvas.scale(sx * span / 65535, -sy * span / 65535);
+      for (var i = 0; i < layers.length; i++) {
+        canvas.drawPath(layers[i], paint..color = palette[i]);
+      }
+      canvas.restore();
+    }
+
+    if (regional) {
+      for (
+        int y = ((_lat - dy + 90) / 5).floor().clamp(0, 35);
+        y <= ((_lat + dy + 90) / 5).floor().clamp(0, 35);
+        y++
+      ) {
+        for (
+          int x = ((_lon - dx + 180) / 5).floor();
+          x <= ((_lon + dx + 180) / 5).floor();
+          x++
+        ) {
+          draw(1 + y * 72 + x % 72, x * 5.0 - 180, y * 5.0 - 90, 5);
+        }
+      }
+      final point = project(size, _lat, _lon);
+      canvas.drawCircle(
+        point,
+        18,
+        paint..color = marker.withValues(alpha: .18),
+      );
+      canvas.drawCircle(point, 9, paint..color = const Color(0xffffffff));
+      canvas.drawCircle(point, 6, paint..color = marker);
+    } else {
+      draw(0, -180, -90, 360);
+      draw(0, 180, -90, 360);
+    }
+    canvas.restore();
+  }
+
+  @override
+  bool shouldRepaint(EarthPainter old) =>
+      old.atlas != atlas ||
+      old.latitude != latitude ||
+      old.longitude != longitude ||
+      old.sea != sea ||
+      old.land != land ||
+      old.urban != urban ||
+      old.marker != marker;
+}

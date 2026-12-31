@@ -1,6 +1,8 @@
 package io.nekohasekai.sfa.flutter
 
 import android.content.Context
+import io.nekohasekai.libbox.CoreIpcClient
+import org.json.JSONObject
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import io.nekohasekai.sfa.backend.dashboard.groups.GroupsViewModel
@@ -44,23 +46,37 @@ internal class FlutterDashboardBridge(
         }
     }
 
-    /**
-     * Dual exit IPs (domestic/foreign by routing rules). Only meaningful
-     * while the service runs; the Dart side hides the rows when stopped
-     * and re-queries on start, selector change, and tap. A row that
-     * fails every endpoint comes back null rather than erroring.
-     */
-    fun handleExitInfo(result: MethodChannel.Result) {
+    private val geo = ExitDatabase(context.noBackupFilesDir.resolve("dashboard-geo"))
+    private val layout by lazy { context.getSharedPreferences("dashboard", Context.MODE_PRIVATE) }
+
+    fun handleDashboard(call: MethodCall, result: MethodChannel.Result) {
         scope.launch {
-            runCatching { FlutterExitInfo.snapshot() }
-                .onSuccess { payload ->
-                    withContext(Dispatchers.Main.immediate) { result.success(payload) }
-                }
-                .onFailure { error ->
-                    withContext(Dispatchers.Main.immediate) {
-                        result.error("exit_info_failed", error.message ?: "Unable to query exit IP", null)
+            val reply = runCatching {
+                withContext(Dispatchers.IO) {
+                    when (call.method) {
+                        "dashboard.exitInfo" -> FlutterExitInfo.snapshot(geo)
+                        "dashboard.layout" -> mapOf("cards" to layout.getString("cards", null), "edition" to geo.edition())
+                        "dashboard.saveLayout" -> {
+                            val cards = requireNotNull(call.argument<String>("cards"))
+                            require(cards.length <= 256)
+                            check(layout.edit().putString("cards", cards).commit())
+                            true
+                        }
+                        "dashboard.installGeo" -> geo.install()
+                        "dashboard.metrics" -> CoreIpcClient.executeObject("dashboardMetrics").toString()
+                        "dashboard.rules", "dashboard.dns" -> {
+                            val params = JSONObject().put("offset", call.argument<Int>("offset") ?: 0)
+                                .put("limit", call.argument<Int>("limit") ?: 128)
+                            val op = if (call.method == "dashboard.rules") "dashboardRules" else "dashboardDns"
+                            CoreIpcClient.executeObject(op, params).toString()
+                        }
+                        else -> error("Unknown dashboard method")
                     }
                 }
+            }
+            withContext(Dispatchers.Main.immediate) {
+                reply.fold({ result.success(it) }, { result.error("dashboard_unavailable", "Dashboard data unavailable", null) })
+            }
         }
     }
 

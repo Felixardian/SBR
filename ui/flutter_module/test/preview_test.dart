@@ -5,10 +5,10 @@ import 'package:prism_ui/prism_ui.dart' as prism;
 import 'package:sbr_flutter_ui/main.dart';
 
 void main() {
-  testWidgets('Preview shell: dock, config entry, switch, tools/settings', (
+  testWidgets('Preview shell: dock, config entry, card, tools/settings', (
     tester,
   ) async {
-    tester.view.physicalSize = const Size(390, 844);
+    tester.view.physicalSize = const Size(390, 1120);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
     final calls = <MethodCall>[];
@@ -62,7 +62,7 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 1));
 
-    // Home (rust-core): profile capsule, power switch, status card,
+    // Home (rust-core): profile capsule, edit button, connection card,
     // outbound mode capsules, list card, info tiles; no exit IPs
     // while stopped, dock has only 首页/代理/工具.
     final activeHosts = tester
@@ -70,7 +70,7 @@ void main() {
         .where((host) => host.enabled);
     expect(activeHosts, hasLength(1));
     final panels = prism.LiquidGlassHost.debugLastCapture!.panes;
-    expect(panels, hasLength(2));
+    expect(panels, hasLength(3));
     expect(panels.last.atlas, same(panels.first.atlas));
     expect(panels.first.slot.overlaps(panels.last.slot), isFalse);
     expect(
@@ -79,14 +79,16 @@ void main() {
     );
     expect(find.text('首页'), findsWidgets);
     expect(find.text('尚未选择配置'), findsOneWidget);
-    expect(find.text('状态'), findsOneWidget);
-    expect(find.text('未运行'), findsOneWidget);
+    expect(find.text('状态'), findsNothing);
+    expect(find.text('未连接'), findsOneWidget);
     expect(find.text('规则'), findsWidgets);
-    for (final label in ['DNS', '流量统计', '日志', '本地节点', '网络']) {
+    for (final label in ['DNS', '流量统计', '日志', '网络']) {
       expect(find.text(label), findsOneWidget, reason: label);
     }
     expect(find.text('设置'), findsNothing);
-    await tester.tap(find.byType(prism.Switch));
+    expect(find.byType(prism.Switch), findsNothing);
+    expect(find.text('本地节点'), findsNothing);
+    await tester.tap(find.text('未连接'));
     await tester.pumpAndSettle();
     expect(calls.any((call) => call.method == 'service.start'), isTrue);
 
@@ -103,7 +105,7 @@ void main() {
     final startY = tester.getTopLeft(title).dy;
     expect(find.text('尚未选择配置', skipOffstage: false), findsNothing);
     await tester.pump(const Duration(milliseconds: 60));
-    expect(tester.getTopLeft(title).dy, lessThan(startY));
+    expect(tester.getTopLeft(title).dy, equals(startY));
     expect(tester.getRect(dock), dockRect);
     await tester.binding.handlePopRoute();
     await tester.pump();
