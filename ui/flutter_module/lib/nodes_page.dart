@@ -239,6 +239,77 @@ class _NodeManagementPageState extends State<NodeManagementPage> {
     await _saveOutbounds(raw);
   }
 
+  /// Paste share links, recognize them via the same bridge path
+  /// as shared-text import, confirm, then write into this profile.
+  Future<void> _importLink() async {
+    if (saving || loading) return;
+    final controller = TextEditingController();
+    final accepted = await showEditorFormDialog(
+      context,
+      title: '导入链接',
+      confirmLabel: '识别',
+      builder: (_) => EditorTextRow(
+        label: '节点分享链接（可多行）',
+        controller: controller,
+        hint: 'vless://… / vmess://… / hysteria2://…',
+        maxLines: 6,
+      ),
+    );
+    final text = controller.text.trim();
+    // Sheet exit animation still builds the field; dispose after it.
+    unawaited(
+      Future<void>.delayed(const Duration(milliseconds: 600), controller.dispose),
+    );
+    if (!accepted || text.isEmpty || !mounted) return;
+    setState(() => error = null);
+    try {
+      final imported = await widget.bridge.importSharedText(text);
+      if (!mounted) return;
+      if (imported['kind'] == 'profiles') {
+        throw const FormatException('这是配置/订阅链接，请到配置列表导入');
+      }
+      if (imported['kind'] != 'nodes') {
+        throw const FormatException('未识别到节点链接');
+      }
+      final nodes = (imported['nodes'] as List? ?? const [])
+          .whereType<Map>()
+          .map((node) => Map<String, Object?>.from(node))
+          .toList();
+      if (nodes.isEmpty) throw const FormatException('未识别到节点链接');
+      final confirmed = await showEditorFormDialog(
+        context,
+        title: '识别到 ${nodes.length} 个节点',
+        confirmLabel: '导入到当前配置',
+        builder: (_) => Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            if ((imported['skipped'] as int? ?? 0) > 0)
+              Text('另有 ${imported['skipped']} 项无法识别，将跳过。'),
+            const SizedBox(height: 8),
+            for (final node in nodes)
+              EditorRow(
+                title: node['tag']?.toString() ?? '未命名节点',
+                subtitle: node['type']?.toString() ?? '未知类型',
+              ),
+          ],
+        ),
+      );
+      if (!confirmed || !mounted) return;
+      setState(() => saving = true);
+      final doc = await widget.bridge.getProfileDocument(widget.profileId);
+      await widget.bridge.importNodeLinks(
+        profileId: widget.profileId,
+        revision: doc.revision,
+        text: text,
+      );
+      await load();
+    } catch (e) {
+      if (mounted) setState(() => error = e);
+    } finally {
+      if (mounted) setState(() => saving = false);
+    }
+  }
+
   Future<void> _delete(int rawIndex) async {
     final node = _nodeAt(rawIndex);
     if (node == null || saving || loading) return;
@@ -303,6 +374,14 @@ class _NodeManagementPageState extends State<NodeManagementPage> {
                   onPressed: loading || saving ? null : load,
                   icon: Icon(
                     material.Icons.refresh_rounded,
+                    color: colors.onSurface,
+                  ),
+                ),
+                prism.IconButton(
+                  tooltip: '导入链接',
+                  onPressed: loading || saving ? null : _importLink,
+                  icon: Icon(
+                    material.Icons.link_rounded,
                     color: colors.onSurface,
                   ),
                 ),
