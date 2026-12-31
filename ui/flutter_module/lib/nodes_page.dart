@@ -256,7 +256,10 @@ class _NodeManagementPageState extends State<NodeManagementPage> {
       ),
     );
     final text = controller.text.trim();
-    controller.dispose();
+    // Sheet exit animation still builds the field; dispose after it.
+    unawaited(
+      Future<void>.delayed(const Duration(milliseconds: 600), controller.dispose),
+    );
     if (!accepted || text.isEmpty || !mounted) return;
     setState(() {
       saving = true;
