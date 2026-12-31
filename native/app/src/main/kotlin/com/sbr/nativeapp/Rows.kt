@@ -6,6 +6,7 @@ import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.*
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.runtime.*
@@ -90,6 +91,21 @@ internal fun Modifier.press(action: (() -> Unit)?) =
         }
     }
 }
+@Composable internal fun SwitchRow(title: String, checked: Boolean, change: (Boolean) -> Unit) {
+    val p = palette
+    val thumb by animateFloatAsState(if (checked) 22f else 2f, tween(180))
+    Row(Modifier.fillMaxWidth().heightIn(min = 57.dp)
+        .toggleable(checked, role = Role.Switch) { change(it) }
+        .semantics { contentDescription = title }
+        .padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+        Label(title, 16, modifier = Modifier.weight(1f))
+        Box(Modifier.size(52.dp, 32.dp).clip(CircleShape)
+            .background(if (checked) p.primary else p.dim.copy(.35f))) {
+            Spacer(Modifier.offset { IntOffset(thumb.dp.roundToPx(), 2.dp.roundToPx()) }
+                .size(28.dp).background(Color.White, CircleShape))
+        }
+    }
+}
 internal fun onAccent(p: Palette) = if (p.primary.luminance() > .18f) Color(0xff092341) else Color.White
 
 @Composable internal fun Pill(
@@ -107,7 +123,7 @@ internal fun onAccent(p: Palette) = if (p.primary.luminance() > .18f) Color(0xff
     Row(Modifier.fillMaxWidth().heightIn(min = 60.dp).padding(start = 16.dp, end = 16.dp, top = 12.dp),
         verticalAlignment = Alignment.CenterVertically) {
         if (back != null) {
-            SurfacePanel(radius = 24.dp, dock = true, fill = false) {
+            SurfacePanel(radius = 24.dp, bar = BarKind.TOP, fill = false) {
                 Pill(Glyph.BACK, "返回", onClick = back)
             }
             Spacer(Modifier.width(12.dp))

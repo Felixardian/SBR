@@ -24,11 +24,22 @@ class Storage(private val app: Context) {
         get() = Tile.restore(prefs.getString("order", null))
         set(rows) { prefs.edit().putString("order", rows.joinToString(",") { it.name }).apply() }
     var look: Appearance
-        get() = Appearance(Tone.entries.getOrNull(prefs.getInt("tone",0)) ?: Tone.AUTO,
-            Glass.entries.getOrNull(prefs.getInt("glass",1)) ?: Glass.FROST, prefs.getInt("accent",0),
-            prefs.getBoolean("black", false), prefs.getBoolean("filled", true))
+        get() {
+            // Migrate the old three-tier glass value: off stays off, the
+            // other tiers become blur on with glass top / liquid bottom.
+            val blur = if (prefs.contains("blur")) prefs.getBoolean("blur", true)
+                else prefs.getInt("glass", 1) != 0
+            return Appearance(Tone.entries.getOrNull(prefs.getInt("tone",0)) ?: Tone.AUTO,
+                blur,
+                TopBarStyle.entries.getOrNull(prefs.getInt("topbar",0)) ?: TopBarStyle.GLASS,
+                BottomBarStyle.entries.getOrNull(prefs.getInt("bottombar",0)) ?: BottomBarStyle.LIQUID,
+                prefs.getInt("accent",0),
+                prefs.getBoolean("black", false), prefs.getBoolean("filled", true))
+        }
         set(value) {
-            prefs.edit().putInt("tone",value.tone.ordinal).putInt("glass",value.glass.ordinal)
+            prefs.edit().putInt("tone",value.tone.ordinal).putBoolean("blur",value.blur)
+                .putInt("topbar",value.topBar.ordinal).putInt("bottombar",value.bottomBar.ordinal)
+                .remove("glass")
                 .putInt("accent",value.accent).putBoolean("black",value.black).putBoolean("filled",value.filled).apply()
         }
     private val folder get() = File(app.noBackupFilesDir, "profiles").apply { mkdirs() }

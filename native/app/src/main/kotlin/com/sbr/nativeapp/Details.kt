@@ -42,11 +42,18 @@ import kotlin.math.*
             Header(a, page.title)
             ScrollBody(top = 16) {
                 Group {
-                    Glass.entries.forEachIndexed { i, item ->
+                    SwitchRow("模糊效果", a.appearance.blur) {
+                        a.change(a.appearance.copy(blur = it))
+                    }
+                }
+                Gap(16)
+                Section("顶栏样式")
+                Group {
+                    TopBarStyle.entries.forEachIndexed { i, item ->
                         if (i > 0) Rule(16)
-                        val active = item == a.appearance.glass
+                        val active = item == a.appearance.topBar
                         Row(Modifier.fillMaxWidth().heightIn(min = 57.dp)
-                            .clickable { a.change(a.appearance.copy(glass = item)); a.pop() }
+                            .clickable { a.change(a.appearance.copy(topBar = item)) }
                             .semantics { selected = active }.padding(horizontal = 16.dp),
                             verticalAlignment = Alignment.CenterVertically) {
                             Label(item.label, 16, modifier = Modifier.weight(1f))
@@ -54,6 +61,22 @@ import kotlin.math.*
                         }
                     }
                 }
+                Gap(16)
+                Section("底栏样式")
+                Group {
+                    BottomBarStyle.entries.forEachIndexed { i, item ->
+                        if (i > 0) Rule(16)
+                        val active = item == a.appearance.bottomBar
+                        Row(Modifier.fillMaxWidth().heightIn(min = 57.dp)
+                            .clickable { a.change(a.appearance.copy(bottomBar = item)) }
+                            .semantics { selected = active }.padding(horizontal = 16.dp),
+                            verticalAlignment = Alignment.CenterVertically) {
+                            Label(item.label, 16, modifier = Modifier.weight(1f))
+                            if (active) Mark(Glyph.CHECK)
+                        }
+                    }
+                }
+                Hint("玻璃只用于顶栏与底栏，卡片保持实色。液态玻璃需安卓 13+，以下自动降级毛玻璃。")
             }
         }
         Page.LAYOUT -> Column {

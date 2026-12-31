@@ -19,9 +19,15 @@ enum class Tile(val label: String) {
         }
     }
 }
-enum class Glass(val label: String) { OFF("无"), FROST("标准"), LENS("极致") }
+enum class TopBarStyle(val label: String) { GLASS("玻璃"), SOLID("实色") }
+enum class BottomBarStyle(val label: String) { LIQUID("液态玻璃"), FROST("毛玻璃"), SOLID("实色") }
+enum class BarKind { NONE, TOP, BOTTOM }
 enum class Tone(val label: String) { AUTO("自动"), LIGHT("浅色"), DARK("深色") }
-data class Appearance(val tone: Tone = Tone.AUTO, val glass: Glass = Glass.FROST, val accent: Int = 0, val black: Boolean = false, val filled: Boolean = true)
+// BoxProxy-style bar settings: blur master switch, glass top bar,
+// liquid-glass bottom bar. Cards never take glass.
+data class Appearance(val tone: Tone = Tone.AUTO, val blur: Boolean = true,
+    val topBar: TopBarStyle = TopBarStyle.GLASS, val bottomBar: BottomBarStyle = BottomBarStyle.LIQUID,
+    val accent: Int = 0, val black: Boolean = false, val filled: Boolean = true)
 
 fun JSONArray?.objects() = (0 until (this?.length() ?: 0)).mapNotNull { this?.optJSONObject(it) }
 fun JSONObject.strings(key: String): List<String> {

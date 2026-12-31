@@ -105,7 +105,7 @@ fun proxyPreview(root: JSONObject): ProxyPreview {
             }
             return@Column
         }
-        LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(16.dp, 0.dp, 16.dp, 28.dp),
+        LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(16.dp, 0.dp, 16.dp, 104.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
             if (groups.isEmpty()) item {
                 Group {

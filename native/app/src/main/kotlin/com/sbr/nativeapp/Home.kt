@@ -1,5 +1,6 @@
 package com.sbr.nativeapp
 
+import android.os.Build
 import android.os.SystemClock
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
@@ -50,16 +51,26 @@ import kotlin.math.*
     Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing).imePadding(),Alignment.TopCenter) {
         Box(Modifier.widthIn(max=620.dp).fillMaxSize()) {
             val saved = rememberSaveableStateHolder()
-            Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
-                Box(Modifier.weight(1f)) {
-                    saved.SaveableStateProvider(page.name) {
-                        if (page == Page.HOME) Home(a, scroll) else Details(a, page)
+            // The floating bottom bar samples the page under it, so the
+            // page body is captured and the bar overlays it; tab pages
+            // carry extra bottom content padding to scroll clear.
+            val backdrop = if (Build.VERSION.SDK_INT >= 33) rememberPageBackdrop() else null
+            CompositionLocalProvider(LocalBarBackdrop provides backdrop) {
+                Box(Modifier.fillMaxSize()) {
+                    val capture = if (backdrop != null && palette.blur &&
+                        palette.bottomBar != BottomBarStyle.SOLID)
+                        Modifier.capturePage(backdrop) else Modifier
+                    Box(Modifier.fillMaxSize().then(capture)) {
+                        saved.SaveableStateProvider(page.name) {
+                            if (page == Page.HOME) Home(a, scroll) else Details(a, page)
+                        }
                     }
-                }
-                val tab = page.dock
-                if (tab != null) {
-                    Box(Modifier.padding(vertical = 8.dp).widthIn(max = 344.dp).fillMaxWidth(.88f)) {
-                        SurfacePanel(radius = 32.dp, dock = true) { Dock(tab, a::open) }
+                    val tab = page.dock
+                    if (tab != null) {
+                        Box(Modifier.align(Alignment.BottomCenter).padding(vertical = 8.dp)
+                            .widthIn(max = 344.dp).fillMaxWidth(.88f)) {
+                            SurfacePanel(radius = 32.dp, bar = BarKind.BOTTOM) { Dock(tab, a::open) }
+                        }
                     }
                 }
             }
@@ -70,13 +81,13 @@ import kotlin.math.*
 @Composable private fun Top(a: MainActivity) {
     // No mode capsule here: the outbound card below owns mode switching
     // (the top copy duplicated it, e.g. AllowAds twice). The top bar is
-    // just the profile switcher and card editor, in Miuix Blur glass.
+    // just the profile switcher and card editor, in top-bar glass.
     Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp).heightIn(min = 48.dp),
         verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.weight(1f)) {
             SurfacePanel(
                 Modifier.semantics { contentDescription = "切换配置" },
-                radius = 24.dp, dock = true, fill = false,
+                radius = 24.dp, bar = BarKind.TOP, fill = false,
                 action = { a.open(Page.PROFILES) }
             ) {
                 Row(Modifier.heightIn(min = 48.dp).padding(horizontal = 16.dp),
@@ -87,7 +98,7 @@ import kotlin.math.*
                 }
             }
         }
-        SurfacePanel(radius = 23.dp, dock = true, fill = false) {
+        SurfacePanel(radius = 23.dp, bar = BarKind.TOP, fill = false) {
             ButtonIcon(Glyph.PEN, "编辑卡片") { a.open(Page.LAYOUT) }
         }
     }
@@ -106,7 +117,7 @@ import kotlin.math.*
         }
     }
     LazyColumn(Modifier.fillMaxSize(), state = scroll, verticalArrangement=Arrangement.spacedBy(14.dp),
-        contentPadding=PaddingValues(top=12.dp, bottom=28.dp)) {
+        contentPadding=PaddingValues(top=12.dp, bottom=104.dp)) {
         item("header") { Top(a) }
         items(rows, key={ it.first().name }) { row ->
             Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {

@@ -3,7 +3,9 @@ package com.sbr.nativeapp
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import android.os.Build
 import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.*
@@ -105,11 +107,27 @@ private class DockMotion(start: Int, private val scope: CoroutineScope) {
         .selectableGroup().then(gestures)) {
             val cell = maxWidth / tabs.size
             val held by animateFloatAsState(if (motion.dragging) 1.06f else 1f, spring(.72f, 540f))
+            val backdrop = LocalBarBackdrop.current
+            val liquid = p.blur && p.bottomBar == BottomBarStyle.LIQUID &&
+                Build.VERSION.SDK_INT >= 33 && backdrop != null
             Box(Modifier.offset { IntOffset((motion.position * cell.toPx()).roundToInt(), 0) }
-                .width(cell).padding(top = 3.dp), contentAlignment = Alignment.TopCenter) {
-                Spacer(Modifier.widthIn(max = 64.dp).fillMaxWidth().height(32.dp)
-                    .graphicsLayer { scaleX = held }
-                    .background(Brush.horizontalGradient(listOf(p.primary.copy(.20f), p.mint.copy(.22f))), CircleShape))
+                .width(cell).fillMaxHeight(), contentAlignment = Alignment.TopCenter) {
+                if (liquid) {
+                    // Magnifying liquid bubble over the bar, taller than
+                    // the plain pill and deforming while dragged.
+                    LiquidBubble33(
+                        Modifier.padding(top = 3.dp).width(cell - 8.dp).height(52.dp)
+                            .graphicsLayer { scaleX = held; scaleY = 2f - held },
+                        backdrop!!, RoundedCornerShape(26.dp), 26.dp
+                    )
+                    Spacer(Modifier.padding(top = 3.dp).width(cell - 8.dp).height(52.dp)
+                        .graphicsLayer { scaleX = held; scaleY = 2f - held }
+                        .background(p.card.copy(.18f), RoundedCornerShape(26.dp)))
+                } else {
+                    Spacer(Modifier.padding(top = 3.dp).widthIn(max = 64.dp).fillMaxWidth().height(32.dp)
+                        .graphicsLayer { scaleX = held }
+                        .background(Brush.horizontalGradient(listOf(p.primary.copy(.20f), p.mint.copy(.22f))), CircleShape))
+                }
             }
             Row(Modifier.fillMaxSize()) {
                 tabs.forEachIndexed { index, (tab,icon) ->
@@ -120,7 +138,11 @@ private class DockMotion(start: Int, private val scope: CoroutineScope) {
                         .selectable(selected=active, role=Role.Tab, interactionSource=null, indication=null) {
                             if (!motion.dragging) open(tab)
                         }, horizontalAlignment=Alignment.CenterHorizontally, verticalArrangement=Arrangement.Center) {
-                        Box(Modifier.height(32.dp), Alignment.Center) { Mark(icon,24,ink) }
+                        val iconScale by animateFloatAsState(
+                            if (focus && liquid) 1.15f else 1f, spring(.72f, 540f))
+                        Box(Modifier.height(32.dp).graphicsLayer {
+                            scaleX = iconScale; scaleY = iconScale
+                        }, Alignment.Center) { Mark(icon,24,ink) }
                         Gap(4)
                         Label(tab.dockLabel,12,if (active) p.ink else p.dim,FontWeight.Medium)
                     }

@@ -30,7 +30,7 @@ private typealias Link = Pair<Page, Glyph>
 @Composable internal fun Tools(a: MainActivity) {
     Column {
         TitleBar("工具")
-        ScrollBody(top = 0, bottom = 24) {
+        ScrollBody(top = 0, bottom = 104) {
             IndexGroup(a, "工具", Page.TAILSCALE to Glyph.LAYERS, Page.WARP to Glyph.SHIELD,
                 Page.DIAGNOSTICS to Glyph.ACTIVITY, Page.REMOTE to Glyph.MONITOR, Page.BACKUP to Glyph.CLOUD)
             Section("通用")
@@ -39,7 +39,7 @@ private typealias Link = Pair<Page, Glyph>
                 Rule()
                 FormRow("设置", icon = Glyph.GEAR) { a.open(Page.SETTINGS) }
                 Rule()
-                FormRow("关于", "native.11", Glyph.INFO) { a.open(Page.ABOUT) }
+                FormRow("关于", "native.12", Glyph.INFO) { a.open(Page.ABOUT) }
             }
             IndexGroup(a, "网络工具", Page.IPERF to Glyph.TRAFFIC, Page.TERMINAL to Glyph.TERMINAL)
             IndexGroup(a, "资源", Page.RESOURCES to Glyph.DOWNLOAD)
@@ -51,7 +51,7 @@ private typealias Link = Pair<Page, Glyph>
 @Composable internal fun SettingsIndex(a: MainActivity) {
     Column {
         TitleBar("设置")
-        ScrollBody(top = 8, bottom = 6) {
+        ScrollBody(top = 8, bottom = 104) {
             IndexGroup(a, "隧道", Page.PER_APP to Glyph.APPS, Page.OVERRIDE to Glyph.LAYERS,
                 Page.TUNNEL to Glyph.SHIELD, Page.BACKGROUND to Glyph.POWER)
             IndexGroup(a, "网络", Page.NETWORK_SETTINGS to Glyph.GLOBE)
@@ -104,7 +104,7 @@ private typealias Link = Pair<Page, Glyph>
                 Page.ABOUT -> {
                     Section("RsBox")
                     Group {
-                        FormRow("应用版本", "native.11")
+                        FormRow("应用版本", "native.12")
                         Rule(16)
                         Description("内核", "netlab-core · 1326c50")
                         Rule(16)
@@ -245,8 +245,12 @@ private typealias Link = Pair<Page, Glyph>
                 Rule(16)
                 FormRow("选项卡动画", "滑动")
                 Rule(16)
-                FormRow("玻璃效果", look.glass.label, arrow = true) { a.open(Page.GLASS) }
-                Hint("毛玻璃只用于底栏与顶栏，卡片保持实色。极致档模糊更强、底色更透。")
+                SwitchRow("模糊效果", look.blur) { a.change(look.copy(blur = it)) }
+                Rule(16)
+                FormRow("顶栏样式", look.topBar.label, arrow = true) { a.open(Page.GLASS) }
+                Rule(16)
+                FormRow("底栏样式", look.bottomBar.label, arrow = true) { a.open(Page.GLASS) }
+                Hint("玻璃只用于顶栏与底栏，卡片保持实色。")
                 Rule(16)
                 FormRow("填充列表图标", if (look.filled) "开" else "关") { a.change(look.copy(filled = !look.filled)) }
                 Gap(10)

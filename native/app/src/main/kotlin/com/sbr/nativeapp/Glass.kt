@@ -17,12 +17,14 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.Dp
+import top.yukonga.miuix.kmp.blur.Backdrop
 import top.yukonga.miuix.kmp.theme.*
 
 val accents = listOf(0xFF0066CC, 0xFF0A84FF, 0xFF8E2FB8, 0xFF1E7A34, 0xFFB25E00, 0xFFD70015, 0xFF007A75).map { Color(it) }
 
 @Immutable
-data class Palette(val dark: Boolean, val glass: Glass, val primary: Color, val black: Boolean = false, val filled: Boolean = true) {
+data class Palette(val dark: Boolean, val blur: Boolean, val topBar: TopBarStyle,
+    val bottomBar: BottomBarStyle, val primary: Color, val black: Boolean = false, val filled: Boolean = true) {
     val ink = if (dark) Color(0xffedf6ff) else Color(0xff191c22)
     val dim = if (dark) Color(0xffafc6d8) else Color(0xff424752)
     val mint = if (dark) Color(0xff63e3c7) else Color(0xff008a7a)
@@ -32,12 +34,14 @@ data class Palette(val dark: Boolean, val glass: Glass, val primary: Color, val 
 }
 val LocalPalette = staticCompositionLocalOf<Palette> { error("Missing palette") }
 val palette: Palette @Composable get() = LocalPalette.current
+// Page capture the floating bottom bar samples (Android 13+ only).
+val LocalBarBackdrop = staticCompositionLocalOf<Backdrop?> { null }
 
 @Composable fun NativeTheme(look: Appearance, content: @Composable () -> Unit) {
     val dark = look.tone == Tone.DARK || look.tone == Tone.AUTO && isSystemInDarkTheme()
     val p = remember(dark, look) {
         val hue = accents[look.accent.coerceIn(accents.indices)]
-        Palette(dark, look.glass, if (dark) lerp(hue, Color.White, .47f) else hue, look.black, look.filled)
+        Palette(dark, look.blur, look.topBar, look.bottomBar, if (dark) lerp(hue, Color.White, .47f) else hue, look.black, look.filled)
     }
     val colors = remember(p) {
         if (dark) darkColorScheme(primary = p.primary, background = p.sky, onBackground = p.ink)
@@ -51,24 +55,25 @@ val palette: Palette @Composable get() = LocalPalette.current
     radius: Dp = 28.dp,
     action: (() -> Unit)? = null,
     strong: Boolean = false,
-    dock: Boolean = false,
+    bar: BarKind = BarKind.NONE,
     fill: Boolean = true,
     content: @Composable BoxScope.() -> Unit
 ) {
     val p = palette
     val shape = remember(radius) { RoundedCornerShape(radius) }
     val touch = if (action != null) Modifier.clickable(role = Role.Button, onClick = action) else Modifier
-    // BoxProxy-style Miuix Blur belongs to the bars only (bottom dock, top
-    // capsule). Cards stay solid tinted surfaces in every glass tier; the
-    // extreme tier is just a stronger blur with a lighter tint on the bars.
+    // Glass belongs to the bars only: progressive glass on top, frost or
+    // liquid glass on the floating bottom bar. Cards stay solid tinted
+    // surfaces in every setting; blur off or a solid style is plain.
     Box((if (fill) modifier.fillMaxWidth() else modifier).clip(shape).then(touch)) {
         val layer = Modifier.matchParentSize()
         val surface = if (strong) lerp(p.card,p.primary,.025f) else p.card
-        if (!dock || p.glass == Glass.OFF) {
+        val solid = bar == BarKind.NONE || !p.blur ||
+            (bar == BarKind.TOP && p.topBar == TopBarStyle.SOLID) ||
+            (bar == BarKind.BOTTOM && p.bottomBar == BottomBarStyle.SOLID)
+        if (solid) {
             Spacer(layer.background(surface))
         } else {
-            val extreme = p.glass == Glass.LENS
-            val blurRadius = if (extreme) 24.dp else 12.dp
             val source = Modifier.drawWithCache {
                 val span = size.minDimension
                 val fillBrush = Brush.linearGradient(listOf(p.sky, surface, p.sea))
@@ -80,10 +85,24 @@ val palette: Palette @Composable get() = LocalPalette.current
                     drawCircle(glint, span * .75f, Offset(size.width * .18f, size.height * 1.28f))
                 }
             }
+            val backdrop = LocalBarBackdrop.current
             if (Build.VERSION.SDK_INT >= 33) {
-                Frost33(layer, source, shape, blurRadius)
+                when {
+                    bar == BarKind.TOP -> {
+                        TopGlass33(layer, source, shape, surface)
+                        Spacer(layer.background(surface.copy(.30f)))
+                    }
+                    p.bottomBar == BottomBarStyle.LIQUID -> {
+                        if (backdrop != null) Liquid33(layer, backdrop, shape, radius)
+                        else LiquidSynthetic33(layer, source, shape, radius)
+                        Spacer(layer.background(surface.copy(.32f)))
+                    }
+                    else -> Frost33(layer, backdrop, source, shape, surface)
+                }
             } else if (Build.VERSION.SDK_INT >= 31) {
-                Spacer(layer.blur(blurRadius).then(source))
+                // No RuntimeShader below Android 13: plain frost fallback.
+                Spacer(layer.blur(12.dp).then(source))
+                Spacer(layer.background(surface.copy(.58f)))
             } else {
                 val blurred = remember(p, surface) { legacyPatch(p, surface) }
                 Spacer(layer.drawWithCache {
@@ -91,7 +110,6 @@ val palette: Palette @Composable get() = LocalPalette.current
                     onDrawBehind { drawImage(blurred, dstSize = bounds) }
                 })
             }
-            Spacer(layer.background(surface.copy(if (extreme) .42f else .58f)))
         }
         content()
     }

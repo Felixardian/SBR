@@ -49,6 +49,12 @@ class ModelTest {
         assertEquals(Exit(),d.update(payload.put("state","STOPPING")).exit)
         assertEquals(Exit(),d.update(payload.put("state","OFF")).exit)
     }
+    @Test fun barGlassDefaults() {
+        val look = Appearance()
+        assertTrue(look.blur)
+        assertEquals(TopBarStyle.GLASS, look.topBar)
+        assertEquals(BottomBarStyle.LIQUID, look.bottomBar)
+    }
     @Test fun formatting() {
         assertEquals("25:01:01",uptime(90061))
         assertEquals("1.0 MB",amount(1048576L))
