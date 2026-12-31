@@ -350,4 +350,71 @@ void main() {
     final proxy = outbounds.firstWhere((e) => e['tag'] == 'proxy');
     expect(proxy['outbounds'], isEmpty);
   });
+
+  testWidgets('import link button recognizes and imports nodes', (tester) async {
+    String? importedText;
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(channel, (call) async {
+      switch (call.method) {
+        case 'profiles.detail':
+          return {
+            'schemaVersion': 1,
+            'document': {
+              'content': profileContent,
+              'formatted': profileContent,
+              'revision': 'node-revision-1',
+              'stats': {'nodes': 1},
+            },
+          };
+        case 'profiles.importSharedText':
+          return {
+            'schemaVersion': 1,
+            'kind': 'nodes',
+            'skipped': 0,
+            'nodes': [
+              {'tag': 'imported-node', 'type': 'vless'},
+            ],
+          };
+        case 'profiles.importNodeLinks':
+          importedText = (call.arguments as Map)['text'] as String;
+          return {
+            'schemaVersion': 1,
+            'profiles': {
+              'selectedProfileId': 7,
+              'selectionState': 'valid',
+              'profiles': [],
+            },
+          };
+        default:
+          throw PlatformException(code: 'unexpected_method', message: call.method);
+      }
+    });
+    await tester.pumpWidget(MaterialApp(
+      localizationsDelegates: const [GlobalMaterialLocalizations.delegate, GlobalWidgetsLocalizations.delegate, GlobalCupertinoLocalizations.delegate, SbrUiLocalizations.delegate],
+      supportedLocales: const [Locale('zh', 'CN')],
+      home: Scaffold(
+        body: NodeManagementPage(
+          bridge: SbrBridgeClient(methods: channel),
+          profileId: 7,
+          onBack: () {},
+        ),
+      ),
+    ));
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(milliseconds: 700));
+
+    await tester.tap(find.byTooltip('导入链接'));
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(milliseconds: 700));
+    await tester.enterText(find.byType(EditableText).first, 'vless://example');
+    await tester.tap(find.text('识别'));
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(milliseconds: 700));
+    expect(find.text('识别到 1 个节点'), findsOneWidget);
+    expect(find.text('imported-node'), findsOneWidget);
+    await tester.tap(find.text('导入到当前配置'));
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(milliseconds: 700));
+    expect(importedText, 'vless://example');
+  });
 }
