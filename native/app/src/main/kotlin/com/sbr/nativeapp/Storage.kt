@@ -32,6 +32,7 @@ class Storage(private val app: Context) {
         return File(folder, "$id.json")
     }
     fun runtime(id: String, mode: String?) = Config.runtime(file(id).readText(), mode)
+    fun nodes(id: String) = Config.nodes(JSONObject(file(id).readText()))
     fun all() = folder.listFiles().orEmpty().filter { it.extension == "json" }
         .sortedByDescending { it.lastModified() }.mapNotNull { f ->
             runCatching {

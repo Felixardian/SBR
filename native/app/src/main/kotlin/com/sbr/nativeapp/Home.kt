@@ -1,7 +1,6 @@
 package com.sbr.nativeapp
 
 import android.os.SystemClock
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
@@ -45,24 +44,10 @@ import kotlin.math.*
 @Composable fun Screen(a: MainActivity, page: Page, scroll: LazyListState) {
     Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing).imePadding(),Alignment.TopCenter) {
         Box(Modifier.widthIn(max=620.dp).fillMaxSize()) {
-            if (page == Page.HOME) Home(a,scroll) else Details(a,page)
+            key(page) { if (page == Page.HOME) Home(a,scroll) else Details(a,page) }
             if (page in listOf(Page.HOME,Page.PROXY,Page.TOOLS)) {
                 Box(Modifier.align(Alignment.BottomCenter).padding(bottom=12.dp).widthIn(max=344.dp).fillMaxWidth(.88f)) {
-                    SurfacePanel(radius=34.dp) {
-                        Row(Modifier.padding(5.dp)) {
-                            for ((p,icon) in listOf(Page.HOME to Glyph.HOME,Page.PROXY to Glyph.ARROWS,Page.TOOLS to Glyph.APPS)) {
-                                val active = p == page
-                                val ink = if (active) palette.primary else palette.dim
-                                val fill by animateColorAsState(if (active) ink.copy(.13f) else Color.Transparent)
-                                Column(Modifier.weight(1f).height(54.dp).clip(CircleShape).background(fill)
-                                    .clickable { a.open(p) }.semantics { selected=active; role=Role.Tab },
-                                    horizontalAlignment=Alignment.CenterHorizontally, verticalArrangement=Arrangement.Center) {
-                                    Mark(icon,23,ink)
-                                    Label(p.title,11,ink,FontWeight.Medium)
-                                }
-                            }
-                        }
-                    }
+                    Dock(page,a::open)
                 }
             }
         }
@@ -141,7 +126,9 @@ import kotlin.math.*
     SurfacePanel(Modifier.fillMaxWidth().semantics(mergeDescendants=true) {
         role = Role.Button; contentDescription = if (active) "停止代理服务" else "启动代理服务"
     }, action=a::toggle, strong=true) {
-        val overlay = if (active) Brush.linearGradient(listOf(
+        val overlay = if (active && p.refracts) Brush.linearGradient(listOf(
+            lerp(Color(0xff07449e),p.primary,.20f).copy(.78f), Color(0xff005560).copy(.84f)))
+            else if (active) Brush.linearGradient(listOf(
             lerp(Color(0xff1964db),p.primary,.24f).copy(.96f),Color(0xff007e80).copy(.92f)))
             else Brush.linearGradient(listOf(p.primary.copy(.04f),p.mint.copy(.10f)))
         Column(Modifier.fillMaxWidth().heightIn(min=132.dp).background(overlay).padding(horizontal=22.dp,vertical=16.dp),
@@ -185,7 +172,7 @@ import kotlin.math.*
     val exit = a.state.exit
     val night = palette.dark
     val resources = LocalContext.current.assets
-    SurfacePanel(action={ a.open(Page.PROXY) }) {
+    SurfacePanel(action={ a.open(if (a.page == Page.PROXY) Page.NODES else Page.PROXY) }) {
         var size by remember { mutableStateOf(IntSize.Zero) }
         val key = remember(size,exit.lat,exit.lon,night) { Earth.Key(size.width,size.height,exit.lat,exit.lon,night) }
         val image by produceState<ImageBitmap?>(null,key) {

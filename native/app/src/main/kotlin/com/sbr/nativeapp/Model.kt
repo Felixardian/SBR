@@ -31,9 +31,40 @@ data class Summary(
     val groups: Int = 0
 )
 data class Profile(val id: String, val name: String, val info: Summary)
+data class NodePreview(val name: String, val type: String, val endpoint: Boolean)
 object Config {
     const val LIMIT = 4 * 1024 * 1024
     private val groups = setOf("selector", "urltest", "loadbalance")
+    private val utilities = setOf("direct", "block", "dns")
+
+    // Counting and previewing share one filter. Never retain a profile's JSON
+    // in view state, or use an address as the fallback display name.
+    private fun visit(config: JSONObject, node: (JSONObject, String, Boolean) -> Unit): Int {
+        var groupCount = 0
+        for (key in listOf("outbounds", "endpoints")) {
+            val items = config.optJSONArray(key) ?: continue
+            val endpoint = key == "endpoints"
+            for (i in 0 until items.length()) {
+                val entry = items.optJSONObject(i) ?: continue
+                val type = (entry.opt("type") as? String)?.trim()?.takeIf { it.isNotEmpty() } ?: continue
+                when {
+                    !endpoint && type in groups -> groupCount++
+                    endpoint || type !in utilities -> node(entry,type,endpoint)
+                }
+            }
+        }
+        return groupCount
+    }
+
+    fun nodes(config: JSONObject): List<NodePreview> = buildList {
+        visit(config) { entry, type, endpoint ->
+            val tag = (entry.opt("tag") as? String)?.take(96)?.filterNot {
+                it.isISOControl() || it.category == CharCategory.FORMAT
+            }?.trim().orEmpty()
+            add(NodePreview(tag.ifEmpty { "未命名节点 ${size+1}" }, type.take(32), endpoint))
+        }
+    }
+
     fun summarize(config: JSONObject): Summary {
         val modes = linkedSetOf("Rule")
         fun walk(value: Any?, depth: Int) {
@@ -50,13 +81,14 @@ object Config {
         val dns = config.optJSONObject("dns")
         walk(route, 0)
         walk(dns, 0)
-        val types = config.optJSONArray("outbounds").objects().map { it.getString("type") }
+        var count = 0
+        val groupCount = visit(config) { _, _, _ -> count++ }
         val preferred = config.optJSONObject("experimental")?.optJSONObject("clash_api")?.optString("default_mode")
         return Summary(
             modes.toList(), preferred?.takeIf(modes::contains) ?: "Rule",
             route?.optJSONArray("rules")?.length() ?: 0, route?.optJSONArray("rule_set")?.length() ?: 0,
             dns?.optJSONArray("servers")?.length() ?: 0,
-            types.count { it !in groups && it !in setOf("direct", "block", "dns") }, types.count(groups::contains)
+            count, groupCount
         )
     }
 

@@ -13,12 +13,11 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
@@ -29,7 +28,7 @@ import java.io.File
 
 enum class Page(val title: String) {
     HOME("首页"), PROXY("代理"), TOOLS("工具"), LAYOUT("编辑卡片"), THEME("主题"),
-    PROFILES("配置"), NETWORK("网络"), RULES("规则"), DNS("DNS"), TRAFFIC("流量"),
+    PROFILES("配置"), NODES("节点列表"), NETWORK("网络"), RULES("规则"), DNS("DNS"), TRAFFIC("流量"),
     LOGS("日志"), MEMORY("内存信息"), ABOUT("关于")
 }
 data class Footprint(val pss: Long = 0, val graphics: Long = 0, val rss: Long = 0, val heap: Long = 0) {
@@ -173,19 +172,26 @@ class MainActivity : ComponentActivity() {
                         pop()
                     } finally { withContext(NonCancellable) { back.snapTo(0f) } }
                 }
-                val gradient = remember(p) { Brush.linearGradient(listOf(p.sky,p.sea)) }
-                Box(Modifier.fillMaxSize().background(gradient)) {
-                    val top = page
-                    if (back.value > 0f && route.size > 1) {
-                        key("preview", route.size) {
-                            Screen(this@MainActivity, route[route.lastIndex - 1], homeScroll)
-                        }
+                BoxWithConstraints(Modifier.fillMaxSize()) {
+                    val bounds = IntSize(constraints.maxWidth,constraints.maxHeight)
+                    val field = remember(p,bounds) {
+                        if (p.refracts) LightField(p,bounds) else null
                     }
-                    key(top) {
+                    CompositionLocalProvider(LocalField provides field) {
+                        val background = Modifier.sceneBackground()
+                        val preview = back.value > 0f && route.size > 1
+                        val top = page
+                        if (preview) key("preview", route.size) {
+                            Box(Modifier.fillMaxSize().then(background)) {
+                                Screen(this@MainActivity, route[route.lastIndex - 1], homeScroll)
+                            }
+                        }
+                        // Keep the dock in composition across tabs. The page body
+                        // owns its own key so each detail still starts at the top.
                         Box(Modifier.fillMaxSize().graphicsLayer {
                             translationX = size.width * back.value
                             alpha = 1f - .25f * back.value
-                        }.background(gradient)) {
+                        }.then(background)) {
                             Screen(this@MainActivity, top, homeScroll)
                         }
                     }
@@ -237,7 +243,10 @@ class MainActivity : ComponentActivity() {
             finally { loading = false }
         }
     }
+    suspend fun nodes(id: String): List<NodePreview> = withContext(Dispatchers.IO) { storage.nodes(id) }
+
     fun browse() {
+        if (loading) return
         if (running || state.busy) { message("请先断开 VPN"); return }
         picker.launch(arrayOf("application/json", "text/*", "application/octet-stream", "*/*"))
     }

@@ -2,32 +2,47 @@ package com.sbr.nativeapp
 
 import androidx.annotation.RequiresApi
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.runtime.Composable
+import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.unit.dp
-import com.kyant.backdrop.backdrops.layerBackdrop as recordLens
-import com.kyant.backdrop.backdrops.rememberLayerBackdrop as rememberLens
+import com.kyant.backdrop.backdrops.rememberCanvasBackdrop
 import com.kyant.backdrop.drawPlainBackdrop
+import com.kyant.backdrop.effects.blur
 import com.kyant.backdrop.effects.lens
 import top.yukonga.miuix.kmp.blur.blur as frost
 import top.yukonga.miuix.kmp.blur.drawBackdrop as drawFrost
 import top.yukonga.miuix.kmp.blur.layerBackdrop as recordFrost
 import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop as rememberFrost
 
-// The library itself requires RuntimeShader. All calls live behind this API guard.
+// Keep RuntimeShader dependencies out of class loading on older Android versions.
 @RequiresApi(33)
-@Composable internal fun Blur33(layer: Modifier, source: Modifier, shape: Shape, p: Palette) {
-    val frostLayer = rememberFrost()
-    Spacer(layer.recordFrost(frostLayer).then(source))
-    val blurred = Modifier.drawFrost(frostLayer, { shape }, effects = {
-        frost(if (p.glass == Glass.LENS) 5.dp.toPx() else 12.dp.toPx())
-    })
-    if (p.glass == Glass.LENS) {
-        val refracted = rememberLens()
-        Spacer(layer.recordLens(refracted).then(blurred))
-        Spacer(layer.drawPlainBackdrop(refracted, { shape }, effects = {
-            lens(13.dp.toPx(), 18.dp.toPx(), depthEffect = true, chromaticAberration = true)
+@Composable internal fun Frost33(modifier: Modifier, source: Modifier, shape: Shape) {
+    val patch = rememberFrost()
+    Spacer(modifier.recordFrost(patch).then(source))
+    Spacer(modifier.drawFrost(patch, { shape }, effects = { frost(12.dp.toPx()) }))
+}
+
+internal enum class LensKind { CARD, DOCK, THUMB }
+
+@RequiresApi(33)
+@Composable internal fun Lens33(modifier: Modifier, shape: Shape, kind: LensKind) {
+    val field = LocalField.current ?: return
+    var origin by remember { mutableStateOf(Offset.Zero) }
+    // Only the draw phase observes movement. Never record a LazyColumn, map,
+    // waveform, tab labels, or even a second copy of the panel's content.
+    val patch = rememberCanvasBackdrop { field.paint(this, origin) }
+    val (rim, bend) = when (kind) {
+        LensKind.CARD -> 18.dp to 24.dp
+        LensKind.DOCK -> 21.dp to 31.dp
+        LensKind.THUMB -> 15.dp to 24.dp
+    }
+    Spacer(modifier.onGloballyPositioned { origin = it.positionInRoot() }
+        .drawPlainBackdrop(patch, { shape }, effects = {
+            blur(2.dp.toPx())
+            lens(rim.toPx(), bend.toPx(), depthEffect = true, chromaticAberration = true)
         }))
-    } else Spacer(layer.then(blurred))
 }

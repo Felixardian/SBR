@@ -3,6 +3,9 @@ package com.sbr.nativeapp
 import android.os.Build
 import androidx.compose.foundation.*
 import androidx.compose.foundation.gestures.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import kotlinx.coroutines.CancellationException
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.*
 import androidx.compose.runtime.*
@@ -46,6 +49,10 @@ import kotlin.math.*
                 else if (page==Page.PROFILES) ButtonIcon(Glyph.PLUS,"导入配置文件",a::browse)
             }
         }
+        if (page == Page.NODES) {
+            NodeList(a)
+            return@Column
+        }
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(top=16.dp, bottom=if(dock) 110.dp else 40.dp),
             verticalArrangement=Arrangement.spacedBy(12.dp)) {
             val info = a.profile?.info
@@ -55,7 +62,7 @@ import kotlin.math.*
                     Setting("主题",a.appearance.glass.label,Glyph.PAINT) { a.open(Page.THEME) }
                     Setting("编辑卡片",a.cards.size.toString(),Glyph.PEN) { a.open(Page.LAYOUT) }
                     Setting("内存信息",icon=Glyph.CHIP) { a.open(Page.MEMORY) }
-                    Setting("关于","native.1",Glyph.INFO) { a.open(Page.ABOUT) }
+                    Setting("关于","native.2",Glyph.INFO) { a.open(Page.ABOUT) }
                 }
                 Page.PROFILES -> {
                     Setting(if (a.loading) "正在校验…" else "导入本地配置","JSON",Glyph.PLUS) { a.browse() }
@@ -72,7 +79,7 @@ import kotlin.math.*
                     MapCard(a)
                     Modes(a)
                     Setting("当前配置",a.profile?.name ?: "选择配置", Glyph.DOC) { a.open(Page.PROFILES) }
-                    Setting("本地节点",info?.nodes?.toString() ?: "—")
+                    Setting("节点列表",info?.nodes?.toString() ?: "—",Glyph.LIST) { a.open(Page.NODES) }
                     Setting("出站组",info?.groups?.toString() ?: "—")
                     Note("地图和定位库均离线读取。标记为出口所在地估计值。")
                 }
@@ -126,7 +133,7 @@ import kotlin.math.*
                     }
                 }
                 Page.ABOUT -> {
-                    Setting("RsBox Native","native.1",Glyph.INFO)
+                    Setting("RsBox Native","native.2",Glyph.INFO)
                     Setting("netlab-core","9388a54")
                     Setting("Miuix","0.9.4")
                     Setting("Kyant0 Backdrop","2.0.2")
@@ -134,7 +141,46 @@ import kotlin.math.*
                     Note("https://db-ip.com/ · https://creativecommons.org/licenses/by/4.0/")
                     Note("仅在 VPN 运行后通过当前路由向 ipify 查询公网 IP。无需上传定位查询。")
                 }
-                Page.HOME -> Unit
+                Page.HOME, Page.NODES -> Unit
+            }
+        }
+    }
+}
+
+@Composable private fun NodeList(a: MainActivity) {
+    val profile = a.profile
+    val id = profile?.id
+    key(id) {
+        var entries by remember { mutableStateOf<List<NodePreview>?>(null) }
+        var failed by remember { mutableStateOf(false) }
+        LaunchedEffect(id) {
+            if (id != null) {
+                try { entries = a.nodes(id) }
+                catch (e: CancellationException) { throw e }
+                catch (_: Exception) { failed = true }
+            }
+        }
+        val nodes = entries
+        LazyColumn(Modifier.fillMaxSize(),contentPadding=PaddingValues(top=16.dp,bottom=40.dp),
+            verticalArrangement=Arrangement.spacedBy(12.dp)) {
+            item {
+                Setting("当前配置",profile?.name ?: "选择配置",Glyph.DOC) { a.open(Page.PROFILES) }
+            }
+            when {
+                id == null -> item {
+                    Note("尚未选择配置。导入本地文件后，即可在这里查看节点。")
+                    Setting("导入本地配置","JSON",Glyph.PLUS,a::browse)
+                }
+                failed -> item { Note("无法读取当前配置，请重新选择配置。") }
+                nodes == null -> item { Note("正在读取节点…") }
+                nodes.isEmpty() -> item { Note("此配置没有本地节点。直连、拦截、DNS 与出站组不计入节点。") }
+                else -> {
+                    item { Note("共 ${nodes.size} 个节点 · 仅显示名称与类型") }
+                    items(nodes) { node ->
+                        val kind = if (node.endpoint) "端点 · ${node.type}" else node.type
+                        Setting(node.name,kind,Glyph.ARROWS)
+                    }
+                }
             }
         }
     }
