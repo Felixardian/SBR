@@ -4,6 +4,8 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
 import androidx.compose.foundation.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
@@ -19,28 +21,43 @@ import androidx.compose.ui.unit.*
 @Composable internal fun Connections(a: MainActivity) {
     val d = a.state
     var query by remember { mutableStateOf("") }
-    var descending by rememberSaveable { mutableStateOf(true) }
-    ScrollBody(top = 4) {
-        BackRow(a, "连接")
-        Gap(16)
-        Search(query, "搜索主机、出站、规则或应用") { query = it }
-        Gap(12)
-        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Chip("活动 ${if (d.running) d.connected else 0}", true)
-            Chip("全部网络") { a.message("暂无可筛选的网络明细") }
-            Chip(if (descending) "时间 ↓" else "时间 ↑") { descending = !descending }
+    var confirm by remember { mutableStateOf(false) }
+    var rows by remember(d.since) { mutableStateOf(emptyList<org.json.JSONArray>()) }
+    LaunchedEffect(d.since, a.ready) {
+        if (a.ready && d.running) while (true) {
+            rows = a.rows("network")
+            kotlinx.coroutines.delay(1500)
         }
-        if (d.running) {
-            Section(d.network.ifEmpty { "网络" })
-            Group {
-                FormRow("本次上行", amount(d.meter.last?.up))
-                Rule(16)
-                FormRow("本次下行", amount(d.meter.last?.down))
-                Rule(16)
-                FormRow("本次总流量", amount(d.meter.last?.let { it.up + it.down }))
+    }
+    val results = rows.filter { row -> (0..2).any { row.optString(it).contains(query.trim(), true) } }
+    Column {
+        Header(a, "连接") {
+            Pill(Glyph.CLOSE, "全部关闭") { if (d.running && d.connected > 0) confirm = true else a.message("暂无活动连接") }
+        }
+        Column(Modifier.padding(horizontal = 20.dp)) {
+            Gap(4)
+            Search(query, "搜索主机、规则或代理") { query = it }
+            Gap(12)
+            Label("${d.connected} 个连接  ·  ↑ ${amount(d.meter.last?.up ?: 0)}  ·  ↓ ${amount(d.meter.last?.down ?: 0)}", 12, palette.dim)
+            Gap(32)
+            if (results.isEmpty()) Label(if (query.isBlank()) "暂无活动连接" else "无匹配连接", 14, palette.dim)
+            else LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (d.connected > 100) item { Hint("仅列出前 100 个连接") }
+                items(results) { row ->
+                    Group {
+                        Column(Modifier.padding(16.dp)) {
+                            Label(row.optString(0).ifBlank { "—" }, 16)
+                            Label(row.optString(2) + " · " + row.optString(1), 13, palette.dim)
+                            Label("↑ ${amount(row.optLong(3))}  ↓ ${amount(row.optLong(4))}", 13, palette.dim)
+                        }
+                    }
+                }
             }
-            Hint("当前内核仅提供汇总，无法按连接明细搜索或排序。")
-        } else Empty("暂无连接", "运行服务后连接会显示在这里")
+        }
+    }
+    if (confirm) Confirm("关闭全部连接", "活动请求会中断，隧道将继续运行。", { confirm = false }) {
+        confirm = false
+        a.command("close")
     }
 }
 
@@ -48,40 +65,45 @@ import androidx.compose.ui.unit.*
     val dns = page == Page.DNS
     val d = a.state
     var query by remember { mutableStateOf("") }
-    Column {
-        Header(a, page.title) {
-            Pill(Glyph.REFRESH, "刷新") { a.message(if (d.running) "运行数据自动刷新" else "连接后可查看") }
-            if (dns) Pill(Glyph.TRASH, "清空缓存") { a.message("原生版暂不支持清空 DNS 缓存") }
-            Pill(Glyph.PEN, if (dns) "编辑 DNS" else "编辑规则") {
-                if (a.profile == null) a.message("请先创建并选择一个配置。")
-                else a.open(if (dns) Page.DNS_EDITOR else Page.ROUTES)
+    var revision by remember { mutableIntStateOf(0) }
+    var entries by remember(a.profile, d.since) { mutableStateOf(emptyList<EntryLabel>()) }
+    LaunchedEffect(a.profile, d.since, revision) {
+        if (d.running && !dns) a.profile?.let { profile ->
+            val text = a.profileJson(profile.id)
+            entries = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                Document.entries(org.json.JSONObject(text), Page.ROUTES)
             }
         }
-        Column(Modifier.weight(1f).padding(horizontal = 16.dp).padding(top = 10.dp)) {
-            Search(query, if (dns) "搜索域名、地址或类型" else "搜索条件、动作或出站") { query = it }
-            Gap(19)
-            Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-                Label(if (dns) "内存缓存" else "运行中配置 · 只读", 13, palette.dim)
-                Label(if (d.running) "仅汇总" else "0 / 0", 13, palette.dim)
-            }
-            if (d.running) Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
-                Gap(14)
-                Group {
-                    if (dns) {
-                        FormRow("缓存条目", d.dnsCache.takeIf { it >= 0 }?.toString() ?: "—")
-                        Rule(16)
-                        FormRow("最近耗时", d.dnsMs.takeIf { it >= 0 }?.let { "$it ms" } ?: "—")
-                        Rule(16)
-                        FormRow("查询状态", when { d.dnsMs < 0 -> "待查询"; d.dnsFailed -> "异常"; else -> "正常" })
-                    } else {
-                        FormRow("路由规则", a.profile?.info?.rules?.toString() ?: "—")
-                        Rule(16)
-                        FormRow("规则集", a.profile?.info?.sets?.toString() ?: "—")
-                    }
+    }
+    Column {
+        Header(a, if (dns) "DNS 检查" else "规则") {
+            if (dns) {
+                Pill(Glyph.GEAR, "DNS 设置") { a.open(if (a.profile == null) Page.PROFILES else Page.DNS_EDITOR) }
+                Pill(Glyph.TRASH, "清空 DNS 缓存") { a.command("flush") }
+            } else Pill(Glyph.REFRESH, "刷新规则") { revision++ }
+        }
+        Column(Modifier.padding(horizontal = 20.dp)) {
+            Gap(4)
+            Search(query, if (dns) "搜索域名或 IP" else "搜索规则") { query = it }
+            Gap(12)
+            if (dns) {
+                Label("${d.dnsCache.coerceAtLeast(0)} 条缓存记录", 12, palette.dim)
+                Gap(32)
+                Label(if (d.dnsCache <= 0) "暂无 DNS 记录" else "当前仅显示缓存总数", 14, palette.dim)
+            } else if (entries.isEmpty()) {
+                Gap(80)
+                Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Mark(Glyph.LIST, 36, palette.dim)
+                    Gap(12)
+                    Label("暂无规则", 18, weight = FontWeight.Medium)
+                    Gap(10)
+                    Label("连接后将在这里显示当前配置的规则。", 14, palette.dim, lines = 3)
                 }
-                Hint("当前内核仅返回汇总，无法检索明细。")
-            } else Box(Modifier.fillMaxWidth().weight(1f).padding(top = 20.dp), Alignment.Center) {
-                Label("连接后可查看", 16, palette.dim)
+            } else LazyColumn {
+                items(entries.filter { listOf(it.title, it.subtitle, it.detail).any { s -> s.contains(query, true) } }) {
+                    FormRow(it.subtitle.ifBlank { it.title }, it.detail)
+                    Rule(0)
+                }
             }
         }
     }
@@ -96,8 +118,15 @@ import androidx.compose.ui.unit.*
     val events = (paused ?: a.state.logs).filter {
         it !in hidden && it.contains(query.trim(), true) && (level == 0 || it.contains(levels[level], true))
     }.asReversed()
-    ScrollBody(top = 20, sides = 20, bottom = 20) {
-        BackRow(a)
+    Column {
+        Header(a, "日志") { Pill(Glyph.DOC, "会话日志") { a.message("仅保留本次会话事件") } }
+        if (a.state.logs.isEmpty() && paused == null) {
+            Box(Modifier.fillMaxSize().padding(horizontal = 32.dp), Alignment.Center) {
+                Label("暂无会话日志。启动服务后会在此记录运行事件。", 15, palette.dim, lines = 4)
+            }
+            return@Column
+        }
+        ScrollBody(top = 20, sides = 20, bottom = 20) {
         Search(query, "搜索日志内容或级别") { query = it }
         Gap(12)
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -133,41 +162,39 @@ import androidx.compose.ui.unit.*
             }
         }
     }
+    }
 }
 
 @Composable internal fun Traffic(a: MainActivity) {
     var period by rememberSaveable { mutableIntStateOf(0) }
     val d = a.state
-    ScrollBody(top = with(LocalDensity.current) { WindowInsets.statusBars.getTop(this).toDp().value.toInt() } + 8) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Pill(Glyph.BACK, "返回", 40, onClick = a::pop)
-            Label("流量统计", 17, weight = FontWeight.Bold)
-        }
-        Gap(16)
-        Segments(listOf("日", "周", "月"), period) { period = it }
-        Gap(16)
-        Group {
-            if (period > 0 || d.today == 0L) {
-                Label(if (period == 0) "暂无流量记录，运行服务后开始统计" else "原生版仅保留今日流量",
-                    15, palette.dim, modifier = Modifier.padding(horizontal = 18.dp, vertical = 32.dp), lines = 2)
-            } else {
-                Column(Modifier.padding(18.dp)) {
-                    Label("累计流量", 12, palette.dim)
-                    Gap(3)
-                    Label(amount(d.today), 34, weight = FontWeight.Bold)
-                }
-                FormRow("本次上行", amount(d.meter.last?.up))
-                Rule(16)
-                FormRow("本次下行", amount(d.meter.last?.down))
-            }
-        }
-        if (d.running && period == 0) {
+    Column {
+        Header(a, "流量统计") { Pill(Glyph.MORE, "统计选项") { a.message("当前仅保留本机累计流量") } }
+        ScrollBody(top = 2) {
+            Segments(listOf("今天", "本月", "上个月"), period) { period = it }
+            Gap(12)
+            DestinationUsage(a, period, d.today)
             Gap(16)
-            Box(Modifier.fillMaxWidth().background(palette.primary, RoundedCornerShape(30.dp)).padding(18.dp)) {
-                Wave(d.meter.history)
-            }
+            if (d.running && period == 0) Group { Column(Modifier.padding(16.dp)) { Wave(d.meter.history) } }
         }
     }
+}
+
+@Composable private fun DestinationUsage(a: MainActivity, period: Int, today: Long) {
+    var total by remember(period) { mutableLongStateOf(0L) }
+    LaunchedEffect(period, today) { total = if (period == 0) today else a.traffic(period - 1) }
+    Group {
+        Column(Modifier.fillMaxWidth().heightIn(min = 216.dp).padding(16.dp)) {
+            Label("用量", 14, palette.dim)
+            Label(amount(total), 26, weight = FontWeight.SemiBold)
+            Gap(6)
+            Label("本次上行  ${amount(a.state.meter.last?.up ?: 0)}    下行  ${amount(a.state.meter.last?.down ?: 0)}", 14)
+            Gap(24)
+            if (total == 0L) Hint("暂无流量记录")
+        }
+    }
+    Gap(16)
+    Group { FormRow("连接", a.state.connected.toString(), Glyph.NET) { a.open(Page.NETWORK) } }
 }
 
 @Composable internal fun Memory(a: MainActivity) {

@@ -17,6 +17,7 @@ import kotlin.math.*
  * data are short-lived. The UI gets a bounded bitmap, never 2,592 vector tiles. */
 object Earth {
     private val cache = LruCache<Key, Bitmap>(2)
+    @Synchronized fun clear() = cache.evictAll()
     data class Key(val width: Int, val height: Int, val latitude: Double?, val longitude: Double?, val night: Boolean)
     @Synchronized fun image(assets: AssetManager, key: Key): Bitmap {
         cache.get(key)?.let { return it }

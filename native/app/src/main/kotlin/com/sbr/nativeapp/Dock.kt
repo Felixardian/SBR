@@ -13,13 +13,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawWithCache
-import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
@@ -30,7 +25,12 @@ import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
-private val tabs = listOf(Page.HOME to Glyph.HOME, Page.PROXY to Glyph.ARROWS, Page.TOOLS to Glyph.APPS)
+private val tabs = listOf(
+    Page.HOME to Glyph.HOME,
+    Page.PROXY to Glyph.ARROWS,
+    Page.TOOLS to Glyph.APPS,
+    Page.SETTINGS to Glyph.GEAR,
+)
 
 @Stable
 private class DockMotion(start: Int, private val scope: CoroutineScope) {
@@ -101,68 +101,30 @@ private class DockMotion(start: Int, private val scope: CoroutineScope) {
         }
     }
     val p = palette
-    val lift = if (p.refracts) Modifier.shadow(8.dp,CircleShape,clip=false,
-        ambientColor=p.primary.copy(.40f), spotColor=p.ink.copy(.35f)) else Modifier
-    SurfacePanel(lift, radius=34.dp, dock=true) {
-        Box(Modifier.padding(5.dp).fillMaxWidth().height(54.dp).selectableGroup().then(gestures)) {
-            Thumb(motion)
+    BoxWithConstraints(Modifier.fillMaxWidth().height(64.5.dp).background(p.card)
+        .selectableGroup().then(gestures)) {
+            val cell = maxWidth / tabs.size
+            val held by animateFloatAsState(if (motion.dragging) 1.06f else 1f, spring(.72f, 540f))
+            Box(Modifier.offset { IntOffset((motion.position * cell.toPx()).roundToInt(), 0) }
+                .width(cell).padding(top = 6.dp), contentAlignment = Alignment.TopCenter) {
+                Spacer(Modifier.widthIn(max = 64.dp).fillMaxWidth().height(32.dp)
+                    .graphicsLayer { scaleX = held }
+                    .background(Brush.horizontalGradient(listOf(p.primary.copy(.20f), p.mint.copy(.22f))), CircleShape))
+            }
             Row(Modifier.fillMaxSize()) {
                 tabs.forEachIndexed { index, (tab,icon) ->
                     val active = selected == index
                     val focus by remember(index) { derivedStateOf { motion.position.roundToInt() == index } }
-                    val ink = when {
-                        !focus -> p.dim
-                        !p.refracts -> p.primary
-                        p.dark -> Color(0xff09233b)
-                        else -> Color.White
-                    }
-                    Column(Modifier.weight(1f).fillMaxHeight().clip(CircleShape)
+                    val ink = if (focus) p.primary else p.dim
+                    Column(Modifier.weight(1f).fillMaxHeight()
                         .selectable(selected=active, role=Role.Tab, interactionSource=null, indication=null) {
                             if (!motion.dragging) open(tab)
                         }, horizontalAlignment=Alignment.CenterHorizontally, verticalArrangement=Arrangement.Center) {
-                        Mark(icon,23,ink)
-                        Label(tab.title,11,ink,FontWeight.Medium)
+                        Box(Modifier.height(32.dp), Alignment.Center) { Mark(icon,24,ink) }
+                        Gap(4)
+                        Label(tab.dockLabel,12,if (active) p.ink else p.dim,FontWeight.Medium)
                     }
                 }
             }
-        }
-    }
-}
-
-@Composable private fun Thumb(motion: DockMotion) {
-    val p = palette
-    val held by animateFloatAsState(if (motion.dragging) 1f else 0f, spring(.64f,540f))
-    val lift = Modifier.graphicsLayer {
-        val x = motion.position
-        val stretch = abs(x-x.roundToInt()) * 2f
-        scaleX = 1f + held*.04f + stretch*.115f
-        scaleY = 1f + held*.085f - stretch*.06f
-    }
-    Box(Modifier.fillMaxWidth(1f/tabs.size).fillMaxHeight()
-        .layout { measurable, constraints ->
-            val child = measurable.measure(constraints)
-            layout(child.width,child.height) {
-                child.placeRelative((motion.position*child.width).roundToInt(),0)
-            }
-        }
-        .then(lift).clip(CircleShape)) {
-        val layer = Modifier.matchParentSize()
-        if (p.glass == Glass.LENS && android.os.Build.VERSION.SDK_INT >= 33) {
-            Lens33(layer,CircleShape,LensKind.THUMB)
-            // Leave the refracted ends translucent. The centre under the
-            // icon has a stronger tint to keep its contrast across all hues.
-            Spacer(layer.drawWithCache {
-                val dye = if (p.dark) lerp(p.primary,Color.White,.28f)
-                    else lerp(p.primary,Color(0xff082047),.32f)
-                val tip = lerp(dye,if (p.dark) Color(0xff8efff1) else Color(0xff42dcea),.38f)
-                val band = Brush.horizontalGradient(
-                    0f to tip.copy(.57f),.28f to dye.copy(.94f),.72f to dye.copy(.94f),1f to tip.copy(.57f))
-                val flare = Brush.radialGradient(listOf(Color(0xffeaffff).copy(.72f),Color.Transparent),
-                    Offset(size.width*.22f,-size.height*.08f),size.height*.50f)
-                val glow = Brush.radialGradient(listOf(Color(0xff9ff6ff).copy(.66f),Color.Transparent),
-                    Offset(size.width*.84f,size.height*1.13f),size.height*.54f)
-                onDrawBehind { drawRect(band); drawRect(flare); drawRect(glow) }
-            })
-        } else Spacer(layer.background(p.primary.copy(.13f)))
     }
 }

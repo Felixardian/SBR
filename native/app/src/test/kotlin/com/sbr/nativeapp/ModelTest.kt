@@ -26,8 +26,8 @@ class ModelTest {
     }
     @Test fun noUnknownOrDuplicateCards() {
         assertEquals(listOf(Tile.NET,Tile.MAP),Tile.restore("NET,MAP,NET,old"))
-        assertTrue(Tile.restore("").isEmpty())
-        assertEquals(Tile.entries.toList(),Tile.restore(null))
+        assertEquals(listOf(Tile.LINK,Tile.MAP,Tile.NET,Tile.INSIGHTS),Tile.restore(""))
+        assertEquals(listOf(Tile.LINK,Tile.MAP,Tile.NET,Tile.INSIGHTS),Tile.restore(null))
     }
     @Test fun samplingUsesElapsedTime() {
         val m = Meter().sample(Reading(10,110,200)).sample(Reading(510,150,225))

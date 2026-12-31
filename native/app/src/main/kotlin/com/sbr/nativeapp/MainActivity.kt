@@ -28,21 +28,43 @@ import java.io.File
 
 enum class Page(val title: String) {
     HOME("首页"), PROXY("代理"), TOOLS("工具"), LAYOUT("编辑卡片"), THEME("主题"),
-    PROFILES("配置列表"), NODES("本地节点"), NETWORK("连接"), RULES("运行规则"), DNS("DNS 缓存"), TRAFFIC("流量统计"),
-    LOGS("日志"), MEMORY("内存信息"), ABOUT("关于"), SETTINGS("系统设置"),
-    TAILSCALE("Tailscale"), WARP("WARP 注册"), DIAGNOSTICS("诊断"), REMOTE("远程控制"),
-    BACKUP("备份与恢复"), EDITOR("可视化编辑器"), GROUPS("策略组管理"), PROVIDERS("节点订阅"),
-    SETS("规则集"), GENERAL("通用设置"), DNS_EDITOR("DNS"), ROUTES("路由规则"), INBOUNDS("入站");
+    PROFILES("配置文件"), NODES("本地节点"), NETWORK("连接"), RULES("规则"), DNS("DNS 缓存"), TRAFFIC("流量统计"),
+    LOGS("日志"), MEMORY("内存信息"), ABOUT("关于"), SETTINGS("设置"),
+    TAILSCALE("Tailscale"), WARP("WARP 注册"), DIAGNOSTICS("网络诊断"), REMOTE("远程控制"),
+    BACKUP("备份与恢复"), EDITOR("可视化编辑器"), GROUPS("策略组"), PROVIDERS("代理集"),
+    SETS("规则集"), GENERAL("通用设置"), DNS_EDITOR("DNS"), ROUTES("路由规则"), INBOUNDS("入站"),
+    RAW("编辑"), ENTRY("编辑条目"), SERVERS("DNS 服务器"), DNS_RULES("DNS 规则"),
+    RESOURCES("远程资源"), PER_APP("分应用代理"), OVERRIDE("覆写"), TUNNEL("隧道设置"),
+    BACKGROUND("后台运行"), NETWORK_SETTINGS("网络设置"), UPDATES("资源更新"), NOTIFICATIONS("通知设置"),
+    TRACE("路由追踪"), TABLE("路由表"), SPEED("速度测试"), IPERF("iPerf3"), TERMINAL("终端"),
+    HTTP("HTTP 检查"), DNS_TOOL("DNS 检查"), GEOSITE("GeoSite 浏览器"), QUALITY("网络质量"),
+    SYSTEM("系统信息"), ENDPOINTS("端点"), SERVICES("服务"), MORE("更多设置"), CUSTOM("个性化"), LANGUAGE("语言"), ACCESS("外部访问");
 
-    // The Flutter shell maps the profile selector to Home. Detail routes
-    // hosted by the Tools tab keep the dock even when opened from Home.
+    // The four primary destinations stay in the bottom bar. Detail routes
+    // are pushed above the current destination and do not select Tools.
     val dock: Page? get() = when (this) {
-        HOME, PROFILES -> HOME
+        HOME -> HOME
         PROXY -> PROXY
-        THEME, LAYOUT, DNS, RULES, GENERAL, DNS_EDITOR, ROUTES, INBOUNDS -> null
-        else -> TOOLS
+        TOOLS -> TOOLS
+        SETTINGS -> SETTINGS
+        else -> null
+    }
+    val dockLabel: String get() = when (this) {
+        HOME -> "首页"
+        PROXY -> "代理"
+        TOOLS -> "工具"
+        SETTINGS -> "设置"
+        else -> title
     }
 }
+internal fun nextRoute(stack: List<Page>, to: Page): List<Page> = when {
+    to == stack.lastOrNull() -> stack
+    to == Page.HOME -> listOf(Page.HOME)
+    to.dock != null -> listOf(Page.HOME, to)
+    to in stack -> stack.take(stack.indexOf(to) + 1)
+    else -> stack + to
+}
+
 data class Footprint(val pss: Long = 0, val graphics: Long = 0, val rss: Long = 0, val heap: Long = 0) {
     val headline get() = (pss - graphics).coerceAtLeast(0)
     companion object {
@@ -121,7 +143,7 @@ class MainActivity : ComponentActivity() {
             while (isActive) {
                 val service = endpoint ?: break
                 val details = page == Page.LOGS
-                val readMem = (page == Page.MEMORY || page == Page.HOME && Tile.MEMORY in cards) &&
+                val readMem = (page == Page.MEMORY || page == Page.SYSTEM || page == Page.HOME && Tile.MEMORY in cards) &&
                     SystemClock.elapsedRealtime() - lastMemory >= 5000
                 val previous = state
                 try {
@@ -162,7 +184,13 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         route = savedInstanceState?.getStringArrayList("route")?.map(Page::valueOf) ?: listOf(Page.HOME)
-        providersTab = savedInstanceState?.getBoolean("providers") ?: false
+        exportId = savedInstanceState?.getString("exportId")
+        if (page == Page.ENTRY) {
+            val section = savedInstanceState?.getString("entryPage")
+            if (section == null) pop()
+            else entry = EntryRef(Page.valueOf(section), savedInstanceState.getInt("entryIndex"),
+                savedInstanceState.getBoolean("endpoint"))
+        }
         appearance = storage.look
         cards = storage.cards
         lifecycleScope.launch { reload() }
@@ -213,28 +241,58 @@ class MainActivity : ComponentActivity() {
         }
     }
     override fun onSaveInstanceState(outState: Bundle) {
-        outState.putBoolean("providers", providersTab)
+        outState.putString("exportId", exportId)
+        entry?.let {
+            outState.putString("entryPage", it.section.name)
+            outState.putInt("entryIndex", it.index)
+            outState.putBoolean("endpoint", it.endpoint)
+        }
         outState.putStringArrayList("route", ArrayList(route.map { it.name }))
         super.onSaveInstanceState(outState)
     }
     val parentPage get() = route.getOrNull(route.lastIndex - 1) ?: Page.HOME
-    var providersTab by mutableStateOf(false)
     fun openProxy() {
-        providersTab = false
         open(Page.PROXY)
     }
     fun open(to: Page) {
         if (page == to) return
-        route = when (to) {
-            Page.HOME -> listOf(Page.HOME)
-            Page.PROXY, Page.TOOLS -> listOf(Page.HOME, to)
-            else -> route + to
-        }
+        route = nextRoute(route, to)
     }
     fun pop() { if (route.size > 1) route = route.dropLast(1) }
     fun message(s: String) = Toast.makeText(this, s, Toast.LENGTH_SHORT).show()
     fun change(look: Appearance) { appearance = look; storage.look = look }
     fun arrange(next: List<Tile>) { cards = next.distinct(); storage.cards = cards }
+    internal suspend fun traffic(offset: Int): Long {
+        val binder = endpoint ?: return 0
+        return withContext(Dispatchers.IO) {
+            runCatching { binder.traffic(offset) }.getOrDefault(0L)
+        }
+    }
+
+    internal suspend fun rows(kind: String): List<org.json.JSONArray> {
+        val binder = endpoint ?: return emptyList()
+        return withContext(Dispatchers.IO) {
+            runCatching {
+                val array = org.json.JSONArray(binder.rows(kind))
+                List(array.length()) { array.getJSONArray(it) }
+            }.getOrDefault(emptyList())
+        }
+    }
+
+    internal fun command(action: String, group: String = "", member: String = "", done: () -> Unit = {}) {
+        val binder = endpoint
+        if (binder == null || !running || locked) {
+            message("请先连接并等待服务就绪")
+            return
+        }
+        lifecycleScope.launch {
+            val ok = withContext(Dispatchers.IO) {
+                runCatching { binder.operate(action, group, member) }.getOrDefault(false)
+            }
+            if (ok) { done(); message("操作完成") } else message("内核未能完成此操作")
+        }
+    }
+
     fun chooseMode(value: String) {
         if (locked || profile == null || value !in profile!!.info.modes) return
         if (running) runCatching { endpoint?.setMode(value) }.onFailure { message("无法切换模式") }
@@ -268,6 +326,62 @@ class MainActivity : ComponentActivity() {
         }
     }
     suspend fun nodes(id: String): List<NodePreview> = withContext(Dispatchers.IO) { storage.nodes(id) }
+
+    suspend fun profileJson(id: String): String = withContext(Dispatchers.IO) { storage.read(id) }
+
+    internal var entry by mutableStateOf<EntryRef?>(null)
+        private set
+    internal fun edit(ref: EntryRef) {
+        entry = ref
+        open(Page.ENTRY)
+    }
+    private var exportId: String? = null
+    private val exporter = registerForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+        val id = exportId
+        exportId = null
+        if (uri != null && id != null) lifecycleScope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    val bytes = storage.read(id).toByteArray()
+                    checkNotNull(contentResolver.openOutputStream(uri, "wt")).use { it.write(bytes) }
+                }
+                message("配置已导出")
+            } catch (_: Exception) { message("无法导出配置") }
+        }
+    }
+    fun exportProfile() {
+        exportId = profile?.id ?: return message("请先选择配置")
+        exporter.launch("RsBox.json")
+    }
+
+    internal fun saveProfile(original: Profile, mode: String? = null, done: (Boolean) -> Unit,
+        compose: (String) -> String) {
+        if (original.id != selected || locked || running) {
+            message("请先断开 VPN 并等待配置就绪")
+            done(false)
+            return
+        }
+        val binder = endpoint ?: return done(false)
+        loading = true
+        lifecycleScope.launch {
+            var saved = false
+            try {
+                withContext(Dispatchers.IO) {
+                    val text = compose(storage.read(original.id))
+                    storage.update(original.id, original.modified, text, binder::validate)
+                    if (mode != null) storage.setMode(original.id, mode)
+                }
+                reload()
+                saved = true
+                message("配置已保存")
+            } catch (e: CancellationException) { throw e }
+            catch (_: Exception) { message("保存失败，请检查 JSON、引用及内核兼容性") }
+            finally {
+                loading = false
+                done(saved)
+            }
+        }
+    }
 
     suspend fun preview(id: String) = withContext(Dispatchers.IO) { storage.groups(id) }
     fun rename(p: Profile) {
@@ -333,7 +447,22 @@ class MainActivity : ComponentActivity() {
         if (running || state.busy) { message("请先断开 VPN"); return }
         picker.launch(arrayOf("application/json", "text/*", "application/octet-stream", "*/*"))
     }
-    private fun importFile(uri: Uri) {
+    fun download(source: String, name: String): Boolean {
+        val url = runCatching { java.net.URI(source).toURL() }.getOrNull()
+        if (url == null || url.protocol != "https" || url.host.isBlank() || url.userInfo != null) {
+            message("请提供有效的 HTTPS 地址")
+            return false
+        }
+        if (locked || running) {
+            message("请先断开 VPN 或等待当前操作完成")
+            return false
+        }
+        importDocument { storage.download(url, name, it::validate) }
+        return true
+    }
+
+    private fun importFile(uri: Uri) = importDocument { storage.importProfile(uri, it::validate) }
+    private fun importDocument(load: (ICore) -> String) {
         if (loading || running) return
         loading = true
         lifecycleScope.launch {
@@ -341,7 +470,7 @@ class MainActivity : ComponentActivity() {
                 withTimeout(8000) { while (endpoint == null || !ready) delay(60) }
                 val binder = checkNotNull(endpoint)
                 check(!state.running && !state.busy)
-                withContext(Dispatchers.IO) { storage.importProfile(uri, binder::validate) }
+                withContext(Dispatchers.IO) { load(binder) }
                 reload()
                 open(Page.HOME)
                 message("已导入配置")

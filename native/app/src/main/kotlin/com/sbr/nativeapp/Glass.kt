@@ -27,7 +27,7 @@ data class Palette(val dark: Boolean, val glass: Glass, val primary: Color, val 
     val mint = if (dark) Color(0xff63e3c7) else Color(0xff008a7a)
     val sky = if (dark && black) Color.Black else if (dark) lerp(Color(0xff0d192d),primary,.07f) else if (primary == accents.first()) Color(0xffc9e7f1) else lerp(Color.White,primary,.22f)
     val sea = if (dark && black) Color.Black else if (dark) Color(0xff0d272a) else if (primary == accents.first()) Color(0xffd9f1df) else lerp(Color.White,primary,.14f)
-    val card = if (dark) lerp(Color(0xff172838),primary,.065f) else lerp(Color.White, primary, .10f)
+    val card = if (dark) lerp(Color(0xff172838),primary,.065f) else lerp(Color.White, primary, .047f)
     val refracts get() = glass == Glass.LENS && Build.VERSION.SDK_INT >= 33
 }
 val LocalPalette = staticCompositionLocalOf<Palette> { error("Missing palette") }
@@ -48,7 +48,7 @@ val palette: Palette @Composable get() = LocalPalette.current
 
 @Composable fun SurfacePanel(
     modifier: Modifier = Modifier,
-    radius: Dp = 30.dp,
+    radius: Dp = 28.dp,
     action: (() -> Unit)? = null,
     strong: Boolean = false,
     dock: Boolean = false,

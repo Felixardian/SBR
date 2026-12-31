@@ -10,9 +10,13 @@ enum class Tile(val label: String) {
     TRAFFIC("流量统计"), LOG("日志"), MEMORY("内存信息");
 
     companion object {
-        fun restore(raw: String?) = raw?.split(',')?.mapNotNull { name ->
+        private val dashboard = listOf(LINK, MAP, NET, INSIGHTS)
+        fun restore(raw: String?): List<Tile> {
+            val parsed = raw?.split(',')?.mapNotNull { name ->
             entries.find { it.name == name }
-        }?.distinct() ?: entries.toList()
+            }?.distinct().orEmpty()
+            return parsed.ifEmpty { dashboard }
+        }
     }
 }
 enum class Glass(val label: String) { OFF("无"), FROST("标准"), LENS("极致") }
@@ -179,3 +183,18 @@ fun amount(n: Long?): String {
     return "%.1f %s".format(Locale.ROOT, value, listOf("B", "KB", "MB", "GB", "TB")[unit])
 }
 fun uptime(seconds: Long) = max(0, seconds).let { "%02d:%02d:%02d".format(Locale.ROOT, it / 3600, it / 60 % 60, it % 60) }
+
+/** Distances are relative to the viewport centre. Keep the pinch anchor
+ * under the fingers even when the previous transform already had a pan. */
+internal data class MapView(val zoom: Float = 1f, val x: Float = 0f, val y: Float = 0f) {
+    fun transform(width: Int, height: Int, cx: Float, cy: Float, dx: Float, dy: Float, factor: Float): MapView {
+        if (width <= 0 || height <= 0 || !factor.isFinite() || factor <= 0) return this
+        val next = (zoom * factor).coerceIn(1f, 3.5f)
+        if (next == 1f) return MapView()
+        fun axis(size: Int, pan: Float, focus: Float, drag: Float): Float {
+            val limit = size * (next - 1) / 2
+            return (focus + (pan - focus) * (next / zoom) + drag).coerceIn(-limit, limit)
+        }
+        return MapView(next, axis(width, x, cx, dx), axis(height, y, cy, dy))
+    }
+}

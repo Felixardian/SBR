@@ -17,8 +17,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.*
 
-// Mirrors SbrGroupCard / SbrIconRow in prism_editor_kit.dart. Only the
-// outer group draws a surface. Individual rows own their touch feedback.
+// The group owns the surface. Rows own their interaction and semantics.
 internal object Tint {
     val blue = Color(0xff0066cc)
     val purple = Color(0xff8e2fb8)
@@ -30,19 +29,20 @@ internal object Tint {
 
 @Composable internal fun Gap(height: Int) = Spacer(Modifier.height(height.dp))
 @Composable internal fun Section(text: String) {
-    Label(text, 13, palette.dim, modifier = Modifier.padding(start = 4.dp, top = 13.dp, bottom = 12.dp))
+    Box(Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(start = 16.dp, top = 12.dp),
+        Alignment.CenterStart) { Label(text, 14, palette.primary, FontWeight.Medium) }
 }
 @Composable internal fun Hint(text: String) {
     Label(text, 13, palette.dim, modifier = Modifier.padding(start = 4.dp, top = 8.dp), lines = 8)
 }
 
 @Composable internal fun Group(content: @Composable ColumnScope.() -> Unit) {
-    SurfacePanel(radius = 30.dp) {
+    SurfacePanel(radius = 20.dp) {
         Column(Modifier.fillMaxWidth(), content = content)
     }
 }
-@Composable internal fun Rule(inset: Int = 58) {
-    Box(Modifier.padding(start = inset.dp).fillMaxWidth().height(1.15.dp), Alignment.Center) {
+@Composable internal fun Rule(inset: Int = 62) {
+    Box(Modifier.padding(start = inset.dp).fillMaxWidth().height(.5.dp), Alignment.Center) {
         Spacer(Modifier.fillMaxWidth().height(.5.dp).background(palette.dim.copy(.23f)))
     }
 }
@@ -54,19 +54,19 @@ internal fun Modifier.press(action: (() -> Unit)?) =
     blue: Boolean = false, arrow: Boolean = icon != null, click: (() -> Unit)? = null
 ) {
     val p = palette
-    Row(Modifier.fillMaxWidth().press(click).heightIn(min = if (icon == null) 48.dp else 52.dp)
-        .padding(horizontal = 16.dp, vertical = if (icon == null) 12.dp else 11.dp),
+    Row(Modifier.fillMaxWidth().press(click).heightIn(min = 56.dp)
+        .padding(horizontal = 16.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically) {
         if (icon != null) {
-            val bg = if (p.dark) lerp(tint, Color.White, .22f) else tint
-            Box(Modifier.size(30.dp).background(if (p.filled) bg else Color.Transparent, RoundedCornerShape(8.dp)), Alignment.Center) {
-                Mark(icon, if (p.filled) 19 else 23, if (p.filled) Color.White else bg)
+            val bg = if (tint == Tint.green || tint == Tint.teal) p.mint else p.primary
+            Box(Modifier.size(32.dp).background(if (p.filled) bg.copy(.16f) else Color.Transparent, RoundedCornerShape(10.dp)), Alignment.Center) {
+                Mark(icon, 21, bg)
             }
-            Spacer(Modifier.width(12.dp))
+            Spacer(Modifier.width(14.dp))
         }
         Label(title, 16, if (blue) p.primary else p.ink, modifier = Modifier.weight(1f))
         if (value.isNotEmpty()) Label(value, 16, p.dim, modifier = Modifier.widthIn(max = 152.dp), end = true)
-        if (arrow) Label(" ›", 17, p.dim)
+        if (arrow) Mark(Glyph.NEXT, 18, p.dim)
     }
 }
 
@@ -96,20 +96,52 @@ internal fun onAccent(p: Palette) = if (p.primary.luminance() > .18f) Color(0xff
     icon: Glyph, description: String, size: Int = 48, width: Int = size,
     onClick: () -> Unit
 ) {
-    Box(Modifier.size(width.dp, size.dp).clip(CircleShape).background(palette.card)
+    Box(Modifier.size(width.dp, size.dp).clip(CircleShape)
         .clickable(role = Role.Button, onClick = onClick).semantics { contentDescription = description },
         Alignment.Center) {
-        Mark(icon, if (width == 50) 18 else 20, palette.ink)
+        Mark(icon,24,palette.ink)
     }
 }
-@Composable internal fun Header(a: MainActivity, title: String, actions: @Composable RowScope.() -> Unit = {}) {
-    Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 8.dp),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        Pill(Glyph.BACK, "返回", onClick = a::pop)
-        Label(title, 24, weight = FontWeight.Bold, modifier = Modifier.weight(1f))
+@Composable internal fun TitleBar(title: String, back: (() -> Unit)? = null,
+    actions: @Composable RowScope.() -> Unit = {}) {
+    Row(Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(start = if (back == null) 16.dp else 4.dp, end = 4.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        if (back != null) {
+            Pill(Glyph.BACK, "返回", onClick = back)
+            Spacer(Modifier.width(4.dp))
+        }
+        Label(title, 22, weight = FontWeight.Medium, modifier = Modifier.weight(1f))
         actions()
     }
 }
+@Composable internal fun Header(a: MainActivity, title: String, actions: @Composable RowScope.() -> Unit = {}) {
+    TitleBar(title, a::pop, actions)
+}
+
+@Composable internal fun ChoiceSheet(title: String, close: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
+    androidx.compose.ui.window.Dialog(close, properties = androidx.compose.ui.window.DialogProperties(
+        usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+        Box(Modifier.fillMaxSize().clickable(interactionSource = null, indication = null, onClick = close),
+            contentAlignment = Alignment.BottomCenter) {
+            Column(Modifier.widthIn(max = 620.dp).fillMaxWidth().imePadding()
+                .background(palette.card, RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp))
+                .clickable(interactionSource = null, indication = null) {}
+                .navigationBarsPadding().verticalScroll(rememberScrollState()).padding(16.dp)) {
+                Spacer(Modifier.align(Alignment.CenterHorizontally).size(32.dp, 4.dp)
+                    .background(palette.dim.copy(.45f), CircleShape))
+                Label(title, 19, weight = FontWeight.Medium, modifier = Modifier.padding(16.dp))
+                content()
+            }
+        }
+    }
+}
+
+@Composable internal fun Caption(title: String, inset: Int = 0) {
+    Box(Modifier.fillMaxWidth().heightIn(min = 28.dp).padding(start = inset.dp), Alignment.TopStart) {
+        Label(title,14,palette.primary,FontWeight.Medium)
+    }
+}
+
 @Composable internal fun BackRow(a: MainActivity, title: String = "") {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         Row(Modifier.clip(CircleShape).background(palette.card).clickable { a.pop() }
@@ -123,10 +155,10 @@ internal fun onAccent(p: Palette) = if (p.primary.luminance() > .18f) Color(0xff
 
 @Composable internal fun Search(value: String, hint: String, change: (String) -> Unit) {
     val p = palette
-    Row(Modifier.fillMaxWidth().heightIn(min = 44.dp).background(p.card, CircleShape)
+    Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).background(p.card, CircleShape)
         .padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        Mark(Glyph.SEARCH, 20, p.dim)
+        horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+        Mark(Glyph.SEARCH, 24, p.dim)
         BasicTextField(value, change, Modifier.weight(1f).semantics { contentDescription = hint },
             textStyle = TextStyle(color = p.ink, fontSize = 16.sp), cursorBrush = SolidColor(p.primary),
             singleLine = true, decorationBox = { field ->

@@ -4,17 +4,23 @@ import android.os.SystemClock
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
+import androidx.compose.foundation.gestures.*
 import androidx.compose.foundation.shape.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.*
 import androidx.compose.ui.draw.*
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.geometry.isSpecified
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.input.pointer.*
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.*
@@ -54,7 +60,7 @@ import kotlin.math.*
                 }
                 val tab = page.dock
                 if (tab != null) {
-                    Box(Modifier.padding(top = 8.dp, bottom = 16.dp).widthIn(max = 268.dp).fillMaxWidth()) {
+                    Box(Modifier.fillMaxWidth().height(64.5.dp)) {
                         Dock(tab, a::open)
                     }
                 }
@@ -64,22 +70,75 @@ import kotlin.math.*
 }
 
 @Composable private fun Top(a: MainActivity) {
-    Row(Modifier.fillMaxWidth(), verticalAlignment=Alignment.CenterVertically, horizontalArrangement=Arrangement.spacedBy(12.dp)) {
+    var modes by remember { mutableStateOf(false) }
+    Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp).heightIn(min = 44.5.dp),
+        verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.weight(1f)) {
-            SurfacePanel(radius=24.dp, action={ a.open(Page.PROFILES) }) {
-                Row(Modifier.heightIn(min=48.dp).padding(horizontal=14.dp),
-                    verticalAlignment=Alignment.CenterVertically, horizontalArrangement=Arrangement.spacedBy(9.dp)) {
-                    Mark(Glyph.LAYERS,19)
-                    Label(a.profile?.name ?: "尚未选择配置",16,weight=FontWeight.SemiBold, modifier=Modifier.weight(1f))
-                    Mark(Glyph.DOWN,18,palette.dim)
+        Row(Modifier.clip(CircleShape)
+            .clickable(role = Role.Button) { a.open(Page.PROFILES) }
+            .semantics { contentDescription = "切换配置" }
+            .padding(horizontal = 12.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Mark(Glyph.LAYERS, 22, palette.ink)
+            Label(a.profile?.name ?: "选择配置", 22, weight = FontWeight.Medium)
+        }
+        }
+        Row(Modifier.heightIn(min = 36.dp).clip(CircleShape).background(palette.card)
+            .clickable(role = Role.Button) { modes = true }.semantics { contentDescription = "出站模式" }
+            .padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+            Label(modeName(a.chosen), 14, weight = FontWeight.Medium)
+            Spacer(Modifier.width(5.dp))
+            Mark(Glyph.DOWN, 16, palette.ink)
+        }
+    }
+    if (modes) Dialog({ modes = false }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Box(Modifier.fillMaxSize().clickable(interactionSource = null, indication = null) { modes = false }
+            .padding(horizontal = 8.dp).padding(top = 62.dp), contentAlignment = Alignment.TopEnd) {
+            Column(Modifier.widthIn(max = 280.dp).fillMaxWidth().clip(RoundedCornerShape(22.dp))
+                .background(palette.card).clickable(interactionSource = null, indication = null) {}
+                .verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 10.dp)) {
+                val available = a.profile?.info?.modes ?: listOf("Rule")
+                Label("当前配置支持的模式可以直接切换。", 13, palette.dim, lines = 2)
+                Gap(8)
+                (listOf("Rule", "Global", "Direct") + available).distinct().forEach { mode ->
+                    val enabled = mode in available && a.profile != null && !a.locked
+                    Row(Modifier.fillMaxWidth().heightIn(min = if (mode == "Rule") 70.dp else 86.dp)
+                        .clickable(enabled = enabled, role = Role.RadioButton) { modes = false; a.chooseMode(mode) }
+                        .semantics { selected = mode == a.chosen }, verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.width(32.dp), Alignment.CenterStart) {
+                            if (mode == a.chosen) Mark(Glyph.CHECK, 19)
+                            else Spacer(Modifier.size(16.dp).border(1.dp, palette.dim, CircleShape))
+                        }
+                        Column {
+                            Label(modeName(mode), 16, if (enabled) palette.ink else palette.dim)
+                            Label(when {
+                                mode !in available -> "当前配置未定义此模式"
+                                mode == "Rule" -> "按路由规则选择出站"
+                                mode == "Global" -> "按全局规则转发流量"
+                                mode == "Direct" -> "按直连规则转发流量"
+                                else -> "自定义模式"
+                            }, 13, palette.dim, lines = 2)
+                        }
+                    }
+                }
+                Gap(12)
+                Rule(0)
+                TextAction("更改默认模式") {
+                    modes = false
+                    a.open(if (a.profile == null) Page.PROFILES else Page.GENERAL)
                 }
             }
         }
-        Box(Modifier.size(46.dp)) {
-            SurfacePanel(radius=23.dp) { ButtonIcon(Glyph.PEN,"编辑卡片") { a.open(Page.LAYOUT) } }
-        }
     }
 }
+
+private fun modeName(mode: String) = when (mode) {
+    "Rule" -> "规则"
+    "Global" -> "全局"
+    "Direct" -> "直连"
+    else -> mode
+}
+
 @Composable private fun Home(a: MainActivity, scroll: LazyListState) {
     val rows = remember(a.cards) {
         buildList<List<Tile>> {
@@ -92,10 +151,11 @@ import kotlin.math.*
             }
         }
     }
-    LazyColumn(Modifier.fillMaxSize(), state = scroll, verticalArrangement=Arrangement.spacedBy(14.dp),
-        contentPadding=PaddingValues(16.dp,12.dp,16.dp,28.dp)) {
+    LazyColumn(Modifier.fillMaxSize(), state = scroll, verticalArrangement=Arrangement.spacedBy(12.dp),
+        contentPadding=PaddingValues(top=4.dp, bottom=28.dp)) {
         item("header") { Top(a) }
         items(rows, key={ it.first().name }) { row ->
+            Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
             when(row.first()) {
                 Tile.LINK -> LinkCard(a)
                 Tile.MAP -> MapCard(a)
@@ -115,6 +175,7 @@ import kotlin.math.*
                         }
                     }
                 }
+            }
             }
         }
         if (rows.isEmpty()) item { Setting("添加卡片",icon=Glyph.PLUS) { a.open(Page.LAYOUT) } }
@@ -139,11 +200,10 @@ import kotlin.math.*
             lerp(Color(0xff07449e),p.primary,.12f).copy(.66f), Color(0xff005560).copy(.72f)))
             else if (active) Brush.linearGradient(listOf(
             lerp(Color(0xff1964db),p.primary,.24f).copy(.96f),Color(0xff007e80).copy(.92f)))
-            else Brush.linearGradient(listOf(p.primary.copy(.04f),p.primary.copy(.17f)))
-        Column(Modifier.fillMaxWidth().heightIn(min=132.dp).background(overlay).padding(horizontal=22.dp,vertical=16.dp),
-            verticalArrangement=Arrangement.Top, horizontalAlignment=if (active) Alignment.End else Alignment.Start) {
-            Label(status,30,ink,FontWeight.Bold)
-            Spacer(Modifier.height(4.dp))
+            else Brush.linearGradient(listOf(p.primary.copy(.055f),p.mint.copy(.065f)))
+        Column(Modifier.fillMaxWidth().heightIn(min=132.dp).background(overlay).padding(16.dp),
+            verticalArrangement=Arrangement.Center, horizontalAlignment=if (active) Alignment.End else Alignment.Start) {
+            Label(status,24,ink,FontWeight.SemiBold)
             if (active) {
                 Label(uptime((SystemClock.elapsedRealtime()-d.since)/1000),19,ink,FontWeight.Medium)
                 Spacer(Modifier.height(3.dp))
@@ -181,7 +241,8 @@ import kotlin.math.*
     val exit = a.state.exit
     val night = palette.dark
     val resources = LocalContext.current.assets
-    SurfacePanel(Modifier.semantics { role = Role.Button; contentDescription = "打开代理页" }, action = a::openProxy) {
+    var view by remember(exit.lat, exit.lon) { mutableStateOf(MapView()) }
+    SurfacePanel {
         var size by remember { mutableStateOf(IntSize.Zero) }
         val key = remember(size,exit.lat,exit.lon,night) { Earth.Key(size.width,size.height,exit.lat,exit.lon,night) }
         val image by produceState<ImageBitmap?>(null,key) {
@@ -189,33 +250,91 @@ import kotlin.math.*
             if (size.width > 0 && size.height > 0)
                 value = withContext(Dispatchers.Default) { runCatching { Earth.image(resources,key).asImageBitmap() }.getOrNull() }
         }
-        Box(Modifier.fillMaxWidth().height(166.dp).onSizeChanged { size=it }) {
-            image?.let { Image(it,"离线地图",Modifier.matchParentSize(),contentScale=ContentScale.FillBounds,alpha=.87f) }
+        fun zoomBy(factor: Float) {
+            view = view.transform(size.width, size.height, 0f, 0f, 0f, 0f, factor)
+        }
+        Box(Modifier.fillMaxWidth().height(124.5.dp).onSizeChanged { size=it }
+            .clip(RoundedCornerShape(28.dp))
+            .semantics {
+                role = Role.Button
+                onClick("打开代理") { a.openProxy(); true }
+                contentDescription = "打开代理页，可双指缩放地图"
+                stateDescription = "地图缩放 ${(view.zoom * 100).roundToInt()}%"
+                customActions = listOf(
+                    CustomAccessibilityAction("放大地图") { zoomBy(1.5f); true },
+                    CustomAccessibilityAction("缩小地图") { zoomBy(1f / 1.5f); true },
+                    CustomAccessibilityAction("重置地图") { view = MapView(); true }
+                )
+            }
+            .pointerInput(size) {
+                awaitEachGesture {
+                    awaitFirstDown(requireUnconsumed = false)
+                    var transforming = false
+                    do {
+                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                        val count = event.changes.count { it.pressed }
+                        val pan = event.calculatePan()
+                        if (count >= 2 || (view.zoom > 1f && pan != Offset.Zero)) transforming = true
+                        if (transforming) {
+                            val center = event.calculateCentroid(useCurrent = false)
+                            if (center.isSpecified) {
+                                view = view.transform(size.width, size.height, center.x - size.width / 2f,
+                                    center.y - size.height / 2f, pan.x, pan.y, event.calculateZoom())
+                            }
+                            event.changes.forEach { it.consume() }
+                        }
+                    } while (count > 0)
+                }
+            }.clickable(onClickLabel = "打开代理") { a.openProxy() }) {
+            Box(Modifier.matchParentSize().graphicsLayer {
+                scaleX = view.zoom
+                scaleY = view.zoom
+                translationX = view.x
+                translationY = view.y
+            }) {
+                image?.let { Image(it,"离线地图",Modifier.matchParentSize(),
+                    contentScale=ContentScale.FillBounds,alpha=if (a.running || view.zoom > 1) .90f else .42f) }
+                if (image != null && exit.lat != null && exit.lon != null) {
+                    val c = palette.primary
+                    Canvas(Modifier.align(Alignment.Center).size(30.dp)) {
+                        val dot = 5.dp.toPx() / view.zoom
+                        drawCircle(c.copy(.22f), 3 * dot)
+                        drawCircle(Color.White, 1.5f * dot)
+                        drawCircle(c, dot)
+                    }
+                }
+            }
             val card = palette.card
-            Spacer(Modifier.matchParentSize().background(Brush.verticalGradient(listOf(Color.Transparent,card.copy(.12f),card.copy(.92f)))))
-            if (image != null && exit.lat != null && exit.lon != null) {
-                val c = palette.primary
-                Canvas(Modifier.align(Alignment.Center).size(34.dp)) {
-                    drawCircle(c.copy(.19f)); drawCircle(Color.White,9.dp.toPx()); drawCircle(c,6.dp.toPx())
-                }
+            Spacer(Modifier.matchParentSize().background(Brush.verticalGradient(listOf(
+                card.copy(.1f),Color.Transparent,card.copy(.82f)))))
+            Badge(Glyph.GLOBE, Modifier.align(Alignment.TopStart).padding(16.dp))
+            Column(Modifier.align(Alignment.TopEnd).padding(16.dp).fillMaxWidth(.7f),
+                horizontalAlignment=Alignment.End) {
+                Label(if (a.running) exit.country.ifEmpty { if (exit.pending) "定位中…" else "位置未知" }
+                    else a.profile?.name ?: "未选择配置", 23, weight=FontWeight.SemiBold)
+                Label(if (a.running) exit.org.ifEmpty { "未知服务商" }
+                    else "${a.profile?.info?.nodes ?: 0} 个节点", 14)
             }
-            Row(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal=20.dp,vertical=16.dp),
-                verticalAlignment=Alignment.Bottom, horizontalArrangement=Arrangement.spacedBy(10.dp)) {
-                Column {
-                    Label("代理",19,weight=FontWeight.Bold)
-                    Label("总计 " + (a.profile?.info?.nodes ?: "—"),14)
-                }
-                if (a.running) Column(Modifier.weight(1f),horizontalAlignment=Alignment.End) {
-                    Label(exit.country.ifEmpty { if (exit.pending) "定位中…" else "位置未知" },18,weight=FontWeight.SemiBold)
-                    if (exit.org.isNotEmpty() || exit.country.isNotEmpty()) Label(exit.org.ifEmpty { "未知服务商" },13)
-                }
-            }
+            Label("代理", 17, weight=FontWeight.Medium,
+                modifier=Modifier.align(Alignment.BottomStart).padding(start=16.dp, bottom=32.dp))
+        }
+        // This is a sibling, so neither the map click nor its pan recognizer
+        // can intercept reset. Accessibility also sees two independent actions.
+        if (view.zoom > 1f) Box(Modifier.align(Alignment.BottomEnd).padding(6.dp)) {
+            ButtonIcon(Glyph.REFRESH, "复位地图") { view = MapView() }
         }
     }
 }
+
+@Composable internal fun Badge(icon: Glyph, modifier: Modifier = Modifier, tint: Color = palette.primary) {
+    Box(modifier.size(34.dp).background(tint.copy(.16f), RoundedCornerShape(11.dp)), Alignment.Center) {
+        Mark(icon, 21, tint)
+    }
+}
+
 @Composable fun Modes(a: MainActivity) {
     SurfacePanel {
-        Column(Modifier.padding(horizontal=20.dp,vertical=18.dp)) {
+        Column(Modifier.heightIn(min = 121.dp).padding(horizontal=20.dp,vertical=18.dp)) {
             Heading(Glyph.ROUTE,"出站")
             Spacer(Modifier.height(4.dp))
             val modes = a.profile?.info?.modes ?: listOf("Rule")
@@ -240,43 +359,39 @@ import kotlin.math.*
     }
 }
 @Composable fun NetworkCard(a: MainActivity) {
-    val state=a.state
-    val rate=state.meter.current
+    val state = a.state
+    val rate = state.meter.current
     SurfacePanel(action={ a.open(Page.NETWORK) }) {
-        Column(Modifier.padding(horizontal=20.dp,vertical=18.dp)) {
-            Row(verticalAlignment=Alignment.CenterVertically) {
-                Heading(Glyph.NET,"网络",Modifier.weight(1f))
-                Label(if (state.running) state.network.ifBlank { "已连接" } else "未连接",13,palette.dim)
+        Box(Modifier.fillMaxWidth().heightIn(min=120.5.dp).padding(16.dp)) {
+            Badge(Glyph.NET, tint = palette.mint)
+            Column(Modifier.align(Alignment.TopEnd), horizontalAlignment=Alignment.End) {
+                fun speed(n: Long?) = if (n == null) "0.0 KB/s" else amount(n) + "/s"
+                Label("↓  " + speed(rate?.down), 17, weight=FontWeight.Medium)
+                Label("↑  " + speed(rate?.up), 17, weight=FontWeight.Medium)
             }
-            Spacer(Modifier.height(14.dp))
-            Row {
-                val total=state.meter.last?.let { it.up+it.down }
-                listOf("上行" to rate?.up,"下行" to rate?.down,"总流量" to total).forEachIndexed { i,(title,n) ->
-                    Column(Modifier.weight(1f), horizontalAlignment=Alignment.End) {
-                        Label(title,13,palette.dim)
-                        Spacer(Modifier.height(4.dp))
-                        Label(amount(n)+if(i<2 && n!=null) "/s" else "",16,weight=FontWeight.SemiBold)
-                    }
-                }
-            }
+            Label("网络",17,weight=FontWeight.Medium,modifier=Modifier.align(Alignment.BottomStart).padding(bottom=16.dp))
+            if (state.running) Label(state.network,12,palette.dim,modifier=Modifier.align(Alignment.BottomStart))
         }
     }
 }
+
 @Composable private fun Insights(a: MainActivity) {
-    val state=a.state
-    val info=a.profile?.info
-    Row(horizontalArrangement=Arrangement.spacedBy(14.dp)) {
+    val state = a.state
+    val info = a.profile?.info
+    Row(horizontalArrangement=Arrangement.spacedBy(12.dp)) {
         for (dns in listOf(false,true)) {
             SurfacePanel(Modifier.weight(1f), action={a.open(if(dns) Page.DNS else Page.RULES)}) {
-                Column(Modifier.fillMaxWidth().padding(16.dp).heightIn(min=80.dp),horizontalAlignment=Alignment.End) {
-                    Heading(if(dns) Glyph.DNS else Glyph.LIST,if(dns) "DNS" else "规则",Modifier.align(Alignment.Start))
-                    Spacer(Modifier.height(10.dp))
-                    Label(if (!dns) info?.rules?.toString() ?: "—" else when {
-                        state.dnsMs<0 -> "—"; state.dnsMs==0L -> "<1 ms"; else -> state.dnsMs.toString()+" ms"
-                    },18,weight=FontWeight.Bold)
-                    Label(if (!dns) "集合 " + (info?.sets ?: "—") else if(state.dnsCache<0) "等待查询"
-                        else (if(state.dnsFailed) "异常" else if(state.dnsMs<0) "待查询" else "正常")+" · 总计 "+state.dnsCache,
-                        12,palette.dim)
+                Box(Modifier.fillMaxWidth().heightIn(min=118.dp).padding(16.dp)) {
+                    Badge(if (dns) Glyph.DNS else Glyph.LIST, tint = if (dns) palette.mint else palette.primary)
+                    Label(if (dns) "DNS" else "规则", 17, weight=FontWeight.Medium,
+                        modifier=Modifier.align(Alignment.BottomStart).padding(bottom=16.dp))
+                    val note = if (!dns) "${info?.sets ?: 0} 个规则集" else when {
+                        state.dnsFailed -> "查询异常"
+                        state.dnsMs < 0 -> ""
+                        state.dnsMs == 0L -> "<1 ms"
+                        else -> "${state.dnsMs} ms"
+                    }
+                    if (note.isNotBlank()) Label(note,12,palette.dim,modifier=Modifier.align(Alignment.BottomStart))
                 }
             }
         }

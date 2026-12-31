@@ -1,7 +1,6 @@
 package com.sbr.nativeapp
 
 import android.content.*
-import android.os.PowerManager
 import android.provider.Settings
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
@@ -16,30 +15,44 @@ import androidx.compose.ui.unit.dp
 
 private val seedNames = listOf("蓝薄荷", "iOS 蓝", "紫", "绿", "橙", "红", "青")
 
-@Composable internal fun Tools(a: MainActivity) {
-    ScrollBody {
-        Label("工具", 34, weight = FontWeight.Bold)
-        Section("工具")
-        Group {
-            FormRow("Tailscale", icon = Glyph.LIST, tint = Tint.purple) { a.open(Page.TAILSCALE) }
-            Rule()
-            FormRow("WARP", icon = Glyph.PIN, tint = Tint.teal) { a.open(Page.WARP) }
-            Rule()
-            FormRow("诊断", icon = Glyph.INFO, tint = Tint.orange) { a.open(Page.DIAGNOSTICS) }
-            Rule()
-            FormRow("远程控制", icon = Glyph.MONITOR) { a.open(Page.REMOTE) }
-            Rule()
-            FormRow("备份与恢复", icon = Glyph.CLOUD, tint = Tint.green) { a.open(Page.BACKUP) }
+private typealias Link = Pair<Page, Glyph>
+
+@Composable private fun IndexGroup(a: MainActivity, name: String, vararg links: Link) {
+    Section(name)
+    Group {
+        links.forEachIndexed { index, (page, glyph) ->
+            if (index > 0) Rule()
+            FormRow(page.title, icon = glyph, tint = if (index % 2 == 0) Tint.blue else Tint.teal) { a.open(page) }
         }
-        Section("通用")
-        Group {
-            FormRow("主题", seedNames.getOrElse(a.appearance.accent) { seedNames.first() }, Glyph.PAINT, Tint.purple) {
-                a.open(Page.THEME)
-            }
-            Rule()
-            FormRow("设置", icon = Glyph.GEAR, tint = Tint.grey) { a.open(Page.SETTINGS) }
-            Rule()
-            FormRow("关于", "native.4", Glyph.INFO) { a.open(Page.ABOUT) }
+    }
+}
+
+@Composable internal fun Tools(a: MainActivity) {
+    Column {
+        TitleBar("工具")
+        ScrollBody(top = 8, bottom = 24) {
+            IndexGroup(a, "诊断", Page.DIAGNOSTICS to Glyph.ACTIVITY, Page.TRACE to Glyph.ROUTE,
+                Page.TABLE to Glyph.LIST, Page.SPEED to Glyph.NET, Page.IPERF to Glyph.TRAFFIC)
+            IndexGroup(a, "实用工具", Page.TRAFFIC to Glyph.TRAFFIC, Page.TERMINAL to Glyph.TERMINAL,
+                Page.HTTP to Glyph.GLOBE, Page.DNS_TOOL to Glyph.DNS, Page.REMOTE to Glyph.MONITOR, Page.GEOSITE to Glyph.PIN)
+            IndexGroup(a, "扩展", Page.TAILSCALE to Glyph.LAYERS, Page.WARP to Glyph.SHIELD, Page.BACKUP to Glyph.CLOUD)
+            IndexGroup(a, "资源", Page.RESOURCES to Glyph.DOWNLOAD)
+            IndexGroup(a, "信息", Page.LOGS to Glyph.DOC, Page.SYSTEM to Glyph.CHIP)
+        }
+    }
+}
+
+@Composable internal fun SettingsIndex(a: MainActivity) {
+    Column {
+        TitleBar("设置")
+        ScrollBody(top = 8, bottom = 6) {
+            IndexGroup(a, "隧道", Page.PER_APP to Glyph.APPS, Page.OVERRIDE to Glyph.LAYERS,
+                Page.TUNNEL to Glyph.SHIELD, Page.BACKGROUND to Glyph.POWER)
+            IndexGroup(a, "网络", Page.NETWORK_SETTINGS to Glyph.GLOBE)
+            IndexGroup(a, "资源", Page.PROFILES to Glyph.DOC, Page.UPDATES to Glyph.REFRESH, Page.BACKUP to Glyph.CLOUD)
+            IndexGroup(a, "外部", Page.NOTIFICATIONS to Glyph.BELL, Page.ACCESS to Glyph.MONITOR)
+            IndexGroup(a, "外观", Page.CUSTOM to Glyph.PAINT, Page.THEME to Glyph.PAINT, Page.LANGUAGE to Glyph.GLOBE)
+            IndexGroup(a, "更多", Page.MORE to Glyph.GEAR, Page.LAYOUT to Glyph.APPS, Page.ABOUT to Glyph.INFO)
         }
     }
 }
@@ -69,7 +82,7 @@ private val seedNames = listOf("蓝薄荷", "iOS 蓝", "紫", "绿", "橙", "红
 
 @Composable internal fun ToolDetail(a: MainActivity, page: Page) {
     val profile = a.profile
-    if (profile == null && page in listOf(Page.BACKUP, Page.WARP, Page.TAILSCALE)) {
+    if (profile == null && page in listOf(Page.WARP, Page.TAILSCALE)) {
         ScrollBody(top = 20, sides = 20) {
             BackRow(a)
             Gap(12)
@@ -80,12 +93,12 @@ private val seedNames = listOf("蓝薄荷", "iOS 蓝", "紫", "绿", "橙", "红
     var revision by remember { mutableIntStateOf(0) }
     Column {
         Header(a, page.title) { Pill(Glyph.REFRESH, "刷新") { revision++ } }
-        ScrollBody(top = if (page == Page.SETTINGS) 4 else 13) {
+        ScrollBody(top = 13) {
             when (page) {
                 Page.ABOUT -> {
                     Section("RsBox")
                     Group {
-                        FormRow("应用版本", "native.4")
+                        FormRow("应用版本", "native.5")
                         Rule(16)
                         Description("内核", "netlab-core · 1326c50")
                         Rule(16)
@@ -99,80 +112,6 @@ private val seedNames = listOf("蓝薄荷", "iOS 蓝", "紫", "绿", "橙", "红
                     Hint("地图数据 Natural Earth · 离线定位 DB-IP Lite（2026-12），CC BY 4.0。")
                     Hint("https://db-ip.com/ · https://creativecommons.org/licenses/by/4.0/")
                     Hint("仅在 VPN 运行后通过当前路由向 ipify 查询公网 IP。")
-                }
-                Page.SETTINGS -> {
-                    val exempt = remember(revision) {
-                        a.getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(a.packageName)
-                    }
-                    Group { Description("服务模式", "VPN（运行时使用 TUN 入站）") }
-                    Gap(16)
-                    Group {
-                        Description("忽略电池优化", if (exempt) "已豁免，息屏保活正常。"
-                            else "未豁免，息屏可能被系统停止。点按前往系统设置允许。三星另需电池设为不受限制、关闭深度睡眠。",
-                            if (exempt) "已豁免" else "未豁免") {
-                            runCatching { a.startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) }
-                                .onFailure { a.message("无法打开电池设置") }
-                        }
-                    }
-                    Gap(16)
-                    Group {
-                        Description("动态通知", "控制前台服务通知的动态信息。", "暂未接入")
-                        Rule(16)
-                        Description("系统代理", "系统代理开关，修改后重启服务生效。", "暂未接入")
-                        Rule(16)
-                        Description("允许绕过 VPN", "允许应用通过 Android VPN bypass 机制绕过隧道。", "暂未接入")
-                    }
-                }
-                Page.DIAGNOSTICS -> {
-                    Section("STUN / NAT")
-                    Group {
-                        ReadOnlyField("STUN 服务器")
-                        Rule(16)
-                        ReadOnlyField("指定出站（留空为自动）")
-                        listOf("外部地址", "延迟", "NAT 映射", "NAT 过滤").forEach { key ->
-                            Rule(16)
-                            FormRow(key, "—")
-                        }
-                        Rule(16)
-                        FormRow("开始 STUN 测试", "暂未接入")
-                    }
-                    Section("路由匹配 / DNS 查询")
-                    Group {
-                        FormRow("目标（域名或 IP）")
-                        Rule(16)
-                        FormRow("路由匹配", "只读", arrow = true) { a.open(Page.RULES) }
-                        Rule(16)
-                        FormRow("DNS 查询", "只读", arrow = true) { a.open(Page.DNS) }
-                    }
-                }
-                Page.REMOTE -> {
-                    Group { Label("远程连接尚未实装。当前原生版不保存服务器地址和密钥，也不会连接远程服务器。", 14, palette.dim,
-                        modifier = Modifier.padding(16.dp), lines = 4) }
-                    Section("服务器")
-                    Group { FormRow("暂无远程服务器") }
-                    Section("添加服务器")
-                    Group {
-                        ReadOnlyField("名称")
-                        Rule(16)
-                        ReadOnlyField("地址（host:port 或 HTTP(S) URL）")
-                        Rule(16)
-                        ReadOnlyField("密钥（编辑时留空表示不修改）")
-                        Rule(16)
-                        FormRow("清除已保存的密钥", "不可用")
-                        Rule(16)
-                        FormRow("保存服务器", "暂未接入")
-                    }
-                }
-                Page.BACKUP -> {
-                    Section("当前配置")
-                    Group {
-                        Description(profile?.name.orEmpty(), "本地配置")
-                        Rule(16)
-                        Description("导出当前配置 JSON", "通过 Android 文件选择器选择保存位置", "暂未接入")
-                        Rule(16)
-                        Description("从文件恢复为新配置", "不会覆盖现有配置", action = a::browse)
-                    }
-                    Hint("导出的配置可能包含节点凭据，请妥善保管。恢复操作不会覆盖当前配置。")
                 }
                 Page.WARP -> {
                     Section("注册 WARP 节点")
@@ -208,7 +147,7 @@ private val seedNames = listOf("蓝薄荷", "iOS 蓝", "紫", "绿", "橙", "红
     val look = a.appearance
     val p = palette
     Column {
-        Header(a, "主题")
+        Header(a, "个性化")
         ScrollBody(top = 8, bottom = 32) {
             Row(Modifier.padding(start = 10.dp), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(22.dp)) {
@@ -218,7 +157,7 @@ private val seedNames = listOf("蓝薄荷", "iOS 蓝", "紫", "绿", "橙", "红
                     Gap(12)
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         Chip("鲜明")
-                        Chip("悬浮")
+                        Chip("固定")
                     }
                     Gap(7)
                     Chip("跟随系统")
@@ -295,7 +234,7 @@ private val seedNames = listOf("蓝薄荷", "iOS 蓝", "紫", "绿", "橙", "红
             Group {
                 FormRow("配色风格", "鲜明")
                 Rule(16)
-                FormRow("底栏", "悬浮")
+                FormRow("底栏", "固定")
                 Rule(16)
                 FormRow("选项卡动画", "滑动")
                 Rule(16)

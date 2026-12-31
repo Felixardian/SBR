@@ -49,10 +49,32 @@ class CoreBinderService : Service() {
             return o.toString()
         }
         override fun validate(id: String): String = try {
-            Native.nativeCheckConfig(Storage(applicationContext).runtime(id, null))
+            Native.nativeCheckConfig(Storage(applicationContext).validateRuntime(id))
             ""
         } catch (_: Throwable) { "内核校验失败" }
         override fun setMode(mode: String) { Bus.worker.execute { Bus.tunnel?.changeMode(mode) } }
+        override fun traffic(offset: Int): Long {
+            if (offset !in 0..1) return 0
+            val now = LocalDate.now()
+            val key = java.time.YearMonth.from(now).minusMonths(offset.toLong()).toString() + "-"
+            val logs = ledger().all
+            val previous = logs.entries.filter { it.key.startsWith(key) && it.key != now.toString() }
+                .sumOf { it.value as? Long ?: 0L }
+            if (offset != 0) return previous
+            return previous + JSONObject(Bus.packet).optLong("today", logs[now.toString()] as? Long ?: 0L)
+        }
+        override fun rows(kind: String): String {
+            val owner = Bus.tunnel ?: return "[]"
+            return runCatching {
+                Bus.worker.submit<String> { owner.rows(kind) }.get(3, TimeUnit.SECONDS)
+            }.getOrDefault("[]")
+        }
+        override fun operate(action: String, group: String, member: String): Boolean {
+            val owner = Bus.tunnel ?: return false
+            return runCatching {
+                Bus.worker.submit<Boolean> { owner.operate(action, group, member) }.get(5, TimeUnit.SECONDS)
+            }.getOrDefault(false)
+        }
         override fun disconnect() { Bus.tunnel?.requestStop() }
     }
     override fun onBind(intent: Intent) = endpoint
@@ -203,6 +225,42 @@ class TunnelService : VpnService(), PlatformCallbacks {
                 }
             }
         }
+    }
+
+    fun rows(kind: String): String {
+        if (Bus.tunnel !== this || closing || phase != Phase.RUNNING || handle == 0L) return "[]"
+        // Bound both field sizes and row count before crossing the Binder boundary.
+        val input = when (kind) {
+            "network" -> JSONArray(Native.nativeConnections(handle))
+            "group" -> JSONArray(Native.nativeGroups(handle))
+            else -> return "[]"
+        }
+        val result = JSONArray()
+        for (i in 0 until minOf(input.length(), 100)) {
+            val item = input.optJSONObject(i) ?: continue
+            fun field(key: String) = (item.opt(key) as? String).orEmpty().take(128)
+            val row = if (kind == "group") JSONArray().put(field("tag")).put(field("selected"))
+                else JSONArray().put(field("host")).put(field("outbound")).put(field("network"))
+                    .put(item.optLong("upload")).put(item.optLong("download"))
+            result.put(row)
+        }
+        return result.toString()
+    }
+
+    // Run only on Bus.worker. Never enqueue a command against a replacement tunnel.
+    fun operate(action: String, group: String, member: String): Boolean {
+        if (Bus.tunnel !== this || closing || phase != Phase.RUNNING || handle == 0L) return false
+        when (action) {
+            "select" -> Native.nativeSelectOutbound(handle, group, member)
+            "flush" -> {
+                Native.nativeUiClearDnsCache(handle)
+                lastDetail = -10000L
+            }
+            "close" -> Native.nativeCloseConnections(handle)
+            "refresh" -> Native.nativeRefreshProvider(handle, group)
+            else -> return false
+        }
+        return true
     }
 
     fun changeMode(mode: String) {

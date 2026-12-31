@@ -5,12 +5,15 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class DetailTest {
-    @Test fun homeAndProfilesShareADockSlot() {
-        assertEquals(Page.HOME, Page.PROFILES.dock)
+    @Test fun onlyPrimaryPagesOwnADockSlot() {
+        assertEquals(Page.HOME, Page.HOME.dock)
+        assertNull(Page.PROFILES.dock)
         assertEquals(Page.PROXY, Page.PROXY.dock)
-        assertEquals(Page.TOOLS, Page.NETWORK.dock)
-        assertEquals(Page.TOOLS, Page.LOGS.dock)
-        assertEquals(Page.TOOLS, Page.EDITOR.dock)
+        assertEquals(Page.TOOLS, Page.TOOLS.dock)
+        assertEquals(Page.SETTINGS, Page.SETTINGS.dock)
+        assertNull(Page.NETWORK.dock)
+        assertNull(Page.LOGS.dock)
+        assertNull(Page.EDITOR.dock)
     }
 
     @Test fun fullScreenPagesHaveNoDock() {
