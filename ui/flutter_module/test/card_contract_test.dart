@@ -11,7 +11,7 @@ void main() {
       final host = RuntimeFixture();
       await host.mount(tester);
       expect(SbrTokens.radiusCard, 30);
-      for (final name in ['状态', '流量统计', '日志', '内存信息']) {
+      for (final name in ['未连接', '流量统计', '日志', '内存信息']) {
         final text = find.text(name).first;
         final card = find
             .ancestor(of: text, matching: find.byType(prism.Card))
@@ -23,13 +23,13 @@ void main() {
         expect(SbrCardTokens.shadows.every((s) => s.color.a < 0.10), isTrue);
         expect(
           surface.padding,
-          const EdgeInsets.symmetric(horizontal: 20, vertical: 18),
+          name == '未连接' ? EdgeInsets.zero : const EdgeInsets.symmetric(horizontal: 20, vertical: 18),
         );
         final nested = find.descendant(
           of: card,
           matching: find.byType(RepaintBoundary),
         );
-        expect(nested, name == '状态' ? findsOneWidget : findsNothing);
+        expect(nested, name == '未连接' ? findsOneWidget : findsNothing);
         final style = DefaultTextStyle.of(tester.element(text)).style;
         expect(style.fontFeatures?.any((f) => f.feature == 'tnum'), isTrue);
       }

@@ -492,6 +492,9 @@ object SingBoxNative {
             serviceParams(handle).put("request", requestJson),
         )
 
+    fun nativeUiDnsCache(handle: Long, offset: Int, limit: Int): String =
+        callString("ui.dnsCache", serviceParams(handle).put("offset", offset).put("limit", limit))
+
     /** Clear the kernel DNS cache of the running service. */
     fun nativeUiClearDnsCache(handle: Long) =
         callVoid("ui.clearDnsCache", serviceParams(handle))

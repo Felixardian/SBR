@@ -4,11 +4,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:sbr_flutter_ui/bridge/sbr_bridge.dart';
 import 'package:sbr_flutter_ui/main.dart';
 
-// .34 device regression: service running but proxy page had no groups,
-// uptime/network showed host-missing placeholders, and the outbound
-// row still said 轻点右上角开关连接.
 void main() {
-  testWidgets('Running home: groups, uptime, network, outbound row', (
+  testWidgets('Running home: uptime, network, proxy tab', (
     tester,
   ) async {
     tester.view.physicalSize = const Size(390, 844);
@@ -81,8 +78,8 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 1));
 
-    expect(find.text('运行中'), findsWidgets);
-    expect(find.text('国外代理 → 节点A'), findsOneWidget);
+    expect(find.text('已连接'), findsOneWidget);
+    expect(find.text('国外代理 → 节点A'), findsNothing);
     expect(find.text('轻点右上角开关连接'), findsNothing);
     expect(find.text('—（宿主未提供）'), findsNothing);
     // 65s uptime renders as 01:05 (allow the tick to advance it).
@@ -92,7 +89,7 @@ void main() {
       ),
       findsOneWidget,
     );
-    expect(find.text('Wi-Fi · 运行中'), findsOneWidget);
+    expect(find.text('Wi-Fi'), findsOneWidget);
 
     await tester.tap(find.text('代理').last);
     await tester.pump();

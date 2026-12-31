@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter/services.dart';
 
 const int sbrBridgeSchemaVersion = 1;
@@ -523,6 +525,8 @@ class SbrExitInfo {
     required this.flagEmoji,
     required this.typeLabel,
     required this.qualityLabel,
+    this.latitude,
+    this.longitude,
   });
 
   final String ip;
@@ -532,6 +536,7 @@ class SbrExitInfo {
   final String flagEmoji;
   final String typeLabel;
   final String qualityLabel;
+  final double? latitude, longitude;
 
   factory SbrExitInfo.fromWire(Object? value) {
     final map = _wireMap(value, 'exit info');
@@ -543,6 +548,8 @@ class SbrExitInfo {
       flagEmoji: _string(map['flagEmoji'], 'exit.flagEmoji'),
       typeLabel: _string(map['typeLabel'], 'exit.typeLabel'),
       qualityLabel: _string(map['qualityLabel'], 'exit.qualityLabel'),
+      latitude: (map['latitude'] as num?)?.toDouble(),
+      longitude: (map['longitude'] as num?)?.toDouble(),
     );
   }
 }
@@ -1068,6 +1075,21 @@ class SbrBridgeClient {
 
   /// Dual exit IPs by actual routing rules (domestic/foreign). Only
   /// meaningful while the service is running.
+  Future<WireMap> dashboardLayout() async => _wireMap(
+    await _methods.invokeMethod<Object?>('dashboard.layout'), 'dashboard layout');
+
+  Future<void> saveDashboard(List<String> ids) =>
+      _methods.invokeMethod<void>('dashboard.saveLayout', {'cards': ids.join(',')});
+
+  Future<String?> installGeo() => _methods.invokeMethod<String>('dashboard.installGeo');
+
+  Future<WireMap> dashboardRead(String name, {int offset = 0, int limit = 128}) async {
+    final data = await _methods.invokeMethod<String>('dashboard.$name',
+      {'offset': offset, 'limit': limit});
+    if (data == null) throw const FormatException('Dashboard unavailable');
+    return _wireMap(jsonDecode(data), 'dashboard.$name');
+  }
+
   Future<SbrExitSnapshot> getExitInfo() async {
     final result = await _methods.invokeMapMethod<String, Object?>(
       'dashboard.exitInfo',

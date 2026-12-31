@@ -15,11 +15,6 @@ extension _SbrMorePage on _SbrHomePageState {
     ),
   );
 
-  Widget _hairline(double inset) => Padding(
-    padding: EdgeInsets.only(left: inset),
-    child: const Divider(height: 1),
-  );
-
   /// Grouped form row: label left, value right-aligned, chevron.
   Widget _formRow(
     dynamic colors,

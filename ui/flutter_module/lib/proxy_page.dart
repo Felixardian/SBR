@@ -4,7 +4,6 @@ part of 'main.dart';
 // URL-test busy state lives outside _SbrHomePageState (main.dart is not
 // part of this change); entries are cleared when each probe finishes.
 final Set<String> _urlTestingGroups = <String>{};
-bool _providerTab = false;
 SbrProvidersSnapshot? _providersSnapshot;
 bool _providersLoading = false;
 Object? _providersError;

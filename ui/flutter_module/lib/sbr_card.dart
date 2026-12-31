@@ -30,7 +30,9 @@ class SbrCard extends StatelessWidget {
     required this.child,
     this.onPressed,
     this.isolateContent = true,
+    this.padding = SbrCardTokens.padding,
   });
+  final EdgeInsets padding;
   final bool isolateContent;
   final Widget child;
   final VoidCallback? onPressed;
@@ -47,7 +49,7 @@ class SbrCard extends StatelessWidget {
         onPressed: onPressed,
         radius: SbrCardTokens.radius,
         shape: SbrCardTokens.shape,
-        padding: SbrCardTokens.padding,
+        padding: padding,
         child: isolateContent ? RepaintBoundary(child: content) : content,
       ),
     );
