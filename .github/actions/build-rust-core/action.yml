@@ -35,7 +35,7 @@ runs:
       with:
         repository: Felixardian/netlab-core
         # Pinned kernel commit; bump deliberately, not by branch.
-        ref: 8dc3997462c340b1361ceea827abcc0a29731efd
+        ref: d3af1da524567efdf4b792fd7b628cd71c629e17
         path: rust-core
         token: ${{ inputs.token }}
         persist-credentials: false

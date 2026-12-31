@@ -109,7 +109,7 @@ jobs:
           apk=$(find app/build/outputs/apk -name "*arm64-v8a*.apk" | head -1); test -n "$apk"
           echo "APK: $apk"
           case "$version" in *rusttest*) ;; *) echo "::error::version $version is not a rusttest version; refusing to publish"; exit 1;; esac
-          gh release create "v$version" "$apk" --repo "$GITHUB_REPOSITORY" --title "SBR Rust 测试 $version" --draft --notes "RsBox $version（applicationId com.sbr.box.rusttest，可覆盖 .89，同签名保留配置）。内核 netlab-core @8dc3997。修复代理卡位置未知（定位库资产打包形态）、本地节点导入链接、首页发烫/内存修复；软件改名 RsBox。draft 需登录 GitHub 下载。" || gh release upload "v$version" "$apk" --repo "$GITHUB_REPOSITORY" --clobber
+          gh release create "v$version" "$apk" --repo "$GITHUB_REPOSITORY" --title "RsBox $version" --draft --notes "RsBox $version（applicationId com.sbr.box.rusttest，可覆盖 .90，同签名保留配置）。内核 netlab-core @d3af1da。修复内核空载 CPU 忙循环（小窗口 pacing 定时器无限重排，本地五分钟 CPU 78.99→2.40 秒，真机待验）。draft 需登录 GitHub 下载。" || gh release upload "v$version" "$apk" --repo "$GITHUB_REPOSITORY" --clobber
       - name: Remove signing key
         if: always()
         run: rm -f app/release.keystore
