@@ -7,6 +7,8 @@ import org.json.JSONObject
 internal data class EntryRef(val section: Page, val index: Int = -1, val endpoint: Boolean = false)
 internal data class EntryLabel(val ref: EntryRef, val title: String, val subtitle: String, val detail: String)
 
+internal data class Membership(val index: Int, val tag: String, val type: String, val checked: Boolean)
+
 internal object Document {
     private val groups = setOf("selector", "urltest", "loadbalance")
     private fun keys(ref: EntryRef): Pair<String?, String> = when (ref.section) {
@@ -94,6 +96,80 @@ internal object Document {
         }
     }
 
+    // Embedded definitions are separate nodes, not references to the edited tag.
+    private fun references(value: Any?, tag: String): Boolean = tag.isNotBlank() &&
+        (value == tag || value is JSONObject && !value.has("type") && value.opt("tag") == tag)
+
+    fun memberships(root: JSONObject, ref: EntryRef): List<Membership> {
+        val old = if (ref.index < 0) "" else entry(root, ref).optString("tag")
+        val out = root.optJSONArray("outbounds") ?: return emptyList()
+        return buildList {
+            for (index in 0 until out.length()) {
+                val group = out.optJSONObject(index) ?: continue
+                val type = group.optString("type")
+                if (type !in groups) continue
+                val members = group.optJSONArray("outbounds")
+                val selected = (0 until (members?.length() ?: 0)).any { references(members?.opt(it), old) }
+                add(Membership(index, group.display("tag").ifEmpty { "策略组 ${index + 1}" }, type, selected))
+            }
+        }
+    }
+
+    fun saveNode(root: JSONObject, ref: EntryRef, value: JSONObject?, selected: Set<Int>) {
+        require(ref.section == Page.NODES || ref.section == Page.ENDPOINTS)
+        val old = if (ref.index < 0) "" else entry(root, ref).optString("tag")
+        val tag = value?.optString("tag").orEmpty()
+        if (value != null) {
+            require(tag.isNotBlank())
+            if (tag != old) for (key in listOf("outbounds", "endpoints")) {
+                require(root.optJSONArray(key).objects().none { it.opt("tag") == tag })
+            }
+        }
+        val options = memberships(root, ref)
+        require(selected.all { id -> options.any { it.index == id } })
+        fun rename(owner: JSONObject, key: String) {
+            val source = owner.opt(key)
+            if (!references(source, old)) return
+            if (source is JSONObject) source.put("tag", tag) else owner.put(key, tag)
+        }
+        for (option in options) {
+            val group = root.getJSONArray("outbounds").getJSONObject(option.index)
+            val keep = value != null && option.index in selected
+            if (!keep && !option.checked) continue
+            if (keep && option.checked && tag == old) continue
+            val members = group.optJSONArray("outbounds") ?: JSONArray().also {
+                require(!group.has("outbounds"))
+                group.put("outbounds", it)
+            }
+            for (i in members.length() - 1 downTo 0) {
+                val member = members.opt(i)
+                if (!references(member, old)) continue
+                if (!keep) members.remove(i)
+                else if (member is JSONObject) member.put("tag", tag)
+                else members.put(i, tag)
+            }
+            if (keep && !option.checked) members.put(tag)
+            if (keep) rename(group, "default")
+            else if (references(group.opt("default"), old)) group.remove("default")
+        }
+        if (value != null && old.isNotBlank() && old != tag) {
+            // Follow only declared outbound references, never arbitrary strings.
+            val route = root.optJSONObject("route")
+            fun updateRules(rules: JSONArray?) {
+                for (rule in rules.objects()) {
+                    rename(rule, "outbound")
+                    updateRules(rule.optJSONArray("rules"))
+                }
+            }
+            route?.let { rename(it, "final"); updateRules(it.optJSONArray("rules")) }
+            for (key in listOf("outbounds", "endpoints")) {
+                for (node in root.optJSONArray(key).objects()) rename(node, "detour")
+            }
+            for (dns in root.optJSONObject("dns")?.optJSONArray("servers").objects()) rename(dns, "detour")
+        }
+        replace(root, ref, value)
+    }
+
     fun move(root: JSONObject, from: EntryRef, to: EntryRef) {
         require(from.section == to.section && from.endpoint == to.endpoint)
         val list = array(root, from)
@@ -109,9 +185,10 @@ internal object Document {
             parent.put(name, it)
         }
         require(level in levels)
-        require(mode in Config.summarize(root).modes)
+        val modes = Config.summarize(root).modes
+        require(mode in modes || (modes.isEmpty() && mode.isEmpty()))
         child(root, "log").put("level", level)
-        child(child(root, "experimental"), "clash_api").put("default_mode", mode)
+        if (mode.isNotEmpty()) child(child(root, "experimental"), "clash_api").put("default_mode", mode)
     }
     val levels = listOf("trace", "debug", "info", "warn", "error", "fatal", "panic")
 }

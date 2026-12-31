@@ -29,12 +29,13 @@ fun JSONObject.strings(key: String): List<String> {
     return (0 until array.length()).map { array.getString(it) }.filter(String::isNotBlank)
 }
 data class Summary(
-    val modes: List<String> = listOf("Rule"),
-    val preferred: String = "Rule",
+    val modes: List<String> = emptyList(),
+    val preferred: String = "",
     val rules: Int = 0, val sets: Int = 0, val dns: Int = 0, val nodes: Int = 0,
     val groups: Int = 0, val dnsRules: Int = 0, val inbounds: Int = 0, val providers: Int = 0
 )
-data class Profile(val id: String, val name: String, val info: Summary, val modified: Long = 0)
+data class Profile(val id: String, val name: String, val info: Summary, val modified: Long = 0,
+                   val subscription: Subscription? = null)
 data class NodePreview(val name: String, val type: String, val endpoint: Boolean)
 object Config {
     const val LIMIT = 4 * 1024 * 1024
@@ -84,26 +85,36 @@ object Config {
     }
 
     fun summarize(config: JSONObject): Summary {
-        val modes = linkedSetOf("Rule")
-        fun walk(value: Any?, depth: Int) {
-            require(depth <= 64)
-            when (value) {
-                is JSONObject -> {
-                    (value.opt("clash_mode") as? String)?.takeIf { it.isNotBlank() }?.let(modes::add)
-                    value.keys().forEach { walk(value.opt(it), depth + 1) }
-                }
-                is JSONArray -> for (i in 0 until value.length()) walk(value.opt(i), depth + 1)
-            }
-        }
         val route = config.optJSONObject("route")
         val dns = config.optJSONObject("dns")
-        walk(route, 0)
-        walk(dns, 0)
+        val modes = mutableListOf<String>()
+        val seen = hashSetOf<String>()
+        // Only rule conditions participate. A default, extension or server
+        // containing a similarly named property cannot introduce a choice.
+        fun collect(rules: JSONArray?, depth: Int) {
+            if (rules == null) return
+            require(depth <= 64)
+            for (i in 0 until rules.length()) {
+                val rule = rules.optJSONObject(i) ?: continue
+                fun include(value: Any?) {
+                    val name = value as? String ?: return
+                    if (name.isNotBlank() && seen.add(name.lowercase(Locale.ROOT))) {
+                        if (name.equals("Rule", true)) modes.add(0, name) else modes.add(name)
+                    }
+                }
+                val condition = rule.opt("clash_mode")
+                if (condition is JSONArray) for (k in 0 until condition.length()) include(condition.opt(k))
+                else include(condition)
+                collect(rule.optJSONArray("rules"), depth + 1)
+            }
+        }
+        collect(route?.optJSONArray("rules"), 0)
+        collect(dns?.optJSONArray("rules"), 0)
         var count = 0
         val groupCount = visit(config) { _, _, _ -> count++ }
-        val preferred = config.optJSONObject("experimental")?.optJSONObject("clash_api")?.optString("default_mode")
+        val preferred = config.optJSONObject("experimental")?.optJSONObject("clash_api")?.opt("default_mode") as? String
         return Summary(
-            modes.toList(), preferred?.takeIf(modes::contains) ?: "Rule",
+            modes, modes.find { it.equals(preferred, true) } ?: modes.firstOrNull().orEmpty(),
             route?.optJSONArray("rules")?.length() ?: 0, route?.optJSONArray("rule_set")?.length() ?: 0,
             dns?.optJSONArray("servers")?.length() ?: 0,
             count, groupCount, dns?.optJSONArray("rules")?.length() ?: 0,
@@ -123,6 +134,7 @@ object Config {
         if (!tun.has("address")) tun.put("address", JSONArray().put("172.19.0.1/30").put("fdfe:dcba:9876::1/126"))
         tun.put("auto_route", true)
         val chosen = summarize(root).let { mode?.takeIf(it.modes::contains) ?: it.preferred }
+        if (chosen.isEmpty()) return root.toString()
         val experimental = root.optJSONObject("experimental") ?: JSONObject().also { root.put("experimental", it) }
         val clash = experimental.optJSONObject("clash_api") ?: JSONObject().also { experimental.put("clash_api", it) }
         clash.put("default_mode", chosen)

@@ -39,6 +39,10 @@ runs:
         path: rust-core
         token: ${{ inputs.token }}
         persist-credentials: false
+    - name: Apply native DNS entry support to the pinned checkout
+      working-directory: rust-core
+      shell: bash
+      run: git apply --whitespace=error ../native/tools/dns-entry.patch
     - uses: dtolnay/rust-toolchain@stable
       with:
         targets: ${{ inputs.abi == 'x86_64' && 'x86_64-linux-android' || 'aarch64-linux-android' }}
@@ -53,7 +57,7 @@ runs:
           /home/runner/.cargo/registry
           /home/runner/.cargo/git
           /home/runner/work/SBR/SBR/rust-core/target
-        key: cargo-native-${{ runner.os }}-1326c50-${{ inputs.abi }}-${{ hashFiles('rust-core/Cargo.lock') }}
+        key: cargo-native-${{ runner.os }}-1326c50-${{ inputs.abi }}-${{ hashFiles('rust-core/Cargo.lock', 'native/tools/dns-entry.patch') }}
         restore-keys: |
           cargo-native-${{ runner.os }}-1326c50-${{ inputs.abi }}-
           cargo-native-${{ runner.os }}-1326c50-

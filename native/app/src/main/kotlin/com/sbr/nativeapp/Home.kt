@@ -86,7 +86,7 @@ import kotlin.math.*
         Row(Modifier.heightIn(min = 36.dp).clip(CircleShape).background(palette.card)
             .clickable(role = Role.Button) { modes = true }.semantics { contentDescription = "出站模式" }
             .padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-            Label(modeName(a.chosen), 14, weight = FontWeight.Medium)
+            Label(modeName(a.chosen).ifEmpty { "出站" }, 14, weight = FontWeight.Medium, modifier = Modifier.widthIn(max = 130.dp))
             Spacer(Modifier.width(5.dp))
             Mark(Glyph.DOWN, 16, palette.ink)
         }
@@ -97,12 +97,16 @@ import kotlin.math.*
             Column(Modifier.widthIn(max = 280.dp).fillMaxWidth().clip(RoundedCornerShape(22.dp))
                 .background(palette.card).clickable(interactionSource = null, indication = null) {}
                 .verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 10.dp)) {
-                val available = a.profile?.info?.modes ?: listOf("Rule")
-                Label("当前配置支持的模式可以直接切换。", 13, palette.dim, lines = 2)
+                val available = a.profile?.info?.modes.orEmpty()
+                Label(when {
+                    a.profile == null -> "请先选择配置"
+                    available.isEmpty() -> "当前配置未设置出站模式"
+                    else -> "当前配置支持的模式可以直接切换。"
+                }, 13, palette.dim, lines = 2)
                 Gap(8)
-                (listOf("Rule", "Global", "Direct") + available).distinct().forEach { mode ->
-                    val enabled = mode in available && a.profile != null && !a.locked
-                    Row(Modifier.fillMaxWidth().heightIn(min = if (mode == "Rule") 70.dp else 86.dp)
+                available.forEach { mode ->
+                    val enabled = !a.locked
+                    Row(Modifier.fillMaxWidth().heightIn(min = 68.dp)
                         .clickable(enabled = enabled, role = Role.RadioButton) { modes = false; a.chooseMode(mode) }
                         .semantics { selected = mode == a.chosen }, verticalAlignment = Alignment.CenterVertically) {
                         Box(Modifier.width(32.dp), Alignment.CenterStart) {
@@ -112,7 +116,6 @@ import kotlin.math.*
                         Column {
                             Label(modeName(mode), 16, if (enabled) palette.ink else palette.dim)
                             Label(when {
-                                mode !in available -> "当前配置未定义此模式"
                                 mode == "Rule" -> "按路由规则选择出站"
                                 mode == "Global" -> "按全局规则转发流量"
                                 mode == "Direct" -> "按直连规则转发流量"
@@ -123,9 +126,9 @@ import kotlin.math.*
                 }
                 Gap(12)
                 Rule(0)
-                TextAction("更改默认模式") {
+                TextAction(if (available.isEmpty()) "查看配置" else "更改默认模式") {
                     modes = false
-                    a.open(if (a.profile == null) Page.PROFILES else Page.GENERAL)
+                    a.open(if (available.isEmpty()) Page.PROFILES else Page.GENERAL)
                 }
             }
         }
@@ -337,7 +340,8 @@ private fun modeName(mode: String) = when (mode) {
         Column(Modifier.heightIn(min = 121.dp).padding(horizontal=20.dp,vertical=18.dp)) {
             Heading(Glyph.ROUTE,"出站")
             Spacer(Modifier.height(4.dp))
-            val modes = a.profile?.info?.modes ?: listOf("Rule")
+            val modes = a.profile?.info?.modes.orEmpty()
+            if (modes.isEmpty()) Hint("当前配置未设置出站模式")
             for (group in modes.chunked(3)) {
                 Spacer(Modifier.height(8.dp))
                 Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {

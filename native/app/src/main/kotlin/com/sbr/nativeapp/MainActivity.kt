@@ -100,7 +100,7 @@ class MainActivity : ComponentActivity() {
         private set
     var appearance by mutableStateOf(Appearance())
         private set
-    var chosen by mutableStateOf("Rule")
+    var chosen by mutableStateOf("")
         private set
     var loading by mutableStateOf(false)
         private set
@@ -156,7 +156,7 @@ class MainActivity : ComponentActivity() {
                     ready = true
                     if (data.phase != Phase.OFF || data.error.isNotEmpty()) startPending = false
                     if (data.running && data.profile.isNotEmpty() && data.profile != selected) pick(data.profile)
-                    if (data.running && data.mode.isNotBlank() && data.mode != chosen) {
+                    if (data.running && data.mode in profile?.info?.modes.orEmpty() && data.mode != chosen) {
                         chosen = data.mode
                         storage.setMode(selected,chosen)
                     }
@@ -274,6 +274,11 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    internal suspend fun dnsPage(since: Long, offset: Int): String {
+        val service = checkNotNull(endpoint)
+        return withContext(Dispatchers.IO) { service.dnsPage(since, offset) }
+    }
+
     internal suspend fun rows(kind: String): List<org.json.JSONArray> {
         val binder = endpoint ?: return emptyList()
         return withContext(Dispatchers.IO) {
@@ -284,9 +289,11 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    internal fun command(action: String, group: String = "", member: String = "", done: () -> Unit = {}) {
+    internal fun command(action: String, group: String = "", member: String = "",
+                         failed: () -> Unit = {}, done: () -> Unit = {}) {
         val binder = endpoint
         if (binder == null || !running || locked) {
+            failed()
             message("请先连接并等待服务就绪")
             return
         }
@@ -297,7 +304,10 @@ class MainActivity : ComponentActivity() {
             if (ok) {
                 done()
                 if (action != "urltest") message("操作完成")
-            } else message(if (action == "urltest") "请等待当前测速完成或重新连接" else "内核未能完成此操作")
+            } else {
+                failed()
+                message(if (action == "urltest") "请等待当前测速完成或重新连接" else "内核未能完成此操作")
+            }
         }
     }
 
@@ -377,7 +387,7 @@ class MainActivity : ComponentActivity() {
                 withContext(Dispatchers.IO) {
                     val text = compose(storage.read(original.id))
                     storage.update(original.id, original.modified, text, binder::validate)
-                    if (mode != null) storage.setMode(original.id, mode)
+                    if (!mode.isNullOrEmpty()) storage.setMode(original.id, mode)
                 }
                 reload()
                 saved = true
@@ -456,8 +466,8 @@ class MainActivity : ComponentActivity() {
         picker.launch(arrayOf("application/json", "text/*", "application/octet-stream", "*/*"))
     }
     fun download(source: String, name: String): Boolean {
-        val url = runCatching { httpsUrl(source) }.getOrNull()
-        if (url == null || url.protocol != "https" || url.host.isBlank() || url.userInfo != null) {
+        val url = runCatching { subscriptionUrl(source) }.getOrNull()
+        if (url == null) {
             message("请提供有效的 HTTPS 地址")
             return false
         }
@@ -466,8 +476,9 @@ class MainActivity : ComponentActivity() {
             return false
         }
         importDocument { core ->
-            val document = prepareImport(applicationContext, core, downloadText(url), null)
-            storage.importJson(document.json, name, core::validate)
+            storage.download(url, name, core::validate) { text ->
+                prepareImport(applicationContext, core, text, null).json
+            }
         }
         return true
     }
@@ -499,6 +510,29 @@ class MainActivity : ComponentActivity() {
             saveProfile(document.target, done = { if (it && page == Page.SCAN) pop() }) { document.json }
         } else importDocument { core ->
             storage.importJson(document.json, if (document.isConfig) "扫码配置" else "扫码节点", core::validate)
+        }
+    }
+
+    internal fun refreshSubscriptions(targets: List<Profile>) {
+        val remote = targets.filter { it.subscription != null }.distinctBy { it.id }
+        if (remote.isEmpty()) return message("没有可更新的订阅")
+        if (locked || running) return message("请先断开 VPN 并等待配置就绪")
+        val binder = endpoint ?: return message("服务未就绪")
+        loading = true
+        lifecycleScope.launch {
+            var success = 0
+            try {
+                for (item in remote) {
+                    try {
+                        withContext(Dispatchers.IO) { storage.refresh(item, binder::validate) { text -> prepareImport(applicationContext, binder, text, null).json } }
+                        success++
+                    } catch (e: CancellationException) { throw e }
+                    catch (_: Exception) { /* Never surface request URLs or response text. */ }
+                }
+                reload()
+                message(if (success == remote.size) "已更新 $success 份订阅"
+                    else "成功 $success 份，失败 ${remote.size - success} 份。失败的订阅保留原配置。")
+            } finally { loading = false }
         }
     }
 

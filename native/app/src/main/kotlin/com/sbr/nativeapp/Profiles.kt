@@ -30,6 +30,7 @@ import java.util.*
     val date = remember { SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.ROOT) }
     var menu by remember { mutableStateOf<Profile?>(null) }
     var remove by remember { mutableStateOf<Profile?>(null) }
+    var refresh by remember { mutableStateOf(emptyList<Profile>()) }
     var download by remember { mutableStateOf(false) }
     var export by remember { mutableStateOf(false) }
     fun open(page: Page) {
@@ -37,7 +38,11 @@ import java.util.*
     }
     Column {
         Header(a, Page.PROFILES.title) {
-            Pill(Glyph.REFRESH, "全部更新") { a.message("本地配置无需更新") }
+            if (a.loading) Label("处理中…", 14, palette.dim)
+            else Pill(Glyph.REFRESH, "全部更新") {
+                refresh = a.profiles.filter { it.subscription != null }
+                if (refresh.isEmpty()) a.message("没有可更新的订阅")
+            }
         }
         ScrollBody(top = 28, bottom = 39) {
             Caption("配置")
@@ -55,9 +60,23 @@ import java.util.*
                             else Spacer(Modifier.size(18.dp).border(1.dp, palette.dim, CircleShape))
                         }
                         Spacer(Modifier.width(8.dp))
-                        Column(Modifier.weight(1f)) {
+                        Column(Modifier.weight(1f).padding(vertical = 10.dp)) {
                             Label(profile.name, 16, weight = FontWeight.Medium)
-                            Label("修改时间 " + date.format(Date(profile.modified)), 12, palette.dim)
+                            val quota = profile.subscription
+                            if (quota == null) Label("修改时间 " + date.format(Date(profile.modified)), 12, palette.dim)
+                            else {
+                                Gap(5)
+                                Label(quota.usage, 13, palette.primary, lines = 2)
+                                quota.fraction?.let { fraction ->
+                                    Gap(6)
+                                    Box(Modifier.fillMaxWidth().height(5.dp).clip(CircleShape).background(palette.dim.copy(.12f))) {
+                                        Spacer(Modifier.fillMaxWidth(fraction).fillMaxHeight().background(palette.mint))
+                                    }
+                                }
+                                Gap(5)
+                                Label(quota.expiry(), 13, palette.dim)
+                                Label("更新于 " + date.format(Date(quota.refreshed)), 12, palette.dim)
+                            }
                         }
                         Pill(Glyph.MORE, "更多选项") { menu = profile }
                     }
@@ -105,6 +124,10 @@ import java.util.*
                 if (a.selected != profile.id) a.select(profile)
                 if (a.selected == profile.id) a.open(page)
             }
+            if (profile.subscription != null) FormRow("更新订阅", icon = Glyph.REFRESH, arrow = false) {
+                menu = null
+                refresh = listOf(profile)
+            }
             FormRow("编辑", icon = Glyph.PEN, arrow = false) { edit(Page.RAW) }
             FormRow("可视化编辑器", icon = Glyph.APPS, arrow = false) { edit(Page.EDITOR) }
             FormRow("改名", icon = Glyph.DOC, arrow = false) { menu = null; a.rename(profile) }
@@ -112,6 +135,11 @@ import java.util.*
             FormRow("删除", icon = Glyph.TRASH, arrow = false) { menu = null; remove = profile }
             Gap(7)
         }
+    }
+    if (refresh.isNotEmpty()) Confirm("更新订阅", "重新下载 ${refresh.size} 份订阅。通过校验的内容将覆盖本机修改，是否继续？",
+        { refresh = emptyList() }) {
+        a.refreshSubscriptions(refresh)
+        refresh = emptyList()
     }
     remove?.let { profile ->
         Confirm("删除配置", "确定删除本机的“${profile.name}”？", { remove = null }) {
@@ -148,10 +176,12 @@ import java.util.*
         .padding(horizontal = 14.dp), Alignment.Center) { Label(text, 15, palette.primary, FontWeight.Medium) }
 }
 
-@Composable internal fun Field(value: String, hint: String, change: (String) -> Unit) {
+@Composable internal fun Field(value: String, hint: String, masked: Boolean = false, change: (String) -> Unit) {
     BasicTextField(value, change, Modifier.fillMaxWidth().heightIn(min = 56.dp)
         .border(1.dp, palette.dim.copy(.55f), RoundedCornerShape(12.dp)).padding(14.dp)
         .semantics { contentDescription = hint }, singleLine = true,
+        visualTransformation = if (masked) androidx.compose.ui.text.input.PasswordVisualTransformation()
+            else androidx.compose.ui.text.input.VisualTransformation.None,
         textStyle = TextStyle(color = palette.ink, fontSize = 16.sp), cursorBrush = SolidColor(palette.primary),
         decorationBox = { input -> Box { if (value.isEmpty()) Label(hint, 15, palette.dim); input() } })
 }
@@ -164,11 +194,11 @@ import java.util.*
             Column(Modifier.verticalScroll(rememberScrollState()).padding(24.dp)) {
                 Label("下载配置", 22)
                 Gap(18)
-                Field(url, "配置 URL") { url = it }
+                Field(url, "配置 URL", masked = true) { url = it }
                 Gap(12)
                 Field(name, "文件名（可选）") { name = it.take(48) }
                 Gap(14)
-                Label("通过 HTTPS 下载 sing-box JSON 或节点订阅，校验后作为新配置导入。", 14, palette.dim, lines = 4)
+                Label("通过 HTTPS 下载 sing-box JSON 或节点订阅，校验后导入。链接保存在本机供手动更新，不随配置导出。", 14, palette.dim, lines = 4)
                 Gap(36)
                 Row(Modifier.align(Alignment.End)) {
                     TextAction("取消", close)

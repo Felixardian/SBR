@@ -170,7 +170,7 @@ import org.json.JSONObject
                     }
                 }
                 Page.UPDATES -> {
-                    Group { DescriptionRow("自动更新订阅", "本地 JSON 不保存来源链接。已配置的代理集可在连接后手动刷新。", "手动", min = 186, top = 0) { a.open(Page.RESOURCES) } }
+                    Group { DescriptionRow("更新订阅", "在配置文件页查看订阅用量和到期时间，可单独刷新或全部更新。", "手动", min = 108, top = 0) { a.open(Page.PROFILES) } }
                     Gap(12)
                     Group { DescriptionRow("更新 GeoIP", "随 RsBox 版本更新内置离线数据。", "内置", min = 126, top = 0) }
                     Gap(12)
@@ -287,8 +287,8 @@ import org.json.JSONObject
                     DestinationCard {
                         Label("软件", 15, weight = FontWeight.Medium)
                         Gap(6)
-                        InfoLine("应用版本", "native.7")
-                        InfoLine("构建版本", "5")
+                        InfoLine("应用版本", "native.8")
+                        InfoLine("构建版本", "8")
                         InfoLine("应用包名", a.packageName)
                         InfoLine("Android SDK", android.os.Build.VERSION.SDK_INT.toString())
                         InfoLine("内核版本", "1326c50")

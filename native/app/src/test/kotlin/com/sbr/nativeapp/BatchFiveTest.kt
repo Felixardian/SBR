@@ -98,6 +98,9 @@ class BatchFiveTest {
 
     @Test fun generalPreservesOtherFields() {
         val root = source()
+        Document.general(root, "warn", "")
+        assertFalse(root.has("experimental"))
+        root.put("route", JSONObject("""{"rules":[{"clash_mode":"Rule"}]}"""))
         Document.general(root, "warn", "Rule")
         assertTrue(root.getJSONObject("log").getBoolean("timestamp"))
         assertEquals("warn", root.getJSONObject("log").getString("level"))

@@ -8,10 +8,12 @@ import android.util.JsonReader
 import android.util.JsonToken
 import androidx.core.content.edit
 import org.json.JSONObject
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.util.UUID
 
 class Storage(private val app: Context) {
+    private companion object { val writes = Any() }
     private val prefs = app.getSharedPreferences("dashboard", Context.MODE_PRIVATE)
     var selected: String
         get() = prefs.getString("profile", "").orEmpty()
@@ -34,6 +36,15 @@ class Storage(private val app: Context) {
         require(UUID.fromString(id).toString() == id)
         return File(folder, "$id.json")
     }
+    private fun sidecar(id: String) = AtomicFile(File(file(id).parentFile, "$id.sub"))
+    private fun source(id: String) = SubscriptionSource.read(sidecar(id).readFully())
+
+    private fun AtomicFile.writeBytes(bytes: ByteArray) {
+        val output = startWrite()
+        try { output.write(bytes); finishWrite(output) }
+        catch (e: Throwable) { failWrite(output); throw e }
+    }
+
     fun runtime(id: String, mode: String?) = Config.runtime(file(id).readText(), mode)
     fun read(id: String): String = AtomicFile(file(id)).readFully().toString(Charsets.UTF_8)
     fun nodes(id: String) = Config.editorNodes(JSONObject(file(id).readText()))
@@ -63,11 +74,10 @@ class Storage(private val app: Context) {
         try {
             temp.writeBytes(bytes)
             require(check(ticket).isEmpty())
-            check(target.isFile && target.lastModified() == modified)
-            val atomic = AtomicFile(target)
-            val output = atomic.startWrite()
-            try { output.write(bytes); atomic.finishWrite(output) }
-            catch (e: Throwable) { atomic.failWrite(output); throw e }
+            synchronized(writes) {
+                check(target.isFile && target.lastModified() == modified)
+                AtomicFile(target).writeBytes(bytes)
+            }
         } finally {
             temp.delete()
         }
@@ -85,7 +95,8 @@ class Storage(private val app: Context) {
             runCatching {
                 val id = f.nameWithoutExtension
                 Profile(id, prefs.getString("label.$id", null) ?: "本地配置",
-                    Config.summarize(JSONObject(file(id).readText())), f.lastModified())
+                    Config.summarize(JSONObject(read(id))), f.lastModified(),
+                    runCatching { source(id).usage }.getOrNull())
             }.getOrNull()
         }
 
@@ -95,11 +106,8 @@ class Storage(private val app: Context) {
         val label = resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
             if (it.moveToFirst()) it.getString(0) else null
         }?.substringBeforeLast('.')?.replace(Regex("[\\p{Cc}\\p{Cf}]"), "")?.take(48)
-        return requireNotNull(resolver.openInputStream(uri)).use { storeInput(it, label, check) }
+        return store(requireNotNull(resolver.openInputStream(uri)).use(::readInput), label, check)
     }
-
-    private fun storeInput(input: java.io.InputStream, label: String?, check: (String) -> String) =
-        importJson(readLimited(input), label, check)
 
     fun importJson(body: String, label: String?, check: (String) -> String): String {
         val raw = body.removePrefix("\uFEFF")
@@ -107,23 +115,83 @@ class Storage(private val app: Context) {
         return store(raw, label, check)
     }
 
-    private fun store(raw: String, label: String?, check: (String) -> String): String {
+    private fun fetch(url: java.net.URL): Pair<String, SubscriptionSource> {
+        val safe = subscriptionUrl(url.toExternalForm())
+        val connection = safe.openConnection() as javax.net.ssl.HttpsURLConnection
+        try {
+            connection.instanceFollowRedirects = false
+            connection.useCaches = false
+            connection.setRequestProperty("Cache-Control", "no-cache")
+            connection.connectTimeout = 10000
+            connection.readTimeout = 15000
+            require(connection.responseCode == 200 && connection.contentLengthLong <= Config.LIMIT)
+            val header = connection.getHeaderField("subscription-userinfo")
+            val text = connection.inputStream.use { readInput(it, strict = false) }
+            return text to SubscriptionSource(safe, Subscription.parse(header))
+        } finally { connection.disconnect() }
+    }
+
+    fun download(url: java.net.URL, label: String, check: (String) -> String,
+                 prepare: (String) -> String = { it }): String {
+        val (text, source) = fetch(url)
+        return store(prepare(text), label, check, source)
+    }
+
+    fun refresh(profile: Profile, check: (String) -> String, prepare: (String) -> String = { it }) {
+        val id = profile.id
+        val previous = source(id)
+        require(profile.subscription == previous.usage)
+        val (text, next) = fetch(previous.url)
+        synchronized(writes) {
+            check(file(id).lastModified() == profile.modified && source(id).usage == previous.usage)
+            val old = read(id)
+            update(id, profile.modified, prepare(text), check)
+            try {
+                sidecar(id).writeBytes(next.bytes())
+            } catch (e: Throwable) {
+                AtomicFile(file(id)).writeBytes(old.toByteArray())
+                throw e
+            }
+        }
+    }
+
+    private fun readInput(input: java.io.InputStream, strict: Boolean = true): String {
+        val bytes = ByteArrayOutputStream()
+        val buffer = ByteArray(16384)
+        while (true) {
+            val n = input.read(buffer)
+            if (n < 0) break
+            require(bytes.size() + n <= Config.LIMIT)
+            bytes.write(buffer, 0, n)
+        }
+        val raw = Charsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(bytes.toByteArray()))
+            .toString().removePrefix("\uFEFF")
+        if (strict) strictObject(raw)
+        return raw
+    }
+
+    private fun store(raw: String, label: String?, check: (String) -> String, source: SubscriptionSource? = null): String {
         Config.runtime(raw, null)
         val id = UUID.randomUUID().toString()
-        val draft = candidate(id)
+        val out = AtomicFile(file(id))
         try {
-            draft.writeText(raw)
+            out.writeBytes(raw.toByteArray())
             require(check(id).isEmpty())
-            check(draft.renameTo(file(id)))
-        } finally {
-            draft.delete()
+            if (source != null) sidecar(id).writeBytes(source.bytes())
+        } catch (e: Throwable) {
+            sidecar(id).delete()
+            out.delete()
+            throw e
         }
         prefs.edit().putString("label.$id", label?.takeIf(String::isNotBlank) ?: "本地配置").apply()
         selected = id
         return id
     }
     fun delete(id: String) {
-        check(file(id).delete())
+        synchronized(writes) {
+            check(file(id).delete())
+            sidecar(id).delete()
+        }
         prefs.edit().remove("label.$id").remove("mode.$id").apply()
         if (selected == id) selected = all().firstOrNull()?.id.orEmpty()
     }

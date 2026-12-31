@@ -143,7 +143,8 @@ import org.json.JSONObject
             Caption("行为", 16)
             Group {
                 Column(Modifier.padding(16.dp)) {
-                    DropdownField("模式", mode) { menu = "模式" }
+                    if (mode.isEmpty()) Label("当前配置未设置出站模式", 14, palette.dim)
+                    else DropdownField("模式", mode) { menu = "模式" }
                     Gap(12)
                     DropdownField("日志级别", level) { menu = "日志级别" }
                 }
@@ -191,7 +192,7 @@ import org.json.JSONObject
             Group {
                 FormRow("查询状态", if (a.running) "运行中" else "未连接")
                 Rule(16)
-                FormRow("缓存记录", a.state.dnsCache.takeIf { it >= 0 }?.toString() ?: "—")
+                FormRow("缓存记录", a.state.dnsCache.takeIf { it >= 0 }?.toString() ?: "—", arrow = true) { a.open(Page.DNS) }
                 Rule(16)
                 FormRow("最近耗时", a.state.dnsMs.takeIf { it >= 0 }?.let { "$it ms" } ?: "—")
             }
@@ -229,20 +230,45 @@ private fun fields(section: Page): List<Pair<String, String>> = when (section) {
     var failure by remember(profile, ref) { mutableStateOf("") }
     var confirm by remember { mutableStateOf("") }
     val edits = remember(profile, ref) { mutableStateMapOf<String, String>() }
+    val isNode = ref?.section == Page.NODES || ref?.section == Page.ENDPOINTS
+    var endpoint by remember(profile, ref) { mutableStateOf(ref?.endpoint == true || ref?.section == Page.ENDPOINTS) }
+    var memberships by remember(profile, ref) { mutableStateOf(emptyList<Membership>()) }
+    var selected by remember(profile, ref) { mutableStateOf(emptySet<Int>()) }
     val scope = rememberCoroutineScope()
     LaunchedEffect(profile, ref) {
         if (profile == null) return@LaunchedEffect
         try {
             val source = a.profileJson(profile.id)
-            draft = withContext(Dispatchers.Default) {
-                if (ref == null) source else Document.entry(JSONObject(source), ref).toString(2)
+            val (text, groups) = withContext(Dispatchers.Default) {
+                if (ref == null) source to emptyList()
+                else {
+                    val root = JSONObject(source)
+                    val node = if (isNode && ref.index < 0) {
+                        (if (endpoint) NodeSchemas.endpoints else NodeSchemas.outbounds).first().initial()
+                    } else Document.entry(root, ref)
+                    node.toString(2) to if (isNode) Document.memberships(root, ref) else emptyList()
+                }
             }
+            draft = text
+            memberships = groups
+            selected = groups.filter { it.checked }.map { it.index }.toSet()
             ready = true
         } catch (e: CancellationException) { throw e }
         catch (_: Exception) { failure = "未能读取配置。请返回并重新打开。" }
     }
     fun back() { if (!a.loading) { if (dirty) confirm = "放弃未保存的修改？" else a.pop() } }
     BackHandler { back() }
+    fun nodeText(validate: Boolean): String? {
+        val obj = JSONObject(draft)
+        val spec = NodeSchemas.find(obj.optString("type"), endpoint)
+        return try {
+            spec.applyEdits(obj, edits, validate, ::strictObject).toString(2)
+        } catch (e: Exception) {
+            val field = spec.required.find { it.title == e.message }
+            failure = if (field != null) "请填写${field.title}" else "请检查端口、数值和 JSON 设置项。"
+            null
+        }
+    }
     fun updated(): String {
         if (edits.isEmpty()) return draft
         val item = strictObject(draft)
@@ -256,12 +282,16 @@ private fun fields(section: Page): List<Pair<String, String>> = when (section) {
     }
     fun save(remove: Boolean = false) {
         if (!ready || profile == null || a.loading) return
-        val text = updated()
+        val text = if (remove) "" else if (isNode && !json) nodeText(true) ?: return else updated()
+        val nodeRef = ref?.copy(endpoint = endpoint)
+        val checked = selected
         a.saveProfile(profile, done = { ok ->
             if (ok && page == a.page) a.pop() else if (!ok) failure = "未保存。请检查 JSON 语法、字段类型与引用。"
         }) { original ->
             if (ref == null) text else strictObject(original).apply {
-                Document.replace(this, ref, if (remove) null else strictObject(text))
+                val value = if (remove) null else strictObject(text)
+                if (isNode) Document.saveNode(this, checkNotNull(nodeRef), value, checked)
+                else Document.replace(this, ref, value)
             }.toString(2)
         }
     }
@@ -292,6 +322,36 @@ private fun fields(section: Page): List<Pair<String, String>> = when (section) {
                     lineHeight = 20.sp, fontFamily = FontFamily.Monospace), cursorBrush = SolidColor(palette.primary))
             Label("sing-box JSON  ·  ${draft.count { it == '\n' } + 1} 行", 12, palette.dim,
                 modifier = Modifier.padding(16.dp))
+        } else if (ref != null && isNode) {
+            val obj = remember(draft) { JSONObject(draft) }
+            val spec = NodeSchemas.find(obj.optString("type"), endpoint)
+            key(spec.type, endpoint) {
+                NodeForm(spec, obj, ref, edits, memberships, selected, select = { index ->
+                    selected = if (index in selected) selected - index else selected + index
+                    dirty = true
+                }, changeType = { next ->
+                    val tag = edits["tag"] ?: obj.optString("tag")
+                    val retained = edits.filterKeys { it in setOf("server", "server_port") &&
+                        next.fields.any { f -> f.key == it } }
+                    draft = next.initial().put("tag", tag).toString(2)
+                    endpoint = next.endpoint
+                    edits.clear()
+                    edits.putAll(retained)
+                    dirty = true
+                    failure = ""
+                }, edit = { name, value ->
+                    edits[name] = value
+                    dirty = true
+                    failure = ""
+                }, raw = {
+                    nodeText(false)?.let {
+                        draft = it
+                        edits.clear()
+                        json = true
+                        failure = ""
+                    }
+                })
+            }
         } else if (ref != null) ScrollBody(top = 16) {
             val obj = remember(draft) { JSONObject(draft) }
             Caption("基本信息", 16)

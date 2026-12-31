@@ -78,6 +78,12 @@ class CoreBinderService : Service() {
             if (offset != 0) return previous
             return previous + JSONObject(Bus.packet).optLong("today", logs[now.toString()] as? Long ?: 0L)
         }
+        override fun dnsPage(since: Long, offset: Int): String {
+            val owner = Bus.tunnel ?: return ""
+            return runCatching {
+                Bus.worker.submit<String> { owner.dnsPage(since, offset) }.get(3, TimeUnit.SECONDS)
+            }.getOrDefault("")
+        }
         override fun rows(kind: String): String {
             val owner = Bus.tunnel ?: return "[]"
             return runCatching {
@@ -104,8 +110,8 @@ class TunnelService : VpnService(), PlatformCallbacks {
     @Volatile private var descriptor: ParcelFileDescriptor? = null
     @Volatile private var phase = Phase.OFF
     private var id = ""
-    private var modes = listOf("Rule")
-    private var selectedMode = "Rule"
+    private var modes = emptyList<String>()
+    private var selectedMode = ""
     private var since = 0L
     private var lastBytes = 0L
     private var day = ""
@@ -194,7 +200,7 @@ class TunnelService : VpnService(), PlatformCallbacks {
         check((status.optJSONArray("tun_inbounds")?.length() ?: 0) > 0)
         Native.nativeSetVpnLifecycle(handle, 2, false, generation)
         stage = "读取出站模式"
-        if (JSONObject(Native.nativeClashMode(handle)).optString("mode") != selectedMode)
+        if (selectedMode.isNotEmpty() && JSONObject(Native.nativeClashMode(handle)).optString("mode") != selectedMode)
             Native.nativeSetClashMode(handle, selectedMode)
         stage = "监听网络"
         val request = NetworkRequest.Builder().addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
@@ -240,6 +246,13 @@ class TunnelService : VpnService(), PlatformCallbacks {
                 }
             }
         }
+    }
+
+    fun dnsPage(session: Long, offset: Int): String {
+        check(Bus.tunnel === this && !closing && phase == Phase.RUNNING && since == session && offset >= 0)
+        // The Hub caps names, answers and transports. Keep individual Binder
+        // transactions small even for escaped Unicode in transport labels.
+        return Native.nativeUiDnsCache(handle, offset, 48).also { check(it.length < 160_000) }
     }
 
     fun rows(kind: String): String {
@@ -289,7 +302,14 @@ class TunnelService : VpnService(), PlatformCallbacks {
         when (action) {
             "urltest" -> return probe(group, member)
             "select" -> Native.nativeSelectOutbound(handle, group, member)
+            "removeDns" -> {
+                if (group.toLongOrNull() != since) return false
+                val id = member.toLongOrNull()?.takeIf { it > 0 } ?: return false
+                if (!Native.nativeUiRemoveDnsCacheEntry(handle, id)) return false
+                lastDetail = -10000L
+            }
             "flush" -> {
+                if (group.toLongOrNull() != since) return false
                 Native.nativeUiClearDnsCache(handle)
                 lastDetail = -10000L
             }
@@ -329,7 +349,7 @@ class TunnelService : VpnService(), PlatformCallbacks {
             ledger().edit().putLong(day, today).apply()
             if (visible) {
                 pss = Debug.getPss() * 1024L
-                dns = runCatching { JSONObject(Native.nativeUiDnsCache(handle, 0, 1)) }.getOrDefault(JSONObject())
+                dns = runCatching { JSONObject(Native.nativeUiDnsCache(handle, 0, 0)) }.getOrDefault(JSONObject())
             }
         }
         emit(status)

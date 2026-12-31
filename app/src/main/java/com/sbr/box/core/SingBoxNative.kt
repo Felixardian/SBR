@@ -495,6 +495,10 @@ object SingBoxNative {
     fun nativeUiDnsCache(handle: Long, offset: Int, limit: Int): String =
         callString("ui.dnsCache", serviceParams(handle).put("offset", offset).put("limit", limit))
 
+    /** A stale insertion id is a no-op. Never emulate removal with a flush. */
+    fun nativeUiRemoveDnsCacheEntry(handle: Long, id: Long): Boolean =
+        callString("ui.removeDnsCacheEntry", serviceParams(handle).put("id", id)) == "true"
+
     /** Clear the kernel DNS cache of the running service. */
     fun nativeUiClearDnsCache(handle: Long) =
         callVoid("ui.clearDnsCache", serviceParams(handle))

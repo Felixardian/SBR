@@ -1,0 +1,204 @@
+--- a/crates/dns/src/cache.rs
++++ b/crates/dns/src/cache.rs
+@@ -90,6 +90,8 @@
+ /// round-robin counters, which live outside the message so
+ /// rotation never rewrites the stored answers.
+ pub struct CachedEntry {
++    // Unique to this insertion. A stale UI row must never delete its replacement.
++    pub(crate) row_id: u64,
+     pub expiry: Instant,
+     pub message: Message,
+     pub ipv4_index: u32,
+--- a/crates/dns/src/state_impl.rs
++++ b/crates/dns/src/state_impl.rs
+@@ -104,6 +104,7 @@
+ /// A bounded copy. Never expose client subnet, environment, wire data or TXT.
+ #[derive(Debug)]
+ pub struct CacheRow {
++    pub id: u64,
+     pub name: String,
+     pub transport: String,
+     pub qtype: u16,
+@@ -112,7 +113,30 @@
+     pub rcode: u16,
+ }
+
++fn next_row_id() -> u64 {
++    use std::sync::atomic::{AtomicU64, Ordering};
++    static NEXT: AtomicU64 = AtomicU64::new(1);
++    NEXT.fetch_add(1, Ordering::Relaxed)
++}
++
+ impl DnsState {
++    /// Avoid exposing ECS, environment or a truncated display name as a key.
++    pub fn inspected_key(&self, id: u64) -> Option<CacheKey> {
++        let cache = self.cache.lock().unwrap();
++        cache
++            .map
++            .iter()
++            .find_map(|(key, entry)| (entry.row_id == id).then(|| key.clone()))
++    }
++
++    pub fn remove_inspected(&self, key: &CacheKey, id: u64) -> bool {
++        let mut cache = self.cache.lock().unwrap();
++        if cache.peek(key).map(|entry| entry.row_id) != Some(id) {
++            return false;
++        }
++        cache.remove(key).is_some()
++    }
++
+     pub(super) fn observe_exchange(&self, elapsed: Duration, failed: bool) {
+         // Keep status and milliseconds in one atomic to avoid torn samples.
+         let ms = elapsed.as_millis().min(u32::MAX as u128) as u64;
+@@ -141,6 +165,7 @@
+             .skip(offset)
+             .take(limit.min(128))
+             .map(|(key, entry)| CacheRow {
++                id: entry.row_id,
+                 name: key.name.chars().take(255).collect(),
+                 transport: key.transport.chars().take(96).collect(),
+                 qtype: key.qtype,
+@@ -291,6 +316,7 @@
+         cache.insert(
+             key.clone(),
+             CachedEntry {
++                row_id: next_row_id(),
+                 expiry: now + Duration::from_secs(u64::from(time_to_live)),
+                 message,
+                 ipv4_index: 0,
+@@ -450,6 +476,7 @@
+         cache.insert(
+             key,
+             CachedEntry {
++                row_id: next_row_id(),
+                 expiry,
+                 message,
+                 ipv4_index: 0,
+--- a/crates/engine/src/engine_service.rs
++++ b/crates/engine/src/engine_service.rs
+@@ -372,7 +372,7 @@
+             .into_iter()
+             .map(|row| {
+                 serde_json::json!({
+-                    "name": row.name, "type": row.qtype, "transport": row.transport,
++                    "id": row.id, "name": row.name, "type": row.qtype, "transport": row.transport,
+                     "ttl": row.ttl, "answers": row.answers, "rcode": row.rcode,
+                 })
+             })
+@@ -383,6 +383,31 @@
+             "failed": sample.map(|s| s.1),
+         })
+         .to_string()
++    }
++
++    /// SBR local extension. Snapshot the persistent version before rechecking
++    /// the in-memory insertion. Never hold the LRU lock during database I/O.
++    pub fn ui_remove_dns_cache_entry(&self, id: u64) -> bool {
++        let state = &self.dns.dns_state;
++        let Some(key) = state.inspected_key(id) else {
++            return false;
++        };
++        let transport = key.persistent_name();
++        let name = key.persistent_qname();
++        let disk = self
++            .cache_file()
++            .filter(|file| file.store_dns)
++            .and_then(|file| {
++                file.load_dns_entry(&transport, &name, key.qtype)
++                    .map(|saved| (file, saved))
++            });
++        if !state.remove_inspected(&key, id) {
++            return false;
++        }
++        if let Some((file, (wire, expire))) = disk {
++            file.delete_dns_entry(&transport, &name, key.qtype, expire, &wire);
++        }
++        true
+     }
+
+     /// `ClearUIDNSCache`.
+--- a/crates/ffi/src/hub_methods/mod.rs
++++ b/crates/ffi/src/hub_methods/mod.rs
+@@ -128,6 +128,7 @@
+     "ui.applySubscriptionNodes",
+     "ui.clearDnsCache",
+     "ui.dnsCache",
++    "ui.removeDnsCacheEntry",
+     "ui.decodeProfileContent",
+     "ui.defaultConfig",
+     "ui.listConfigProviders",
+@@ -287,6 +288,7 @@
+         "ui.addConfigNodes" => ui_nodes::ui_add_config_nodes(params, ctx),
+         "ui.applyProviderSubscription" => ui_nodes::ui_apply_provider_subscription(params, ctx),
+         "ui.applySubscriptionNodes" => ui_nodes::ui_apply_subscription_nodes(params, ctx),
++        "ui.removeDnsCacheEntry" => diagnostics::ui_remove_dns_cache_entry(params, ctx),
+         "ui.dnsCache" => diagnostics::ui_dns_cache(params, ctx),
+         "ui.clearDnsCache" => diagnostics::ui_clear_dns_cache(params, ctx),
+         "ui.decodeProfileContent" => ui_tasks::ui_decode_profile_content(params, ctx),
+--- a/crates/ffi/src/hub_methods/params.rs
++++ b/crates/ffi/src/hub_methods/params.rs
+@@ -91,6 +91,7 @@
+         "ui.applySubscriptionNodes" => {
+             &["config", "subscription", "previous_tags", "default_profile"]
+         }
++        "ui.removeDnsCacheEntry" => &["service", "id"],
+         "ui.dnsCache" => &["service", "offset", "limit"],
+         "ui.clearDnsCache" => &["service"],
+         "ui.decodeProfileContent" => &["data_base64"],
+--- a/crates/ffi/src/hub_methods/diagnostics.rs
++++ b/crates/ffi/src/hub_methods/diagnostics.rs
+@@ -42,6 +42,21 @@
+     let mut err: *mut c_char = std::ptr::null_mut();
+     let code = with_running_engine(service, &mut err, &mut out, |engine, _| {
+         Ok(Some(engine.ui_dns_cache(offset, limit)))
++    });
++    finish_string(code, out, err)
++}
++
++pub(super) fn ui_remove_dns_cache_entry(params: &Value, ctx: &CallCtx) -> HubResult {
++    let (service, _guard) = resolve_service(params, ctx)?;
++    let id = params
++        .get("id")
++        .and_then(Value::as_u64)
++        .filter(|id| *id > 0)
++        .ok_or_else(|| HubError::invalid_params("ui.removeDnsCacheEntry: invalid id"))?;
++    let mut out: *mut c_char = std::ptr::null_mut();
++    let mut err: *mut c_char = std::ptr::null_mut();
++    let code = with_running_engine(service, &mut err, &mut out, |engine, _| {
++        Ok(Some(engine.ui_remove_dns_cache_entry(id).to_string()))
+     });
+     finish_string(code, out, err)
+ }
+--- a/crates/dns/src/tests_cache.rs
++++ b/crates/dns/src/tests_cache.rs
+@@ -870,6 +870,30 @@
+ }
+
+ #[test]
++fn dashboard_remove_is_exact_and_rejects_replaced_rows() {
++    let state = DnsState::new();
++    let name = "cache.invalid";
++    let first = test_key("one", name);
++    let mut other = first.clone();
++    other.environment = 1;
++    let store = |key| {
++        state.cache_store(key, a_response(name, 90, &[]), 90, 128, Instant::now());
++    };
++    store(&first);
++    store(&other);
++    let rows = state.inspect_cache(0, 2).1;
++    assert_eq!(state.inspected_key(rows[1].id), Some(first.clone()));
++    assert!(!state.remove_inspected(&other, rows[1].id));
++    store(&first);
++    assert!(!state.remove_inspected(&first, rows[1].id));
++    assert!(state.remove_inspected(&other, rows[0].id));
++    assert!(!state.remove_inspected(&other, rows[0].id));
++    assert_eq!(state.inspect_cache(0, 2).0, 1);
++    state.clear_cache();
++    assert!(state.inspected_key(rows[0].id).is_none());
++}
++
++#[test]
+ fn dashboard_observation_is_read_only_and_bounded() {
+     let state = DnsState::new();
+     assert_eq!(state.last_exchange_sample(), None);

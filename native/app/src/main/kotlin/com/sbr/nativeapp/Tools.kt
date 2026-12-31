@@ -98,7 +98,7 @@ private typealias Link = Pair<Page, Glyph>
                 Page.ABOUT -> {
                     Section("RsBox")
                     Group {
-                        FormRow("应用版本", "native.7")
+                        FormRow("应用版本", "native.8")
                         Rule(16)
                         Description("内核", "netlab-core · 1326c50")
                         Rule(16)

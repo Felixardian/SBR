@@ -61,14 +61,13 @@ import androidx.compose.ui.unit.*
     }
 }
 
-@Composable internal fun RuntimeList(a: MainActivity, page: Page) {
-    val dns = page == Page.DNS
+@Composable internal fun RuntimeRules(a: MainActivity) {
     val d = a.state
     var query by remember { mutableStateOf("") }
     var revision by remember { mutableIntStateOf(0) }
     var entries by remember(a.profile, d.since) { mutableStateOf(emptyList<EntryLabel>()) }
     LaunchedEffect(a.profile, d.since, revision) {
-        if (d.running && !dns) a.profile?.let { profile ->
+        if (d.running) a.profile?.let { profile ->
             val text = a.profileJson(profile.id)
             entries = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
                 Document.entries(org.json.JSONObject(text), Page.ROUTES)
@@ -76,21 +75,12 @@ import androidx.compose.ui.unit.*
         }
     }
     Column {
-        Header(a, if (dns) "DNS 检查" else "规则") {
-            if (dns) {
-                Pill(Glyph.GEAR, "DNS 设置") { a.open(if (a.profile == null) Page.PROFILES else Page.DNS_EDITOR) }
-                Pill(Glyph.TRASH, "清空 DNS 缓存") { a.command("flush") }
-            } else Pill(Glyph.REFRESH, "刷新规则") { revision++ }
-        }
+        Header(a, "规则") { Pill(Glyph.REFRESH, "刷新规则") { revision++ } }
         Column(Modifier.padding(horizontal = 20.dp)) {
             Gap(4)
-            Search(query, if (dns) "搜索域名或 IP" else "搜索规则") { query = it }
+            Search(query, "搜索规则") { query = it }
             Gap(12)
-            if (dns) {
-                Label("${d.dnsCache.coerceAtLeast(0)} 条缓存记录", 12, palette.dim)
-                Gap(32)
-                Label(if (d.dnsCache <= 0) "暂无 DNS 记录" else "当前仅显示缓存总数", 14, palette.dim)
-            } else if (entries.isEmpty()) {
+            if (entries.isEmpty()) {
                 Gap(80)
                 Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
                     Mark(Glyph.LIST, 36, palette.dim)
