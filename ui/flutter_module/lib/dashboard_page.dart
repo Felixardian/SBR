@@ -38,8 +38,13 @@ class _HomeMeter {
     this.cache,
     this.ms,
     this.failed,
+    this.upHistory = const [],
+    this.downHistory = const [],
   });
   final int? up, down, uploadRate, downloadRate, cache, ms;
+  // Real sampled rates only (1 s cadence, capped); empty until the
+  // second sample of a session. Never synthesised.
+  final List<int> upHistory, downHistory;
   final int at;
   final bool? failed;
 
@@ -51,12 +56,19 @@ class _HomeMeter {
         previous == null || total < previous || now <= at
         ? null
         : ((total - previous) * 1000 / (now - at)).round();
+    final upRate = rate(up, sent);
+    final downRate = rate(down, received);
+    List<int> extend(List<int> history, int? value) => value == null
+        ? history
+        : [...history.skip(history.length >= 60 ? history.length - 59 : 0), value];
     return _HomeMeter(
       up: sent,
       down: received,
       at: now,
-      uploadRate: rate(up, sent),
-      downloadRate: rate(down, received),
+      uploadRate: upRate,
+      downloadRate: downRate,
+      upHistory: extend(upHistory, upRate),
+      downHistory: extend(downHistory, downRate),
       cache: dns?['total'] as int?,
       ms: dns?['latencyMs'] as int?,
       failed: dns?['failed'] as bool?,
@@ -356,23 +368,6 @@ extension _SbrDashboardPage on _SbrHomePageState {
 
     Widget connection() {
       final text = running ? const Color(0xffffffff) : ink;
-      final symbol = running ? const Color(0xffffffff) : accent;
-      final power = Container(
-        width: 68,
-        height: 68,
-        decoration: BoxDecoration(
-          shape: BoxShape.circle,
-          color: symbol.withValues(alpha: running ? .18 : .10),
-          border: Border.all(width: 1.5, color: symbol.withValues(alpha: .32)),
-        ),
-        child: busy
-            ? const Center(child: ActivityIndicator(size: 24))
-            : Icon(
-                material.Icons.power_settings_new_rounded,
-                color: symbol,
-                size: 37,
-              ),
-      );
       return Semantics(
         button: true,
         label: running ? '停止代理服务' : '启动代理服务',
@@ -399,10 +394,13 @@ extension _SbrDashboardPage on _SbrHomePageState {
             child: Container(
               constraints: const BoxConstraints(minHeight: 132),
               padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 16),
-              child: Row(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  if (running) ...[power, const SizedBox(width: 14)],
-                  Expanded(
+                  Row(
+                    children: [
+                      Expanded(
                     child: Column(
                       mainAxisSize: MainAxisSize.min,
                       crossAxisAlignment: running
@@ -432,8 +430,29 @@ extension _SbrDashboardPage on _SbrHomePageState {
                           ),
                       ],
                     ),
+                      ),
+                      if (busy) ...[
+                        const SizedBox(width: 12),
+                        const ActivityIndicator(size: 20),
+                      ],
+                    ],
                   ),
-                  if (!running) ...[const SizedBox(width: 12), power],
+                  if (running) ...[
+                    const SizedBox(height: 10),
+                    ValueListenableBuilder<_HomeMeter>(
+                      valueListenable: _meter,
+                      builder: (_, m, child) => SizedBox(
+                        height: 36,
+                        child: CustomPaint(
+                          key: const Key('connection-waveform'),
+                          painter: _TrafficWaveformPainter(
+                            up: m.upHistory,
+                            down: m.downHistory,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
                 ],
               ),
             ),
@@ -709,13 +728,12 @@ extension _SbrDashboardPage on _SbrHomePageState {
           isolateContent: false,
           onPressed: () => setState(() => _homeDetail = dns ? 'dns' : 'rules'),
           child: SizedBox(
-            height: running ? 110 : 44,
+            height: 76,
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
-              mainAxisAlignment: running
-                  ? MainAxisAlignment.spaceBetween
-                  : MainAxisAlignment.center,
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
+                if (!running) const SizedBox.shrink(),
                 if (running)
                   if (dns)
                     ValueListenableBuilder<_HomeMeter>(
@@ -763,11 +781,26 @@ extension _SbrDashboardPage on _SbrHomePageState {
                         fit('总计', 12, muted, weight: FontWeight.w500),
                       ],
                     ),
-                heading(
-                  dns
-                      ? material.Icons.dns_outlined
-                      : material.Icons.rule_rounded,
-                  title,
+                Row(
+                  children: [
+                    Expanded(
+                      child: heading(
+                        dns
+                            ? material.Icons.dns_outlined
+                            : material.Icons.rule_rounded,
+                        title,
+                      ),
+                    ),
+                    if (!dns && running)
+                      fit(
+                        _homeStats['ruleSets'] == null
+                            ? '集合 —'
+                            : '集合 ${_homeStats['ruleSets']}',
+                        12,
+                        muted,
+                        weight: FontWeight.w500,
+                      ),
+                  ],
                 ),
               ],
             ),
@@ -781,7 +814,7 @@ extension _SbrDashboardPage on _SbrHomePageState {
       return _card(
         colors,
         SizedBox(
-          height: 56,
+          height: 76,
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.end,
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -1739,4 +1772,48 @@ class _MemoryCurvePainter extends CustomPainter {
   @override
   bool shouldRepaint(_MemoryCurvePainter oldDelegate) =>
       !listEquals(oldDelegate.samples, samples);
+}
+
+/// Bottom-of-connection-card traffic waveform: upload and download
+/// sampled rates (bytes/s, 1 s cadence) as two lines, normalised to
+/// the window peak. Empty history draws nothing (no fake data).
+class _TrafficWaveformPainter extends CustomPainter {
+  const _TrafficWaveformPainter({required this.up, required this.down});
+  final List<int> up, down;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    var peak = 1024;
+    for (final v in [...up, ...down]) {
+      if (v > peak) peak = v;
+    }
+    void line(List<int> values, Color color) {
+      if (values.length < 2) return;
+      final path = Path();
+      for (var i = 0; i < values.length; i++) {
+        final x = size.width * (i + 60 - values.length) / 59;
+        final y = size.height - 2 - (size.height - 6) * values[i] / peak;
+        if (i == 0) {
+          path.moveTo(x, y);
+        } else {
+          path.lineTo(x, y);
+        }
+      }
+      canvas.drawPath(
+        path,
+        Paint()
+          ..color = color
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1.8
+          ..strokeJoin = StrokeJoin.round,
+      );
+    }
+
+    line(down, const Color(0xffffffff).withValues(alpha: .92));
+    line(up, const Color(0xffffffff).withValues(alpha: .5));
+  }
+
+  @override
+  bool shouldRepaint(_TrafficWaveformPainter old) =>
+      old.up != up || old.down != down;
 }

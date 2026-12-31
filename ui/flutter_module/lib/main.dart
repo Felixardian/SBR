@@ -143,7 +143,7 @@ class _SbrHomePageState extends State<SbrHomePage>
   }
 
   Future<void> _readMetrics(Timer owner) async {
-    if (_sampling || !_cards.any((id) => id == 'network' || id == 'insights')) return;
+    if (_sampling || !_cards.any((id) => id == 'network' || id == 'insights' || id == 'connection')) return;
     _sampling = true;
     try {
       final values = await _bridge.dashboardRead('metrics');
