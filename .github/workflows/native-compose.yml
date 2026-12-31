@@ -1,0 +1,64 @@
+name: RsBox Native arm64
+on:
+  push:
+    branches: [native-compose]
+    paths: ['native/**', '.github/workflows/native-compose.yml', '.github/actions/build-native-core/**']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: native-compose-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  apk:
+    if: github.ref == 'refs/heads/native-compose' && github.repository == 'Felixardian/SBR'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v5
+        with: { persist-credentials: false }
+      - uses: actions/setup-java@v5
+        with: { distribution: temurin, java-version: '21' }
+      - uses: ./.github/actions/build-native-core
+        with:
+          token: ${{ secrets.SING_BOX_RUST_TOKEN }}
+          abi: arm64-v8a
+      - uses: android-actions/setup-android@v3
+        with:
+          log-accepted-android-sdk-licenses: false
+          packages: >-
+            platforms;android-37.2
+            build-tools;36.0.0
+            build-tools;37.0.0
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Unit tests
+        run: ./gradlew -p native :app:testDebugUnitTest
+      - name: Sign and verify
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASS: ${{ secrets.KEYSTORE_PASS }}
+          ALIAS_NAME: ${{ secrets.ALIAS_NAME }}
+          ALIAS_PASS: ${{ secrets.ALIAS_PASS }}
+        run: |
+          set -euo pipefail
+          umask 077
+          trap 'rm -f app/release.keystore' EXIT
+          for var in KEYSTORE_BASE64 KEYSTORE_PASS ALIAS_NAME ALIAS_PASS; do
+            test -n "${!var}" || { echo "Missing $var"; exit 1; }
+          done
+          printf %s "$KEYSTORE_BASE64" | base64 --decode > app/release.keystore
+          unset KEYSTORE_BASE64
+          ./gradlew -p native :app:assembleRelease --no-daemon
+          cp native/app/build/outputs/apk/release/app-release.apk RsBox-native.1-arm64.apk
+          tools="$ANDROID_HOME/build-tools/37.0.0"
+          "$tools/apksigner" verify RsBox-native.1-arm64.apk
+          "$tools/aapt" dump badging RsBox-native.1-arm64.apk > "$RUNNER_TEMP/native-badging"
+          grep -q "package: name='com.sbr.box.native'.*versionName='native.1'" "$RUNNER_TEMP/native-badging"
+          grep -q "native-code: 'arm64-v8a'" "$RUNNER_TEMP/native-badging"
+          for lib in singbox_ffi sbr_jni sbtsnet; do unzip -tq RsBox-native.1-arm64.apk "lib/arm64-v8a/lib$lib.so"; done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: RsBox-native.1-arm64
+          path: RsBox-native.1-arm64.apk
+          if-no-files-found: error
+          compression-level: 0

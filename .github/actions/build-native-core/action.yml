@@ -1,0 +1,148 @@
+name: Build Rust core (sing-box-rust ffi)
+description: >
+  Check out the Felixardian/netlab-core kernel at a pinned
+  SHA and build libsingbox_ffi.so plus the tsnet sidecar
+  libsbtsnet.so (Tailscale endpoint) for the requested ABI
+  (default arm64-v8a). Requires the
+  SING_BOX_RUST_TOKEN secret (fine-grained PAT, read-only Contents
+  on Felixardian/netlab-core only). Only ever used from
+  workflow_dispatch / push workflows on the native-compose branch, never
+  pull_request_target.
+
+inputs:
+  token:
+    description: PAT with read access to Felixardian/netlab-core
+    required: true
+  abi:
+    description: Android ABI to build (arm64-v8a or x86_64)
+    required: false
+    default: arm64-v8a
+
+runs:
+  using: composite
+  steps:
+    - name: Check kernel token secret
+      shell: bash
+      env:
+        SING_BOX_RUST_TOKEN: ${{ inputs.token }}
+      run: |
+        if [[ -z "$SING_BOX_RUST_TOKEN" ]]; then
+          echo "::error::Missing secret SING_BOX_RUST_TOKEN. Create a fine-grained PAT (Repository access: Felixardian/netlab-core only, Permissions: Contents read-only) and add it as the SING_BOX_RUST_TOKEN Actions secret on Felixardian/SBR."
+          exit 1
+        fi
+    - name: Check out kernel (pinned)
+      uses: actions/checkout@v5
+      with:
+        repository: Felixardian/netlab-core
+        # Pinned kernel commit; bump deliberately, not by branch.
+        ref: 9388a5495908924e7572affbb519ed3c2090d511
+        path: rust-core
+        token: ${{ inputs.token }}
+        persist-credentials: false
+    - uses: dtolnay/rust-toolchain@stable
+      with:
+        targets: ${{ inputs.abi == 'x86_64' && 'x86_64-linux-android' || 'aarch64-linux-android' }}
+    - uses: android-actions/setup-android@v3
+      with:
+        log-accepted-android-sdk-licenses: false
+        packages: "ndk;26.3.11579264"
+    - name: Cache Cargo registry and build artifacts
+      uses: actions/cache@v4
+      with:
+        path: |
+          /home/runner/.cargo/registry
+          /home/runner/.cargo/git
+          /home/runner/work/SBR/SBR/rust-core/target
+        key: cargo-native-${{ runner.os }}-9388a54-${{ inputs.abi }}-${{ hashFiles('rust-core/Cargo.lock') }}
+        restore-keys: |
+          cargo-native-${{ runner.os }}-9388a54-${{ inputs.abi }}-
+          cargo-native-${{ runner.os }}-9388a54-
+          cargo-native-${{ runner.os }}-
+    - name: Build libsingbox_ffi.so (release, ${{ inputs.abi }})
+      shell: bash
+      working-directory: rust-core
+      env:
+        ABI: ${{ inputs.abi }}
+      run: |
+        case "$ABI" in
+          arm64-v8a) TARGET=aarch64-linux-android ;;
+          x86_64) TARGET=x86_64-linux-android ;;
+          *) echo "::error::unsupported abi '$ABI' (expected arm64-v8a or x86_64)"; exit 1 ;;
+        esac
+        NDK_BIN="$ANDROID_SDK_ROOT/ndk/26.3.11579264/toolchains/llvm/prebuilt/linux-x86_64/bin"
+        CLANG="$NDK_BIN/${TARGET}21-clang"
+        ls "$CLANG"
+        TARGET_UNDERSCORE="${TARGET//-/_}"
+        TARGET_UPPER="$(printf '%s' "$TARGET_UNDERSCORE" | tr '[:lower:]' '[:upper:]')"
+        export "CC_${TARGET_UNDERSCORE}=$CLANG"
+        export "CXX_${TARGET_UNDERSCORE}=${CLANG}++"
+        export "AR_${TARGET_UNDERSCORE}=$NDK_BIN/llvm-ar"
+        export "CARGO_TARGET_${TARGET_UPPER}_LINKER=$CLANG"
+        # rquickjs-sys has no bundled Android bindings; the kernel's
+        # android target enables bindgen, which needs libclang plus
+        # the NDK sysroot. NDK layout varies (lib64/ vs lib/), so
+        # locate libclang instead of hard-coding a directory.
+        NDK_LLVM="$ANDROID_SDK_ROOT/ndk/26.3.11579264/toolchains/llvm/prebuilt/linux-x86_64"
+        LIBCLANG_SO="$(find "$NDK_LLVM" -maxdepth 3 -name 'libclang.so*' -print -quit)"
+        if [[ -n "$LIBCLANG_SO" ]]; then
+          export LIBCLANG_PATH="$(dirname "$LIBCLANG_SO")"
+        else
+          sudo apt-get update
+          sudo apt-get install -y libclang-dev
+          export LIBCLANG_PATH="$(llvm-config --libdir)"
+        fi
+        ls "$LIBCLANG_PATH"/libclang.so*
+        export BINDGEN_EXTRA_CLANG_ARGS="--target=${TARGET}21 --sysroot=$NDK_LLVM/sysroot"
+        export "CARGO_TARGET_${TARGET_UPPER}_RUSTFLAGS=-C link-arg=-Wl,-z,max-page-size=16384"
+        cargo build --locked --release -p sing-box-ffi --target "$TARGET"
+        SO="target/$TARGET/release/libsingbox_ffi.so"
+        test -f "$SO"
+        "$NDK_BIN/llvm-strip" "$SO"
+        echo "JNI exports:"
+        "$NDK_BIN/llvm-nm" -D "$SO" | grep -c "Java_com_sbr_box_core_SingBoxNative_" || true
+        "$NDK_BIN/llvm-nm" -D "$SO" | grep "Java_com_sbr_box_core_SingBoxNative_" || true
+        mkdir -p "../native/app/src/main/jniLibs/$ABI"
+        cp "$SO" "../native/app/src/main/jniLibs/$ABI/libsingbox_ffi.so"
+        ls -l "../native/app/src/main/jniLibs/$ABI/libsingbox_ffi.so"
+        # Client-owned reverse JNI. Compile against this exact kernel's C ABI.
+        BRIDGE="../native/app/src/main/jniLibs/$ABI/libsbr_jni.so"
+        "${CLANG}++" -std=c++17 -shared -fPIC -fvisibility=hidden -O2 -static-libstdc++ \
+          -Wl,--no-undefined,-z,max-page-size=16384 -Wl,-soname,libsbr_jni.so \
+          -Icrates/ffi/include ../app/src/main/cpp/scoped_jni.cpp \
+          -L"target/$TARGET/release" -lsingbox_ffi -o "$BRIDGE"
+        "$NDK_BIN/llvm-strip" "$BRIDGE"
+        test "$("$NDK_BIN/llvm-nm" -D --defined-only "$BRIDGE" | grep -c 'Java_com_sbr_box_core_SingBoxNative_native.*Scoped$')" = 3
+
+    - uses: actions/setup-go@v5
+      with:
+        go-version-file: rust-core/crates/endpoint/tsnet-go/go.mod
+        cache: false
+    - name: Cache Go modules and build cache (tsnet sidecar)
+      uses: actions/cache@v4
+      with:
+        path: |
+          /home/runner/go/pkg/mod
+          /home/runner/.cache/go-build
+        key: go-tsnet-${{ runner.os }}-${{ inputs.abi }}-${{ hashFiles('rust-core/crates/endpoint/tsnet-go/go.sum') }}
+        restore-keys: |
+          go-tsnet-${{ runner.os }}-${{ inputs.abi }}-
+          go-tsnet-${{ runner.os }}-
+    - name: Build libsbtsnet.so (tsnet sidecar, ${{ inputs.abi }})
+      shell: bash
+      working-directory: rust-core/crates/endpoint/tsnet-go
+      env:
+        ABI: ${{ inputs.abi }}
+      run: |
+        case "$ABI" in
+          arm64-v8a) TARGET=aarch64-linux-android; GOARCH=arm64 ;;
+          x86_64) TARGET=x86_64-linux-android; GOARCH=amd64 ;;
+          *) echo "::error::unsupported abi '$ABI'"; exit 1 ;;
+        esac
+        NDK_BIN="$ANDROID_SDK_ROOT/ndk/26.3.11579264/toolchains/llvm/prebuilt/linux-x86_64/bin"
+        export GOOS=android GOARCH="$GOARCH" CGO_ENABLED=1
+        export CC="$NDK_BIN/${TARGET}21-clang"
+        go build -trimpath -buildmode=c-shared -ldflags="-s -w -extldflags=-Wl,-z,max-page-size=16384" -o libsbtsnet.so .
+        test -f libsbtsnet.so
+        mkdir -p "../../../../native/app/src/main/jniLibs/$ABI"
+        cp libsbtsnet.so "../../../../native/app/src/main/jniLibs/$ABI/libsbtsnet.so"
+        ls -l "../../../../native/app/src/main/jniLibs/$ABI/libsbtsnet.so"

@@ -1,0 +1,134 @@
+package com.sbr.nativeapp
+
+import org.json.JSONArray
+import org.json.JSONObject
+import java.util.Locale
+import kotlin.math.max
+
+enum class Tile(val label: String) {
+    LINK("连接"), MAP("代理"), MODE("出站"), NET("网络"), INSIGHTS("规则与 DNS"),
+    TRAFFIC("流量"), LOG("日志"), MEMORY("内存信息");
+
+    companion object {
+        fun restore(raw: String?) = raw?.split(',')?.mapNotNull { name ->
+            entries.find { it.name == name }
+        }?.distinct() ?: entries.toList()
+    }
+}
+enum class Glass(val label: String) { OFF("无"), FROST("标准"), LENS("极致") }
+enum class Tone(val label: String) { AUTO("自动"), LIGHT("浅色"), DARK("深色") }
+data class Appearance(val tone: Tone = Tone.AUTO, val glass: Glass = Glass.FROST, val accent: Int = 0)
+
+fun JSONArray?.objects() = (0 until (this?.length() ?: 0)).mapNotNull { this?.optJSONObject(it) }
+fun JSONObject.strings(key: String): List<String> {
+    val array = optJSONArray(key) ?: return emptyList()
+    return (0 until array.length()).map { array.getString(it) }.filter(String::isNotBlank)
+}
+data class Summary(
+    val modes: List<String> = listOf("Rule"),
+    val preferred: String = "Rule",
+    val rules: Int = 0, val sets: Int = 0, val dns: Int = 0, val nodes: Int = 0,
+    val groups: Int = 0
+)
+data class Profile(val id: String, val name: String, val info: Summary)
+object Config {
+    const val LIMIT = 4 * 1024 * 1024
+    private val groups = setOf("selector", "urltest", "loadbalance")
+    fun summarize(config: JSONObject): Summary {
+        val modes = linkedSetOf("Rule")
+        fun walk(value: Any?, depth: Int) {
+            require(depth <= 64)
+            when (value) {
+                is JSONObject -> {
+                    (value.opt("clash_mode") as? String)?.takeIf { it.isNotBlank() }?.let(modes::add)
+                    value.keys().forEach { walk(value.opt(it), depth + 1) }
+                }
+                is JSONArray -> for (i in 0 until value.length()) walk(value.opt(i), depth + 1)
+            }
+        }
+        val route = config.optJSONObject("route")
+        val dns = config.optJSONObject("dns")
+        walk(route, 0)
+        walk(dns, 0)
+        val types = config.optJSONArray("outbounds").objects().map { it.getString("type") }
+        val preferred = config.optJSONObject("experimental")?.optJSONObject("clash_api")?.optString("default_mode")
+        return Summary(
+            modes.toList(), preferred?.takeIf(modes::contains) ?: "Rule",
+            route?.optJSONArray("rules")?.length() ?: 0, route?.optJSONArray("rule_set")?.length() ?: 0,
+            dns?.optJSONArray("servers")?.length() ?: 0,
+            types.count { it !in groups && it !in setOf("direct", "block", "dns") }, types.count(groups::contains)
+        )
+    }
+
+    // Only the runtime copy is changed. The source file is immutable.
+    fun runtime(raw: String, mode: String?): String {
+        require(raw.toByteArray().size in 1..LIMIT)
+        val root = JSONObject(raw.removePrefix("\uFEFF"))
+        require(root.has("outbounds") || root.has("endpoints"))
+        val inbounds = root.optJSONArray("inbounds") ?: JSONArray().also { root.put("inbounds", it) }
+        val requested = inbounds.objects().filter { it.optString("type") == "tun" }
+        require(requested.size <= 1)
+        val tun = requested.firstOrNull() ?: JSONObject().put("type", "tun").also { inbounds.put(it) }
+        if (!tun.has("address")) tun.put("address", JSONArray().put("172.19.0.1/30").put("fdfe:dcba:9876::1/126"))
+        tun.put("auto_route", true)
+        val chosen = summarize(root).let { mode?.takeIf(it.modes::contains) ?: it.preferred }
+        val experimental = root.optJSONObject("experimental") ?: JSONObject().also { root.put("experimental", it) }
+        val clash = experimental.optJSONObject("clash_api") ?: JSONObject().also { experimental.put("clash_api", it) }
+        clash.put("default_mode", chosen)
+        return root.toString()
+    }
+}
+
+enum class Phase { OFF, STARTING, RUNNING, STOPPING }
+data class Exit(val ip: String = "", val country: String = "", val org: String = "",
+                val lat: Double? = null, val lon: Double? = null, val pending: Boolean = false)
+data class FlowPoint(val up: Long, val down: Long)
+data class Reading(val time: Long, val up: Long, val down: Long)
+data class Meter(val last: Reading? = null, val history: List<FlowPoint> = emptyList()) {
+    val current get() = history.lastOrNull()
+    fun sample(next: Reading): Meter {
+        val p = last ?: return Meter(next)
+        val elapsed = next.time - p.time
+        if (elapsed <= 0L) return this
+        if (elapsed > 3500 || next.up < p.up || next.down < p.down) return Meter(next)
+        val rate = FlowPoint((next.up - p.up) * 1000 / elapsed, (next.down - p.down) * 1000 / elapsed)
+        return Meter(next, history.takeLast(47) + rate)
+    }
+}
+
+data class Dashboard(
+    val phase: Phase = Phase.OFF, val since: Long = 0, val profile: String = "",
+    val mode: String = "", val exit: Exit = Exit(), val error: String = "",
+    val meter: Meter = Meter(), val connected: Int = 0, val network: String = "",
+    val dnsCache: Int = -1, val dnsMs: Long = -1, val dnsFailed: Boolean = false,
+    val today: Long = 0, val logs: List<String> = emptyList(), val corePss: Long = 0,
+) {
+    val running get() = phase == Phase.RUNNING
+    val busy get() = phase == Phase.STARTING || phase == Phase.STOPPING
+    fun update(o: JSONObject): Dashboard {
+        val state = Phase.valueOf(o.getString("state"))
+        val start = o.optLong("since")
+        val live = state == Phase.RUNNING
+        val point = Reading(o.optLong("time"), o.optLong("up"), o.optLong("down"))
+        return Dashboard(
+            state, start, o.optString("profile"), o.optString("mode"),
+            if (live) Exit(o.optString("ip"), o.optString("country"), o.optString("org"),
+                o.optDouble("latitude").takeIf { it in -90.0..90.0 },
+                o.optDouble("longitude").takeIf { it in -180.0..180.0 }, o.optBoolean("pending")) else Exit(),
+            o.optString("error"),
+            if (!live) Meter() else (if (since == start) meter else Meter()).sample(point),
+            o.optInt("connections"), o.optString("net"), o.optInt("cache", -1),
+            o.optLong("ms", -1), o.optBoolean("failed"), o.optLong("today"),
+            o.strings("logs"), o.optLong("corePss")
+        )
+    }
+}
+fun amount(n: Long?): String {
+    if (n == null || n < 0) return "—"
+    if (n < 1024) return "$n B"
+    var value = n.toDouble()
+    var unit = 0
+    while (value >= 1024 && unit < 4) { value /= 1024; unit++ }
+    return "%.1f %s".format(Locale.ROOT, value, listOf("B", "KB", "MB", "GB", "TB")[unit])
+}
+fun uptime(seconds: Long) = max(0, seconds).let { "%02d:%02d:%02d".format(Locale.ROOT, it / 3600, it / 60 % 60, it % 60) }

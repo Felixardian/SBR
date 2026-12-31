@@ -1,0 +1,57 @@
+package com.sbr.nativeapp
+
+import org.json.JSONObject
+import org.junit.Assert.*
+import org.junit.Test
+
+class ModelTest {
+    private val sample = """{"outbounds":[],"dns":{"rules":[{"clash_mode":"Direct"}]},
+       "route":{"rules":[{"rules":[{"clash_mode":"Global"},{"clash_mode":"Rule"}]},{"clash_mode":"Global"}]}}"""
+    @Test fun recursiveModesAndOrder() {
+        assertEquals(listOf("Rule","Global","Direct"),Config.summarize(JSONObject(sample)).modes)
+    }
+    @Test fun modeMustExist() {
+        assertEquals("Rule",Config.summarize(JSONObject(Config.runtime(sample,"Missing"))).preferred)
+        assertEquals("Global",Config.summarize(JSONObject(Config.runtime(sample,"Global"))).preferred)
+    }
+    @Test fun vpnConfigIsIdempotent() {
+        val first = Config.runtime(sample,null)
+        val input = JSONObject(Config.runtime(first,null)).getJSONArray("inbounds")
+        assertEquals(1,input.length())
+        assertTrue(input.getJSONObject(0).getBoolean("auto_route"))
+        assertFalse(JSONObject(sample).has("inbounds"))
+    }
+    @Test fun multipleTunsRejected() {
+        assertTrue(runCatching { Config.runtime("""{"inbounds":[{"type":"tun"},{"type":"tun"}],"outbounds":[]}""",null) }.isFailure)
+    }
+    @Test fun noUnknownOrDuplicateCards() {
+        assertEquals(listOf(Tile.NET,Tile.MAP),Tile.restore("NET,MAP,NET,old"))
+        assertTrue(Tile.restore("").isEmpty())
+        assertEquals(Tile.entries.toList(),Tile.restore(null))
+    }
+    @Test fun samplingUsesElapsedTime() {
+        val m = Meter().sample(Reading(10,110,200)).sample(Reading(510,150,225))
+        assertEquals(FlowPoint(80,50),m.current)
+        assertSame(m,m.sample(Reading(510,200,275)))
+        assertNull(m.sample(Reading(6000,500,300)).current)
+        assertNull(m.sample(Reading(1000,1,1)).current)
+    }
+    @Test fun boundedHistory() {
+        val m=(0..500).fold(Meter()) { old,i -> old.sample(Reading(i*1000L, i*20L,i*10L)) }
+        assertEquals(48,m.history.size)
+        assertEquals(FlowPoint(20,10),m.current)
+    }
+    @Test fun staleExitCleared() {
+        val payload = JSONObject().put("state","RUNNING").put("ip","192.0.2.1").put("latitude",100)
+        val d=Dashboard().update(payload)
+        assertTrue(d.exit.ip.isNotEmpty())
+        assertNull(d.exit.lat)
+        assertEquals(Exit(),d.update(payload.put("state","STOPPING")).exit)
+        assertEquals(Exit(),d.update(payload.put("state","OFF")).exit)
+    }
+    @Test fun formatting() {
+        assertEquals("25:01:01",uptime(90061))
+        assertEquals("1.0 MB",amount(1048576L))
+        assertEquals("—",amount(null))
+    }
+}

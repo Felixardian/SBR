@@ -1,0 +1,8 @@
+*.keystore
+*.jks
+.idea/
+*.apk
+app/src/main/jniLibs/
+*.local
+.kotlin/
+*.properties.local
