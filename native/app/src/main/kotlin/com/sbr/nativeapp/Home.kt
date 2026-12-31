@@ -60,8 +60,8 @@ import kotlin.math.*
                 }
                 val tab = page.dock
                 if (tab != null) {
-                    Box(Modifier.fillMaxWidth().height(64.5.dp)) {
-                        Dock(tab, a::open)
+                    Box(Modifier.padding(vertical = 8.dp).widthIn(max = 344.dp).fillMaxWidth(.88f)) {
+                        SurfacePanel(radius = 32.dp, dock = true) { Dock(tab, a::open) }
                     }
                 }
             }
@@ -71,7 +71,7 @@ import kotlin.math.*
 
 @Composable private fun Top(a: MainActivity) {
     var modes by remember { mutableStateOf(false) }
-    Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp).heightIn(min = 44.5.dp),
+    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp).heightIn(min = 48.dp),
         verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.weight(1f)) {
         Row(Modifier.clip(CircleShape)
@@ -80,16 +80,17 @@ import kotlin.math.*
             .padding(horizontal = 12.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Mark(Glyph.LAYERS, 22, palette.ink)
-            Label(a.profile?.name ?: "选择配置", 22, weight = FontWeight.Medium)
+            Label(a.profile?.name ?: "尚未选择配置", 16, weight = FontWeight.Medium)
         }
         }
-        Row(Modifier.heightIn(min = 36.dp).clip(CircleShape).background(palette.card)
+        Row(Modifier.heightIn(min = 48.dp).clip(CircleShape).background(palette.card)
             .clickable(role = Role.Button) { modes = true }.semantics { contentDescription = "出站模式" }
             .padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-            Label(modeName(a.chosen).ifEmpty { "出站" }, 14, weight = FontWeight.Medium, modifier = Modifier.widthIn(max = 130.dp))
+            Label(modeName(a.chosen).ifEmpty { "出站" }, 14, weight = FontWeight.Medium, modifier = Modifier.widthIn(max = 82.dp))
             Spacer(Modifier.width(5.dp))
             Mark(Glyph.DOWN, 16, palette.ink)
         }
+        ButtonIcon(Glyph.PEN, "编辑卡片") { a.open(Page.LAYOUT) }
     }
     if (modes) Dialog({ modes = false }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Box(Modifier.fillMaxSize().clickable(interactionSource = null, indication = null) { modes = false }
@@ -154,8 +155,8 @@ private fun modeName(mode: String) = when (mode) {
             }
         }
     }
-    LazyColumn(Modifier.fillMaxSize(), state = scroll, verticalArrangement=Arrangement.spacedBy(12.dp),
-        contentPadding=PaddingValues(top=4.dp, bottom=28.dp)) {
+    LazyColumn(Modifier.fillMaxSize(), state = scroll, verticalArrangement=Arrangement.spacedBy(14.dp),
+        contentPadding=PaddingValues(top=12.dp, bottom=28.dp)) {
         item("header") { Top(a) }
         items(rows, key={ it.first().name }) { row ->
             Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
@@ -256,7 +257,7 @@ private fun modeName(mode: String) = when (mode) {
         fun zoomBy(factor: Float) {
             view = view.transform(size.width, size.height, 0f, 0f, 0f, 0f, factor)
         }
-        Box(Modifier.fillMaxWidth().height(124.5.dp).onSizeChanged { size=it }
+        Box(Modifier.fillMaxWidth().height(166.dp).onSizeChanged { size=it }
             .clip(RoundedCornerShape(28.dp))
             .semantics {
                 role = Role.Button
@@ -337,7 +338,7 @@ private fun modeName(mode: String) = when (mode) {
 
 @Composable fun Modes(a: MainActivity) {
     SurfacePanel {
-        Column(Modifier.heightIn(min = 121.dp).padding(horizontal=20.dp,vertical=18.dp)) {
+        Column(Modifier.heightIn(min = 113.dp).padding(horizontal=20.dp,vertical=18.dp)) {
             Heading(Glyph.ROUTE,"出站")
             Spacer(Modifier.height(4.dp))
             val modes = a.profile?.info?.modes.orEmpty()
@@ -363,39 +364,43 @@ private fun modeName(mode: String) = when (mode) {
     }
 }
 @Composable fun NetworkCard(a: MainActivity) {
-    val state = a.state
-    val rate = state.meter.current
+    val state=a.state
+    val rate=state.meter.current
     SurfacePanel(action={ a.open(Page.NETWORK) }) {
-        Box(Modifier.fillMaxWidth().heightIn(min=120.5.dp).padding(16.dp)) {
-            Badge(Glyph.NET, tint = palette.mint)
-            Column(Modifier.align(Alignment.TopEnd), horizontalAlignment=Alignment.End) {
-                fun speed(n: Long?) = if (n == null) "0.0 KB/s" else amount(n) + "/s"
-                Label("↓  " + speed(rate?.down), 17, weight=FontWeight.Medium)
-                Label("↑  " + speed(rate?.up), 17, weight=FontWeight.Medium)
+        Column(Modifier.fillMaxWidth().heightIn(min=115.dp).padding(horizontal=20.dp,vertical=16.dp)) {
+            Row(verticalAlignment=Alignment.CenterVertically) {
+                Heading(Glyph.NET,"网络",Modifier.weight(1f))
+                Label(if (state.running) state.network.ifBlank { "已连接" } else "未连接",13,palette.dim)
             }
-            Label("网络",17,weight=FontWeight.Medium,modifier=Modifier.align(Alignment.BottomStart).padding(bottom=16.dp))
-            if (state.running) Label(state.network,12,palette.dim,modifier=Modifier.align(Alignment.BottomStart))
+            Spacer(Modifier.height(14.dp))
+            Row {
+                val total=state.meter.last?.let { it.up+it.down }
+                listOf("上行" to rate?.up,"下行" to rate?.down,"总流量" to total).forEachIndexed { i,(title,n) ->
+                    Column(Modifier.weight(1f), horizontalAlignment=Alignment.End) {
+                        Label(title,13,palette.dim)
+                        Spacer(Modifier.height(4.dp))
+                        Label(amount(n)+if(i<2 && n!=null) "/s" else "",16,weight=FontWeight.SemiBold)
+                    }
+                }
+            }
         }
     }
 }
-
 @Composable private fun Insights(a: MainActivity) {
-    val state = a.state
-    val info = a.profile?.info
-    Row(horizontalArrangement=Arrangement.spacedBy(12.dp)) {
+    val state=a.state
+    val info=a.profile?.info
+    Row(horizontalArrangement=Arrangement.spacedBy(14.dp)) {
         for (dns in listOf(false,true)) {
             SurfacePanel(Modifier.weight(1f), action={a.open(if(dns) Page.DNS else Page.RULES)}) {
-                Box(Modifier.fillMaxWidth().heightIn(min=118.dp).padding(16.dp)) {
-                    Badge(if (dns) Glyph.DNS else Glyph.LIST, tint = if (dns) palette.mint else palette.primary)
-                    Label(if (dns) "DNS" else "规则", 17, weight=FontWeight.Medium,
-                        modifier=Modifier.align(Alignment.BottomStart).padding(bottom=16.dp))
-                    val note = if (!dns) "${info?.sets ?: 0} 个规则集" else when {
-                        state.dnsFailed -> "查询异常"
-                        state.dnsMs < 0 -> ""
-                        state.dnsMs == 0L -> "<1 ms"
-                        else -> "${state.dnsMs} ms"
-                    }
-                    if (note.isNotBlank()) Label(note,12,palette.dim,modifier=Modifier.align(Alignment.BottomStart))
+                Column(Modifier.fillMaxWidth().padding(16.dp).heightIn(min=80.dp),horizontalAlignment=Alignment.End) {
+                    Heading(if(dns) Glyph.DNS else Glyph.LIST,if(dns) "DNS" else "规则",Modifier.align(Alignment.Start))
+                    Spacer(Modifier.height(10.dp))
+                    Label(if (!dns) info?.rules?.toString() ?: "—" else when {
+                        state.dnsFailed -> "异常"; state.dnsMs<0 -> "—"; state.dnsMs==0L -> "<1 ms"; else -> state.dnsMs.toString()+" ms"
+                    },18,weight=FontWeight.Bold)
+                    Label(if (!dns) "集合 " + (info?.sets ?: "—") else if(state.dnsCache<0) "等待查询"
+                        else (if(state.dnsFailed) "异常" else if(state.dnsMs<0) "待查询" else "正常")+" · 总计 "+state.dnsCache,
+                        12,palette.dim)
                 }
             }
         }
@@ -404,7 +409,7 @@ private fun modeName(mode: String) = when (mode) {
 @Composable private fun MemoryCard(a: MainActivity) {
     val m=a.memory
     SurfacePanel(action={a.open(Page.MEMORY)}) {
-        Row(Modifier.padding(16.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+        Row(Modifier.heightIn(min = 112.dp).padding(16.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)) {
             Column(Modifier.weight(1f)) {
                 Heading(Glyph.CHIP,"内存信息")
                 Spacer(Modifier.height(6.dp))

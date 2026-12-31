@@ -160,11 +160,18 @@ class VpnTileService : TileService(), ServiceConnection {
         tile.contentDescription = "RsBox VPN，$status"
         tile.updateTile()
     }
-    @Suppress("DEPRECATION")
     private fun launch(intent: Intent) {
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
         if (Build.VERSION.SDK_INT >= 34) startActivityAndCollapse(PendingIntent.getActivity(
             this, 7, intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
-        else startActivityAndCollapse(intent)
+        else launchLegacy(intent)
+    }
+
+    // API 26–33 have only the Intent overload. Never call it on API 34+.
+    @Suppress("DEPRECATION")
+    @android.annotation.SuppressLint("StartActivityAndCollapseDeprecated")
+    private fun launchLegacy(intent: Intent) {
+        check(Build.VERSION.SDK_INT < 34)
+        startActivityAndCollapse(intent)
     }
 }

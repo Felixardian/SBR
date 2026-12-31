@@ -10,7 +10,7 @@ enum class Tile(val label: String) {
     TRAFFIC("流量统计"), LOG("日志"), MEMORY("内存信息");
 
     companion object {
-        private val dashboard = listOf(LINK, MAP, NET, INSIGHTS)
+        private val dashboard = entries.toList()
         fun restore(raw: String?): List<Tile> {
             val parsed = raw?.split(',')?.mapNotNull { name ->
             entries.find { it.name == name }

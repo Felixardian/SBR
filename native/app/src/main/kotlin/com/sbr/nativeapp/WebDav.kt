@@ -34,6 +34,17 @@ internal class DavAccount(val address: String, val user: String, val password: S
 }
 
 internal class DavVault(context: Context, private val alias: String = "rsbox.dav.v1") {
+    private val vault = LocalVault(context, alias)
+    fun save(account: DavAccount) {
+        vault.save(JSONObject().put("address", account.address).put("user", account.user).put("password", account.password))
+    }
+    fun read(): DavAccount? = vault.read()?.let { data ->
+        DavAccount(data.getString("address"), data.getString("user"), data.getString("password"))
+    }
+    fun clear() = vault.clear()
+}
+
+internal class LocalVault(context: Context, private val alias: String) {
     private val file = AtomicFile(File(context.noBackupFilesDir, alias))
     private fun store() = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
     private fun generate(): SecretKey {
@@ -46,12 +57,11 @@ internal class DavVault(context: Context, private val alias: String = "rsbox.dav
             generateKey()
         }
     }
-    fun save(account: DavAccount) {
+    fun save(data: JSONObject) {
         val key = store().getKey(alias, null) as? SecretKey ?: generate()
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.ENCRYPT_MODE, key)
-        val plain = JSONObject().put("address", account.address).put("user", account.user)
-            .put("password", account.password).toString().toByteArray()
+        val plain = data.toString().toByteArray()
         val encrypted = try { cipher.doFinal(plain) } finally { plain.fill(0) }
         val iv = cipher.iv
         check(iv.size == 12)
@@ -65,7 +75,7 @@ internal class DavVault(context: Context, private val alias: String = "rsbox.dav
             throw error
         }
     }
-    fun read(): DavAccount? {
+    fun read(): JSONObject? {
         if (!file.baseFile.exists()) return null
         val key = requireNotNull(store().getKey(alias, null))
         val bytes = file.readFully()
@@ -74,8 +84,7 @@ internal class DavVault(context: Context, private val alias: String = "rsbox.dav
         cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, bytes, 0, 12))
         val plain = cipher.doFinal(bytes, 12, bytes.size - 12)
         try {
-            val data = JSONObject(plain.decodeToString())
-            return DavAccount(data.getString("address"), data.getString("user"), data.getString("password"))
+            return JSONObject(plain.decodeToString())
         } finally { plain.fill(0) }
     }
     fun clear() {

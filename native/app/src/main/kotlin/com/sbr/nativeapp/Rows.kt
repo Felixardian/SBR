@@ -29,7 +29,7 @@ internal object Tint {
 
 @Composable internal fun Gap(height: Int) = Spacer(Modifier.height(height.dp))
 @Composable internal fun Section(text: String) {
-    Box(Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(start = 16.dp, top = 12.dp),
+    Box(Modifier.fillMaxWidth().heightIn(min = 43.dp).padding(start = 6.dp, top = 2.dp),
         Alignment.CenterStart) { Label(text, 14, palette.primary, FontWeight.Medium) }
 }
 @Composable internal fun Hint(text: String) {
@@ -37,12 +37,12 @@ internal object Tint {
 }
 
 @Composable internal fun Group(content: @Composable ColumnScope.() -> Unit) {
-    SurfacePanel(radius = 20.dp) {
+    SurfacePanel(radius = 26.dp) {
         Column(Modifier.fillMaxWidth(), content = content)
     }
 }
 @Composable internal fun Rule(inset: Int = 62) {
-    Box(Modifier.padding(start = inset.dp).fillMaxWidth().height(.5.dp), Alignment.Center) {
+    Box(Modifier.padding(start = inset.dp).fillMaxWidth().height(1.dp), Alignment.Center) {
         Spacer(Modifier.fillMaxWidth().height(.5.dp).background(palette.dim.copy(.23f)))
     }
 }
@@ -54,7 +54,7 @@ internal fun Modifier.press(action: (() -> Unit)?) =
     blue: Boolean = false, arrow: Boolean = icon != null, click: (() -> Unit)? = null
 ) {
     val p = palette
-    Row(Modifier.fillMaxWidth().press(click).heightIn(min = 56.dp)
+    Row(Modifier.fillMaxWidth().press(click).heightIn(min = if (icon == null) 48.dp else 52.dp)
         .padding(horizontal = 16.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically) {
         if (icon != null) {
@@ -73,7 +73,7 @@ internal fun Modifier.press(action: (() -> Unit)?) =
 @Composable internal fun Segments(options: List<String>, active: Int, choose: (Int) -> Unit) {
     val p = palette
     val left by animateFloatAsState(active.toFloat(), tween(250))
-    BoxWithConstraints(Modifier.fillMaxWidth().height(44.dp).clip(CircleShape).background(p.card)
+    BoxWithConstraints(Modifier.fillMaxWidth().height(44.dp).clip(CircleShape).background(p.dim.copy(.12f))
         .padding(4.dp).selectableGroup()) {
         val cell = maxWidth / options.size
         Spacer(Modifier.offset { IntOffset((cell.toPx() * left).toInt(), 0) }
@@ -104,13 +104,13 @@ internal fun onAccent(p: Palette) = if (p.primary.luminance() > .18f) Color(0xff
 }
 @Composable internal fun TitleBar(title: String, back: (() -> Unit)? = null,
     actions: @Composable RowScope.() -> Unit = {}) {
-    Row(Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(start = if (back == null) 16.dp else 4.dp, end = 4.dp),
+    Row(Modifier.fillMaxWidth().heightIn(min = 60.dp).padding(start = 16.dp, end = 16.dp, top = 12.dp),
         verticalAlignment = Alignment.CenterVertically) {
         if (back != null) {
             Pill(Glyph.BACK, "返回", onClick = back)
-            Spacer(Modifier.width(4.dp))
+            Spacer(Modifier.width(12.dp))
         }
-        Label(title, 22, weight = FontWeight.Medium, modifier = Modifier.weight(1f))
+        Label(title, 24, weight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
         actions()
     }
 }
@@ -155,7 +155,7 @@ internal fun onAccent(p: Palette) = if (p.primary.luminance() > .18f) Color(0xff
 
 @Composable internal fun Search(value: String, hint: String, change: (String) -> Unit) {
     val p = palette
-    Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).background(p.card, CircleShape)
+    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).background(p.card, CircleShape)
         .padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(16.dp)) {
         Mark(Glyph.SEARCH, 24, p.dim)

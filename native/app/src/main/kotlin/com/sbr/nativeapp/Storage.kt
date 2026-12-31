@@ -173,15 +173,17 @@ class Storage(private val app: Context) {
     private fun store(raw: String, label: String?, check: (String) -> String, source: SubscriptionSource? = null): String {
         Config.runtime(raw, null)
         val id = UUID.randomUUID().toString()
-        val out = AtomicFile(file(id))
+        val draft = candidate(id)
         try {
-            out.writeBytes(raw.toByteArray())
+            draft.writeText(raw)
             require(check(id).isEmpty())
             if (source != null) sidecar(id).writeBytes(source.bytes())
-        } catch (e: Throwable) {
+            check(draft.renameTo(file(id)))
+        } catch (error: Throwable) {
             sidecar(id).delete()
-            out.delete()
-            throw e
+            throw error
+        } finally {
+            draft.delete()
         }
         prefs.edit().putString("label.$id", label?.takeIf(String::isNotBlank) ?: "本地配置").apply()
         selected = id

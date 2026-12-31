@@ -101,12 +101,12 @@ private class DockMotion(start: Int, private val scope: CoroutineScope) {
         }
     }
     val p = palette
-    BoxWithConstraints(Modifier.fillMaxWidth().height(64.5.dp).background(p.card)
+    BoxWithConstraints(Modifier.fillMaxWidth().height(58.dp)
         .selectableGroup().then(gestures)) {
             val cell = maxWidth / tabs.size
             val held by animateFloatAsState(if (motion.dragging) 1.06f else 1f, spring(.72f, 540f))
             Box(Modifier.offset { IntOffset((motion.position * cell.toPx()).roundToInt(), 0) }
-                .width(cell).padding(top = 6.dp), contentAlignment = Alignment.TopCenter) {
+                .width(cell).padding(top = 3.dp), contentAlignment = Alignment.TopCenter) {
                 Spacer(Modifier.widthIn(max = 64.dp).fillMaxWidth().height(32.dp)
                     .graphicsLayer { scaleX = held }
                     .background(Brush.horizontalGradient(listOf(p.primary.copy(.20f), p.mint.copy(.22f))), CircleShape))

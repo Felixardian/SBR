@@ -31,6 +31,8 @@ jobs:
             build-tools;36.0.0
             build-tools;37.0.0
       - uses: gradle/actions/setup-gradle@v4
+      - name: Build iPerf3 client
+        run: bash native/tools/build-iperf3.sh
       - name: Unit tests
         run: ./gradlew -p native :app:testDebugUnitTest
       - name: Sign and verify
@@ -49,16 +51,16 @@ jobs:
           printf %s "$KEYSTORE_BASE64" | base64 --decode > app/release.keystore
           unset KEYSTORE_BASE64
           ./gradlew -p native :app:assembleRelease --no-daemon
-          cp native/app/build/outputs/apk/release/app-release.apk RsBox-native.8-arm64.apk
+          cp native/app/build/outputs/apk/release/app-release.apk RsBox-native.9-arm64.apk
           tools="$ANDROID_HOME/build-tools/37.0.0"
-          "$tools/apksigner" verify RsBox-native.8-arm64.apk
-          "$tools/aapt" dump badging RsBox-native.8-arm64.apk > "$RUNNER_TEMP/native-badging"
-          grep -q "package: name='com.sbr.box.native'.*versionName='native.8'" "$RUNNER_TEMP/native-badging"
+          "$tools/apksigner" verify RsBox-native.9-arm64.apk
+          "$tools/aapt" dump badging RsBox-native.9-arm64.apk > "$RUNNER_TEMP/native-badging"
+          grep -q "package: name='com.sbr.box.native'.*versionName='native.9'" "$RUNNER_TEMP/native-badging"
           grep -q "native-code: 'arm64-v8a'" "$RUNNER_TEMP/native-badging"
-          for lib in singbox_ffi sbr_jni sbtsnet; do unzip -tq RsBox-native.8-arm64.apk "lib/arm64-v8a/lib$lib.so"; done
+          for lib in singbox_ffi sbr_jni sbtsnet iperf3; do unzip -tq RsBox-native.9-arm64.apk "lib/arm64-v8a/lib$lib.so"; done
       - uses: actions/upload-artifact@v4
         with:
-          name: RsBox-native.8-arm64
-          path: RsBox-native.8-arm64.apk
+          name: RsBox-native.9-arm64
+          path: RsBox-native.9-arm64.apk
           if-no-files-found: error
           compression-level: 0

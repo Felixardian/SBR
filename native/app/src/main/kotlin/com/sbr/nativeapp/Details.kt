@@ -22,6 +22,9 @@ import kotlin.math.*
 
 @Composable fun Details(a: MainActivity, page: Page) {
     when (page) {
+        Page.IPERF -> IperfPage(a)
+        Page.TERMINAL -> TerminalPage(a)
+        Page.REMOTE -> RemotePage(a)
         Page.PROXY -> ProxyPage(a)
         Page.LATENCY -> LatencyPage(a)
         Page.TOOLS -> Tools(a)
@@ -35,12 +38,30 @@ import kotlin.math.*
         Page.DNS_EDITOR -> DnsEditor(a)
         Page.SETTINGS -> SettingsIndex(a)
         Page.CUSTOM -> ThemeEditor(a)
+        Page.GLASS -> Column {
+            Header(a, page.title)
+            ScrollBody(top = 16) {
+                Group {
+                    Glass.entries.forEachIndexed { i, item ->
+                        if (i > 0) Rule(16)
+                        val active = item == a.appearance.glass
+                        Row(Modifier.fillMaxWidth().heightIn(min = 57.dp)
+                            .clickable { a.change(a.appearance.copy(glass = item)); a.pop() }
+                            .semantics { selected = active }.padding(horizontal = 16.dp),
+                            verticalAlignment = Alignment.CenterVertically) {
+                            Label(item.label, 16, modifier = Modifier.weight(1f))
+                            if (active) Mark(Glyph.CHECK)
+                        }
+                    }
+                }
+            }
+        }
         Page.LAYOUT -> Column {
             Header(a, page.title) {
                 Label("完成", 16, palette.primary, modifier = Modifier.clickable { a.pop() }.padding(10.dp))
             }
             Column(Modifier.weight(1f).verticalScroll(rememberScrollState())
-                .padding(start = 16.dp, end = 16.dp, bottom = 24.dp),
+                .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 24.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 LayoutEditor(a)
             }
@@ -80,7 +101,7 @@ import kotlin.math.*
     }
 }
 @Composable private fun LayoutEditor(a: MainActivity) {
-    Row(Modifier.fillMaxWidth().heightIn(min=40.dp), verticalAlignment=Alignment.CenterVertically, horizontalArrangement=Arrangement.SpaceBetween) {
+    Row(Modifier.fillMaxWidth().heightIn(min=48.dp), verticalAlignment=Alignment.CenterVertically, horizontalArrangement=Arrangement.SpaceBetween) {
         Label("拖动右侧手柄排序",14,palette.dim)
         Label("恢复默认",15,palette.primary,modifier=Modifier.clickable { a.arrange(Tile.restore(null)) }.padding(8.dp))
     }

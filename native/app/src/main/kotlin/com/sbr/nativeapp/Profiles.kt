@@ -18,9 +18,9 @@ import java.util.*
 
 @Composable private fun ConfigAction(label: String, icon: Glyph, click: () -> Unit) {
     Row(Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = click)
-        .heightIn(min = 64.dp).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+        .heightIn(min = 52.dp).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
         Badge(icon, tint = if (icon == Glyph.PEN || icon == Glyph.APPS) palette.primary else palette.mint)
-        Spacer(Modifier.width(22.dp))
+        Spacer(Modifier.width(12.dp))
         Label(label, 16, modifier = Modifier.weight(1f))
         Mark(Glyph.NEXT, 18, palette.dim)
     }
@@ -37,15 +37,15 @@ import java.util.*
         if (a.profile == null) a.message("请先导入或创建配置") else a.open(page)
     }
     Column {
-        Header(a, Page.PROFILES.title) {
+        Header(a, "配置列表") {
             if (a.loading) Label("处理中…", 14, palette.dim)
             else Pill(Glyph.REFRESH, "全部更新") {
                 refresh = a.profiles.filter { it.subscription != null }
                 if (refresh.isEmpty()) a.message("没有可更新的订阅")
             }
         }
-        ScrollBody(top = 28, bottom = 39) {
-            Caption("配置")
+        ScrollBody(top = 0, bottom = 28) {
+            Section("配置文件")
             Group {
                 if (a.profiles.isEmpty()) FormRow(if (a.loading) "正在校验…" else "暂无配置")
                 a.profiles.forEachIndexed { i, profile ->
@@ -53,7 +53,7 @@ import java.util.*
                     val active = a.selected == profile.id
                     Row(Modifier.fillMaxWidth().background(palette.primary.copy(if (active) .10f else 0f))
                         .clickable { a.select(profile) }.semantics { selected = active }
-                        .heightIn(min = 68.5.dp).padding(start = 12.dp, end = 8.dp),
+                        .heightIn(min = 72.dp).padding(start = 12.dp, end = 8.dp),
                         verticalAlignment = Alignment.CenterVertically) {
                         Box(Modifier.size(48.dp), Alignment.Center) {
                             if (active) Mark(Glyph.CHECK, 20)
@@ -82,38 +82,26 @@ import java.util.*
                     }
                 }
             }
-            Gap(36)
-            Caption("导入")
+            Section("导入")
             Group {
                 ConfigAction("从 URL 下载", Glyph.DOWNLOAD) { download = true }
                 ConfigAction("扫码导入", Glyph.QR) { a.open(Page.SCAN) }
-                ConfigAction("从服务提供商链接创建", Glyph.CLOUD) { download = true }
                 ConfigAction("从文件中导入", Glyph.DOC, a::browse)
-                Row(Modifier.fillMaxWidth().heightIn(min = 80.5.dp).padding(start = 72.dp, end = 16.dp),
-                    verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Label("检测已复制的链接", 16)
-                        Label("仅在粘贴链接后读取，打开应用时不会访问剪贴板。", 14, palette.dim, lines = 3)
-                    }
-                    Label("手动", 13, palette.dim)
-                }
             }
-            Gap(36)
-            Caption("编辑")
+            Section("编辑")
             Group {
                 ConfigAction("编辑", Glyph.PEN) { open(Page.RAW) }
                 ConfigAction("可视化编辑器", Glyph.APPS) { open(Page.EDITOR) }
             }
-            Gap(36)
-            Caption("创建")
+            Section("创建")
             Group {
+                ConfigAction("从服务提供商链接创建", Glyph.CLOUD) { download = true }
                 ConfigAction("创建一个空的配置文件", Glyph.PLUS) { a.create() }
                 ConfigAction("复制当前配置", Glyph.COPY) {
                     a.profile?.let { a.create(it) } ?: a.message("请先选择配置")
                 }
             }
-            Gap(36)
-            Caption("导出")
+            Section("导出")
             Group { ConfigAction("导出", Glyph.REPLY) { export = true } }
         }
     }
@@ -198,7 +186,7 @@ import java.util.*
                 Gap(12)
                 Field(name, "文件名（可选）") { name = it.take(48) }
                 Gap(14)
-                Label("通过 HTTPS 下载 sing-box JSON 或节点订阅，校验后导入。链接保存在本机供手动更新，不随配置导出。", 14, palette.dim, lines = 4)
+                Label("通过 HTTPS 下载 sing-box JSON 或节点订阅，校验后导入。更新链接仅保存在本机，不随配置导出。", 14, palette.dim, lines = 4)
                 Gap(36)
                 Row(Modifier.align(Alignment.End)) {
                     TextAction("取消", close)
@@ -212,19 +200,20 @@ import java.util.*
 @Composable internal fun Editor(a: MainActivity) {
     val info = a.profile?.info
     Column {
-        Header(a, "可视化编辑器") { Pill(Glyph.DOC, "编辑 JSON") { a.open(Page.RAW) } }
-        ScrollBody(top = 8, bottom = 24) {
-            Caption("通用", 16)
+        Row(Modifier.fillMaxWidth().heightIn(min = 44.dp).padding(horizontal = 16.dp),
+            horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            BackRow(a, "可视化编辑器")
+            if (info != null) Pill(Glyph.DOC, "编辑 JSON", 44) { a.open(Page.RAW) }
+        }
+        ScrollBody(top = 0, bottom = 24) {
+            Section("通用")
             Group {
                 FormRow("通用", icon = Glyph.GEAR) { a.open(Page.GENERAL) }
                 Rule()
-                FormRow("DNS", icon = Glyph.DNS) { a.open(Page.DNS_EDITOR) }
+                FormRow("DNS", info?.let { "${it.dns} 服务器 · ${it.dnsRules} 规则" } ?: "—", Glyph.DNS) { a.open(Page.DNS_EDITOR) }
             }
-            Box(Modifier.heightIn(min = 36.dp).padding(horizontal = 16.dp), Alignment.CenterStart) {
-                Label("日志级别与 DNS 设置。", 14, palette.dim)
-            }
-            Gap(16)
-            Caption("代理", 16)
+            Footer("日志级别与 DNS 设置。")
+            Section("代理")
             Group {
                 FormRow("本地代理", (info?.nodes ?: 0).toString(), Glyph.GLOBE) { a.open(Page.NODES) }
                 Rule()
@@ -232,15 +221,15 @@ import java.util.*
                 Rule()
                 FormRow("代理集", (info?.providers ?: 0).toString(), Glyph.CLOUD) { a.open(Page.PROVIDERS) }
             }
-            Footer("管理出站节点、策略组与代理集。在代理页展开策略组，可查看组内成员与当前选择。")
-            Caption("规则", 16)
+            Footer("策略组与代理集。")
+            Section("规则")
             Group {
                 FormRow("规则", (info?.rules ?: 0).toString(), Glyph.LIST) { a.open(Page.ROUTES) }
                 Rule()
                 FormRow("规则集", (info?.sets ?: 0).toString(), Glyph.DOC) { a.open(Page.SETS) }
             }
-            Footer("从上到下依次匹配规则。条件与动作采用 sing-box 的路由字段，未匹配的连接使用默认出站。")
-            Caption("入站", 16)
+            Footer("路由规则与规则集。")
+            Section("入站")
             Group {
                 FormRow("入站", (info?.inbounds ?: 0).toString(), Glyph.DOWNLOAD) { a.open(Page.INBOUNDS) }
                 Rule()
@@ -253,7 +242,7 @@ import java.util.*
 }
 
 @Composable private fun Footer(text: String) {
-    Box(Modifier.heightIn(min = 92.dp).padding(horizontal = 16.dp, vertical = 8.dp)) {
+    Box(Modifier.heightIn(min = 27.dp).padding(horizontal = 6.dp, vertical = 4.dp)) {
         Label(text, 14, palette.dim, lines = 4)
     }
 }

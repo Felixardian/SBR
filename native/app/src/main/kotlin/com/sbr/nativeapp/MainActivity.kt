@@ -27,10 +27,10 @@ import org.json.JSONObject
 import java.io.File
 
 enum class Page(val title: String) {
-    SCAN("扫码导入"), LATENCY("节点测速"), HOME("首页"), PROXY("代理"), TOOLS("工具"), LAYOUT("编辑卡片"), THEME("主题"),
+    SCAN("扫码导入"), LATENCY("节点测速"), HOME("首页"), PROXY("代理"), TOOLS("工具"), LAYOUT("编辑卡片"), THEME("主题"), GLASS("液态玻璃"),
     PROFILES("配置文件"), NODES("本地节点"), NETWORK("连接"), RULES("规则"), DNS("DNS 缓存"), TRAFFIC("流量统计"),
     LOGS("日志"), MEMORY("内存信息"), ABOUT("关于"), SETTINGS("设置"),
-    TAILSCALE("Tailscale"), WARP("WARP 注册"), DIAGNOSTICS("网络诊断"), REMOTE("远程控制"),
+    TAILSCALE("Tailscale"), WARP("WARP 注册"), DIAGNOSTICS("诊断"), REMOTE("远程控制"),
     BACKUP("备份与恢复"), EDITOR("可视化编辑器"), GROUPS("策略组"), PROVIDERS("代理集"),
     SETS("规则集"), GENERAL("通用设置"), DNS_EDITOR("DNS"), ROUTES("路由规则"), INBOUNDS("入站"),
     RAW("编辑"), ENTRY("编辑条目"), SERVERS("DNS 服务器"), DNS_RULES("DNS 规则"),
@@ -142,8 +142,8 @@ class MainActivity : ComponentActivity() {
             var lastMemory = -6000L
             while (isActive) {
                 val service = endpoint ?: break
-                val details = page == Page.LOGS
-                val readMem = (page == Page.MEMORY || page == Page.SYSTEM || page == Page.HOME && Tile.MEMORY in cards) &&
+                val details = page == Page.LOGS || page == Page.TERMINAL
+                val readMem = (page == Page.MEMORY || page == Page.TERMINAL || page == Page.SYSTEM || page == Page.HOME && Tile.MEMORY in cards) &&
                     SystemClock.elapsedRealtime() - lastMemory >= 5000
                 val previous = state
                 try {
@@ -256,7 +256,10 @@ class MainActivity : ComponentActivity() {
         super.onSaveInstanceState(outState)
     }
     val parentPage get() = route.getOrNull(route.lastIndex - 1) ?: Page.HOME
+    var mapVisits by mutableIntStateOf(0)
+        private set
     fun openProxy() {
+        mapVisits++
         open(Page.PROXY)
     }
     fun open(to: Page) {

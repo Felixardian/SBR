@@ -30,12 +30,21 @@ private typealias Link = Pair<Page, Glyph>
 @Composable internal fun Tools(a: MainActivity) {
     Column {
         TitleBar("工具")
-        ScrollBody(top = 8, bottom = 24) {
-            IndexGroup(a, "诊断", Page.DIAGNOSTICS to Glyph.ACTIVITY, Page.TRACE to Glyph.ROUTE,
-                Page.TABLE to Glyph.LIST, Page.LATENCY to Glyph.ACTIVITY, Page.SPEED to Glyph.NET, Page.IPERF to Glyph.TRAFFIC)
-            IndexGroup(a, "实用工具", Page.TRAFFIC to Glyph.TRAFFIC, Page.TERMINAL to Glyph.TERMINAL,
-                Page.HTTP to Glyph.GLOBE, Page.DNS_TOOL to Glyph.DNS, Page.REMOTE to Glyph.MONITOR, Page.GEOSITE to Glyph.PIN)
-            IndexGroup(a, "扩展", Page.TAILSCALE to Glyph.LAYERS, Page.WARP to Glyph.SHIELD, Page.BACKUP to Glyph.CLOUD)
+        ScrollBody(top = 0, bottom = 24) {
+            IndexGroup(a, "工具", Page.TAILSCALE to Glyph.LAYERS, Page.WARP to Glyph.SHIELD,
+                Page.DIAGNOSTICS to Glyph.ACTIVITY, Page.REMOTE to Glyph.MONITOR, Page.BACKUP to Glyph.CLOUD)
+            Section("通用")
+            Group {
+                FormRow("主题", seedNames.getOrElse(a.appearance.accent) { seedNames.first() }, Glyph.PAINT) { a.open(Page.CUSTOM) }
+                Rule()
+                FormRow("设置", icon = Glyph.GEAR) { a.open(Page.SETTINGS) }
+                Rule()
+                FormRow("关于", "native.8", Glyph.INFO) { a.open(Page.ABOUT) }
+            }
+            IndexGroup(a, "网络工具", Page.IPERF to Glyph.TRAFFIC, Page.TERMINAL to Glyph.TERMINAL,
+                Page.LATENCY to Glyph.ACTIVITY, Page.SPEED to Glyph.NET, Page.TRAFFIC to Glyph.TRAFFIC,
+                Page.TRACE to Glyph.ROUTE, Page.TABLE to Glyph.LIST, Page.HTTP to Glyph.GLOBE,
+                Page.DNS_TOOL to Glyph.DNS, Page.GEOSITE to Glyph.PIN)
             IndexGroup(a, "资源", Page.RESOURCES to Glyph.DOWNLOAD)
             IndexGroup(a, "信息", Page.LOGS to Glyph.DOC, Page.SYSTEM to Glyph.CHIP)
         }
@@ -147,17 +156,17 @@ private typealias Link = Pair<Page, Glyph>
     val look = a.appearance
     val p = palette
     Column {
-        Header(a, "个性化")
-        ScrollBody(top = 8, bottom = 32) {
+        Header(a, "主题")
+        ScrollBody(top = 15, bottom = 56) {
             Row(Modifier.padding(start = 10.dp), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(22.dp)) {
                 PreviewPhone(p.dark, 91, 166)
                 Column(Modifier.weight(1f)) {
-                    Label("系统默认", 21, weight = FontWeight.Bold)
+                    Label(if (look.tone == Tone.AUTO) "系统默认" else look.tone.label, 21, weight = FontWeight.Bold)
                     Gap(12)
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         Chip("鲜明")
-                        Chip("固定")
+                        Chip("悬浮")
                     }
                     Gap(7)
                     Chip("跟随系统")
@@ -232,22 +241,18 @@ private typealias Link = Pair<Page, Glyph>
             }
             Gap(16)
             Group {
+                Gap(8)
                 FormRow("配色风格", "鲜明")
                 Rule(16)
-                FormRow("底栏", "固定")
+                FormRow("底栏", "悬浮")
                 Rule(16)
                 FormRow("选项卡动画", "滑动")
                 Rule(16)
-                var showGlass by remember { mutableStateOf(false) }
-                FormRow("液态玻璃", look.glass.label, arrow = true) { showGlass = !showGlass }
-                if (showGlass) Box(Modifier.padding(12.dp)) {
-                    Segments(Glass.entries.map { it.label }, look.glass.ordinal) {
-                        a.change(look.copy(glass = Glass.entries[it]))
-                    }
-                }
-                if (look.glass == Glass.LENS && !p.refracts) Hint("此设备使用标准毛玻璃效果。真实折射需要 Android 13 或更高版本。")
+                FormRow("液态玻璃", look.glass.label, arrow = true) { a.open(Page.GLASS) }
+                if (look.glass == Glass.LENS && !p.refracts) Hint("当前设备使用标准毛玻璃，真实折射需要 Android 13 或更高版本。")
                 Rule(16)
                 FormRow("填充列表图标", if (look.filled) "开" else "关") { a.change(look.copy(filled = !look.filled)) }
+                Gap(10)
             }
             Gap(16)
             Group {

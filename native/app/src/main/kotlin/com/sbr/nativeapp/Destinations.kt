@@ -61,8 +61,6 @@ import org.json.JSONObject
             Page.SYSTEM -> 13
             Page.THEME -> 30
             Page.TABLE, Page.MORE, Page.PER_APP, Page.LANGUAGE, Page.OVERRIDE -> 16
-            Page.REMOTE -> 44
-            Page.IPERF -> 8
             else -> 24
         }) {
             when (page) {
@@ -216,30 +214,6 @@ import org.json.JSONObject
                         DescriptionRow("路由表", "查看系统当前网络的路由条目。") { a.open(Page.TABLE) }
                     }
                 }
-                Page.REMOTE -> DestinationCard {
-                    Label("远程控制", 18)
-                    Gap(12)
-                    Label("当前版本仅连接本机内核，未启用远程控制。不会保存服务器凭据。", 14, palette.dim, lines = 4)
-                    Gap(26)
-                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Box(Modifier.weight(2f)) { ReadOnly("主机") }
-                        Box(Modifier.weight(1f)) { ReadOnly("端口") }
-                    }
-                    Gap(12)
-                    ReadOnly("密钥")
-                    Gap(24)
-                    Label("本机服务", 16)
-                    Hint(if (a.ready) "内核服务已就绪" else "内核正在启动")
-                }
-                Page.IPERF -> DestinationCard {
-                    Label("TCP 吞吐量测试", 16)
-                    Hint("未集成 iPerf3 引擎。")
-                    Gap(7)
-                    listOf("服务器地址", "端口  5201", "时长（秒）  10", "并行连接  1").forEach { ReadOnly(it); Gap(12) }
-                    FormRow("下载方向", "下载")
-                    FormRow("持续运行", "关闭")
-                    FormRow("本地服务器", "关闭")
-                }
                 Page.GEOSITE -> {
                     var query by remember { mutableStateOf("") }
                     var sets by remember(profile) { mutableStateOf(emptyList<EntryLabel>()) }
@@ -294,10 +268,15 @@ import org.json.JSONObject
                         InfoLine("内核版本", "1326c50")
                     }
                 }
-                Page.SPEED -> Group { DescriptionRow("速度测试", "没有集成第三方测速服务。运行隧道时可从流量统计查看速率。") { a.open(Page.TRAFFIC) } }
+                Page.SPEED -> Group {
+                    DescriptionRow("iPerf3", "向指定服务端测试上传或下载吞吐量。") { a.open(Page.IPERF) }
+                    Rule(16)
+                    DescriptionRow("节点测速", "使用运行中的策略组测试延迟。") { a.open(Page.LATENCY) }
+                    Rule(16)
+                    DescriptionRow("流量统计", "查看流量记录与当前速率。") { a.open(Page.TRAFFIC) }
+                }
                 Page.TRACE -> Group { DescriptionRow("路由追踪", "暂不支持逐跳探测，可查看系统路由表。") { a.open(Page.TABLE) } }
                 Page.HTTP -> Group { DescriptionRow("HTTP 检查", "暂不支持抓取报文，可查看当前连接。") { a.open(Page.NETWORK) } }
-                Page.TERMINAL -> Group { DescriptionRow("终端", "未提供命令执行功能，可查看内核运行事件。") { a.open(Page.LOGS) } }
                 else -> Unit
             }
         }
@@ -315,11 +294,6 @@ import org.json.JSONObject
         Label(value, 14, if (click == null) palette.dim else palette.primary,
             modifier = Modifier.weight(1.15f).padding(top = 5.dp), end = true, lines = 2)
     }
-}
-
-@Composable private fun ReadOnly(name: String) {
-    Box(Modifier.fillMaxWidth().height(56.dp).border(1.dp, palette.dim.copy(.4f), RoundedCornerShape(12.dp))
-        .padding(horizontal = 14.dp).semantics { disabled() }, Alignment.CenterStart) { Label(name, 16, palette.dim) }
 }
 
 @Composable private fun Routes(a: MainActivity, revision: Int) {

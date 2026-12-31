@@ -25,8 +25,8 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         minSdk = 26
         targetSdk = 37
-        versionName = "native.8"
-        versionCode = 8
+        versionName = "native.9"
+        versionCode = 9
         ndk { abiFilters += "arm64-v8a" }
     }
     signingConfigs {
@@ -59,9 +59,9 @@ tasks.named("preBuild") { dependsOn(bridge, atlas) }
 val verifyNative = tasks.register("verifyNative") {
     val libs = file("src/main/jniLibs/arm64-v8a")
     doLast {
-        for (lib in listOf("singbox_ffi", "sbr_jni", "sbtsnet")) {
+        for (lib in listOf("singbox_ffi", "sbr_jni", "sbtsnet", "iperf3")) {
             val so = libs.resolve("lib$lib.so")
-            check(so.isFile && so.length() > 0) { "Missing $so. Build the pinned core first." }
+            check(so.isFile && so.length() > 0) { "Missing $so. Build the pinned core and run bash native/tools/build-iperf3.sh first." }
         }
     }
 }

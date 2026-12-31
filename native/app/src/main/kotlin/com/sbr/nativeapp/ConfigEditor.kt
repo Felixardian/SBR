@@ -27,7 +27,8 @@ import org.json.JSONObject
     var error by remember(profile, page) { mutableStateOf(false) }
     var options by remember(profile, page) { mutableStateOf<EntryRef?>(null) }
     var addNode by remember { mutableStateOf(false) }
-    LaunchedEffect(profile, page) {
+    var revision by remember { mutableIntStateOf(0) }
+    LaunchedEffect(profile, page, revision) {
         if (profile != null) try {
             val raw = a.profileJson(profile.id)
             entries = withContext(Dispatchers.Default) { Document.entries(JSONObject(raw), page) }
@@ -39,7 +40,12 @@ import org.json.JSONObject
         entries.orEmpty().filter { it.title.contains(text, true) || it.subtitle.contains(text, true) || it.detail.contains(text, true) }
     }
     Column {
-        Header(a, page.title) {
+        Header(a, when (page) {
+            Page.GROUPS -> "策略组管理"
+            Page.PROVIDERS -> "节点订阅"
+            else -> page.title
+        }) {
+            Pill(Glyph.REFRESH, "刷新") { error = false; revision++ }
             if (page == Page.NODES) Pill(Glyph.ACTIVITY, "节点测速") { a.open(Page.LATENCY) }
             Pill(Glyph.PLUS, "添加") {
                 if (profile == null) a.open(Page.PROFILES)
@@ -47,8 +53,14 @@ import org.json.JSONObject
                 else a.edit(EntryRef(page))
             }
         }
-        Box(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) { Search(query, "搜索") { query = it } }
-        Gap(16)
+        if (page == Page.PROVIDERS && entries?.isEmpty() == true) {
+            ScrollBody(top = 12) {
+                Group { FormRow("当前配置没有 Provider。") }
+                Hint("保存前会校验配置。")
+            }
+            return@Column
+        }
+        Box(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) { Search(query, "搜索") { query = it } }
         if (filtered.isEmpty()) {
             Box(Modifier.fillMaxWidth().weight(1f).padding(horizontal = 24.dp), Alignment.Center) {
                 Label(when {
@@ -61,10 +73,10 @@ import org.json.JSONObject
             }
         } else LazyColumn(Modifier.fillMaxWidth().weight(1f),
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 0.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            verticalArrangement = Arrangement.spacedBy(2.dp)) {
             itemsIndexed(filtered) { _, row ->
                 SurfacePanel(radius = 16.dp, action = { a.edit(row.ref) }) {
-                    Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(start = 16.dp, end = 4.dp),
+                    Row(Modifier.fillMaxWidth().heightIn(min = 60.dp).padding(start = 16.dp, end = 4.dp),
                         verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
                             Label(row.title, 16)

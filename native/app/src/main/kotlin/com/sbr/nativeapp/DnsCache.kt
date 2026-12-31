@@ -89,19 +89,24 @@ internal data class DnsSnapshot(val total: Int, val rows: List<DnsRow>, val next
     }
     Column {
         Header(a, "DNS 缓存") {
-            Pill(Glyph.GEAR, "DNS 设置") { a.open(if (a.profile == null) Page.PROFILES else Page.DNS_EDITOR) }
             Pill(Glyph.REFRESH, "刷新缓存") { if (!loading && !removing) revision++ }
             Pill(Glyph.TRASH, "清空 DNS 缓存") {
                 if (!state.running) a.message("请先连接 VPN")
                 else if (!removing) flush = true
             }
+            Pill(Glyph.PEN, "编辑 DNS") { a.open(if (a.profile == null) Page.PROFILES else Page.DNS_EDITOR) }
         }
         Column(Modifier.padding(horizontal = 16.dp)) {
-            Gap(4)
+            Gap(16)
             Search(query, "搜索域名或 IP") { query = it }
             Gap(12)
-            Label(when {
-                !state.running -> "连接后可查看 DNS 缓存"
+            if (!state.running) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Label("内存缓存", 14, palette.dim)
+                    Label("0 / 0", 14, palette.dim)
+                }
+                Box(Modifier.fillMaxSize(), Alignment.Center) { Label("连接后可查看", 15, palette.dim) }
+            } else Label(when {
                 failed -> "读取失败，请刷新重试"
                 removing -> "正在清理…"
                 loading || !a.ready -> "正在读取…"

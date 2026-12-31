@@ -39,8 +39,12 @@ import androidx.compose.ui.unit.*
             Search(query, "搜索主机、规则或代理") { query = it }
             Gap(12)
             Label("${d.connected} 个连接  ·  ↑ ${amount(d.meter.last?.up ?: 0)}  ·  ↓ ${amount(d.meter.last?.down ?: 0)}", 12, palette.dim)
-            Gap(32)
-            if (results.isEmpty()) Label(if (query.isBlank()) "暂无活动连接" else "无匹配连接", 14, palette.dim)
+            if (results.isEmpty()) Column(Modifier.fillMaxSize().padding(bottom = 64.dp),
+                verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
+                Label(if (query.isBlank()) "暂无连接" else "无匹配连接", 17, weight = FontWeight.SemiBold)
+                Gap(8)
+                Label(if (d.running) "等待活动连接" else "运行服务后连接会显示在这里", 14, palette.dim)
+            }
             else LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (d.connected > 100) item { Hint("仅列出前 100 个连接") }
                 items(results) { row ->
@@ -75,22 +79,25 @@ import androidx.compose.ui.unit.*
         }
     }
     Column {
-        Header(a, "规则") { Pill(Glyph.REFRESH, "刷新规则") { revision++ } }
+        Header(a, "运行规则") {
+            Pill(Glyph.REFRESH, "刷新规则") { revision++ }
+            Pill(Glyph.PEN, "编辑规则") { a.open(if (a.profile == null) Page.PROFILES else Page.ROUTES) }
+        }
         Column(Modifier.padding(horizontal = 20.dp)) {
-            Gap(4)
+            Gap(16)
             Search(query, "搜索规则") { query = it }
             Gap(12)
-            if (entries.isEmpty()) {
-                Gap(80)
-                Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Mark(Glyph.LIST, 36, palette.dim)
-                    Gap(12)
-                    Label("暂无规则", 18, weight = FontWeight.Medium)
-                    Gap(10)
-                    Label("连接后将在这里显示当前配置的规则。", 14, palette.dim, lines = 3)
+            val visible = entries.filter { listOf(it.title, it.subtitle, it.detail).any { s -> s.contains(query, true) } }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Label("运行中配置 · 只读", 14, palette.dim)
+                Label("${visible.size} / ${entries.size}", 14, palette.dim)
+            }
+            if (visible.isEmpty()) {
+                Box(Modifier.fillMaxSize(), Alignment.Center) {
+                    Label(if (!d.running) "连接后可查看" else if (entries.isEmpty()) "暂无规则" else "没有匹配的规则", 15, palette.dim)
                 }
             } else LazyColumn {
-                items(entries.filter { listOf(it.title, it.subtitle, it.detail).any { s -> s.contains(query, true) } }) {
+                items(visible) {
                     FormRow(it.subtitle.ifBlank { it.title }, it.detail)
                     Rule(0)
                 }
@@ -110,13 +117,7 @@ import androidx.compose.ui.unit.*
     }.asReversed()
     Column {
         Header(a, "日志") { Pill(Glyph.DOC, "会话日志") { a.message("仅保留本次会话事件") } }
-        if (a.state.logs.isEmpty() && paused == null) {
-            Box(Modifier.fillMaxSize().padding(horizontal = 32.dp), Alignment.Center) {
-                Label("暂无会话日志。启动服务后会在此记录运行事件。", 15, palette.dim, lines = 4)
-            }
-            return@Column
-        }
-        ScrollBody(top = 20, sides = 20, bottom = 20) {
+        ScrollBody(top = 0, sides = 20, bottom = 20) {
         Search(query, "搜索日志内容或级别") { query = it }
         Gap(12)
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -160,7 +161,7 @@ import androidx.compose.ui.unit.*
     val d = a.state
     Column {
         Header(a, "流量统计") { Pill(Glyph.MORE, "统计选项") { a.message("当前仅保留本机累计流量") } }
-        ScrollBody(top = 2) {
+        ScrollBody(top = 28) {
             Segments(listOf("今天", "本月", "上个月"), period) { period = it }
             Gap(12)
             DestinationUsage(a, period, d.today)
@@ -173,8 +174,12 @@ import androidx.compose.ui.unit.*
 @Composable private fun DestinationUsage(a: MainActivity, period: Int, today: Long) {
     var total by remember(period) { mutableLongStateOf(0L) }
     LaunchedEffect(period, today) { total = if (period == 0) today else a.traffic(period - 1) }
+    if (total == 0L && !a.running) {
+        Group { Label("暂无流量记录，运行服务后开始统计", 15, palette.dim, modifier = Modifier.padding(horizontal = 20.dp, vertical = 30.dp), lines = 3) }
+        return
+    }
     Group {
-        Column(Modifier.fillMaxWidth().heightIn(min = 216.dp).padding(16.dp)) {
+        Column(Modifier.fillMaxWidth().heightIn(min = 126.dp).padding(16.dp)) {
             Label("用量", 14, palette.dim)
             Label(amount(total), 26, weight = FontWeight.SemiBold)
             Gap(6)
@@ -204,7 +209,7 @@ import androidx.compose.ui.unit.*
         Gap(4)
         Label(amount(m.headline), 38, weight = FontWeight.Bold)
         Gap(12)
-        Canvas(Modifier.fillMaxWidth().height(110.dp)) {
+        Canvas(Modifier.fillMaxWidth().height(122.dp)) {
             val top = (history.maxOrNull() ?: 1).coerceAtLeast(1)
             val path = Path()
             for (i in history.indices) {

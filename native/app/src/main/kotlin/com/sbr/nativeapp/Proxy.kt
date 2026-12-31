@@ -60,6 +60,15 @@ fun proxyPreview(root: JSONObject): ProxyPreview {
     val list = rememberLazyListState()
     val scope = rememberCoroutineScope()
     var expanded by rememberSaveable(profile?.id) { mutableStateOf(intArrayOf()) }
+    var providers by rememberSaveable { mutableStateOf(false) }
+    var lastMapVisit by rememberSaveable { mutableIntStateOf(a.mapVisits) }
+    LaunchedEffect(a.mapVisits) {
+        if (lastMapVisit != a.mapVisits) {
+            providers = false
+            lastMapVisit = a.mapVisits
+            list.scrollToItem(0)
+        }
+    }
     val groups = data?.groups.orEmpty()
     val all = groups.isNotEmpty() && expanded.size == groups.size
     Column {
@@ -77,7 +86,26 @@ fun proxyPreview(root: JSONObject): ProxyPreview {
                 expanded = if (all) intArrayOf() else groups.indices.toList().toIntArray()
             }
         }
-        LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(16.dp, 20.dp, 16.dp, 28.dp),
+        Box(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+            Segments(listOf("代理", "提供商"), if (providers) 1 else 0) { providers = it == 1 }
+        }
+        if (providers) {
+            ScrollBody(top = 0) {
+                Group {
+                    FormRow("添加代理集", icon = Glyph.PLUS) {
+                        if (profile == null) a.open(Page.PROFILES) else a.edit(EntryRef(Page.PROVIDERS))
+                    }
+                    data?.providers.orEmpty().forEach { name ->
+                        Rule()
+                        FormRow(name, icon = Glyph.CLOUD) { a.open(Page.PROVIDERS) }
+                    }
+                }
+                if (profile == null) Hint("请先创建并选择一个配置。")
+                else if (data?.providers.isNullOrEmpty()) Hint("当前配置没有 Provider。")
+            }
+            return@Column
+        }
+        LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(16.dp, 0.dp, 16.dp, 28.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
             if (groups.isEmpty()) item {
                 Group {
@@ -96,7 +124,7 @@ fun proxyPreview(root: JSONObject): ProxyPreview {
                 val selected = if (a.running) results?.selected.orEmpty()
                     else group.default.ifBlank { group.members.firstOrNull().orEmpty() }
                 Group {
-                    Row(Modifier.fillMaxWidth().heightIn(min = 92.dp).clickable {
+                    Row(Modifier.fillMaxWidth().heightIn(min = 70.dp).clickable {
                         expanded = if (show) expanded.filterNot { it == index }.toIntArray() else expanded + index
                     }.semantics { stateDescription = if (show) "已展开" else "已折叠" }
                         .padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -104,8 +132,7 @@ fun proxyPreview(root: JSONObject): ProxyPreview {
                         Spacer(Modifier.width(14.dp))
                         Column(Modifier.weight(1f)) {
                             Label(group.tag, 17, weight = FontWeight.Medium)
-                            Label(selected.ifBlank { "自动" }, 14)
-                            Label("${group.kind} · ${results?.total ?: members.size} 项", 12, palette.dim)
+                            Label("${group.kind} · ${selected.ifBlank { "自动" }}", 14, palette.dim)
                         }
                         Label(results?.delays?.get(selected)?.let { "$it ms" } ?: members.size.toString(), 12, palette.dim)
                         Spacer(Modifier.width(12.dp))

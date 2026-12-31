@@ -16,14 +16,16 @@ import java.io.File
 class CaptureTest {
     private val runner = InstrumentationRegistry.getInstrumentation()
     private val ui get() = runner.uiAutomation
-    private val folder by lazy { File(runner.targetContext.getExternalFilesDir(null), "batch5").apply { mkdirs() } }
+    private val folder by lazy { File(runner.targetContext.getExternalFilesDir(null), if (InstrumentationRegistry.getArguments().getString("batch8") == "true") "batch8" else "batch5").apply { mkdirs() } }
     private lateinit var scenario: ActivityScenario<MainActivity>
     private fun waitUntil(name: String, check: () -> Boolean) {
         repeat(80) {
             if (check()) return
             SystemClock.sleep(150)
         }
-        fail("Timed out waiting for $name")
+        var current = "unknown"
+        scenario.onActivity { current = it.page.name }
+        fail("Timed out waiting for $name on $current")
     }
     private fun find(label: String) = runner.findNode(label)
     private fun tap(label: String) {
@@ -58,7 +60,10 @@ class CaptureTest {
     }
     private fun scroll(reverse: Boolean = false) {
         val bounds = Rect()
-        ui.rootInActiveWindow.getBoundsInScreen(bounds)
+        waitUntil("scrollable window") {
+            ui.rootInActiveWindow?.takeIf { it.packageName == runner.targetContext.packageName }
+                ?.also { it.getBoundsInScreen(bounds) } != null && !bounds.isEmpty
+        }
         val x = bounds.centerX().toFloat()
         val start = SystemClock.uptimeMillis()
         for (i in 0..18) {
@@ -83,9 +88,12 @@ class CaptureTest {
         idle()
         val root = requireNotNull(ui.rootInActiveWindow)
         assertEquals("com.sbr.box.native", root.packageName)
-        val image = requireNotNull(ui.takeScreenshot())
-        File(folder, "$id.png").outputStream().use { image.compress(Bitmap.CompressFormat.PNG, 100, it) }
-        image.recycle()
+        // WebDAV intentionally protects the entire window. Keep its semantics only.
+        if (page != Page.BACKUP || InstrumentationRegistry.getArguments().getString("batch8") != "true") {
+            val image = requireNotNull(ui.takeScreenshot())
+            File(folder, "$id.png").outputStream().use { image.compress(Bitmap.CompressFormat.PNG, 100, it) }
+            image.recycle()
+        }
         File(folder, "$id.xml").outputStream().use { stream ->
             val xml = Xml.newSerializer()
             xml.setOutput(stream, "UTF-8")
@@ -105,7 +113,7 @@ class CaptureTest {
             node(root)
             xml.endDocument()
         }
-        if (page.dock == null) assertNull("$id has a tool tab", find("工具"))
+        if (page.dock == null && InstrumentationRegistry.getArguments().getString("batch8") != "true") assertNull("$id has a tool tab", find("工具"))
         File(folder, "log.txt").appendText("$id ${page.name}\n")
     }
     private fun visit(id: String, page: Page) { open(page); shot(id, page); back() }
@@ -208,4 +216,207 @@ class CaptureTest {
             } finally { scenario.onActivity { it.change(original) } }
         } finally { scenario.close() }
     }
+    /** Dedicated empty emulator only. Each screenshot is paired with its verified route. */
+    @Test fun batchEight() {
+        assumeTrue(InstrumentationRegistry.getArguments().getString("batch8") == "true")
+        val storage = Storage(runner.targetContext)
+        check(storage.all().isEmpty() && ServerBook(runner.targetContext).list().isEmpty())
+        val original = storage.look
+        val ids = mutableSetOf<String>()
+        scenario = ActivityScenario.launch(MainActivity::class.java)
+        fun state(label: String, expected: (MainActivity) -> Boolean) {
+            waitUntil(label) { var ok = false; scenario.onActivity { ok = expected(it) }; ok }
+        }
+        fun route(id: String, page: Page) {
+            open(page)
+            shot(id, page)
+        }
+        fun look(value: Appearance) { scenario.onActivity { it.change(value) }; idle() }
+        try {
+            File(folder, "log.txt").writeText("")
+            state("binding") { it.ready && !it.running }
+            look(Appearance())
+            val part = InstrumentationRegistry.getArguments().getString("part") ?: "all"
+            require(part in listOf("all", "start", "runtime", "profile", "theme", "extras"))
+            if (part == "all" || part == "start") {
+                shot("01-home", Page.HOME)
+                tap("打开代理页，可双指缩放地图")
+                shot("02-proxy", Page.PROXY)
+                tap("提供商")
+                shot("03-providers", Page.PROXY)
+                tap("工具")
+                shot("04-tools", Page.TOOLS)
+                visit("05-tailscale", Page.TAILSCALE)
+                visit("06-warp", Page.WARP)
+                visit("07-diagnostics", Page.DIAGNOSTICS)
+                tap("远程控制")
+                shot("08-remote", Page.REMOTE)
+                tap("返回")
+                visit("09-backup", Page.BACKUP)
+                tap("主题")
+                shot("10-theme", Page.CUSTOM)
+                scroll()
+                shot("10b-theme", Page.CUSTOM)
+                back()
+                route("11-settings", Page.SETTINGS)
+                open(Page.TOOLS)
+                tap("关于")
+                shot("12-about", Page.ABOUT)
+                back()
+                open(Page.HOME)
+                tap("切换配置")
+                shot("13-profiles", Page.PROFILES)
+                route("14-editor", Page.EDITOR)
+                back()
+                shot("15-return", Page.PROFILES)
+                back()
+                tap("编辑卡片")
+                shot("16-layout", Page.LAYOUT)
+                tap("完成")
+                state("layout returned home") { it.page == Page.HOME }
+                waitUntil("home is visible") { find("编辑卡片") != null && find("拖动网络") == null }
+            }
+            if (part == "all" || part == "runtime") {
+                waitUntil("network card") { find("网络") != null }
+                tap("网络")
+                shot("17-network", Page.NETWORK)
+                back()
+                visit("18-rules", Page.RULES)
+                visit("19-dns", Page.DNS)
+                scroll()
+                shot("20-bottom", Page.HOME)
+                tap("流量统计")
+                shot("21-traffic", Page.TRAFFIC)
+                back()
+                tap("日志")
+                shot("22-logs", Page.LOGS)
+                tap("暂停")
+                tap("继续")
+                tap("清空")
+                back()
+                tap("内存信息")
+                shot("23-memory", Page.MEMORY)
+                back()
+                scroll(true)
+            }
+            if (part == "all" || part == "profile" || part == "theme") {
+                open(Page.PROFILES)
+                waitUntil("profile selector") { find("从 URL 下载") != null }
+                if (find("创建一个空的配置文件") == null) scroll()
+                tap("创建一个空的配置文件")
+                state("create") { !it.locked && it.profiles.size == 1 }
+                ids.add(storage.selected)
+                idle()
+                if (part != "theme") {
+                    shot("24-selected", Page.PROFILES)
+                    tap("可视化编辑器")
+                    shot("25-editor", Page.EDITOR)
+                    tap("本地代理")
+                    shot("26-nodes", Page.NODES)
+                    back()
+                    tap("策略组")
+                    shot("27-groups", Page.GROUPS)
+                    back()
+                    tap("代理集")
+                    shot("28-sources", Page.PROVIDERS)
+                    back()
+                    back()
+                    open(Page.RAW)
+                    tap("格式化")
+                    tap("保存")
+                    state("save") { !it.locked && it.page == Page.PROFILES }
+                    idle()
+                    if (find("复制当前配置") == null) scroll()
+                    tap("复制当前配置")
+                    state("duplicate") { !it.locked && it.profiles.size == 2 }
+                    ids.add(storage.selected)
+                    assertEquals(2, ids.size)
+                    scenario.onActivity { a -> a.select(a.profiles.single { it.id == ids.first() }) }
+                    assertEquals(ids.first(), storage.selected)
+                    route("29-tools", Page.TOOLS)
+                    visit("30-tailscale", Page.TAILSCALE)
+                    visit("31-warp", Page.WARP)
+                    visit("32-backup", Page.BACKUP)
+                    open(Page.PROXY)
+                    if (find("添加代理集") == null) tap("提供商")
+                    shot("33-providers", Page.PROXY)
+                    scenario.onActivity { a -> a.open(Page.HOME) }
+                    idle()
+                    tap("打开代理页，可双指缩放地图")
+                    shot("34-maptap", Page.PROXY)
+                    assertNull(find("添加代理集"))
+                    waitUntil("selected group") { find("proxy") != null }
+                    shot("33a-group", Page.PROXY)
+                    tap("全部展开")
+                    shot("33b-expanded", Page.PROXY)
+                }
+                if (part != "profile") {
+                    open(Page.CUSTOM)
+                    waitUntil("appearance") { find("主题模式") != null || find("液态玻璃") != null }
+                    if (find("液态玻璃") == null) scroll()
+                    shot("36-theme-options", Page.CUSTOM)
+                    shot("41-mode", Page.CUSTOM)
+                    tap("液态玻璃")
+                    shot("42-glass", Page.GLASS)
+                    tap("极致")
+                    shot("43-lens", Page.CUSTOM)
+                    assertEquals(Glass.LENS, storage.look.glass)
+                    route("44-tools-lens", Page.TOOLS)
+                    route("45-lens-home", Page.HOME)
+                    route("46-lens-proxy", Page.PROXY)
+                    open(Page.HOME)
+                    visit("47-lens-net", Page.NETWORK)
+                    visit("48-lens-config", Page.PROFILES)
+                    look(Appearance(tone = Tone.DARK, glass = Glass.LENS))
+                    shot("49-dark-home", Page.HOME)
+                    route("50-dark-tools", Page.TOOLS)
+                    route("51-dark-proxy", Page.PROXY)
+                    tap("提供商")
+                    shot("52-dark-providers", Page.PROXY)
+                    look(Appearance())
+                }
+            }
+            if (part == "all" || part == "extras") {
+                if (storage.all().isEmpty()) {
+                    scenario.onActivity { it.create() }
+                    state("extras") { !it.locked && it.profile != null }
+                    ids.add(storage.selected)
+                }
+                open(Page.TOOLS)
+                waitUntil("tools") { find("远程控制") != null || find("iPerf3") != null }
+                if (find("iPerf3") == null) scroll()
+                tap("iPerf3")
+                shot("53-iperf", Page.IPERF)
+                tap("开始测试")
+                tap("UDP")
+                shot("54-udp", Page.IPERF)
+                back()
+                if (find("终端") == null) scroll()
+                tap("终端")
+                tap("status")
+                shot("55-terminal", Page.TERMINAL)
+                tap("查看日志")
+                state("logs") { it.page == Page.LOGS }
+                back()
+                state("terminal") { it.page == Page.TERMINAL }
+                tap("清屏")
+                shot("56-clear", Page.TERMINAL)
+                back()
+                visit("57-speed", Page.SPEED)
+                visit("58-latency", Page.LATENCY)
+                visit("59-system", Page.SYSTEM)
+                visit("60-dns-editor", Page.DNS_EDITOR)
+                visit("61-general", Page.GENERAL)
+                visit("62-routes", Page.ROUTES)
+                visit("63-sets", Page.SETS)
+                visit("64-inbounds", Page.INBOUNDS)
+                visit("65-raw", Page.RAW)
+            }
+        } finally {
+            scenario.close()
+            ids.forEach { storage.delete(it) }
+            storage.look = original
+        }
+    }
+
 }
