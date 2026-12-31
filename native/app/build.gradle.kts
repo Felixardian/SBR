@@ -24,8 +24,8 @@ android {
         applicationId = "com.sbr.box.native"
         minSdk = 26
         targetSdk = 37
-        versionName = "native.2"
-        versionCode = 2
+        versionName = "native.4"
+        versionCode = 4
         ndk { abiFilters += "arm64-v8a" }
     }
     signingConfigs {

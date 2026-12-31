@@ -18,16 +18,16 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.Dp
 import top.yukonga.miuix.kmp.theme.*
 
-val accents = listOf(0xFF2065D5, 0xFF007E75, 0xFF7251CD, 0xFFC14B70, 0xFFB85B24, 0xFF36617B).map { Color(it) }
+val accents = listOf(0xFF0066CC, 0xFF0A84FF, 0xFF8E2FB8, 0xFF1E7A34, 0xFFB25E00, 0xFFD70015, 0xFF007A75).map { Color(it) }
 
 @Immutable
-data class Palette(val dark: Boolean, val glass: Glass, val primary: Color) {
-    val ink = if (dark) Color(0xffedf6ff) else Color(0xff12283f)
-    val dim = if (dark) Color(0xffafc6d8) else Color(0xff4c6379)
+data class Palette(val dark: Boolean, val glass: Glass, val primary: Color, val black: Boolean = false, val filled: Boolean = true) {
+    val ink = if (dark) Color(0xffedf6ff) else Color(0xff191c22)
+    val dim = if (dark) Color(0xffafc6d8) else Color(0xff424752)
     val mint = if (dark) Color(0xff63e3c7) else Color(0xff008a7a)
-    val sky = if (dark) lerp(Color(0xff0d192d),primary,.07f) else lerp(Color(0xffd8eeff),primary,.095f)
-    val sea = if (dark) Color(0xff0d272a) else Color(0xffc0f6e8)
-    val card = if (dark) lerp(Color(0xff172838),primary,.065f) else lerp(Color(0xffeaf8ff),primary,.04f)
+    val sky = if (dark && black) Color.Black else if (dark) lerp(Color(0xff0d192d),primary,.07f) else if (primary == accents.first()) Color(0xffc9e7f1) else lerp(Color.White,primary,.22f)
+    val sea = if (dark && black) Color.Black else if (dark) Color(0xff0d272a) else if (primary == accents.first()) Color(0xffd9f1df) else lerp(Color.White,primary,.14f)
+    val card = if (dark) lerp(Color(0xff172838),primary,.065f) else lerp(Color.White, primary, .10f)
     val refracts get() = glass == Glass.LENS && Build.VERSION.SDK_INT >= 33
 }
 val LocalPalette = staticCompositionLocalOf<Palette> { error("Missing palette") }
@@ -37,7 +37,7 @@ val palette: Palette @Composable get() = LocalPalette.current
     val dark = look.tone == Tone.DARK || look.tone == Tone.AUTO && isSystemInDarkTheme()
     val p = remember(dark, look) {
         val hue = accents[look.accent.coerceIn(accents.indices)]
-        Palette(dark, look.glass, if (dark) lerp(hue, Color.White, .47f) else hue)
+        Palette(dark, look.glass, if (dark) lerp(hue, Color.White, .47f) else hue, look.black, look.filled)
     }
     val colors = remember(p) {
         if (dark) darkColorScheme(primary = p.primary, background = p.sky, onBackground = p.ink)
@@ -48,7 +48,7 @@ val palette: Palette @Composable get() = LocalPalette.current
 
 @Composable fun SurfacePanel(
     modifier: Modifier = Modifier,
-    radius: Dp = 25.dp,
+    radius: Dp = 30.dp,
     action: (() -> Unit)? = null,
     strong: Boolean = false,
     dock: Boolean = false,
@@ -61,7 +61,7 @@ val palette: Palette @Composable get() = LocalPalette.current
     // through the coloured link card, especially at its antialiased corners.
     Box(modifier.fillMaxWidth().clip(shape).then(touch)) {
         val layer = Modifier.matchParentSize()
-        val surface = if (strong) lerp(p.card,p.primary,.09f) else p.card
+        val surface = if (strong) lerp(p.card,p.primary,.025f) else p.card
         when {
             p.glass == Glass.OFF -> Spacer(layer.background(surface))
             p.glass == Glass.LENS && Build.VERSION.SDK_INT >= 33 -> {
@@ -72,7 +72,7 @@ val palette: Palette @Composable get() = LocalPalette.current
                 val source = Modifier.drawWithCache {
                     val span = size.minDimension
                     val fill = Brush.linearGradient(listOf(p.sky, surface, p.sea))
-                    val tint = p.primary.copy(.14f)
+                    val tint = p.primary.copy(.08f)
                     val glint = Color.White.copy(if (p.dark) .09f else .48f)
                     onDrawBehind {
                         drawRect(fill)
@@ -91,7 +91,7 @@ val palette: Palette @Composable get() = LocalPalette.current
                         onDrawBehind { drawImage(blurred, dstSize = bounds) }
                     })
                 }
-                Spacer(layer.background(surface.copy(.43f)))
+                Spacer(layer.background(surface.copy(if (dock) .58f else .94f)))
             }
         }
         content()
@@ -101,11 +101,12 @@ val palette: Palette @Composable get() = LocalPalette.current
 // Soft coloured highlights occupy patches of the surface, never the perimeter.
 internal fun Modifier.polish(p: Palette, tint: Color, dock: Boolean) = drawWithCache {
     val gleam = if (p.dark) Color(0xffb2f1ff) else Color(0xfff5ffff)
-    val opacity = if (p.dark) .37f else .95f
+    val opacity = if (p.dark) .25f else .58f
     val veil = Brush.verticalGradient(
         0f to tint.copy(if (dock) .28f else .21f),
-        .26f to tint.copy(if (p.dark) .60f else .52f),
-        .73f to tint.copy(if (dock) .61f else .46f),
+        .20f to tint.copy(if (dock) .33f else .17f),
+        .50f to tint.copy(if (dock) .28f else .10f),
+        .80f to tint.copy(if (dock) .32f else .16f),
         1f to tint.copy(.18f))
     val start = Offset(size.width*.22f,0f)
     val end = Offset(size.width*.83f,size.height)
@@ -113,7 +114,7 @@ internal fun Modifier.polish(p: Palette, tint: Color, dock: Boolean) = drawWithC
         start, size.width*.33f)
     val south = Brush.radialGradient(listOf(gleam.copy(opacity*.83f),gleam.copy(0f)),
         end, size.width*.25f)
-    val thickness = minOf(size.height*.43f,size.width*.25f,34.dp.toPx())
+    val thickness = minOf(size.height*.43f,size.width*.25f,14.dp.toPx())
     onDrawBehind {
         drawRect(veil)
         scale(1f,thickness/(size.width*.33f),start) { drawRect(north) }

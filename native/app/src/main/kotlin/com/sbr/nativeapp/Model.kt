@@ -6,8 +6,8 @@ import java.util.Locale
 import kotlin.math.max
 
 enum class Tile(val label: String) {
-    LINK("连接"), MAP("代理"), MODE("出站"), NET("网络"), INSIGHTS("规则与 DNS"),
-    TRAFFIC("流量"), LOG("日志"), MEMORY("内存信息");
+    LINK("连接"), MAP("代理"), MODE("出站"), NET("网络"), INSIGHTS("规则 / DNS"),
+    TRAFFIC("流量统计"), LOG("日志"), MEMORY("内存信息");
 
     companion object {
         fun restore(raw: String?) = raw?.split(',')?.mapNotNull { name ->
@@ -17,7 +17,7 @@ enum class Tile(val label: String) {
 }
 enum class Glass(val label: String) { OFF("无"), FROST("标准"), LENS("极致") }
 enum class Tone(val label: String) { AUTO("自动"), LIGHT("浅色"), DARK("深色") }
-data class Appearance(val tone: Tone = Tone.AUTO, val glass: Glass = Glass.FROST, val accent: Int = 0)
+data class Appearance(val tone: Tone = Tone.AUTO, val glass: Glass = Glass.FROST, val accent: Int = 0, val black: Boolean = false, val filled: Boolean = true)
 
 fun JSONArray?.objects() = (0 until (this?.length() ?: 0)).mapNotNull { this?.optJSONObject(it) }
 fun JSONObject.strings(key: String): List<String> {
@@ -28,9 +28,9 @@ data class Summary(
     val modes: List<String> = listOf("Rule"),
     val preferred: String = "Rule",
     val rules: Int = 0, val sets: Int = 0, val dns: Int = 0, val nodes: Int = 0,
-    val groups: Int = 0
+    val groups: Int = 0, val dnsRules: Int = 0, val inbounds: Int = 0, val providers: Int = 0
 )
-data class Profile(val id: String, val name: String, val info: Summary)
+data class Profile(val id: String, val name: String, val info: Summary, val modified: Long = 0)
 data class NodePreview(val name: String, val type: String, val endpoint: Boolean)
 object Config {
     const val LIMIT = 4 * 1024 * 1024
@@ -65,6 +65,20 @@ object Config {
         }
     }
 
+    // The editor, unlike the dashboard counter, also lists direct/block
+    // utilities. Keep the previous node count and fallback labels unchanged.
+    fun editorNodes(config: JSONObject): List<NodePreview> {
+        val utilityRows = config.optJSONArray("outbounds").objects().mapNotNull { item ->
+            val kind = item.optString("type")
+            if (kind !in utilities) return@mapNotNull null
+            val tag = (item.opt("tag") as? String)?.take(96)?.filterNot {
+                it.isISOControl() || it.category == CharCategory.FORMAT
+            }?.trim().orEmpty()
+            NodePreview(tag.ifEmpty { kind }, kind, false)
+        }
+        return nodes(config) + utilityRows
+    }
+
     fun summarize(config: JSONObject): Summary {
         val modes = linkedSetOf("Rule")
         fun walk(value: Any?, depth: Int) {
@@ -88,7 +102,8 @@ object Config {
             modes.toList(), preferred?.takeIf(modes::contains) ?: "Rule",
             route?.optJSONArray("rules")?.length() ?: 0, route?.optJSONArray("rule_set")?.length() ?: 0,
             dns?.optJSONArray("servers")?.length() ?: 0,
-            count, groupCount
+            count, groupCount, dns?.optJSONArray("rules")?.length() ?: 0,
+            config.optJSONArray("inbounds")?.length() ?: 0, config.optJSONArray("providers")?.length() ?: 0
         )
     }
 

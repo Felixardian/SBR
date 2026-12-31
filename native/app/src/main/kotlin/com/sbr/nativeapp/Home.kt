@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.shape.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.*
 import androidx.compose.ui.draw.*
 import androidx.compose.ui.geometry.Offset
@@ -44,10 +45,18 @@ import kotlin.math.*
 @Composable fun Screen(a: MainActivity, page: Page, scroll: LazyListState) {
     Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing).imePadding(),Alignment.TopCenter) {
         Box(Modifier.widthIn(max=620.dp).fillMaxSize()) {
-            key(page) { if (page == Page.HOME) Home(a,scroll) else Details(a,page) }
-            if (page in listOf(Page.HOME,Page.PROXY,Page.TOOLS)) {
-                Box(Modifier.align(Alignment.BottomCenter).padding(bottom=12.dp).widthIn(max=344.dp).fillMaxWidth(.88f)) {
-                    Dock(page,a::open)
+            val saved = rememberSaveableStateHolder()
+            Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
+                Box(Modifier.weight(1f)) {
+                    saved.SaveableStateProvider(page.name) {
+                        if (page == Page.HOME) Home(a, scroll) else Details(a, page)
+                    }
+                }
+                val tab = page.dock
+                if (tab != null) {
+                    Box(Modifier.padding(top = 8.dp, bottom = 16.dp).widthIn(max = 268.dp).fillMaxWidth()) {
+                        Dock(tab, a::open)
+                    }
                 }
             }
         }
@@ -57,10 +66,10 @@ import kotlin.math.*
 @Composable private fun Top(a: MainActivity) {
     Row(Modifier.fillMaxWidth(), verticalAlignment=Alignment.CenterVertically, horizontalArrangement=Arrangement.spacedBy(12.dp)) {
         Box(Modifier.weight(1f)) {
-            SurfacePanel(radius=23.dp, action={ a.open(Page.PROFILES) }) {
-                Row(Modifier.heightIn(min=46.dp).padding(horizontal=15.dp),
+            SurfacePanel(radius=24.dp, action={ a.open(Page.PROFILES) }) {
+                Row(Modifier.heightIn(min=48.dp).padding(horizontal=14.dp),
                     verticalAlignment=Alignment.CenterVertically, horizontalArrangement=Arrangement.spacedBy(9.dp)) {
-                    Mark(Glyph.DOC,20)
+                    Mark(Glyph.LAYERS,19)
                     Label(a.profile?.name ?: "尚未选择配置",16,weight=FontWeight.SemiBold, modifier=Modifier.weight(1f))
                     Mark(Glyph.DOWN,18,palette.dim)
                 }
@@ -84,7 +93,7 @@ import kotlin.math.*
         }
     }
     LazyColumn(Modifier.fillMaxSize(), state = scroll, verticalArrangement=Arrangement.spacedBy(14.dp),
-        contentPadding=PaddingValues(16.dp,12.dp,16.dp,104.dp)) {
+        contentPadding=PaddingValues(16.dp,12.dp,16.dp,28.dp)) {
         item("header") { Top(a) }
         items(rows, key={ it.first().name }) { row ->
             when(row.first()) {
@@ -98,7 +107,7 @@ import kotlin.math.*
                     row.forEach { tile ->
                         val traffic = tile == Tile.TRAFFIC
                         SurfacePanel(Modifier.weight(1f), action={ a.open(if (traffic) Page.TRAFFIC else Page.LOGS) }) {
-                            Column(Modifier.padding(16.dp).fillMaxWidth().heightIn(min=76.dp),verticalArrangement=Arrangement.SpaceBetween) {
+                            Column(Modifier.padding(horizontal=20.dp,vertical=18.dp).fillMaxWidth().heightIn(min=76.dp),verticalArrangement=Arrangement.SpaceBetween) {
                                 Heading(if (traffic) Glyph.TRAFFIC else Glyph.DOC,tile.label)
                                 Label(if (traffic) "今天 " + amount(a.state.today) else "查看",13,palette.dim,
                                     modifier=Modifier.align(Alignment.End))
@@ -127,12 +136,12 @@ import kotlin.math.*
         role = Role.Button; contentDescription = if (active) "停止代理服务" else "启动代理服务"
     }, action=a::toggle, strong=true) {
         val overlay = if (active && p.refracts) Brush.linearGradient(listOf(
-            lerp(Color(0xff07449e),p.primary,.20f).copy(.78f), Color(0xff005560).copy(.84f)))
+            lerp(Color(0xff07449e),p.primary,.12f).copy(.66f), Color(0xff005560).copy(.72f)))
             else if (active) Brush.linearGradient(listOf(
             lerp(Color(0xff1964db),p.primary,.24f).copy(.96f),Color(0xff007e80).copy(.92f)))
-            else Brush.linearGradient(listOf(p.primary.copy(.04f),p.mint.copy(.10f)))
+            else Brush.linearGradient(listOf(p.primary.copy(.04f),p.primary.copy(.17f)))
         Column(Modifier.fillMaxWidth().heightIn(min=132.dp).background(overlay).padding(horizontal=22.dp,vertical=16.dp),
-            verticalArrangement=Arrangement.Center, horizontalAlignment=if (active) Alignment.End else Alignment.Start) {
+            verticalArrangement=Arrangement.Top, horizontalAlignment=if (active) Alignment.End else Alignment.Start) {
             Label(status,30,ink,FontWeight.Bold)
             Spacer(Modifier.height(4.dp))
             if (active) {
@@ -172,7 +181,7 @@ import kotlin.math.*
     val exit = a.state.exit
     val night = palette.dark
     val resources = LocalContext.current.assets
-    SurfacePanel(action={ a.open(if (a.page == Page.PROXY) Page.NODES else Page.PROXY) }) {
+    SurfacePanel(Modifier.semantics { role = Role.Button; contentDescription = "打开代理页" }, action = a::openProxy) {
         var size by remember { mutableStateOf(IntSize.Zero) }
         val key = remember(size,exit.lat,exit.lon,night) { Earth.Key(size.width,size.height,exit.lat,exit.lon,night) }
         val image by produceState<ImageBitmap?>(null,key) {
@@ -190,13 +199,13 @@ import kotlin.math.*
                     drawCircle(c.copy(.19f)); drawCircle(Color.White,9.dp.toPx()); drawCircle(c,6.dp.toPx())
                 }
             }
-            Row(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(18.dp),
+            Row(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal=20.dp,vertical=16.dp),
                 verticalAlignment=Alignment.Bottom, horizontalArrangement=Arrangement.spacedBy(10.dp)) {
                 Column {
                     Label("代理",19,weight=FontWeight.Bold)
                     Label("总计 " + (a.profile?.info?.nodes ?: "—"),14)
                 }
-                Column(Modifier.weight(1f),horizontalAlignment=Alignment.End) {
+                if (a.running) Column(Modifier.weight(1f),horizontalAlignment=Alignment.End) {
                     Label(exit.country.ifEmpty { if (exit.pending) "定位中…" else "位置未知" },18,weight=FontWeight.SemiBold)
                     if (exit.org.isNotEmpty() || exit.country.isNotEmpty()) Label(exit.org.ifEmpty { "未知服务商" },13)
                 }
@@ -206,7 +215,7 @@ import kotlin.math.*
 }
 @Composable fun Modes(a: MainActivity) {
     SurfacePanel {
-        Column(Modifier.padding(16.dp)) {
+        Column(Modifier.padding(horizontal=20.dp,vertical=18.dp)) {
             Heading(Glyph.ROUTE,"出站")
             Spacer(Modifier.height(4.dp))
             val modes = a.profile?.info?.modes ?: listOf("Rule")
@@ -234,7 +243,7 @@ import kotlin.math.*
     val state=a.state
     val rate=state.meter.current
     SurfacePanel(action={ a.open(Page.NETWORK) }) {
-        Column(Modifier.padding(16.dp)) {
+        Column(Modifier.padding(horizontal=20.dp,vertical=18.dp)) {
             Row(verticalAlignment=Alignment.CenterVertically) {
                 Heading(Glyph.NET,"网络",Modifier.weight(1f))
                 Label(if (state.running) state.network.ifBlank { "已连接" } else "未连接",13,palette.dim)
@@ -246,7 +255,7 @@ import kotlin.math.*
                     Column(Modifier.weight(1f), horizontalAlignment=Alignment.End) {
                         Label(title,13,palette.dim)
                         Spacer(Modifier.height(4.dp))
-                        Label(amount(n)+if(i<2 && n!=null) "/s" else "",14,weight=FontWeight.SemiBold)
+                        Label(amount(n)+if(i<2 && n!=null) "/s" else "",16,weight=FontWeight.SemiBold)
                     }
                 }
             }

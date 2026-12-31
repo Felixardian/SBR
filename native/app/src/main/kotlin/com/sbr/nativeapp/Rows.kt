@@ -1,0 +1,178 @@
+package com.sbr.nativeapp
+
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.*
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.runtime.*
+import androidx.compose.ui.*
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.*
+import androidx.compose.ui.semantics.*
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.*
+
+// Mirrors SbrGroupCard / SbrIconRow in prism_editor_kit.dart. Only the
+// outer group draws a surface. Individual rows own their touch feedback.
+internal object Tint {
+    val blue = Color(0xff0066cc)
+    val purple = Color(0xff8e2fb8)
+    val green = Color(0xff1e7a34)
+    val orange = Color(0xffb25e00)
+    val teal = Color(0xff007a75)
+    val grey = Color(0xff636366)
+}
+
+@Composable internal fun Gap(height: Int) = Spacer(Modifier.height(height.dp))
+@Composable internal fun Section(text: String) {
+    Label(text, 13, palette.dim, modifier = Modifier.padding(start = 4.dp, top = 13.dp, bottom = 12.dp))
+}
+@Composable internal fun Hint(text: String) {
+    Label(text, 13, palette.dim, modifier = Modifier.padding(start = 4.dp, top = 8.dp), lines = 8)
+}
+
+@Composable internal fun Group(content: @Composable ColumnScope.() -> Unit) {
+    SurfacePanel(radius = 30.dp) {
+        Column(Modifier.fillMaxWidth(), content = content)
+    }
+}
+@Composable internal fun Rule(inset: Int = 58) {
+    Box(Modifier.padding(start = inset.dp).fillMaxWidth().height(1.15.dp), Alignment.Center) {
+        Spacer(Modifier.fillMaxWidth().height(.5.dp).background(palette.dim.copy(.23f)))
+    }
+}
+internal fun Modifier.press(action: (() -> Unit)?) =
+    if (action == null) this else clickable(role = Role.Button, onClick = action)
+
+@Composable internal fun FormRow(
+    title: String, value: String = "", icon: Glyph? = null, tint: Color = Tint.blue,
+    blue: Boolean = false, arrow: Boolean = icon != null, click: (() -> Unit)? = null
+) {
+    val p = palette
+    Row(Modifier.fillMaxWidth().press(click).heightIn(min = if (icon == null) 48.dp else 52.dp)
+        .padding(horizontal = 16.dp, vertical = if (icon == null) 12.dp else 11.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        if (icon != null) {
+            val bg = if (p.dark) lerp(tint, Color.White, .22f) else tint
+            Box(Modifier.size(30.dp).background(if (p.filled) bg else Color.Transparent, RoundedCornerShape(8.dp)), Alignment.Center) {
+                Mark(icon, if (p.filled) 19 else 23, if (p.filled) Color.White else bg)
+            }
+            Spacer(Modifier.width(12.dp))
+        }
+        Label(title, 16, if (blue) p.primary else p.ink, modifier = Modifier.weight(1f))
+        if (value.isNotEmpty()) Label(value, 16, p.dim, modifier = Modifier.widthIn(max = 152.dp), end = true)
+        if (arrow) Label(" ›", 17, p.dim)
+    }
+}
+
+@Composable internal fun Segments(options: List<String>, active: Int, choose: (Int) -> Unit) {
+    val p = palette
+    val left by animateFloatAsState(active.toFloat(), tween(250))
+    BoxWithConstraints(Modifier.fillMaxWidth().height(44.dp).clip(CircleShape).background(p.card)
+        .padding(4.dp).selectableGroup()) {
+        val cell = maxWidth / options.size
+        Spacer(Modifier.offset { IntOffset((cell.toPx() * left).toInt(), 0) }
+            .width(cell).fillMaxHeight().background(p.primary, CircleShape))
+        Row {
+            options.forEachIndexed { index, text ->
+                val selected = index == active
+                Box(Modifier.weight(1f).fillMaxHeight().clip(CircleShape)
+                    .selectable(selected, role = Role.Tab) { choose(index) }, Alignment.Center) {
+                    Label(text, 15, if (selected) onAccent(p) else p.dim,
+                        if (selected) FontWeight.SemiBold else FontWeight.Normal)
+                }
+            }
+        }
+    }
+}
+internal fun onAccent(p: Palette) = if (p.primary.luminance() > .18f) Color(0xff092341) else Color.White
+
+@Composable internal fun Pill(
+    icon: Glyph, description: String, size: Int = 48, width: Int = size,
+    onClick: () -> Unit
+) {
+    Box(Modifier.size(width.dp, size.dp).clip(CircleShape).background(palette.card)
+        .clickable(role = Role.Button, onClick = onClick).semantics { contentDescription = description },
+        Alignment.Center) {
+        Mark(icon, if (width == 50) 18 else 20, palette.ink)
+    }
+}
+@Composable internal fun Header(a: MainActivity, title: String, actions: @Composable RowScope.() -> Unit = {}) {
+    Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 8.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Pill(Glyph.BACK, "返回", onClick = a::pop)
+        Label(title, 24, weight = FontWeight.Bold, modifier = Modifier.weight(1f))
+        actions()
+    }
+}
+@Composable internal fun BackRow(a: MainActivity, title: String = "") {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Row(Modifier.clip(CircleShape).background(palette.card).clickable { a.pop() }
+            .padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Mark(Glyph.BACK, 20, palette.ink)
+            Label(a.parentPage.title)
+        }
+        if (title.isNotEmpty()) Label(title, 17, weight = FontWeight.Bold)
+    }
+}
+
+@Composable internal fun Search(value: String, hint: String, change: (String) -> Unit) {
+    val p = palette
+    Row(Modifier.fillMaxWidth().heightIn(min = 44.dp).background(p.card, CircleShape)
+        .padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Mark(Glyph.SEARCH, 20, p.dim)
+        BasicTextField(value, change, Modifier.weight(1f).semantics { contentDescription = hint },
+            textStyle = TextStyle(color = p.ink, fontSize = 16.sp), cursorBrush = SolidColor(p.primary),
+            singleLine = true, decorationBox = { field ->
+                Box {
+                    if (value.isEmpty()) Label(hint, 16, p.dim)
+                    field()
+                }
+            })
+        if (value.isNotEmpty()) Box(Modifier.clickable { change("") }.semantics { contentDescription = "清除搜索" }) {
+            Mark(Glyph.CLOSE, 19, p.dim)
+        }
+    }
+}
+
+@Composable internal fun Chip(text: String, accent: Boolean = false, action: (() -> Unit)? = null) {
+    Box(Modifier.clip(CircleShape).background(palette.card).press(action)
+        .padding(horizontal = 16.dp, vertical = 8.dp), Alignment.Center) {
+        Label(text, 15, if (accent) palette.primary else palette.ink, FontWeight.SemiBold)
+    }
+}
+
+@Composable internal fun Empty(label: String, explanation: String) {
+    Column(Modifier.fillMaxWidth().heightIn(min = 320.dp), horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center) {
+        val ink = palette.primary
+        Canvas(Modifier.size(126.dp)) {
+            val center = androidx.compose.ui.geometry.Offset(size.width * .45f, size.height * .44f)
+            val radial = Brush.radialGradient(listOf(ink.copy(.12f), ink.copy(0f)))
+            drawCircle(radial)
+            drawCircle(ink.copy(.12f), size.width * .31f, center)
+            drawCircle(ink.copy(.66f), size.width * .26f, center,
+                style = androidx.compose.ui.graphics.drawscope.Stroke(4.dp.toPx()))
+            drawLine(ink.copy(.66f), center + androidx.compose.ui.geometry.Offset(size.width * .19f, size.width * .19f),
+                center + androidx.compose.ui.geometry.Offset(size.width * .36f, size.width * .36f), 6.dp.toPx(), StrokeCap.Round)
+            for (x in listOf(-.10f, 0f, .10f)) drawCircle(ink.copy(.54f), 3.dp.toPx(),
+                center + androidx.compose.ui.geometry.Offset(size.width * x, 0f))
+        }
+        Gap(28)
+        Label(label, 17, weight = FontWeight.SemiBold)
+        Gap(8)
+        Label(explanation, 14, palette.dim, lines = 3)
+    }
+}
+
+@Composable internal fun ScrollBody(top: Int = 12, sides: Int = 16, bottom: Int = 28,
+    content: @Composable ColumnScope.() -> Unit) {
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())
+        .padding(sides.dp, top.dp, sides.dp, bottom.dp), content = content)
+}

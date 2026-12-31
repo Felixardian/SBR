@@ -36,13 +36,13 @@ internal enum class LensKind { CARD, DOCK, THUMB }
     // waveform, tab labels, or even a second copy of the panel's content.
     val patch = rememberCanvasBackdrop { field.paint(this, origin) }
     val (rim, bend) = when (kind) {
-        LensKind.CARD -> 18.dp to 24.dp
-        LensKind.DOCK -> 21.dp to 31.dp
-        LensKind.THUMB -> 15.dp to 24.dp
+        LensKind.CARD -> 12.dp to 20.dp
+        LensKind.DOCK -> 15.dp to 25.dp
+        LensKind.THUMB -> 10.dp to 18.dp
     }
     Spacer(modifier.onGloballyPositioned { origin = it.positionInRoot() }
         .drawPlainBackdrop(patch, { shape }, effects = {
-            blur(2.dp.toPx())
-            lens(rim.toPx(), bend.toPx(), depthEffect = true, chromaticAberration = true)
+            blur(.8.dp.toPx())
+            lens(rim.toPx(), bend.toPx(), depthEffect = false, chromaticAberration = false)
         }))
 }

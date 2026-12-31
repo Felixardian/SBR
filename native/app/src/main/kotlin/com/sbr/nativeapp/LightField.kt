@@ -29,7 +29,7 @@ internal class LightField(p: Palette, bounds: IntSize) {
     private fun glow(x: Float, y: Float, r: Float, color: Color, strength: Float): Glow {
         val center = Offset(x*w,y*h)
         val radius = r*span
-        val a = strength * if (dusk) .78f else 1f
+        val a = strength * if (dusk) .55f else .70f
         return Glow(center,radius,Brush.radialGradient(
             0f to color.copy(a), .42f to color.copy(a*.68f), .76f to color.copy(a*.19f),
             1f to color.copy(0f), center=center, radius=radius))
@@ -77,8 +77,8 @@ internal class LightField(p: Palette, bounds: IntSize) {
             for (r in ribbons) {
                 val box = r.bounds
                 if (box.bottom+broad.width < top || box.top-broad.width > bottom) continue
-                drawPath(r.path,r.colors,style=broad)
-                translate(top=-span*.035f) { drawPath(r.path,r.edge,style=narrow) }
+                drawPath(r.path,r.colors,alpha=.28f,style=broad)
+                translate(top=-span*.035f) { drawPath(r.path,r.edge,alpha=.22f,style=narrow) }
             }
         }
     }
@@ -89,7 +89,10 @@ internal val LocalField = staticCompositionLocalOf<LightField?> { null }
 @Composable internal fun Modifier.sceneBackground(): Modifier {
     val p = palette
     val field = LocalField.current
-    val gradient = remember(p) { Brush.linearGradient(listOf(p.sky,p.sea)) }
+    val gradient = remember(p) {
+        val middle = if (!p.dark && p.primary == accents.first()) Color(0xffd3eee6) else lerp(p.sky,p.sea,.5f)
+        Brush.linearGradient(listOf(p.sky, middle, p.sea))
+    }
     return drawBehind {
         if (field != null) field.paint(this) else drawRect(gradient)
     }

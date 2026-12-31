@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.Uri
 import android.provider.OpenableColumns
 import android.util.AtomicFile
+import androidx.core.content.edit
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -21,10 +22,11 @@ class Storage(private val app: Context) {
         set(rows) { prefs.edit().putString("order", rows.joinToString(",") { it.name }).apply() }
     var look: Appearance
         get() = Appearance(Tone.entries.getOrNull(prefs.getInt("tone",0)) ?: Tone.AUTO,
-            Glass.entries.getOrNull(prefs.getInt("glass",1)) ?: Glass.FROST, prefs.getInt("accent",0))
+            Glass.entries.getOrNull(prefs.getInt("glass",1)) ?: Glass.FROST, prefs.getInt("accent",0),
+            prefs.getBoolean("black", false), prefs.getBoolean("filled", true))
         set(value) {
             prefs.edit().putInt("tone",value.tone.ordinal).putInt("glass",value.glass.ordinal)
-                .putInt("accent",value.accent).apply()
+                .putInt("accent",value.accent).putBoolean("black",value.black).putBoolean("filled",value.filled).apply()
         }
     private val folder get() = File(app.noBackupFilesDir, "profiles").apply { mkdirs() }
     private fun file(id: String): File {
@@ -32,13 +34,25 @@ class Storage(private val app: Context) {
         return File(folder, "$id.json")
     }
     fun runtime(id: String, mode: String?) = Config.runtime(file(id).readText(), mode)
-    fun nodes(id: String) = Config.nodes(JSONObject(file(id).readText()))
+    fun nodes(id: String) = Config.editorNodes(JSONObject(file(id).readText()))
+    fun groups(id: String) = proxyPreview(JSONObject(file(id).readText()))
+    fun rename(id: String, name: String) {
+        require(file(id).isFile)
+        prefs.edit { putString("label.$id", name.trim().take(48)) }
+    }
+    fun duplicate(id: String?, label: String, check: (String) -> String) {
+        val content = if (id == null) """{"outbounds":[
+            {"type":"selector","tag":"proxy","outbounds":["direct"],"default":"direct"},
+            {"type":"direct","tag":"direct"},{"type":"block","tag":"block"}
+        ],"route":{"final":"proxy"}}""" else file(id).readText()
+        store(content, label, check)
+    }
     fun all() = folder.listFiles().orEmpty().filter { it.extension == "json" }
         .sortedByDescending { it.lastModified() }.mapNotNull { f ->
             runCatching {
                 val id = f.nameWithoutExtension
                 Profile(id, prefs.getString("label.$id", null) ?: "本地配置",
-                    Config.summarize(JSONObject(file(id).readText())))
+                    Config.summarize(JSONObject(file(id).readText())), f.lastModified())
             }.getOrNull()
         }
 
@@ -59,6 +73,10 @@ class Storage(private val app: Context) {
             }
         }
         val raw = bytes.toString("UTF-8").removePrefix("\uFEFF")
+        return store(raw, label, check)
+    }
+
+    private fun store(raw: String, label: String?, check: (String) -> String): String {
         Config.runtime(raw, null)
         val id = UUID.randomUUID().toString()
         val out = AtomicFile(file(id))

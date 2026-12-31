@@ -28,8 +28,20 @@ import java.io.File
 
 enum class Page(val title: String) {
     HOME("首页"), PROXY("代理"), TOOLS("工具"), LAYOUT("编辑卡片"), THEME("主题"),
-    PROFILES("配置"), NODES("节点列表"), NETWORK("网络"), RULES("规则"), DNS("DNS"), TRAFFIC("流量"),
-    LOGS("日志"), MEMORY("内存信息"), ABOUT("关于")
+    PROFILES("配置列表"), NODES("本地节点"), NETWORK("连接"), RULES("运行规则"), DNS("DNS 缓存"), TRAFFIC("流量统计"),
+    LOGS("日志"), MEMORY("内存信息"), ABOUT("关于"), SETTINGS("系统设置"),
+    TAILSCALE("Tailscale"), WARP("WARP 注册"), DIAGNOSTICS("诊断"), REMOTE("远程控制"),
+    BACKUP("备份与恢复"), EDITOR("可视化编辑器"), GROUPS("策略组管理"), PROVIDERS("节点订阅"),
+    SETS("规则集"), GENERAL("通用设置"), DNS_EDITOR("DNS"), ROUTES("路由规则"), INBOUNDS("入站");
+
+    // The Flutter shell maps the profile selector to Home. Detail routes
+    // hosted by the Tools tab keep the dock even when opened from Home.
+    val dock: Page? get() = when (this) {
+        HOME, PROFILES -> HOME
+        PROXY -> PROXY
+        THEME, LAYOUT, DNS, RULES, GENERAL, DNS_EDITOR, ROUTES, INBOUNDS -> null
+        else -> TOOLS
+    }
 }
 data class Footprint(val pss: Long = 0, val graphics: Long = 0, val rss: Long = 0, val heap: Long = 0) {
     val headline get() = (pss - graphics).coerceAtLeast(0)
@@ -150,6 +162,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         route = savedInstanceState?.getStringArrayList("route")?.map(Page::valueOf) ?: listOf(Page.HOME)
+        providersTab = savedInstanceState?.getBoolean("providers") ?: false
         appearance = storage.look
         cards = storage.cards
         lifecycleScope.launch { reload() }
@@ -200,8 +213,15 @@ class MainActivity : ComponentActivity() {
         }
     }
     override fun onSaveInstanceState(outState: Bundle) {
+        outState.putBoolean("providers", providersTab)
         outState.putStringArrayList("route", ArrayList(route.map { it.name }))
         super.onSaveInstanceState(outState)
+    }
+    val parentPage get() = route.getOrNull(route.lastIndex - 1) ?: Page.HOME
+    var providersTab by mutableStateOf(false)
+    fun openProxy() {
+        providersTab = false
+        open(Page.PROXY)
     }
     fun open(to: Page) {
         if (page == to) return
@@ -212,7 +232,7 @@ class MainActivity : ComponentActivity() {
         }
     }
     fun pop() { if (route.size > 1) route = route.dropLast(1) }
-    private fun message(s: String) = Toast.makeText(this, s, Toast.LENGTH_SHORT).show()
+    fun message(s: String) = Toast.makeText(this, s, Toast.LENGTH_SHORT).show()
     fun change(look: Appearance) { appearance = look; storage.look = look }
     fun arrange(next: List<Tile>) { cards = next.distinct(); storage.cards = cards }
     fun chooseMode(value: String) {
@@ -232,10 +252,14 @@ class MainActivity : ComponentActivity() {
     }
     fun select(p: Profile) {
         if (locked || running) { message("请先断开 VPN"); return }
-        pick(p.id); pop()
+        pick(p.id)
     }
     fun remove(p: Profile) {
         if (locked || running) return
+        if (profiles.size <= 1 || selected == p.id) {
+            message("请先切换到其他配置")
+            return
+        }
         loading = true
         lifecycleScope.launch {
             try { withContext(Dispatchers.IO) { storage.delete(p.id) }; reload() }
@@ -244,6 +268,65 @@ class MainActivity : ComponentActivity() {
         }
     }
     suspend fun nodes(id: String): List<NodePreview> = withContext(Dispatchers.IO) { storage.nodes(id) }
+
+    suspend fun preview(id: String) = withContext(Dispatchers.IO) { storage.groups(id) }
+    fun rename(p: Profile) {
+        val field = android.widget.EditText(this).apply {
+            setText(p.name)
+            setSingleLine()
+            filters = arrayOf(android.text.InputFilter.LengthFilter(48))
+            selectAll()
+        }
+        android.app.AlertDialog.Builder(this).setTitle("改名").setView(field)
+            .setNegativeButton("取消", null).setPositiveButton("确定") { _, _ ->
+                val label = field.text.toString().trim()
+                if (label.isNotEmpty() && !locked) lifecycleScope.launch {
+                    loading = true
+                    try {
+                        withContext(Dispatchers.IO) { storage.rename(p.id, label) }
+                        reload()
+                    } catch (_: Exception) { message("改名失败") }
+                    finally { loading = false }
+                }
+            }.show()
+    }
+    fun create(copy: Profile? = null) {
+        if (locked || running) { message("请先断开 VPN 或等待当前操作完成"); return }
+        val binder = endpoint ?: return message("内核尚未就绪")
+        loading = true
+        lifecycleScope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    storage.duplicate(copy?.id, copy?.let { it.name.take(45) + " 副本" } ?: "新配置", binder::validate)
+                }
+                reload()
+            } catch (_: Exception) { message("创建失败，请检查内核兼容性") }
+            finally { loading = false }
+        }
+    }
+
+    fun sampleMemory() {
+        lifecycleScope.launch { memory = withContext(Dispatchers.IO) { Footprint.read() } }
+    }
+
+    private var pendingEvents: String? = null
+    private val eventDestination = registerForActivityResult(ActivityResultContracts.CreateDocument("text/plain")) { uri ->
+        val events = pendingEvents
+        pendingEvents = null
+        if (uri != null && events != null) lifecycleScope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    checkNotNull(contentResolver.openOutputStream(uri)).bufferedWriter().use { it.write(events) }
+                }
+                message("已保存运行事件")
+            } catch (_: Exception) { message("保存失败") }
+        }
+    }
+
+    fun saveEvents(text: String) {
+        pendingEvents = text
+        eventDestination.launch("RsBox-events.txt")
+    }
 
     fun browse() {
         if (loading) return
