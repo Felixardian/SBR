@@ -60,7 +60,7 @@ void main() {
     );
     expect(peak, lessThanOrEqualTo(initial + 2));
     expect(end, lessThanOrEqualTo(initial));
-    expect(h.count('traffic.todayBytes') - bytes, 120);
+    expect(h.count('traffic.todayBytes') - bytes, 12);
     expect(h.count('app.memory'), reads);
     await h.finish(t);
   });

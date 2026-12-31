@@ -22,7 +22,7 @@ void main() {
         isTrue,
       );
       expect(identical(label, tester.widget<Text>(uptime)), isFalse);
-      expect(host.count('traffic.todayBytes'), 3);
+      expect(host.count('traffic.todayBytes'), 1);
       expect(host.count('traffic.snapshot'), 1);
       expect(find.textContaining('今天 12'), findsOneWidget);
       await host.open(tester, '网络');
