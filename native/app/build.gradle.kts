@@ -25,8 +25,8 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         minSdk = 26
         targetSdk = 37
-        versionName = "native.5"
-        versionCode = 5
+        versionName = "native.7"
+        versionCode = 7
         ndk { abiFilters += "arm64-v8a" }
     }
     signingConfigs {
@@ -67,6 +67,10 @@ val verifyNative = tasks.register("verifyNative") {
 }
 tasks.configureEach { if (name.matches(Regex("package(Debug|Release)"))) dependsOn(verifyNative) }
 dependencies {
+    implementation("androidx.camera:camera-camera2:1.7.0")
+    implementation("androidx.camera:camera-lifecycle:1.7.0")
+    implementation("androidx.camera:camera-view:1.7.0")
+    implementation("com.google.zxing:core:3.5.3")
     implementation("androidx.activity:activity-compose:1.13.0")
     implementation("androidx.compose.foundation:foundation:1.11.4")
     implementation("androidx.compose.animation:animation:1.11.4")

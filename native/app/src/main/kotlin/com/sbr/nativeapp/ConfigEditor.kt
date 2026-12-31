@@ -40,6 +40,7 @@ import org.json.JSONObject
     }
     Column {
         Header(a, page.title) {
+            if (page == Page.NODES) Pill(Glyph.ACTIVITY, "节点测速") { a.open(Page.LATENCY) }
             Pill(Glyph.PLUS, "添加") {
                 if (profile == null) a.open(Page.PROFILES)
                 else if (page == Page.NODES) addNode = true
@@ -82,7 +83,7 @@ import org.json.JSONObject
         Box(Modifier.padding(bottom = 40.dp)) { Group {
             Label("添加代理", 21, modifier = Modifier.padding(20.dp))
             AddOption("手动输入", Glyph.PEN) { addNode = false; a.edit(EntryRef(Page.NODES)) }
-            AddOption("从二维码导入", Glyph.QR) { a.message("请先用相机识别，再导入配置文件") }
+            AddOption("从二维码导入", Glyph.QR) { addNode = false; a.open(Page.SCAN) }
             AddOption("编辑配置 JSON", Glyph.DOC) { addNode = false; a.open(Page.RAW) }
         } }
     }

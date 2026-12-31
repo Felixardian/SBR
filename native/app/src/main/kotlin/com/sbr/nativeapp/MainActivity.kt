@@ -27,7 +27,7 @@ import org.json.JSONObject
 import java.io.File
 
 enum class Page(val title: String) {
-    HOME("首页"), PROXY("代理"), TOOLS("工具"), LAYOUT("编辑卡片"), THEME("主题"),
+    SCAN("扫码导入"), LATENCY("节点测速"), HOME("首页"), PROXY("代理"), TOOLS("工具"), LAYOUT("编辑卡片"), THEME("主题"),
     PROFILES("配置文件"), NODES("本地节点"), NETWORK("连接"), RULES("规则"), DNS("DNS 缓存"), TRAFFIC("流量统计"),
     LOGS("日志"), MEMORY("内存信息"), ABOUT("关于"), SETTINGS("设置"),
     TAILSCALE("Tailscale"), WARP("WARP 注册"), DIAGNOSTICS("网络诊断"), REMOTE("远程控制"),
@@ -180,10 +180,15 @@ class MainActivity : ComponentActivity() {
         bound = false
         super.onStop()
     }
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        if (intent.action == OPEN_PROFILES) open(Page.PROFILES)
+    }
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         route = savedInstanceState?.getStringArrayList("route")?.map(Page::valueOf) ?: listOf(Page.HOME)
+        if (savedInstanceState == null && intent.action == OPEN_PROFILES) open(Page.PROFILES)
         exportId = savedInstanceState?.getString("exportId")
         if (page == Page.ENTRY) {
             val section = savedInstanceState?.getString("entryPage")
@@ -289,7 +294,10 @@ class MainActivity : ComponentActivity() {
             val ok = withContext(Dispatchers.IO) {
                 runCatching { binder.operate(action, group, member) }.getOrDefault(false)
             }
-            if (ok) { done(); message("操作完成") } else message("内核未能完成此操作")
+            if (ok) {
+                done()
+                if (action != "urltest") message("操作完成")
+            } else message(if (action == "urltest") "请等待当前测速完成或重新连接" else "内核未能完成此操作")
         }
     }
 
@@ -448,7 +456,7 @@ class MainActivity : ComponentActivity() {
         picker.launch(arrayOf("application/json", "text/*", "application/octet-stream", "*/*"))
     }
     fun download(source: String, name: String): Boolean {
-        val url = runCatching { java.net.URI(source).toURL() }.getOrNull()
+        val url = runCatching { httpsUrl(source) }.getOrNull()
         if (url == null || url.protocol != "https" || url.host.isBlank() || url.userInfo != null) {
             message("请提供有效的 HTTPS 地址")
             return false
@@ -457,8 +465,41 @@ class MainActivity : ComponentActivity() {
             message("请先断开 VPN 或等待当前操作完成")
             return false
         }
-        importDocument { storage.download(url, name, it::validate) }
+        importDocument { core ->
+            val document = prepareImport(applicationContext, core, downloadText(url), null)
+            storage.importJson(document.json, name, core::validate)
+        }
         return true
+    }
+
+    internal suspend fun restoreBackup(json: String): String {
+        if (locked || running) return "请先断开 VPN 并等待服务就绪"
+        val binder = checkNotNull(endpoint)
+        loading = true
+        try {
+            withContext(NonCancellable) {
+                withContext(Dispatchers.IO) {
+                    check(binder.phase() == Phase.OFF.name)
+                    storage.importJson(json, "WebDAV 恢复", binder::validate)
+                }
+                reload()
+            }
+            return "恢复成功，已选中新配置"
+        } finally { loading = false }
+    }
+
+    internal suspend fun prepareScan(text: String, target: Profile?): PreparedImport {
+        val core = checkNotNull(endpoint)
+        return withContext(Dispatchers.IO) { prepareImport(applicationContext, core, text, target) }
+    }
+
+    internal fun acceptScan(document: PreparedImport) {
+        if (locked || running) return message("请先断开 VPN 并等待服务就绪")
+        if (document.target != null) {
+            saveProfile(document.target, done = { if (it && page == Page.SCAN) pop() }) { document.json }
+        } else importDocument { core ->
+            storage.importJson(document.json, if (document.isConfig) "扫码配置" else "扫码节点", core::validate)
+        }
     }
 
     private fun importFile(uri: Uri) = importDocument { storage.importProfile(uri, it::validate) }
@@ -495,8 +536,7 @@ class MainActivity : ComponentActivity() {
     }
     private fun connect() {
         runCatching {
-            startForegroundService(Intent(this, TunnelService::class.java)
-                .putExtra("profile",selected).putExtra("mode",chosen))
+            startTunnel(selected, chosen)
             lifecycleScope.launch { delay(5000); startPending = false }
         }.onFailure { startPending = false; message("无法启动 VPN") }
     }

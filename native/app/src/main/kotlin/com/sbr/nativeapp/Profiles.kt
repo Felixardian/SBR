@@ -67,7 +67,7 @@ import java.util.*
             Caption("导入")
             Group {
                 ConfigAction("从 URL 下载", Glyph.DOWNLOAD) { download = true }
-                ConfigAction("从二维码下载", Glyph.QR) { a.message("请先用相机识别链接，再从 URL 下载") }
+                ConfigAction("扫码导入", Glyph.QR) { a.open(Page.SCAN) }
                 ConfigAction("从服务提供商链接创建", Glyph.CLOUD) { download = true }
                 ConfigAction("从文件中导入", Glyph.DOC, a::browse)
                 Row(Modifier.fillMaxWidth().heightIn(min = 80.5.dp).padding(start = 72.dp, end = 16.dp),
@@ -168,7 +168,7 @@ import java.util.*
                 Gap(12)
                 Field(name, "文件名（可选）") { name = it.take(48) }
                 Gap(14)
-                Label("仅支持 HTTPS 的 sing-box JSON，校验通过后作为新配置导入。", 14, palette.dim, lines = 4)
+                Label("通过 HTTPS 下载 sing-box JSON 或节点订阅，校验后作为新配置导入。", 14, palette.dim, lines = 4)
                 Gap(36)
                 Row(Modifier.align(Alignment.End)) {
                     TextAction("取消", close)

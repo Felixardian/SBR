@@ -1,5 +1,8 @@
 package com.sbr.nativeapp;
+import android.os.ParcelFileDescriptor;
 interface ICore {
+    int[] parseNodes(in ParcelFileDescriptor source, in ParcelFileDescriptor destination, String profile);
+    String phase();
     String snapshot(boolean details);
     String validate(String id);
     oneway void setMode(String mode);

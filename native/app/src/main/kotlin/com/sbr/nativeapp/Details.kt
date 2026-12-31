@@ -23,8 +23,10 @@ import kotlin.math.*
 @Composable fun Details(a: MainActivity, page: Page) {
     when (page) {
         Page.PROXY -> ProxyPage(a)
+        Page.LATENCY -> LatencyPage(a)
         Page.TOOLS -> Tools(a)
         Page.PROFILES -> Profiles(a)
+        Page.SCAN -> ScanPage(a)
         Page.EDITOR -> Editor(a)
         Page.ENTRY, Page.RAW -> SourceEditor(a)
         Page.NODES, Page.GROUPS, Page.PROVIDERS, Page.SETS, Page.ROUTES, Page.INBOUNDS,

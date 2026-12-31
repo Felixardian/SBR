@@ -8,7 +8,6 @@ import android.util.JsonReader
 import android.util.JsonToken
 import androidx.core.content.edit
 import org.json.JSONObject
-import java.io.ByteArrayOutputStream
 import java.io.File
 import java.util.UUID
 
@@ -99,29 +98,11 @@ class Storage(private val app: Context) {
         return requireNotNull(resolver.openInputStream(uri)).use { storeInput(it, label, check) }
     }
 
-    fun download(url: java.net.URL, label: String, check: (String) -> String): String {
-        val connection = url.openConnection() as javax.net.ssl.HttpsURLConnection
-        try {
-            connection.instanceFollowRedirects = false
-            connection.useCaches = false
-            connection.connectTimeout = 10000
-            connection.readTimeout = 15000
-            require(connection.responseCode in 200..299)
-            require(connection.contentLengthLong <= Config.LIMIT)
-            return connection.inputStream.use { storeInput(it, label, check) }
-        } finally { connection.disconnect() }
-    }
+    private fun storeInput(input: java.io.InputStream, label: String?, check: (String) -> String) =
+        importJson(readLimited(input), label, check)
 
-    private fun storeInput(input: java.io.InputStream, label: String?, check: (String) -> String): String {
-        val bytes = ByteArrayOutputStream()
-        val buffer = ByteArray(16384)
-        while (true) {
-            val n = input.read(buffer)
-            if (n < 0) break
-            require(bytes.size() + n <= Config.LIMIT)
-            bytes.write(buffer, 0, n)
-        }
-        val raw = bytes.toString("UTF-8").removePrefix("\uFEFF")
+    fun importJson(body: String, label: String?, check: (String) -> String): String {
+        val raw = body.removePrefix("\uFEFF")
         strictObject(raw)
         return store(raw, label, check)
     }
@@ -129,20 +110,13 @@ class Storage(private val app: Context) {
     private fun store(raw: String, label: String?, check: (String) -> String): String {
         Config.runtime(raw, null)
         val id = UUID.randomUUID().toString()
-        val out = AtomicFile(file(id))
-        val stream = out.startWrite()
+        val draft = candidate(id)
         try {
-            stream.write(raw.toByteArray())
-            out.finishWrite(stream)
-        } catch (e: Throwable) {
-            out.failWrite(stream)
-            throw e
-        }
-        try {
+            draft.writeText(raw)
             require(check(id).isEmpty())
-        } catch (e: Throwable) {
-            out.delete()
-            throw e
+            check(draft.renameTo(file(id)))
+        } finally {
+            draft.delete()
         }
         prefs.edit().putString("label.$id", label?.takeIf(String::isNotBlank) ?: "本地配置").apply()
         selected = id

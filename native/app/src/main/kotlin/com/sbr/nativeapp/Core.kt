@@ -27,6 +27,7 @@ import java.util.concurrent.TimeUnit
 // Never call a Hub method from a reverse JNI callback, except the lifecycle gate.
 private object Bus {
     val worker = Executors.newSingleThreadScheduledExecutor()
+    val prober = Executors.newSingleThreadExecutor()
     val resolver = Executors.newSingleThreadExecutor()
     @Volatile var tunnel: TunnelService? = null
     @Volatile var packet = JSONObject().put("state", "OFF").toString()
@@ -41,6 +42,7 @@ private object Bus {
 
 class CoreBinderService : Service() {
     private val endpoint = object : ICore.Stub() {
+        override fun phase(): String = JSONObject(Bus.packet).getString("state")
         override fun snapshot(details: Boolean): String {
             Bus.observedUntil = SystemClock.elapsedRealtime() + 2400L
             val o = JSONObject(Bus.packet)
@@ -48,6 +50,19 @@ class CoreBinderService : Service() {
             if (!o.has("today")) o.put("today", ledger().getLong(LocalDate.now().toString(), 0))
             return o.toString()
         }
+        override fun parseNodes(source: ParcelFileDescriptor, destination: ParcelFileDescriptor, profile: String): IntArray =
+            runCatching {
+                ParcelFileDescriptor.AutoCloseInputStream(source).use { input ->
+                    ParcelFileDescriptor.AutoCloseOutputStream(destination).use { output ->
+                        val original = if (profile.isEmpty()) null else Storage(applicationContext).read(profile)
+                        val (raw, added, skipped) = parseSubscription(readLimited(input), original)
+                        val bytes = raw.toByteArray()
+                        require(bytes.size in 1..Config.LIMIT)
+                        output.write(bytes)
+                        intArrayOf(bytes.size, added, skipped)
+                    }
+                }
+            }.getOrDefault(intArrayOf())
         override fun validate(id: String): String = try {
             Native.nativeCheckConfig(Storage(applicationContext).validateRuntime(id))
             ""
@@ -235,22 +250,44 @@ class TunnelService : VpnService(), PlatformCallbacks {
             "group" -> JSONArray(Native.nativeGroups(handle))
             else -> return "[]"
         }
+        if (kind == "group") return groupRows(input, probes)
         val result = JSONArray()
         for (i in 0 until minOf(input.length(), 100)) {
             val item = input.optJSONObject(i) ?: continue
             fun field(key: String) = (item.opt(key) as? String).orEmpty().take(128)
-            val row = if (kind == "group") JSONArray().put(field("tag")).put(field("selected"))
-                else JSONArray().put(field("host")).put(field("outbound")).put(field("network"))
+            val row = JSONArray().put(field("host")).put(field("outbound")).put(field("network"))
                     .put(item.optLong("upload")).put(item.optLong("download"))
             result.put(row)
         }
         return result.toString()
     }
 
+    // Only Bus.worker mutates this per-tunnel map. A blocking probe runs on
+    // its own executor, as with exit lookup. Never delay stop, tick or select.
+    private val probes = mutableMapOf<String, String>()
+    private fun probe(group: String, session: String): Boolean {
+        if (session != since.toString() || "testing" in probes.values || group.length !in 1..96) return false
+        val running = handle
+        probes[group] = "testing"
+        Bus.prober.execute {
+            val ok = runCatching {
+                check(!closing && handle == running)
+                JSONObject(Native.nativeUrlTest(running, group))
+            }.isSuccess
+            Bus.worker.execute {
+                if (Bus.tunnel === this && !closing && handle == running) {
+                    probes[group] = if (ok) "done" else "failed"
+                }
+            }
+        }
+        return true
+    }
+
     // Run only on Bus.worker. Never enqueue a command against a replacement tunnel.
     fun operate(action: String, group: String, member: String): Boolean {
         if (Bus.tunnel !== this || closing || phase != Phase.RUNNING || handle == 0L) return false
         when (action) {
+            "urltest" -> return probe(group, member)
             "select" -> Native.nativeSelectOutbound(handle, group, member)
             "flush" -> {
                 Native.nativeUiClearDnsCache(handle)
@@ -298,6 +335,7 @@ class TunnelService : VpnService(), PlatformCallbacks {
         emit(status)
     }
 
+    private var announced: Phase? = null
     private fun emit(status: JSONObject = JSONObject(), error: String = "") {
         val out = JSONObject().put("state", phase.name).put("error", error)
         if (phase == Phase.RUNNING) {
@@ -310,6 +348,10 @@ class TunnelService : VpnService(), PlatformCallbacks {
             exit.keys().forEach { out.put(it, exit.get(it)) }
         }
         Bus.packet = out.toString()
+        if (announced != phase) {
+            announced = phase
+            runCatching { sendBroadcast(Intent(TILE_REFRESH).setPackage(packageName)) }
+        }
     }
 
     @Synchronized fun requestStop() {

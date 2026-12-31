@@ -32,7 +32,7 @@ private typealias Link = Pair<Page, Glyph>
         TitleBar("工具")
         ScrollBody(top = 8, bottom = 24) {
             IndexGroup(a, "诊断", Page.DIAGNOSTICS to Glyph.ACTIVITY, Page.TRACE to Glyph.ROUTE,
-                Page.TABLE to Glyph.LIST, Page.SPEED to Glyph.NET, Page.IPERF to Glyph.TRAFFIC)
+                Page.TABLE to Glyph.LIST, Page.LATENCY to Glyph.ACTIVITY, Page.SPEED to Glyph.NET, Page.IPERF to Glyph.TRAFFIC)
             IndexGroup(a, "实用工具", Page.TRAFFIC to Glyph.TRAFFIC, Page.TERMINAL to Glyph.TERMINAL,
                 Page.HTTP to Glyph.GLOBE, Page.DNS_TOOL to Glyph.DNS, Page.REMOTE to Glyph.MONITOR, Page.GEOSITE to Glyph.PIN)
             IndexGroup(a, "扩展", Page.TAILSCALE to Glyph.LAYERS, Page.WARP to Glyph.SHIELD, Page.BACKUP to Glyph.CLOUD)
@@ -98,7 +98,7 @@ private typealias Link = Pair<Page, Glyph>
                 Page.ABOUT -> {
                     Section("RsBox")
                     Group {
-                        FormRow("应用版本", "native.5")
+                        FormRow("应用版本", "native.7")
                         Rule(16)
                         Description("内核", "netlab-core · 1326c50")
                         Rule(16)

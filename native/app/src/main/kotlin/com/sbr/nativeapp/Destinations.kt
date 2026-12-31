@@ -83,6 +83,8 @@ import org.json.JSONObject
                     }
                 }
                 Page.BACKGROUND -> {
+                    Group { DescriptionRow("快捷磁贴", "在系统快捷设置中点按 RsBox VPN，连接当前配置或断开。", "添加") { a.addVpnTile() } }
+                    Gap(12)
                     val exempt = a.getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(a.packageName)
                     DestinationCard {
                         Box(Modifier.fillMaxWidth().height(76.dp), Alignment.Center) { Badge(Glyph.POWER) }
@@ -172,9 +174,10 @@ import org.json.JSONObject
                     Gap(12)
                     Group { DescriptionRow("更新 GeoIP", "随 RsBox 版本更新内置离线数据。", "内置", min = 126, top = 0) }
                     Gap(12)
-                    Group { DescriptionRow("按延迟排序", "代理组按配置顺序展示。", "配置顺序", min = 118, top = 0) { edit(Page.GROUPS) } }
+                    Group { DescriptionRow("按延迟排序", "测速后按组内延迟从低到高查看，未响应的成员排在末尾。", "节点测速", min = 118, top = 0) { a.open(Page.LATENCY) } }
                 }
                 Page.BACKUP -> {
+                    DavPanel(a)
                     DestinationCard {
                         Label("本地备份", 17)
                         Gap(12)
@@ -284,7 +287,7 @@ import org.json.JSONObject
                     DestinationCard {
                         Label("软件", 15, weight = FontWeight.Medium)
                         Gap(6)
-                        InfoLine("应用版本", "native.5")
+                        InfoLine("应用版本", "native.7")
                         InfoLine("构建版本", "5")
                         InfoLine("应用包名", a.packageName)
                         InfoLine("Android SDK", android.os.Build.VERSION.SDK_INT.toString())
