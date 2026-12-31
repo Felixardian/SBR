@@ -100,7 +100,17 @@ internal class ExitDatabase(private val openAsset: () -> InputStream) {
             bytes[10] == 0xff.toByte() && bytes[11] == 0xff.toByte()
 
     private fun parse(): Data {
-        val raw = GZIPInputStream(BufferedInputStream(openAsset())).use { it.readBytes() }
+        // AAPT unpacks *.gz assets at build time: the APK carries the raw
+        // payload as exit-geo.bin (recompressed by the APK zip), so accept
+        // both the gzipped source asset and the unpacked form.
+        val packed = BufferedInputStream(openAsset()).use { it.readBytes() }
+        val raw = if (packed.size >= 2 &&
+            packed[0] == 0x1f.toByte() && packed[1] == 0x8b.toByte()
+        ) {
+            GZIPInputStream(packed.inputStream()).use { it.readBytes() }
+        } else {
+            packed
+        }
         val reader = Reader(raw)
         check(reader.bytes(8).contentEquals(MAGIC)) { "bad geo asset" }
         val countryCount = reader.varint().toInt()

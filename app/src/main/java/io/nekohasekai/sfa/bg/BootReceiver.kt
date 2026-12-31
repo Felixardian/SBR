@@ -81,7 +81,7 @@ class BootReceiver : BroadcastReceiver() {
             val reason = if (error is RecoveryPolicy.Blocked) error.message else "打开应用可手动重新连接"
             val text = "后台恢复启动失败：$reason"
             val notification = NotificationCompat.Builder(context, channel)
-                .setContentTitle("Singbox R 连接已断开")
+                .setContentTitle("RsBox 连接已断开")
                 .setContentText(text)
                 .setStyle(NotificationCompat.BigTextStyle().bigText(text))
                 .setSmallIcon(R.drawable.ic_menu)
@@ -115,7 +115,7 @@ class BootReceiver : BroadcastReceiver() {
             val text = "有未读崩溃报告，本次开机跳过自启；" +
                 "打开应用在日志页查看崩溃报告后，下次开机恢复自启"
             val notification = NotificationCompat.Builder(context, channel)
-                .setContentTitle("Singbox R 未自启")
+                .setContentTitle("RsBox 未自启")
                 .setContentText(text)
                 .setStyle(NotificationCompat.BigTextStyle().bigText(text))
                 .setSmallIcon(R.drawable.ic_menu)

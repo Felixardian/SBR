@@ -1,4 +1,4 @@
-# Singbox R
+# RsBox
 
 Flutter + prism_ui Android client for the netlab-core kernel
 (Felixardian/netlab-core, pure-Rust sing-box rewrite, pinned by SHA in CI).
@@ -20,7 +20,7 @@ Flutter + prism_ui Android client for the netlab-core kernel
 - Memory page reports UI PSS excluding Graphics as the headline, with raw
   TOTAL PSS / Graphics / Swap in detail; `:core` reported separately.
 
-Current build: 2.0.0-rusttest.89 (1089), kernel `8dc3997`.
+Current build: 2.0.0-rusttest.90 (1090), kernel `8dc3997`.
 
 ## Dashboard data
 

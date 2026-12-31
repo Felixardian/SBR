@@ -241,7 +241,7 @@ class BoxService(private val service: Service, private val platformInterface: Pl
             }
             if (fineGranted || coarseGranted) return null
             return if (backgroundGranted) {
-                "需要前台定位权限（Wi-Fi 规则读取 SSID/BSSID）：请在系统设置 > 应用 > Singbox R > 权限 > 位置信息 中允许定位后重试"
+                "需要前台定位权限（Wi-Fi 规则读取 SSID/BSSID）：请在系统设置 > 应用 > RsBox > 权限 > 位置信息 中允许定位后重试"
             } else {
                 "需要定位权限（Wi-Fi 规则读取 SSID/BSSID）：请允许位置信息，后台读取需在系统设置中选择「始终允许」"
             }
