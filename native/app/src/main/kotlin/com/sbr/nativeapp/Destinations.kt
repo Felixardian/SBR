@@ -10,7 +10,6 @@ import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.*
 import androidx.compose.runtime.*
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.*
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
@@ -54,13 +53,13 @@ import org.json.JSONObject
     }
     Column {
         Header(a, page.title) {
-            if (page == Page.TABLE || page == Page.RESOURCES) Pill(Glyph.REFRESH, "刷新") { revision++ }
+            if (page == Page.RESOURCES) Pill(Glyph.REFRESH, "刷新") { revision++ }
             if (page == Page.OVERRIDE) Pill(Glyph.PLUS, "导入") { a.open(Page.PROFILES) }
         }
         ScrollBody(top = when (page) {
             Page.SYSTEM -> 13
             Page.THEME -> 30
-            Page.TABLE, Page.MORE, Page.PER_APP, Page.LANGUAGE, Page.OVERRIDE -> 16
+            Page.MORE, Page.PER_APP, Page.LANGUAGE, Page.OVERRIDE -> 16
             else -> 24
         }) {
             when (page) {
@@ -204,33 +203,12 @@ import org.json.JSONObject
                     Label("RsBox 当前使用简体中文界面。设备语言可在系统设置中调整。", 14, palette.dim, lines = 3)
                     TextAction("打开系统语言设置") { settings(Intent(Settings.ACTION_LOCALE_SETTINGS)) }
                 }
-                Page.TABLE -> Routes(a, revision)
                 Page.DIAGNOSTICS, Page.QUALITY -> {
                     Group {
                         DescriptionRow("网络", a.state.network.ifEmpty { "无运行中的隧道" }) { a.open(Page.NETWORK) }
                         Rule(16)
                         DescriptionRow("DNS", a.state.dnsMs.takeIf { it >= 0 }?.let { "$it ms" } ?: "等待查询") { a.open(Page.DNS) }
-                        Rule(16)
-                        DescriptionRow("路由表", "查看系统当前网络的路由条目。") { a.open(Page.TABLE) }
                     }
-                }
-                Page.GEOSITE -> {
-                    var query by remember { mutableStateOf("") }
-                    var sets by remember(profile) { mutableStateOf(emptyList<EntryLabel>()) }
-                    LaunchedEffect(profile) {
-                        if (profile != null) try {
-                            val text = a.profileJson(profile.id)
-                            sets = withContext(Dispatchers.Default) { Document.entries(JSONObject(text), Page.SETS) }
-                        } catch (e: CancellationException) { throw e }
-                        catch (_: Exception) { a.message("规则集读取失败") }
-                    }
-                    Search(query, "搜索 GeoSite") { query = it }
-                    Gap(18)
-                    val results = sets.filter { it.title.contains(query, true) }
-                    if (results.isEmpty()) Group {
-                        DescriptionRow("本地规则集", "没有匹配的规则集。此处仅列出配置中的规则集。") { edit(Page.SETS) }
-                    }
-                    results.forEach { row -> FormRow(row.title, row.subtitle, arrow = true) { a.edit(row.ref) } }
                 }
                 Page.SYSTEM -> {
                     val manager = a.getSystemService(ConnectivityManager::class.java)
@@ -261,22 +239,13 @@ import org.json.JSONObject
                     DestinationCard {
                         Label("软件", 15, weight = FontWeight.Medium)
                         Gap(6)
-                        InfoLine("应用版本", "native.8")
-                        InfoLine("构建版本", "8")
+                        InfoLine("应用版本", "native.10")
+                        InfoLine("构建版本", "10")
                         InfoLine("应用包名", a.packageName)
                         InfoLine("Android SDK", android.os.Build.VERSION.SDK_INT.toString())
                         InfoLine("内核版本", "1326c50")
                     }
                 }
-                Page.SPEED -> Group {
-                    DescriptionRow("iPerf3", "向指定服务端测试上传或下载吞吐量。") { a.open(Page.IPERF) }
-                    Rule(16)
-                    DescriptionRow("节点测速", "使用运行中的策略组测试延迟。") { a.open(Page.LATENCY) }
-                    Rule(16)
-                    DescriptionRow("流量统计", "查看流量记录与当前速率。") { a.open(Page.TRAFFIC) }
-                }
-                Page.TRACE -> Group { DescriptionRow("路由追踪", "暂不支持逐跳探测，可查看系统路由表。") { a.open(Page.TABLE) } }
-                Page.HTTP -> Group { DescriptionRow("HTTP 检查", "暂不支持抓取报文，可查看当前连接。") { a.open(Page.NETWORK) } }
                 else -> Unit
             }
         }
@@ -293,29 +262,6 @@ import org.json.JSONObject
         Label(label, 14, modifier = Modifier.weight(1f).padding(top = 5.dp))
         Label(value, 14, if (click == null) palette.dim else palette.primary,
             modifier = Modifier.weight(1.15f).padding(top = 5.dp), end = true, lines = 2)
-    }
-}
-
-@Composable private fun Routes(a: MainActivity, revision: Int) {
-    val routes = remember(revision) {
-        val cm = a.getSystemService(ConnectivityManager::class.java)
-        cm.getLinkProperties(cm.activeNetwork)?.routes.orEmpty().map { it.destination }
-    }
-    var tab by rememberSaveable { mutableIntStateOf(0) }
-    val v4 = routes.filter { it.address is java.net.Inet4Address }
-    val v6 = routes - v4.toSet()
-    DestinationCard {
-        Label("活动网络路由", 17)
-        Gap(12)
-        Label("${v4.size} 条 IPv4 路由 · ${v6.size} 条 IPv6 路由", 14, palette.dim)
-        Gap(18)
-        Segments(listOf("IPv4", "IPv6"), tab) { tab = it }
-    }
-    Section(if (tab == 0) "IPv4 路由" else "IPv6 路由")
-    Group {
-        val list = if (tab == 0) v4 else v6
-        if (list.isEmpty()) FormRow("暂无路由")
-        list.forEach { FormRow(it.toString()) }
     }
 }
 

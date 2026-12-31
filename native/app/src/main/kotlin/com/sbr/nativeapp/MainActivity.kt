@@ -36,8 +36,7 @@ enum class Page(val title: String) {
     RAW("编辑"), ENTRY("编辑条目"), SERVERS("DNS 服务器"), DNS_RULES("DNS 规则"),
     RESOURCES("远程资源"), PER_APP("分应用代理"), OVERRIDE("覆写"), TUNNEL("隧道设置"),
     BACKGROUND("后台运行"), NETWORK_SETTINGS("网络设置"), UPDATES("资源更新"), NOTIFICATIONS("通知设置"),
-    TRACE("路由追踪"), TABLE("路由表"), SPEED("速度测试"), IPERF("iPerf3"), TERMINAL("终端"),
-    HTTP("HTTP 检查"), DNS_TOOL("DNS 检查"), GEOSITE("GeoSite 浏览器"), QUALITY("网络质量"),
+    IPERF("iPerf3"), TERMINAL("终端"), QUALITY("网络质量"),
     SYSTEM("系统信息"), ENDPOINTS("端点"), SERVICES("服务"), MORE("更多设置"), CUSTOM("个性化"), LANGUAGE("语言"), ACCESS("外部访问");
 
     // The four primary destinations stay in the bottom bar. Detail routes
@@ -187,7 +186,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        route = savedInstanceState?.getStringArrayList("route")?.map(Page::valueOf) ?: listOf(Page.HOME)
+        route = savedInstanceState?.getStringArrayList("route")?.mapNotNull { runCatching { Page.valueOf(it) }.getOrNull() }?.takeIf { it.isNotEmpty() } ?: listOf(Page.HOME)
         if (savedInstanceState == null && intent.action == OPEN_PROFILES) open(Page.PROFILES)
         exportId = savedInstanceState?.getString("exportId")
         if (page == Page.ENTRY) {

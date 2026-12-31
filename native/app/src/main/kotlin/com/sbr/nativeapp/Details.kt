@@ -71,7 +71,7 @@ import kotlin.math.*
         Page.TRAFFIC -> Traffic(a)
         Page.MEMORY -> Memory(a)
         Page.RULES -> RuntimeRules(a)
-        Page.DNS, Page.DNS_TOOL -> DnsCachePage(a)
+        Page.DNS -> DnsCachePage(a)
         Page.ABOUT, Page.TAILSCALE, Page.WARP ->
             ToolDetail(a, page)
         Page.HOME -> Unit

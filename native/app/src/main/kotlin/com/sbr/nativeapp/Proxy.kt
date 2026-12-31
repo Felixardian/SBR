@@ -159,12 +159,6 @@ fun proxyPreview(root: JSONObject): ProxyPreview {
                                 else a.message("此组由内核自动选择")
                             }
                         }
-                        if (group.all || group.providers.isNotEmpty()) {
-                            Rule()
-                            FormRow("代理集", group.providers.joinToString(), Glyph.DOWNLOAD) { a.open(Page.RESOURCES) }
-                        }
-                        Rule()
-                        FormRow("管理策略组", icon = Glyph.PEN) { a.open(Page.GROUPS) }
                     }
                 }
             }

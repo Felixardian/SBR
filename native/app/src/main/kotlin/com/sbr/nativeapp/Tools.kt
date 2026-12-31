@@ -39,12 +39,9 @@ private typealias Link = Pair<Page, Glyph>
                 Rule()
                 FormRow("设置", icon = Glyph.GEAR) { a.open(Page.SETTINGS) }
                 Rule()
-                FormRow("关于", "native.8", Glyph.INFO) { a.open(Page.ABOUT) }
+                FormRow("关于", "native.10", Glyph.INFO) { a.open(Page.ABOUT) }
             }
-            IndexGroup(a, "网络工具", Page.IPERF to Glyph.TRAFFIC, Page.TERMINAL to Glyph.TERMINAL,
-                Page.LATENCY to Glyph.ACTIVITY, Page.SPEED to Glyph.NET, Page.TRAFFIC to Glyph.TRAFFIC,
-                Page.TRACE to Glyph.ROUTE, Page.TABLE to Glyph.LIST, Page.HTTP to Glyph.GLOBE,
-                Page.DNS_TOOL to Glyph.DNS, Page.GEOSITE to Glyph.PIN)
+            IndexGroup(a, "网络工具", Page.IPERF to Glyph.TRAFFIC, Page.TERMINAL to Glyph.TERMINAL)
             IndexGroup(a, "资源", Page.RESOURCES to Glyph.DOWNLOAD)
             IndexGroup(a, "信息", Page.LOGS to Glyph.DOC, Page.SYSTEM to Glyph.CHIP)
         }
@@ -107,7 +104,7 @@ private typealias Link = Pair<Page, Glyph>
                 Page.ABOUT -> {
                     Section("RsBox")
                     Group {
-                        FormRow("应用版本", "native.8")
+                        FormRow("应用版本", "native.10")
                         Rule(16)
                         Description("内核", "netlab-core · 1326c50")
                         Rule(16)
