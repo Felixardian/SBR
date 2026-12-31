@@ -261,10 +261,7 @@ class _NodeManagementPageState extends State<NodeManagementPage> {
       Future<void>.delayed(const Duration(milliseconds: 600), controller.dispose),
     );
     if (!accepted || text.isEmpty || !mounted) return;
-    setState(() {
-      saving = true;
-      error = null;
-    });
+    setState(() => error = null);
     try {
       final imported = await widget.bridge.importSharedText(text);
       if (!mounted) return;
@@ -298,6 +295,7 @@ class _NodeManagementPageState extends State<NodeManagementPage> {
         ),
       );
       if (!confirmed || !mounted) return;
+      setState(() => saving = true);
       final doc = await widget.bridge.getProfileDocument(widget.profileId);
       await widget.bridge.importNodeLinks(
         profileId: widget.profileId,
