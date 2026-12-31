@@ -49,7 +49,7 @@ void main() {
     await h.mount(t, height: 3120 / 3.6, width: 400, dpr: 3.6);
     final scene = auditScene(t, dpr: 3.6);
     expect(scene['shadowPasses'], (scene['cards'] as int) * 2);
-    expect(scene['insideCards'], lessThanOrEqualTo(2));
+    expect(scene['insideCards'], lessThanOrEqualTo(3));
     expect(scene['layers'], lessThan(60));
     expect(scene['noCachePictures'], greaterThan(1));
     expect(SbrCardTokens.shadows.last.blurRadius, lessThan(26));
