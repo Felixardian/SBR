@@ -239,7 +239,7 @@ import org.json.JSONObject
                     DestinationCard {
                         Label("软件", 15, weight = FontWeight.Medium)
                         Gap(6)
-                        InfoLine("应用版本", "native.10")
+                        InfoLine("应用版本", "native.11")
                         InfoLine("构建版本", "10")
                         InfoLine("应用包名", a.packageName)
                         InfoLine("Android SDK", android.os.Build.VERSION.SDK_INT.toString())

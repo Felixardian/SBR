@@ -39,7 +39,7 @@ private typealias Link = Pair<Page, Glyph>
                 Rule()
                 FormRow("设置", icon = Glyph.GEAR) { a.open(Page.SETTINGS) }
                 Rule()
-                FormRow("关于", "native.10", Glyph.INFO) { a.open(Page.ABOUT) }
+                FormRow("关于", "native.11", Glyph.INFO) { a.open(Page.ABOUT) }
             }
             IndexGroup(a, "网络工具", Page.IPERF to Glyph.TRAFFIC, Page.TERMINAL to Glyph.TERMINAL)
             IndexGroup(a, "资源", Page.RESOURCES to Glyph.DOWNLOAD)
@@ -104,7 +104,7 @@ private typealias Link = Pair<Page, Glyph>
                 Page.ABOUT -> {
                     Section("RsBox")
                     Group {
-                        FormRow("应用版本", "native.10")
+                        FormRow("应用版本", "native.11")
                         Rule(16)
                         Description("内核", "netlab-core · 1326c50")
                         Rule(16)
@@ -245,8 +245,8 @@ private typealias Link = Pair<Page, Glyph>
                 Rule(16)
                 FormRow("选项卡动画", "滑动")
                 Rule(16)
-                FormRow("液态玻璃", look.glass.label, arrow = true) { a.open(Page.GLASS) }
-                if (look.glass == Glass.LENS && !p.refracts) Hint("当前设备使用标准毛玻璃，真实折射需要 Android 13 或更高版本。")
+                FormRow("玻璃效果", look.glass.label, arrow = true) { a.open(Page.GLASS) }
+                Hint("毛玻璃只用于底栏与顶栏，卡片保持实色。极致档模糊更强、底色更透。")
                 Rule(16)
                 FormRow("填充列表图标", if (look.filled) "开" else "关") { a.change(look.copy(filled = !look.filled)) }
                 Gap(10)

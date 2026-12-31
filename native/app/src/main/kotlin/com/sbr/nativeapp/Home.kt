@@ -12,8 +12,6 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.*
 import androidx.compose.ui.draw.*
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.geometry.isSpecified
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -70,77 +68,29 @@ import kotlin.math.*
 }
 
 @Composable private fun Top(a: MainActivity) {
-    var modes by remember { mutableStateOf(false) }
+    // No mode capsule here: the outbound card below owns mode switching
+    // (the top copy duplicated it, e.g. AllowAds twice). The top bar is
+    // just the profile switcher and card editor, in Miuix Blur glass.
     Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp).heightIn(min = 48.dp),
         verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.weight(1f)) {
-        Row(Modifier.clip(CircleShape)
-            .clickable(role = Role.Button) { a.open(Page.PROFILES) }
-            .semantics { contentDescription = "切换配置" }
-            .padding(horizontal = 12.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Mark(Glyph.LAYERS, 22, palette.ink)
-            Label(a.profile?.name ?: "尚未选择配置", 16, weight = FontWeight.Medium)
-        }
-        }
-        Row(Modifier.heightIn(min = 48.dp).clip(CircleShape).background(palette.card)
-            .clickable(role = Role.Button) { modes = true }.semantics { contentDescription = "出站模式" }
-            .padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-            Label(modeName(a.chosen).ifEmpty { "出站" }, 14, weight = FontWeight.Medium, modifier = Modifier.widthIn(max = 82.dp))
-            Spacer(Modifier.width(5.dp))
-            Mark(Glyph.DOWN, 16, palette.ink)
-        }
-        ButtonIcon(Glyph.PEN, "编辑卡片") { a.open(Page.LAYOUT) }
-    }
-    if (modes) Dialog({ modes = false }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        Box(Modifier.fillMaxSize().clickable(interactionSource = null, indication = null) { modes = false }
-            .padding(horizontal = 8.dp).padding(top = 62.dp), contentAlignment = Alignment.TopEnd) {
-            Column(Modifier.widthIn(max = 280.dp).fillMaxWidth().clip(RoundedCornerShape(22.dp))
-                .background(palette.card).clickable(interactionSource = null, indication = null) {}
-                .verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 10.dp)) {
-                val available = a.profile?.info?.modes.orEmpty()
-                Label(when {
-                    a.profile == null -> "请先选择配置"
-                    available.isEmpty() -> "当前配置未设置出站模式"
-                    else -> "当前配置支持的模式可以直接切换。"
-                }, 13, palette.dim, lines = 2)
-                Gap(8)
-                available.forEach { mode ->
-                    val enabled = !a.locked
-                    Row(Modifier.fillMaxWidth().heightIn(min = 68.dp)
-                        .clickable(enabled = enabled, role = Role.RadioButton) { modes = false; a.chooseMode(mode) }
-                        .semantics { selected = mode == a.chosen }, verticalAlignment = Alignment.CenterVertically) {
-                        Box(Modifier.width(32.dp), Alignment.CenterStart) {
-                            if (mode == a.chosen) Mark(Glyph.CHECK, 19)
-                            else Spacer(Modifier.size(16.dp).border(1.dp, palette.dim, CircleShape))
-                        }
-                        Column {
-                            Label(modeName(mode), 16, if (enabled) palette.ink else palette.dim)
-                            Label(when {
-                                mode == "Rule" -> "按路由规则选择出站"
-                                mode == "Global" -> "按全局规则转发流量"
-                                mode == "Direct" -> "按直连规则转发流量"
-                                else -> "自定义模式"
-                            }, 13, palette.dim, lines = 2)
-                        }
-                    }
-                }
-                Gap(12)
-                Rule(0)
-                TextAction(if (available.isEmpty()) "查看配置" else "更改默认模式") {
-                    modes = false
-                    a.open(if (available.isEmpty()) Page.PROFILES else Page.GENERAL)
+            SurfacePanel(
+                Modifier.semantics { contentDescription = "切换配置" },
+                radius = 24.dp, dock = true, fill = false,
+                action = { a.open(Page.PROFILES) }
+            ) {
+                Row(Modifier.heightIn(min = 48.dp).padding(horizontal = 16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Mark(Glyph.LAYERS, 22, palette.ink)
+                    Label(a.profile?.name ?: "尚未选择配置", 16, weight = FontWeight.Medium)
                 }
             }
         }
+        SurfacePanel(radius = 23.dp, dock = true, fill = false) {
+            ButtonIcon(Glyph.PEN, "编辑卡片") { a.open(Page.LAYOUT) }
+        }
     }
-}
-
-private fun modeName(mode: String) = when (mode) {
-    "Rule" -> "规则"
-    "Global" -> "全局"
-    "Direct" -> "直连"
-    else -> mode
 }
 
 @Composable private fun Home(a: MainActivity, scroll: LazyListState) {
@@ -200,9 +150,7 @@ private fun modeName(mode: String) = when (mode) {
     SurfacePanel(Modifier.fillMaxWidth().semantics(mergeDescendants=true) {
         role = Role.Button; contentDescription = if (active) "停止代理服务" else "启动代理服务"
     }, action=a::toggle, strong=true) {
-        val overlay = if (active && p.refracts) Brush.linearGradient(listOf(
-            lerp(Color(0xff07449e),p.primary,.12f).copy(.66f), Color(0xff005560).copy(.72f)))
-            else if (active) Brush.linearGradient(listOf(
+        val overlay = if (active) Brush.linearGradient(listOf(
             lerp(Color(0xff1964db),p.primary,.24f).copy(.96f),Color(0xff007e80).copy(.92f)))
             else Brush.linearGradient(listOf(p.primary.copy(.055f),p.mint.copy(.065f)))
         Column(Modifier.fillMaxWidth().heightIn(min=132.dp).background(overlay).padding(16.dp),

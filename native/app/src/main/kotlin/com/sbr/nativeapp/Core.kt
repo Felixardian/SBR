@@ -33,9 +33,22 @@ private object Bus {
     @Volatile var packet = JSONObject().put("state", "OFF").toString()
     @Volatile var observedUntil = 0L
     private val events = ArrayDeque<String>()
-    @Synchronized fun event(message: String) {
-        if (events.size >= 60) events.removeFirst()
-        events.addLast(LocalTime.now().withNano(0).toString() + "  " + message)
+    @Synchronized fun event(message: String) = add("[info] $message")
+    // Real kernel log line: level label + message, credential shapes stripped.
+    @Synchronized fun log(level: Int, message: String) {
+        val label = listOf("panic", "fatal", "error", "warn", "info", "debug", "trace")
+            .getOrElse(level) { "info" }
+        val clean = message
+            .replace(Regex("\u001B\\[[;\\d]*m"), "")
+            .replace(Regex("[a-zA-Z][a-zA-Z0-9+.-]*://\\S+"), "<url>")
+            .replace(Regex("[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"), "<id>")
+            .replace(Regex("[A-Za-z0-9+/=_-]{40,}"), "<token>")
+            .trim().take(400)
+        if (clean.isNotEmpty()) add("[$label] $clean")
+    }
+    @Synchronized private fun add(line: String) {
+        if (events.size >= 500) events.removeFirst()
+        events.addLast(LocalTime.now().withNano(0).toString() + "  " + line)
     }
     @Synchronized fun history() = JSONArray(events.toList())
 }
@@ -222,7 +235,11 @@ class TunnelService : VpnService(), PlatformCallbacks {
         }, 1, 1, TimeUnit.SECONDS)
     }
 
-    private fun resolveExit() {
+    private var lastExitResolve = 0L
+    private fun resolveExit(force: Boolean = false) {
+        val now = SystemClock.elapsedRealtime()
+        if (!force && now - lastExitResolve < 1500) return
+        lastExitResolve = now
         val token = ++exitVersion
         val running = handle
         exit = JSONObject().put("pending", true)
@@ -301,7 +318,12 @@ class TunnelService : VpnService(), PlatformCallbacks {
         if (Bus.tunnel !== this || closing || phase != Phase.RUNNING || handle == 0L) return false
         when (action) {
             "urltest" -> return probe(group, member)
-            "select" -> Native.nativeSelectOutbound(handle, group, member)
+            "select" -> {
+                Native.nativeSelectOutbound(handle, group, member)
+                // Exit IP / map must follow the new node, same as mode switch.
+                resolveExit(force = true)
+                tick()
+            }
             "removeDns" -> {
                 if (group.toLongOrNull() != since) return false
                 val id = member.toLongOrNull()?.takeIf { it > 0 } ?: return false
@@ -538,10 +560,13 @@ class TunnelService : VpnService(), PlatformCallbacks {
         body: String, openUrl: String) = false
     override fun clearDnsCache() = Unit
     override fun onClashMode(mode: String) = Unit
-    override fun onSelect(group: String, member: String) = Unit
-    override fun onLog(level: Int, message: String) {
-        // Do not mirror addresses, subscriptions or profile material into app logs.
-        if (level <= 2) Bus.event("内核事件 · 级别 $level")
+    override fun onSelect(group: String, member: String) {
+        // Selection changed outside the proxy page (e.g. clash API): refresh
+        // exit IP / map. Coalesced with the select command's own refresh.
+        Bus.worker.execute {
+            if (phase == Phase.RUNNING && !closing) { resolveExit(); tick() }
+        }
     }
+    override fun onLog(level: Int, message: String) = Bus.log(level, message)
     companion object { const val STOP = "com.sbr.box.native.STOP" }
 }

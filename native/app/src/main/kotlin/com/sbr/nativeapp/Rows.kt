@@ -107,7 +107,9 @@ internal fun onAccent(p: Palette) = if (p.primary.luminance() > .18f) Color(0xff
     Row(Modifier.fillMaxWidth().heightIn(min = 60.dp).padding(start = 16.dp, end = 16.dp, top = 12.dp),
         verticalAlignment = Alignment.CenterVertically) {
         if (back != null) {
-            Pill(Glyph.BACK, "返回", onClick = back)
+            SurfacePanel(radius = 24.dp, dock = true, fill = false) {
+                Pill(Glyph.BACK, "返回", onClick = back)
+            }
             Spacer(Modifier.width(12.dp))
         }
         Label(title, 24, weight = FontWeight.SemiBold, modifier = Modifier.weight(1f))

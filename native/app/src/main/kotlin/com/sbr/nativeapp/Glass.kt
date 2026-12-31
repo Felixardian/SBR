@@ -10,10 +10,11 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.*
-import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.Dp
 import top.yukonga.miuix.kmp.theme.*
@@ -28,7 +29,6 @@ data class Palette(val dark: Boolean, val glass: Glass, val primary: Color, val 
     val sky = if (dark && black) Color.Black else if (dark) lerp(Color(0xff0d192d),primary,.07f) else if (primary == accents.first()) Color(0xffc9e7f1) else lerp(Color.White,primary,.22f)
     val sea = if (dark && black) Color.Black else if (dark) Color(0xff0d272a) else if (primary == accents.first()) Color(0xffd9f1df) else lerp(Color.White,primary,.14f)
     val card = if (dark) lerp(Color(0xff172838),primary,.065f) else lerp(Color.White, primary, .047f)
-    val refracts get() = glass == Glass.LENS && Build.VERSION.SDK_INT >= 33
 }
 val LocalPalette = staticCompositionLocalOf<Palette> { error("Missing palette") }
 val palette: Palette @Composable get() = LocalPalette.current
@@ -52,74 +52,58 @@ val palette: Palette @Composable get() = LocalPalette.current
     action: (() -> Unit)? = null,
     strong: Boolean = false,
     dock: Boolean = false,
+    fill: Boolean = true,
     content: @Composable BoxScope.() -> Unit
 ) {
     val p = palette
     val shape = remember(radius) { RoundedCornerShape(radius) }
-    val touch = if (action != null) Modifier.clickable(onClick = action) else Modifier
-    // One silhouette for the tint and its content. A stroke here would show
-    // through the coloured link card, especially at its antialiased corners.
-    Box(modifier.fillMaxWidth().clip(shape).then(touch)) {
+    val touch = if (action != null) Modifier.clickable(role = Role.Button, onClick = action) else Modifier
+    // BoxProxy-style Miuix Blur belongs to the bars only (bottom dock, top
+    // capsule). Cards stay solid tinted surfaces in every glass tier; the
+    // extreme tier is just a stronger blur with a lighter tint on the bars.
+    Box((if (fill) modifier.fillMaxWidth() else modifier).clip(shape).then(touch)) {
         val layer = Modifier.matchParentSize()
         val surface = if (strong) lerp(p.card,p.primary,.025f) else p.card
-        when {
-            p.glass == Glass.OFF -> Spacer(layer.background(surface))
-            p.glass == Glass.LENS && Build.VERSION.SDK_INT >= 33 -> {
-                Lens33(layer, shape, if (dock) LensKind.DOCK else LensKind.CARD)
-                Spacer(layer.polish(p, surface, dock))
-            }
-            else -> {
-                val source = Modifier.drawWithCache {
-                    val span = size.minDimension
-                    val fill = Brush.linearGradient(listOf(p.sky, surface, p.sea))
-                    val tint = p.primary.copy(.08f)
-                    val glint = Color.White.copy(if (p.dark) .09f else .48f)
-                    onDrawBehind {
-                        drawRect(fill)
-                        drawCircle(tint, span * .83f, Offset(size.width * .85f, -span * .39f))
-                        drawCircle(glint, span * .75f, Offset(size.width * .18f, size.height * 1.28f))
-                    }
+        if (!dock || p.glass == Glass.OFF) {
+            Spacer(layer.background(surface))
+        } else {
+            val extreme = p.glass == Glass.LENS
+            val blurRadius = if (extreme) 24.dp else 12.dp
+            val source = Modifier.drawWithCache {
+                val span = size.minDimension
+                val fillBrush = Brush.linearGradient(listOf(p.sky, surface, p.sea))
+                val tint = p.primary.copy(.08f)
+                val glint = Color.White.copy(if (p.dark) .09f else .48f)
+                onDrawBehind {
+                    drawRect(fillBrush)
+                    drawCircle(tint, span * .83f, Offset(size.width * .85f, -span * .39f))
+                    drawCircle(glint, span * .75f, Offset(size.width * .18f, size.height * 1.28f))
                 }
-                if (Build.VERSION.SDK_INT >= 33) {
-                    Frost33(layer, source, shape)
-                } else if (Build.VERSION.SDK_INT >= 31) {
-                    Spacer(layer.blur(12.dp).then(source))
-                } else {
-                    val blurred = remember(p, surface) { legacyPatch(p, surface) }
-                    Spacer(layer.drawWithCache {
-                        val bounds = androidx.compose.ui.unit.IntSize(size.width.toInt(),size.height.toInt())
-                        onDrawBehind { drawImage(blurred, dstSize = bounds) }
-                    })
-                }
-                Spacer(layer.background(surface.copy(if (dock) .58f else .94f)))
             }
+            if (Build.VERSION.SDK_INT >= 33) {
+                Frost33(layer, source, shape, blurRadius)
+            } else if (Build.VERSION.SDK_INT >= 31) {
+                Spacer(layer.blur(blurRadius).then(source))
+            } else {
+                val blurred = remember(p, surface) { legacyPatch(p, surface) }
+                Spacer(layer.drawWithCache {
+                    val bounds = androidx.compose.ui.unit.IntSize(size.width.toInt(),size.height.toInt())
+                    onDrawBehind { drawImage(blurred, dstSize = bounds) }
+                })
+            }
+            Spacer(layer.background(surface.copy(if (extreme) .42f else .58f)))
         }
         content()
     }
 }
 
-// Soft coloured highlights occupy patches of the surface, never the perimeter.
-internal fun Modifier.polish(p: Palette, tint: Color, dock: Boolean) = drawWithCache {
-    val gleam = if (p.dark) Color(0xffb2f1ff) else Color(0xfff5ffff)
-    val opacity = if (p.dark) .25f else .58f
-    val veil = Brush.verticalGradient(
-        0f to tint.copy(if (dock) .28f else .21f),
-        .20f to tint.copy(if (dock) .33f else .17f),
-        .50f to tint.copy(if (dock) .28f else .10f),
-        .80f to tint.copy(if (dock) .32f else .16f),
-        1f to tint.copy(.18f))
-    val start = Offset(size.width*.22f,0f)
-    val end = Offset(size.width*.83f,size.height)
-    val north = Brush.radialGradient(listOf(gleam.copy(opacity),gleam.copy(0f)),
-        start, size.width*.33f)
-    val south = Brush.radialGradient(listOf(gleam.copy(opacity*.83f),gleam.copy(0f)),
-        end, size.width*.25f)
-    val thickness = minOf(size.height*.43f,size.width*.25f,14.dp.toPx())
-    onDrawBehind {
-        drawRect(veil)
-        scale(1f,thickness/(size.width*.33f),start) { drawRect(north) }
-        scale(1f,thickness/(size.width*.25f),end) { drawRect(south) }
+@Composable internal fun Modifier.sceneBackground(): Modifier {
+    val p = palette
+    val gradient = remember(p) {
+        val middle = if (!p.dark && p.primary == accents.first()) Color(0xffd3eee6) else lerp(p.sky,p.sea,.5f)
+        Brush.linearGradient(listOf(p.sky, middle, p.sea))
     }
+    return drawBehind { drawRect(gradient) }
 }
 
 private fun legacyPatch(p: Palette, surface: Color): ImageBitmap {

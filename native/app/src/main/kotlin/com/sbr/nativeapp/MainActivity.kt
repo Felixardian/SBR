@@ -17,7 +17,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
@@ -27,7 +26,7 @@ import org.json.JSONObject
 import java.io.File
 
 enum class Page(val title: String) {
-    SCAN("扫码导入"), LATENCY("节点测速"), HOME("首页"), PROXY("代理"), TOOLS("工具"), LAYOUT("编辑卡片"), THEME("主题"), GLASS("液态玻璃"),
+    SCAN("扫码导入"), LATENCY("节点测速"), HOME("首页"), PROXY("代理"), TOOLS("工具"), LAYOUT("编辑卡片"), THEME("主题"), GLASS("玻璃效果"),
     PROFILES("配置文件"), NODES("本地节点"), NETWORK("连接"), RULES("规则"), DNS("DNS 缓存"), TRAFFIC("流量统计"),
     LOGS("日志"), MEMORY("内存信息"), ABOUT("关于"), SETTINGS("设置"),
     TAILSCALE("Tailscale"), WARP("WARP 注册"), DIAGNOSTICS("诊断"), REMOTE("远程控制"),
@@ -217,12 +216,8 @@ class MainActivity : ComponentActivity() {
                         pop()
                     } finally { withContext(NonCancellable) { back.snapTo(0f) } }
                 }
-                BoxWithConstraints(Modifier.fillMaxSize()) {
-                    val bounds = IntSize(constraints.maxWidth,constraints.maxHeight)
-                    val field = remember(p,bounds) {
-                        if (p.refracts) LightField(p,bounds) else null
-                    }
-                    CompositionLocalProvider(LocalField provides field) {
+                Box(Modifier.fillMaxSize()) {
+                    run {
                         val background = Modifier.sceneBackground()
                         val preview = back.value > 0f && route.size > 1
                         val top = page

@@ -110,6 +110,9 @@ object Config {
         }
         collect(route?.optJSONArray("rules"), 0)
         collect(dns?.optJSONArray("rules"), 0)
+        // Rule is the kernel's base mode: clash_mode rules only add modes on
+        // top of it, so a config naming AllowAds/Direct still has Rule.
+        if (modes.isNotEmpty() && modes.none { it.equals("Rule", true) }) modes.add(0, "Rule")
         var count = 0
         val groupCount = visit(config) { _, _, _ -> count++ }
         val preferred = config.optJSONObject("experimental")?.optJSONObject("clash_api")?.opt("default_mode") as? String

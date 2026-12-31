@@ -144,7 +144,7 @@ class CaptureTest {
             }
             SystemClock.sleep(1600)
             shot("01-home", Page.HOME)
-            tap("出站模式"); shot("21-mode", Page.HOME); back()
+            shot("21-mode", Page.HOME)
             tap("打开代理页，可双指缩放地图"); shot("02-policy", Page.PROXY)
             tap("全部展开"); shot("24-expanded", Page.PROXY)
             tap("远程资源"); shot("25-resources", Page.RESOURCES); back()
@@ -349,11 +349,11 @@ class CaptureTest {
                 }
                 if (part != "profile") {
                     open(Page.CUSTOM)
-                    waitUntil("appearance") { find("主题模式") != null || find("液态玻璃") != null }
-                    if (find("液态玻璃") == null) scroll()
+                    waitUntil("appearance") { find("主题模式") != null || find("玻璃效果") != null }
+                    if (find("玻璃效果") == null) scroll()
                     shot("36-theme-options", Page.CUSTOM)
                     shot("41-mode", Page.CUSTOM)
-                    tap("液态玻璃")
+                    tap("玻璃效果")
                     shot("42-glass", Page.GLASS)
                     tap("极致")
                     shot("43-lens", Page.CUSTOM)

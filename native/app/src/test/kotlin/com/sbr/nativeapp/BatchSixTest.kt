@@ -123,8 +123,8 @@ class BatchSixTest {
         assertEquals(listOf("Rule", "Focus", "Night", "Home"), Config.summarize(root).modes)
         assertEquals("Rule", Config.summarize(root).preferred)
         root.remove("route")
-        assertEquals("focus", Config.summarize(root).preferred)
-        assertEquals(listOf("focus","Home"), Config.summarize(root).modes)
+        assertEquals("Rule", Config.summarize(root).preferred)
+        assertEquals(listOf("Rule","focus","Home"), Config.summarize(root).modes)
     }
     @Test fun noSyntheticDefault() {
         val raw = """{"outbounds":[],"route":{"rules":[{"clash_mode":"  "}]}}"""

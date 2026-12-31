@@ -149,7 +149,7 @@ import androidx.compose.ui.unit.*
         else Group {
             events.forEachIndexed { index, event ->
                 if (index > 0) Rule(16)
-                Label(event, 14, modifier = Modifier.padding(16.dp), lines = 3)
+                Label(event, 14, modifier = Modifier.padding(16.dp), lines = 6)
             }
         }
     }
