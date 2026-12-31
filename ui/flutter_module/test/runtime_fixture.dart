@@ -15,7 +15,7 @@ class RuntimeFixture {
   final theme = <String, Object?>{'accentIndex': 0, 'colorStyle': 'vivid'};
   String? savedLayout;
   String name = 'test';
-  String? edition;
+  String? edition = '2026-12';
   List<String> modes = ['Rule'];
   Map<String, Object>? exit;
   List<String> rules = [
@@ -91,8 +91,6 @@ class RuntimeFixture {
         case 'dashboard.saveLayout':
           savedLayout = call.arguments['cards'] as String;
           return true;
-        case 'dashboard.installGeo':
-          return edition = '2026-12';
         case 'dashboard.exitInfo':
           return {'schemaVersion': 1, 'foreign': exit};
         case 'dashboard.rules':

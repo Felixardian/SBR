@@ -1081,7 +1081,6 @@ class SbrBridgeClient {
   Future<void> saveDashboard(List<String> ids) =>
       _methods.invokeMethod<void>('dashboard.saveLayout', {'cards': ids.join(',')});
 
-  Future<String?> installGeo() => _methods.invokeMethod<String>('dashboard.installGeo');
 
   Future<WireMap> dashboardRead(String name, {int offset = 0, int limit = 128}) async {
     final data = await _methods.invokeMethod<String>('dashboard.$name',

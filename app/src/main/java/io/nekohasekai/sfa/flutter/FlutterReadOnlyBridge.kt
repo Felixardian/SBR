@@ -181,7 +181,7 @@ internal class FlutterReadOnlyBridge(
             "traffic.todayBytes" -> dashboardBridge.handleTodayBytes(result)
             "traffic.snapshot" -> dashboardBridge.handleTrafficSnapshot(call, result)
             "dashboard.exitInfo", "dashboard.metrics", "dashboard.layout", "dashboard.saveLayout",
-            "dashboard.installGeo", "dashboard.rules", "dashboard.dns" -> dashboardBridge.handleDashboard(call, result)
+            "dashboard.rules", "dashboard.dns" -> dashboardBridge.handleDashboard(call, result)
             "stun.snapshot" -> result.success(diagnosticsBridge.snapshot())
             "stun.update" -> result.success(
                 diagnosticsBridge.update(
@@ -304,7 +304,7 @@ internal class FlutterReadOnlyBridge(
         const val EVENT_CHANNEL = "sbr/events.v1"
         const val TRAFFIC_DATABASE_NAME = "traffic.db"
         val READ_CAPABILITIES = listOf("theme.snapshot", "settings.snapshot", "home.snapshot", "profiles.snapshot", "profiles.overview", "profiles.detail", "providers.snapshot", "traffic.snapshot", "traffic.todayBytes", "connections.snapshot", "logs.snapshot", "rules.metadata", "remote.snapshot", "stun.snapshot", "tailscale.snapshot", "warp.snapshot", "about.snapshot", "dashboard.exitInfo", "dashboard.metrics", "dashboard.layout", "dashboard.rules", "dashboard.dns")
-        val WRITE_CAPABILITIES = listOf("dashboard.saveLayout", "dashboard.installGeo", "theme.update", "settings.update", "service.start", "service.stop", "logs.clear", "app.memoryClear", "app.batteryRequest", "groups.select", "groups.urlTest", "mode.set", "profiles.select", "profiles.rename", "profiles.delete", "profiles.update", "profiles.create", "profiles.importUrl", "profiles.copy", "profiles.saveContent", "profiles.saveGeneral", "profiles.importFile", "profiles.exportFile", "profiles.importSharedText", "profiles.importNodeLinks", "providers.save", "providers.import", "providers.delete", "providers.update", "rulesets.update", "dns.saveOptions", "dns.saveServer", "dns.deleteServer", "rules.setEnabled", "rules.saveRemark", "rules.deleteDisabled", "remote.start", "remote.stop", "remote.save", "remote.delete", "remote.restore", "remote.connect", "remote.disconnect", "stun.start", "stun.update", "stun.cancel", "diagnostics.execute", "tailscale.update", "tailscale.start", "tailscale.stop", "tailscale.openAuthUrl", "warp.register")
+        val WRITE_CAPABILITIES = listOf("dashboard.saveLayout", "theme.update", "settings.update", "service.start", "service.stop", "logs.clear", "app.memoryClear", "app.batteryRequest", "groups.select", "groups.urlTest", "mode.set", "profiles.select", "profiles.rename", "profiles.delete", "profiles.update", "profiles.create", "profiles.importUrl", "profiles.copy", "profiles.saveContent", "profiles.saveGeneral", "profiles.importFile", "profiles.exportFile", "profiles.importSharedText", "profiles.importNodeLinks", "providers.save", "providers.import", "providers.delete", "providers.update", "rulesets.update", "dns.saveOptions", "dns.saveServer", "dns.deleteServer", "rules.setEnabled", "rules.saveRemark", "rules.deleteDisabled", "remote.start", "remote.stop", "remote.save", "remote.delete", "remote.restore", "remote.connect", "remote.disconnect", "stun.start", "stun.update", "stun.cancel", "diagnostics.execute", "tailscale.update", "tailscale.start", "tailscale.stop", "tailscale.openAuthUrl", "warp.register")
 
         internal suspend fun settingsToWire(): Map<String, Any> =
             FlutterSettingsBridge.settingsToWire()

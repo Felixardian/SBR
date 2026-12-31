@@ -12,15 +12,6 @@ extension _DashboardNavigation on _SbrHomePageState {
           await _bridge.saveDashboard(ids);
           if (mounted) setState(() => _cards = ids);
         },
-        install: () async {
-          final edition = await _bridge.installGeo();
-          if (edition == null) throw StateError('未安装');
-          if (mounted)
-            setState(() {
-              _edition = edition;
-              _exitRequestedKey = null;
-            });
-        },
       );
     }
     final dns = _homeDetail == 'dns';
@@ -50,21 +41,19 @@ class _CardEditor extends StatefulWidget {
     required this.initial,
     required this.onBack,
     required this.save,
-    required this.install,
     required this.edition,
   });
   final List<String> initial;
   final String? edition;
   final VoidCallback onBack;
   final Future<void> Function(List<String>) save;
-  final Future<void> Function() install;
   @override
   State<_CardEditor> createState() => _CardEditorState();
 }
 
 class _CardEditorState extends State<_CardEditor> {
   late final ids = List.of(widget.initial);
-  bool saving = false, installing = false;
+  bool saving = false;
   String? error;
 
   Future<void> _save() async {
@@ -81,20 +70,6 @@ class _CardEditorState extends State<_CardEditor> {
           saving = false;
           error = '保存失败，请重试';
         });
-    }
-  }
-
-  Future<void> _install() async {
-    setState(() {
-      installing = true;
-      error = null;
-    });
-    try {
-      await widget.install();
-    } catch (_) {
-      if (mounted) setState(() => error = '定位库下载失败，请检查网络和存储空间');
-    } finally {
-      if (mounted) setState(() => installing = false);
     }
   }
 
@@ -228,9 +203,7 @@ class _CardEditorState extends State<_CardEditor> {
                       ),
                       const SizedBox(height: 8),
                       Text(
-                        widget.edition == null
-                            ? '下载约 62 MB，解压后约 129 MB。安装后可在本机查询出口国家、服务商和位置。'
-                            : '已安装 ${widget.edition} · 位置为 IP 估算值',
+                        '内置 ${widget.edition ?? ''} · 本机离线查询出口国家、服务商和位置，位置为国家中心估算值',
                         style: TextStyle(
                           fontSize: 14,
                           color: colors.onSurfaceVariant,
@@ -242,19 +215,6 @@ class _CardEditorState extends State<_CardEditor> {
                         style: TextStyle(
                           fontSize: 12,
                           color: colors.onSurfaceVariant,
-                        ),
-                      ),
-                      Align(
-                        alignment: Alignment.centerRight,
-                        child: TextButton(
-                          onPressed: installing ? null : _install,
-                          child: Text(
-                            installing
-                                ? '正在下载…'
-                                : widget.edition == null
-                                ? '下载定位库'
-                                : '检查更新',
-                          ),
                         ),
                       ),
                     ],

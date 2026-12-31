@@ -46,7 +46,7 @@ internal class FlutterDashboardBridge(
         }
     }
 
-    private val geo = ExitDatabase(context.noBackupFilesDir.resolve("dashboard-geo"))
+    private val geo = ExitDatabase { context.assets.open(ExitDatabase.ASSET) }
     private val layout by lazy { context.getSharedPreferences("dashboard", Context.MODE_PRIVATE) }
 
     fun handleDashboard(call: MethodCall, result: MethodChannel.Result) {
@@ -62,7 +62,6 @@ internal class FlutterDashboardBridge(
                             check(layout.edit().putString("cards", cards).commit())
                             true
                         }
-                        "dashboard.installGeo" -> geo.install()
                         "dashboard.metrics" -> CoreIpcClient.executeObject("dashboardMetrics").toString()
                         "dashboard.rules", "dashboard.dns" -> {
                             val params = JSONObject().put("offset", call.argument<Int>("offset") ?: 0)

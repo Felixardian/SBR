@@ -545,8 +545,6 @@ extension _SbrDashboardPage on _SbrHomePageState {
                               ? label
                               : _exitLoading
                               ? '定位中…'
-                              : _edition == null
-                              ? '离线定位库未安装'
                               : '位置未知',
                           label.isEmpty ? 16 : 26,
                           ink,
@@ -558,8 +556,6 @@ extension _SbrDashboardPage on _SbrHomePageState {
                           child: Text(
                             exit?.org.isNotEmpty == true
                                 ? exit!.org
-                                : _edition == null
-                                ? '在卡片编辑中下载'
                                 : hasGeo
                                 ? '未知服务商'
                                 : '',
