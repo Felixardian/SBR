@@ -52,7 +52,7 @@ class _QrScannerPageState extends material.State<_QrScannerPage> {
             child: Column(mainAxisSize: MainAxisSize.min, children: [
               Text(
                 error.errorCode == MobileScannerErrorCode.permissionDenied
-                    ? '相机权限被拒绝\n请在系统设置中允许 Singbox R 使用相机，然后重试。'
+                    ? '相机权限被拒绝\n请在系统设置中允许 RsBox 使用相机，然后重试。'
                     : '相机打开失败：${error.errorDetails?.message ?? error.errorCode.message}',
                 textAlign: TextAlign.center,
                 style: const TextStyle(
@@ -188,7 +188,7 @@ class _SbrAppState extends State<SbrApp> {
       listenable: sbrTheme,
       builder: (context, _) {
         return PrismApp(
-          title: 'Singbox R',
+          title: 'RsBox',
           themeMode: sbrTheme.mode,
           textScale: sbrTheme.followScale ? null : sbrTheme.percent / 100,
           theme: ThemeData(

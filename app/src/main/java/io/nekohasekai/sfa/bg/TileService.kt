@@ -40,11 +40,11 @@ class TileService :
         // Alerts used to fall into the empty default callback, so a
         // tile-initiated start could fail with no visible reason.
         val text = message ?: when (type) {
-            Alert.RequestVPNPermission -> "需要 VPN 权限，请打开 Singbox R 授权后重试"
+            Alert.RequestVPNPermission -> "需要 VPN 权限，请打开 RsBox 授权后重试"
             Alert.RequestNotificationPermission -> "通知已关闭，不显示实时速度通知"
-            Alert.RequestLocationPermission -> "需要定位权限，请打开 Singbox R 授权后重试"
-            Alert.EmptyConfiguration -> "尚未选择配置，请打开 Singbox R 选择配置"
-            else -> "启动失败，请打开 Singbox R 查看详情"
+            Alert.RequestLocationPermission -> "需要定位权限，请打开 RsBox 授权后重试"
+            Alert.EmptyConfiguration -> "尚未选择配置，请打开 RsBox 选择配置"
+            else -> "启动失败，请打开 RsBox 查看详情"
         }
         Log.w("TileService", "Service alert $type: $text")
         toast(text)
@@ -74,7 +74,7 @@ class TileService :
             }
         } catch (error: Exception) {
             Log.e("TileService", "Tile click failed", error)
-            toast("操作失败，请打开 Singbox R 重试")
+            toast("操作失败，请打开 RsBox 重试")
         }
     }
 
@@ -107,14 +107,14 @@ class TileService :
                     try {
                         Settings.dataStore.initialize()
                         if (Settings.selectedProfile == -1L) {
-                            toast("尚未选择配置，请打开 Singbox R 选择配置")
+                            toast("尚未选择配置，请打开 RsBox 选择配置")
                             return@launch
                         }
                         Settings.rebuildServiceMode()
                         if (Settings.serviceMode == ServiceMode.VPN &&
                             VpnService.prepare(this@TileService) != null
                         ) {
-                            toast("需要 VPN 权限，请打开 Singbox R 授权后重试")
+                            toast("需要 VPN 权限，请打开 RsBox 授权后重试")
                             return@launch
                         }
                         withContext(Dispatchers.Main) { BoxService.start() }

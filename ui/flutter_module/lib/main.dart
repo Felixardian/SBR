@@ -986,7 +986,7 @@ class _SbrHomePageState extends State<SbrHomePage>
                                     !_generalEditorMode)) ...[
                                 const SizedBox(height: 3),
                                 Text(
-                                  'Singbox R  ·  网络代理',
+                                  'RsBox  ·  网络代理',
                                   style: TextStyle(
                                     color: colors.onSurfaceVariant,
                                     fontSize: 12,

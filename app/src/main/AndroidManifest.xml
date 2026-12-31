@@ -204,7 +204,7 @@
         <receiver
             android:name="io.nekohasekai.sfa.bg.ServiceWidgetProvider"
             android:exported="false"
-            android:label="SBR Rust 测试">
+            android:label="@string/app_name">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
                 <action android:name="com.sbr.box.rusttest.WIDGET_TOGGLE" />

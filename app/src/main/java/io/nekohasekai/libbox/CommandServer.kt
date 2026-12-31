@@ -356,7 +356,7 @@ class CommandServer(
                         continue
                     }
                     val hint = if (addressInUse) {
-                        "（端口被占用：日常版 SBR 可能还在运行，请先关闭日常版 VPN，或修改配置 external_controller 端口）"
+                        "（端口被占用：日常版 RsBox 可能还在运行，请先关闭日常版 VPN，或修改配置 external_controller 端口）"
                     } else ""
                     RustCore.dispatchLog(2, "rust-core: start failed: ${error.message}$hint")
                     throw IllegalStateException("${error.message}$hint", error)
@@ -481,7 +481,7 @@ class CommandServer(
             if (attempt < 14) Thread.sleep(100)
         }
         val message = "external_controller $controller 端口被占用：" +
-            "日常版 SBR 可能还在运行，请先关闭日常版 VPN，或修改配置 external_controller 端口"
+            "日常版 RsBox 可能还在运行，请先关闭日常版 VPN，或修改配置 external_controller 端口"
         RustCore.dispatchLog(2, "rust-core: start failed: $message (${lastError?.message})")
         throw IllegalStateException(message)
     }

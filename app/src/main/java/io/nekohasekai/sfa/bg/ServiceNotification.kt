@@ -59,7 +59,7 @@ class ServiceNotification(private val service: Service) :
 
     private val notificationBuilder by lazy {
         NotificationCompat.Builder(service, notificationChannel).setShowWhen(false).setOngoing(true)
-            .setContentTitle("sing-box").setOnlyAlertOnce(true)
+            .setContentTitle("RsBox").setOnlyAlertOnce(true)
             .setSmallIcon(R.drawable.ic_menu)
             .setCategory(NotificationCompat.CATEGORY_SERVICE)
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
@@ -124,7 +124,7 @@ class ServiceNotification(private val service: Service) :
             )
         }
         val notification = notificationBuilder
-            .setContentTitle(lastProfileName.takeIf { it.isNotBlank() } ?: "sing-box")
+            .setContentTitle(lastProfileName.takeIf { it.isNotBlank() } ?: "RsBox")
             .setContentText(service.getString(contentTextId)).build()
         val types = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             if (service is VPNService) {

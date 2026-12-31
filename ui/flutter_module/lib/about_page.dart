@@ -45,7 +45,7 @@ class _AboutPageState extends State<AboutPage> {
       busy: false,
       error: _error,
       children: [
-        ToolSection(title: 'Singbox R', children: [
+        ToolSection(title: 'RsBox', children: [
           EditorRow(title: '应用版本', value: (data['appVersion'] ?? '—').toString()),
           EditorRow(title: '内核', subtitle: (data['coreVersion'] ?? '—').toString()),
           EditorRow(title: '界面', value: (data['ui'] ?? 'Flutter + Prism UI').toString()),
