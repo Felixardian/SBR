@@ -109,7 +109,7 @@ jobs:
           apk=$(find app/build/outputs/apk -name "*arm64-v8a*.apk" | head -1); test -n "$apk"
           echo "APK: $apk"
           case "$version" in *rusttest*) ;; *) echo "::error::version $version is not a rusttest version; refusing to publish"; exit 1;; esac
-          gh release create "v$version" "$apk" --repo "$GITHUB_REPOSITORY" --title "RsBox $version" --draft --notes "RsBox $version（applicationId com.sbr.box.rusttest，可覆盖 .91，同签名保留配置）。内核 netlab-core @e398db9（日志刷屏修复）。首页滑动优化（栅格准入按视口、预缓存、跳动数值隔离）、代理卡地图 Picture 缓存、出口定位升城市级（DB-IP City Lite，城市+国家+运营商，标记落城市坐标）、内存页删规则程序/共享空闲缓冲两行。draft 需登录 GitHub 下载。" || gh release upload "v$version" "$apk" --repo "$GITHUB_REPOSITORY" --clobber
+          gh release create "v$version" "$apk" --repo "$GITHUB_REPOSITORY" --title "RsBox $version" --draft --notes "RsBox $version（applicationId com.sbr.box.rusttest，可覆盖 .92，同签名保留配置）。内核 netlab-core @e398db9（未升级 pin）。首页滚动与界面内存：有限卡组整组移动、滚动期采样合并发布、栅格预算固定顺序、首页卡去阴影模糊、地图有界底图预绘；出口 Geo 改只读映射+稀疏索引按需查词，不再整库进堆（桌面 JVM GC 后堆增量 67.54→0.20 MiB，缓存文件约 +16 MiB）。受控回放滚动期动态构建/图层提示翻转 13/44→0。真机帧时间与 TOTAL PSS 待验，未证明 ≤350 MB。draft 需登录 GitHub 下载。" || gh release upload "v$version" "$apk" --repo "$GITHUB_REPOSITORY" --clobber
       - name: Remove signing key
         if: always()
         run: rm -f app/release.keystore

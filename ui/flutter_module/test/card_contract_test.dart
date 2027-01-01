@@ -30,12 +30,12 @@ void main() {
           matching: find.byType(RepaintBoundary),
         );
         // Exactly one nested boundary where a value ticks on its own
-        // (connection waveform, today-bytes), none on static cards:
+        // (today-bytes when stopped), none on static cards:
         // ticking repaints must not replay the whole card shadow, and
         // static cards must not multiply retained raster.
         expect(
           nested,
-          name == '未连接' || name == '流量统计'
+          name == '流量统计'
               ? findsOneWidget
               : findsNothing,
         );

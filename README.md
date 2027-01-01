@@ -20,7 +20,7 @@ Flutter + prism_ui Android client for the netlab-core kernel
 - Memory page reports UI PSS excluding Graphics as the headline, with raw
   TOTAL PSS / Graphics / Swap in detail; `:core` reported separately.
 
-Current build: 2.0.0-rusttest.92 (1092), kernel `e398db9`.
+Current build: 2.0.0-rusttest.93 (1093), kernel `e398db9`.
 
 ## Dashboard data
 

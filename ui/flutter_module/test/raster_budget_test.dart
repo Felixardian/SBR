@@ -42,13 +42,14 @@ void main() {
     await h.finish(t);
   });
 
-  testWidgets('two shadow passes and no nested boundary per static tile', (
+  testWidgets('home uses a stroke without a blurred shadow per tile', (
     t,
   ) async {
     final h = RuntimeFixture()..theme['glass'] = 'off';
     await h.mount(t, height: 3120 / 3.6, width: 400, dpr: 3.6);
     final scene = auditScene(t, dpr: 3.6);
-    expect(scene['shadowPasses'], (scene['cards'] as int) * 2);
+    expect(scene['shadowPasses'], 0);
+    expect(scene['shadowBytes'], 0);
     expect(scene['insideCards'], lessThanOrEqualTo(3));
     expect(scene['layers'], lessThan(60));
     expect(scene['noCachePictures'], greaterThan(1));

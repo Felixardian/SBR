@@ -207,8 +207,7 @@ extension _SbrDashboardPage on _SbrHomePageState {
   Widget _card(dynamic colors, Widget child, {VoidCallback? onPressed}) =>
       SbrCard(
         onPressed: onPressed,
-        // ListView already isolates each row. Keep a separate boundary for
-        // the ticking status content so the shadow doesn't repaint each second.
+        flat: _selectedTab == 0 && _homeDetail == null,
         isolateContent: _selectedTab != 0,
         child: child,
       );
@@ -373,6 +372,8 @@ extension _SbrDashboardPage on _SbrHomePageState {
         label: running ? '停止代理服务' : '启动代理服务',
         child: SbrCard(
           key: const Key('connection-card'),
+          isolateContent: false,
+          flat: true,
           padding: EdgeInsets.zero,
           onPressed: busy || snapshot == null
               ? null
@@ -489,6 +490,7 @@ extension _SbrDashboardPage on _SbrHomePageState {
       final count = _homeStats['localNodes'];
       return SbrCard(
         key: const Key('proxy-card'),
+        flat: true,
         isolateContent: false,
         padding: EdgeInsets.zero,
         onPressed: () => _openTile('nodes'),
@@ -734,6 +736,7 @@ extension _SbrDashboardPage on _SbrHomePageState {
       return Expanded(
         child: SbrCard(
           key: Key(dns ? 'dns-card' : 'rules-card'),
+          flat: true,
           isolateContent: false,
           onPressed: () => setState(() => _homeDetail = dns ? 'dns' : 'rules'),
           child: SizedBox(
@@ -971,17 +974,17 @@ extension _SbrDashboardPage on _SbrHomePageState {
         rows.add(shortcut(id));
       }
     }
-    final list = ListView(
-      // Home is eight cards: pre-build/raster the next screenful so a
-      // card never builds mid-scroll. Zero cache extent saved a little
-      // retained raster and paid for it with scroll jank.
-      scrollCacheExtent: const ScrollCacheExtent.pixels(600),
-      addAutomaticKeepAlives: false,
-      key: const PageStorageKey('home'),
-      padding: const EdgeInsets.fromLTRB(16, 12, 16, 28),
+    // At most eight user-selected cards. Move one retained subtree, including
+    // its fixed-coordinate budget. A sliver's layout cache did not guarantee
+    // painted rows, and viewport-relative scoring changed on every reversal.
+    final content = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        topBar(),
-        for (final item in rows) ...[const SizedBox(height: 14), item],
+        RepaintBoundary(child: topBar()),
+        for (final item in rows) ...[
+          const SizedBox(height: 14),
+          RepaintBoundary(child: item),
+        ],
         if (rows.isEmpty)
           Padding(
             padding: const EdgeInsets.only(top: 28),
@@ -1015,7 +1018,16 @@ extension _SbrDashboardPage on _SbrHomePageState {
         ],
       ],
     );
-    return SbrRasterBudget(child: list);
+    return NotificationListener<ScrollNotification>(
+      onNotification: _onHomeScroll,
+      child: SingleChildScrollView(
+        key: const PageStorageKey('home'),
+        padding: const EdgeInsets.fromLTRB(16, 12, 16, 28),
+        child: RepaintBoundary(
+          child: SbrRasterBudget(fixedOrder: true, child: content),
+        ),
+      ),
+    );
   }
 
   // Traffic detail as its own full-screen page (rust-core
@@ -1725,7 +1737,10 @@ class _TrafficWaveformPainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     var peak = 1024;
-    for (final v in [...up, ...down]) {
+    for (final v in up) {
+      if (v > peak) peak = v;
+    }
+    for (final v in down) {
       if (v > peak) peak = v;
     }
     void line(List<int> values, Color color) {

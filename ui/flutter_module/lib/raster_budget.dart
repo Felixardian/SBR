@@ -28,27 +28,37 @@ abstract final class SbrGpuResources {
 /// Scope the picture admission budget to one mounted list. A ContainerLayer
 /// forwards its children without creating a texture or a new repaint boundary.
 class SbrRasterBudget extends SingleChildRenderObjectWidget {
-  const SbrRasterBudget({super.key, required super.child});
+  const SbrRasterBudget({
+    super.key,
+    required super.child,
+    this.fixedOrder = false,
+  });
+
+  /// For small, fully retained subtrees inside a scroll transform only.
+  /// Slivers still benefit from admission by viewport overlap.
+  final bool fixedOrder;
 
   @override
   RenderObject createRenderObject(BuildContext context) =>
-      _BudgetBox(MediaQuery.devicePixelRatioOf(context));
+      _BudgetBox(MediaQuery.devicePixelRatioOf(context), fixedOrder);
 
   @override
   void updateRenderObject(
     BuildContext context,
     covariant _BudgetBox renderObject,
   ) {
-    renderObject.updateRatio(MediaQuery.devicePixelRatioOf(context));
+    renderObject.update(MediaQuery.devicePixelRatioOf(context), fixedOrder);
   }
 }
 
 class _BudgetBox extends RenderProxyBox with WidgetsBindingObserver {
-  _BudgetBox(this._ratio);
+  _BudgetBox(this._ratio, this._fixedOrder);
+  bool _fixedOrder;
   double _ratio;
 
-  void updateRatio(double value) {
-    if (value == _ratio) return;
+  void update(double value, bool fixedOrder) {
+    if (value == _ratio && fixedOrder == _fixedOrder) return;
+    _fixedOrder = fixedOrder;
     _ratio = value;
     markNeedsPaint();
   }
@@ -80,6 +90,7 @@ class _BudgetBox extends RenderProxyBox with WidgetsBindingObserver {
   void paint(PaintingContext context, Offset offset) {
     final budget = (layer as SbrRasterBudgetLayer?) ?? SbrRasterBudgetLayer();
     budget._ratio = _ratio;
+    budget._fixedOrder = _fixedOrder;
     budget._visibleRect = offset & size;
     layer = budget;
     context.pushLayer(budget, super.paint, offset);
@@ -90,6 +101,7 @@ class SbrRasterBudgetLayer extends ContainerLayer {
   static const maxBytes = 8 << 20;
   double _ratio = 1;
   bool _visible = true;
+  bool _fixedOrder = false;
   // Viewport rect in the same space accumulated layer offsets produce.
   // Admission is by distance to this rect, not tree order: tree order
   // admitted the top cards and left every card below the fold replaying
@@ -115,39 +127,8 @@ class SbrRasterBudgetLayer extends ContainerLayer {
   }
 
   void _select(ContainerLayer parent, int budget) {
-    // (picture, distance to viewport, visible overlap area, bytes)
-    final candidates = <(PictureLayer, double, double, int)>[];
-    void collect(ContainerLayer node, Offset origin) {
-      for (var child = node.firstChild; child != null; child = child.nextSibling) {
-        final childOrigin =
-            origin + (child is OffsetLayer ? child.offset : Offset.zero);
-        if (child is ContainerLayer) {
-          collect(child, childOrigin);
-        } else if (child is PictureLayer) {
-          if (child.willChangeHint && _excluded[child] != true) continue;
-          final bounds = child.canvasBounds;
-          // RGBA estimate at physical DPR, not a GPU allocation measurement.
-          final bytes = bounds.isFinite && !bounds.isEmpty
-              ? (bounds.width * _ratio).ceil() *
-                    (bounds.height * _ratio).ceil() *
-                    4
-              : maxBytes + 1;
-          final rect = bounds.shift(childOrigin);
-          candidates.add((child, _distance(rect), _overlap(rect), bytes));
-        }
-      }
-    }
-
-    collect(parent, Offset.zero);
-    // Nearest first; among equally near (all visible) prefer the most
-    // visible, so a fully on-screen card is cached before a sliver of
-    // the next one instead of tree order deciding.
-    candidates.sort((a, b) {
-      final byDistance = a.$2.compareTo(b.$2);
-      return byDistance != 0 ? byDistance : b.$3.compareTo(a.$3);
-    });
     var remaining = budget;
-    for (final (picture, _, _, bytes) in candidates) {
+    void admit(PictureLayer picture, int bytes) {
       if (bytes > remaining) {
         if (!picture.willChangeHint) {
           _excluded[picture] = true;
@@ -160,6 +141,53 @@ class SbrRasterBudgetLayer extends ContainerLayer {
           _excluded[picture] = null;
         }
       }
+    }
+
+    // (picture, distance to viewport, visible overlap area, bytes)
+    final candidates = _fixedOrder
+        ? null
+        : <(PictureLayer, double, double, int)>[];
+    void collect(ContainerLayer node, Offset origin) {
+      for (
+        var child = node.firstChild;
+        child != null;
+        child = child.nextSibling
+      ) {
+        final childOrigin = !_fixedOrder && child is OffsetLayer
+            ? origin + child.offset
+            : origin;
+        if (child is ContainerLayer) {
+          collect(child, childOrigin);
+        } else if (child is PictureLayer) {
+          if (child.willChangeHint && _excluded[child] != true) continue;
+          final bounds = child.canvasBounds;
+          // RGBA estimate at physical DPR, not a GPU allocation measurement.
+          final bytes = bounds.isFinite && !bounds.isEmpty
+              ? (bounds.width * _ratio).ceil() *
+                    (bounds.height * _ratio).ceil() *
+                    4
+              : maxBytes + 1;
+          if (candidates == null) {
+            admit(child, bytes);
+            continue;
+          }
+          final rect = bounds.shift(childOrigin);
+          candidates.add((child, _distance(rect), _overlap(rect), bytes));
+        }
+      }
+    }
+
+    collect(parent, Offset.zero);
+    if (candidates == null) return;
+    // Nearest first; among equally near (all visible) prefer the most
+    // visible, so a fully on-screen card is cached before a sliver of
+    // the next one instead of tree order deciding.
+    candidates.sort((a, b) {
+      final byDistance = a.$2.compareTo(b.$2);
+      return byDistance != 0 ? byDistance : b.$3.compareTo(a.$3);
+    });
+    for (final (picture, _, _, bytes) in candidates) {
+      admit(picture, bytes);
     }
   }
 

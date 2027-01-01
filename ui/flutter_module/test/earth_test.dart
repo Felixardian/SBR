@@ -43,6 +43,8 @@ void main() {
     // Marker colour is not part of the cached picture.
     paintOnce(painter(atlas, marker: const Color(0xffff0000)), size);
     expect(EarthPainter.debugPictureRecords, 1);
+    expect(EarthPainter.debugPictureHits, 2);
+    expect(EarthPainter.debugRasterRecords, 1);
     // Position, size and palette changes each re-record.
     paintOnce(painter(atlas, lat: 35.68, lon: 139.69), size);
     expect(EarthPainter.debugPictureRecords, 2);
@@ -50,6 +52,7 @@ void main() {
     expect(EarthPainter.debugPictureRecords, 3);
     paintOnce(painter(atlas, land: const Color(0xff000000)), size);
     expect(EarthPainter.debugPictureRecords, 4);
+    expect(EarthPainter.debugRasterRecords, 4);
     // Bounded: never more than two retained pictures.
     expect(EarthPainter.debugCachedPictures, lessThanOrEqualTo(2));
     // World view (no position) also caches.
@@ -57,5 +60,11 @@ void main() {
     paintOnce(painter(atlas, lat: null, lon: null), size);
     paintOnce(painter(atlas, lat: null, lon: null), size);
     expect(EarthPainter.debugPictureRecords, 1);
+    expect(EarthPainter.debugPictureHits, 1);
+    expect(EarthPainter.debugRasterRecords, 1);
+    EarthAtlas.release();
+    expect(EarthPainter.debugCachedPictures, 0);
+    paintOnce(painter(atlas, lat: null, lon: null), size);
+    expect(EarthPainter.debugRasterRecords, 2);
   });
 }

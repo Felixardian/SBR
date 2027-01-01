@@ -27,7 +27,11 @@ class EarthAtlas {
   // world tile; six entries cover pan/zoom churn without retaining paths.
   final _tiles = LruCache<int, List<Path>>(6);
   int get cachedTiles => _tiles.length;
-  static void release() => _pending = null;
+  static void release() {
+    _pending = null;
+    EarthPainter._clearCache();
+  }
+
   int _offset(int index) => data.getUint32(4 + index * 4, Endian.little);
 
   List<Path> tile(int id) => _tiles.get(id, () {
@@ -100,7 +104,11 @@ class ExitMap extends StatelessWidget {
     child: FutureBuilder<EarthAtlas>(
       future: EarthAtlas.load(),
       builder: (context, snapshot) => CustomPaint(
+        // The coastline is already rasterized. Avoid a second DPR-sized
+        // raster cache entry for this layer.
+        willChange: true,
         painter: EarthPainter(
+          pixelRatio: MediaQuery.devicePixelRatioOf(context),
           atlas: snapshot.data,
           latitude: latitude,
           longitude: longitude,
@@ -118,6 +126,7 @@ class ExitMap extends StatelessWidget {
 class EarthPainter extends CustomPainter {
   const EarthPainter({
     required this.atlas,
+    this.pixelRatio = 1,
     required this.latitude,
     required this.longitude,
     required this.sea,
@@ -126,6 +135,7 @@ class EarthPainter extends CustomPainter {
     required this.marker,
   });
   final EarthAtlas? atlas;
+  final double pixelRatio;
   final double? latitude, longitude;
   final Color sea, land, urban, marker;
   bool get regional =>
@@ -148,8 +158,8 @@ class EarthPainter extends CustomPainter {
     size.height / 2 - (lat - _lat) * _scale(size),
   );
 
-  // Recorded coastline picture, reused across scroll rasterizations:
-  // replaying tile drawPaths on every frame is the map's main cost.
+  // Picture reuse avoids path recording. It still replays vector paths;
+  // keep just one bounded raster for the coastline currently on screen.
   // Keyed by everything the picture depends on; the marker is drawn
   // separately and never enters the cache. Bounded to two entries
   // (current card plus one theme/size variant), evicted ones disposed.
@@ -158,20 +168,32 @@ class EarthPainter extends CustomPainter {
         (EarthAtlas, double?, double?, Size, Color, Color, Color),
         ui.Picture
       >();
+  static ui.Image? _raster;
+  static ui.Picture? _source;
+  static int debugRasterRecords = 0;
+  static int debugPictureHits = 0;
   static int debugPictureRecords = 0;
   static int get debugCachedPictures => _pictures.length;
   static void debugClearPictures() {
+    _clearCache();
+    debugPictureRecords = debugPictureHits = debugRasterRecords = 0;
+  }
+
+  static void _clearCache() {
+    _raster?.dispose();
+    _raster = null;
+    _source = null;
     for (final picture in _pictures.values) {
       picture.dispose();
     }
     _pictures.clear();
-    debugPictureRecords = 0;
   }
 
   ui.Picture _picture(Size size) {
     final key = (atlas!, latitude, longitude, size, sea, land, urban);
     final hit = _pictures.remove(key);
     if (hit != null) {
+      debugPictureHits++;
       _pictures[key] = hit;
       return hit;
     }
@@ -227,9 +249,42 @@ class EarthPainter extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     final rect = Offset.zero & size;
     final paint = Paint()..color = sea;
-    canvas.drawRect(rect, paint);
-    if (atlas == null || size.isEmpty) return;
-    canvas.drawPicture(_picture(size));
+    if (atlas == null || size.isEmpty) {
+      canvas.drawRect(rect, paint);
+      return;
+    }
+    final picture = _picture(size);
+    // At most 1024 x 512 RGBA (~2 MiB), even on high-density tablets.
+    // The marker and labels stay at the native device resolution.
+    final scale = math.min(
+      math.min(pixelRatio, 2.0),
+      math.min(1024 / size.width, 512 / size.height),
+    );
+    final w = (size.width * scale).ceil().clamp(1, 1024);
+    final h = (size.height * scale).ceil().clamp(1, 512);
+    if (_source != picture || _raster?.width != w || _raster?.height != h) {
+      final recorder = ui.PictureRecorder();
+      Canvas(recorder)
+        ..scale(w / size.width, h / size.height)
+        ..drawRect(rect, paint)
+        ..drawPicture(picture);
+      final scaled = recorder.endRecording();
+      try {
+        final next = scaled.toImageSync(w, h);
+        _raster?.dispose();
+        _raster = next;
+        _source = picture;
+        debugRasterRecords++;
+      } finally {
+        scaled.dispose();
+      }
+    }
+    canvas.drawImageRect(
+      _raster!,
+      Rect.fromLTWH(0, 0, w.toDouble(), h.toDouble()),
+      rect,
+      Paint()..filterQuality = FilterQuality.none,
+    );
     if (regional) {
       final point = project(size, _lat, _lon);
       canvas.drawCircle(
@@ -244,6 +299,7 @@ class EarthPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(EarthPainter old) =>
+      old.pixelRatio != pixelRatio ||
       old.atlas != atlas ||
       old.latitude != latitude ||
       old.longitude != longitude ||

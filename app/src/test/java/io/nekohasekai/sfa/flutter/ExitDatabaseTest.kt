@@ -138,4 +138,90 @@ class ExitDatabaseTest {
             db.lookup(InetAddress.getByName("202.175.9.9"))["org"],
         )
     }
+
+    @Test
+    fun cachedMappingSurvivesReopenAndRejectsStaleOrTruncatedFiles() {
+        val dir = java.nio.file.Files.createTempDirectory("geo-test").toFile()
+        try {
+            val bytes = fixtureV2()
+            val packed = ByteArrayOutputStream()
+            GZIPOutputStream(packed).use { it.write(bytes) }
+            val ip = InetAddress.getByName("203.0.113.9")
+            val first = ExitDatabase(dir, 1) { packed.toByteArray().inputStream() }
+            assertEquals("东京", first.lookup(ip)["city"])
+            val file = dir.listFiles()!!.single()
+            val next = ExitDatabase(dir, 1) { throw AssertionError("warm cache reopened asset") }
+            assertEquals("东京", next.lookup(InetAddress.getByName("2001:db8::1"))["city"])
+            // Replace the file, never truncate a live mapping in place.
+            assertTrue(file.delete())
+            file.writeBytes(byteArrayOf(1, 2))
+            assertEquals("东京", ExitDatabase(dir, 1) { bytes.inputStream() }.lookup(ip)["city"])
+            val updated = ExitDatabase(dir, 2) { fixture(false).inputStream() }
+            assertTrue(updated.lookup(ip).isEmpty())
+            assertEquals("澳门", updated.lookup(InetAddress.getByName("202.175.0.0"))["country"])
+            assertEquals("东京", first.lookup(ip)["city"])
+            assertEquals(1, dir.listFiles()!!.size)
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun sparseIndexRestartsAcrossBlocksWindowsAndDictionaryEntries() {
+        val raw = ByteArrayOutputStream()
+        raw.write("SBRGEO2\n".toByteArray())
+        fun n(value: Int) = varint(raw, BigInteger.valueOf(value.toLong()))
+        n(1)
+        raw.write("ZZ".toByteArray())
+        n(1); raw.write('Z'.code); raw.write(ByteArray(4))
+        n(130)
+        repeat(130) { i ->
+            n(0)
+            val label = "city-$i".toByteArray()
+            n(label.size); raw.write(label); raw.write(ByteArray(4))
+        }
+        n(0) // organizations
+        repeat(4) { n(0) }
+        n(30000)
+        repeat(30000) { i ->
+            n(if (i == 0) 0 else 1) // single address, then a gap
+            n(0)
+            n(if (i % 2 == 0) 258 else 257) // alternate IDs 129 and 0
+        }
+        n(0)
+        val bytes = raw.toByteArray()
+        val db = ExitDatabase { bytes.inputStream() }
+        fun ip(x: Int) = InetAddress.getByAddress(byteArrayOf(0, 0, (x ushr 8).toByte(), x.toByte()))
+        for (i in listOf(0, 1, 1023, 1024, 1025, 2048, 29998, 29999)) {
+            assertEquals(if (i % 2 == 0) "city-129" else "city-0", db.lookup(ip(i * 2))["city"])
+            assertTrue(db.lookup(ip(i * 2 + 1)).isEmpty())
+        }
+        assertTrue(ExitDatabase { bytes.copyOf(1000).inputStream() }.lookup(ip(0)).isEmpty())
+    }
+
+    @Test
+    fun bundledAssetDecodesWithBoundedReadsAndConcurrentLookups() {
+        val file = java.io.File("src/main/assets", ExitDatabase.ASSET)
+        val db = ExitDatabase {
+            object : java.io.FilterInputStream(file.inputStream()) {
+                override fun read(b: ByteArray, off: Int, len: Int): Int {
+                    assertTrue("oversized stream read", len <= 65536)
+                    return super.read(b, off, len)
+                }
+            }
+        }
+        val addresses = listOf(
+            InetAddress.getByAddress(byteArrayOf(1, 1, 1, 1)),
+            InetAddress.getByName("2001:db8::1"),
+        )
+        val expected = addresses.map { db.lookup(it) }
+        assertTrue(expected.first().containsKey("country"))
+        val workers = java.util.concurrent.Executors.newFixedThreadPool(4)
+        try {
+            val reads = List(64) { i -> workers.submit<Map<String, Any>> { db.lookup(addresses[i % 2]) } }
+            reads.forEachIndexed { i, result -> assertEquals(expected[i % 2], result.get()) }
+        } finally {
+            workers.shutdownNow()
+        }
+    }
 }

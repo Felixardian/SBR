@@ -37,6 +37,7 @@ Map<String, Object> auditScene(WidgetTester t, {required double dpr}) {
   final pictures = layers.whereType<PictureLayer>();
   final screen = t.getRect(find.byType(SbrGlassBackground));
   final cards = <Size>[];
+  final shadowed = <Size>[];
   var boundaries = 0;
   var boundaryBytes = 0;
   var fullBoundaries = 0;
@@ -59,6 +60,7 @@ Map<String, Object> auditScene(WidgetTester t, {required double dpr}) {
     if (!screen.overlaps(rect)) continue;
     if (widget is SbrCardFrame) {
       cards.add(box.size);
+      if (!widget.flat) shadowed.add(box.size);
     } else if (widget is RepaintBoundary) {
       if (box.debugLayer?.attached != true) continue;
       boundaries++;
@@ -79,7 +81,7 @@ Map<String, Object> auditScene(WidgetTester t, {required double dpr}) {
     }
   }
   final shadows = [
-    for (final size in cards)
+    for (final size in shadowed)
       for (final shadow in SbrCardTokens.shadows)
         shadowBytes(size, shadow, dpr),
   ];

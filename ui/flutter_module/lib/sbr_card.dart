@@ -30,10 +30,12 @@ class SbrCard extends StatelessWidget {
     required this.child,
     this.onPressed,
     this.isolateContent = true,
+    this.flat = false,
     this.padding = SbrCardTokens.padding,
   });
   final EdgeInsets padding;
   final bool isolateContent;
+  final bool flat;
   final Widget child;
   final VoidCallback? onPressed;
 
@@ -44,6 +46,7 @@ class SbrCard extends StatelessWidget {
       child: child,
     );
     return SbrCardFrame(
+      flat: flat,
       child: prism.Card(
         inert: onPressed == null,
         onPressed: onPressed,
@@ -58,15 +61,18 @@ class SbrCard extends StatelessWidget {
 
 /// Grouped rows use one frame so no shadow can appear between adjacent rows.
 class SbrCardFrame extends StatelessWidget {
-  const SbrCardFrame({super.key, required this.child});
+  const SbrCardFrame({super.key, required this.child, this.flat = false});
+  final bool flat;
   final Widget child;
 
   @override
   Widget build(BuildContext context) {
     final colors = prism.Theme.of(context).colorScheme;
     return CustomPaint(
-      painter: const _PanelShadow(),
-      foregroundPainter: _PanelEdge(colors.onSurface.withValues(alpha: .055)),
+      painter: flat ? null : const _PanelShadow(),
+      foregroundPainter: _PanelEdge(
+        colors.onSurface.withValues(alpha: flat ? .09 : .055),
+      ),
       child: child,
     );
   }

@@ -69,6 +69,48 @@ class _SbrHomePageState extends State<SbrHomePage>
   final _homeSeconds = ValueNotifier<int>(0);
   final _todayBytes = ValueNotifier<int?>(null);
   Timer? _homeTimer;
+  // Keep sampling on the original clock. Publish the latest values once
+  // after both drag and ballistic motion, never rebuild the page on a tick.
+  bool _homeMoving = false;
+  int _deferredSeconds = 0;
+  int? _deferredToday;
+  _HomeMeter? _deferredMeter;
+
+  bool _onHomeScroll(ScrollNotification notification) {
+    if (notification.depth != 0 || notification.metrics.axis != Axis.vertical) {
+      return false;
+    }
+    if (notification is ScrollStartNotification) {
+      _homeMoving = true;
+    } else if (notification is ScrollEndNotification) {
+      _homeMoving = false;
+      // Notifications can arrive during layout. A second drag can start
+      // before the callback, so check again before committing the sample.
+      scheduleMicrotask(() {
+        if (mounted && !_homeMoving) _flushHomeSamples();
+      });
+    }
+    return false;
+  }
+
+  void _flushHomeSamples() {
+    if (_deferredSeconds != 0) _homeSeconds.value += _deferredSeconds;
+    if (_deferredToday case final value?) _todayBytes.value = value;
+    if (_deferredMeter case final meter?) _meter.value = meter;
+    _deferredSeconds = 0;
+    _deferredToday = null;
+    _deferredMeter = null;
+  }
+
+  void _publishMeter(_HomeMeter value) {
+    if (_homeMoving) {
+      _deferredMeter = value;
+    } else {
+      _deferredMeter = null;
+      _meter.value = value;
+    }
+  }
+
   bool _readingTotal = false;
   List<String> _cards = _defaultCards;
   String? _edition, _homeDetail;
@@ -103,6 +145,9 @@ class _SbrHomePageState extends State<SbrHomePage>
       _session = session;
       _homeTimer?.cancel();
       _homeTimer = null;
+      _deferredMeter = null;
+      _deferredSeconds = 0;
+      _deferredToday = null;
       _meter.value = const _HomeMeter();
       _runningRuleCount = null;
       _exitGeneration++;
@@ -113,6 +158,8 @@ class _SbrHomePageState extends State<SbrHomePage>
     final active = _foreground && _selectedTab == 0 && _editingProfile == null && _homeDetail == null &&
         _snapshot?.runtimeStatus == 'Started';
     if (!active) {
+      _homeMoving = false;
+      _flushHomeSamples();
       _homeTimer?.cancel();
       _homeTimer = null;
       return;
@@ -121,7 +168,13 @@ class _SbrHomePageState extends State<SbrHomePage>
     var tick = 0;
     _homeTimer = Timer.periodic(const Duration(seconds: 1), (timer) {
       tick++;
-      if (_cards.contains('connection')) _homeSeconds.value++;
+      if (_cards.contains('connection')) {
+        if (_homeMoving) {
+          _deferredSeconds++;
+        } else {
+          _homeSeconds.value++;
+        }
+      }
       // Today total is a slow-moving aggregate; 10 s cadence keeps the
       // per-second IPC to the metrics sample the waveform needs.
       if (tick % 10 == 1 && !_readingTotal && _cards.contains('traffic')) {
@@ -154,10 +207,10 @@ class _SbrHomePageState extends State<SbrHomePage>
     try {
       final values = await _bridge.dashboardRead('metrics');
       if (!mounted || owner != _homeTimer) return;
-      final next = _meter.value.next(values, _clock.elapsedMilliseconds);
+      final prev = _deferredMeter ?? _meter.value;
+      final next = prev.next(values, _clock.elapsedMilliseconds);
       // Idle session: identical totals and DNS state need no repaint of
       // the waveform, network or DNS cards every second.
-      final prev = _meter.value;
       final idle = prev.up != null &&
           prev.up == next.up &&
           prev.down == next.down &&
@@ -166,9 +219,9 @@ class _SbrHomePageState extends State<SbrHomePage>
           prev.failed == next.failed &&
           (prev.upHistory.isEmpty || prev.upHistory.last == 0) &&
           (prev.downHistory.isEmpty || prev.downHistory.last == 0);
-      if (!idle) _meter.value = next;
+      if (!idle) _publishMeter(next);
     } catch (_) {
-      if (mounted && owner == _homeTimer) _meter.value = const _HomeMeter();
+      if (mounted && owner == _homeTimer) _publishMeter(const _HomeMeter());
     } finally {
       _sampling = false;
     }
@@ -179,7 +232,12 @@ class _SbrHomePageState extends State<SbrHomePage>
     try {
       final value = await _bridge.getTodayBytes();
       if (mounted && owner == _homeTimer && value != null) {
-        _todayBytes.value = value;
+        if (_homeMoving) {
+          _deferredToday = value;
+        } else {
+          _deferredToday = null;
+          _todayBytes.value = value;
+        }
       }
     } catch (_) {
       // An older host may lack this lightweight method. Keep the last total.
@@ -673,7 +731,23 @@ class _SbrHomePageState extends State<SbrHomePage>
           break;
         case 'groups.snapshot':
           final groups = SbrGroupsSnapshot.fromWire(event.payload);
-          setState(() => _snapshot = current.copyWith(groups: groups));
+          // Only a changed selection/order affects the Home exit lookup.
+          // Keep the latest snapshot for navigation without dirtying Home
+          // for loading, latency or expansion updates.
+          final previous = current.groups.groups;
+          final next = groups.groups;
+          final home = _selectedTab == 0 &&
+              _homeDetail == null &&
+              _editingProfile == null;
+          if (home &&
+              previous.length == next.length &&
+              !previous.asMap().keys.any((i) =>
+                  previous[i].tag != next[i].tag ||
+                  previous[i].selected != next[i].selected)) {
+            _snapshot = current.copyWith(groups: groups);
+          } else {
+            setState(() => _snapshot = current.copyWith(groups: groups));
+          }
           break;
         case 'profile.selection':
           unawaited(_SbrProfileDomain(this)._refreshProfiles());
@@ -771,6 +845,7 @@ class _SbrHomePageState extends State<SbrHomePage>
       }
       // Background: release decoded bitmaps incl. live images and
       // cached icon bytes; all refetch on return.
+      EarthAtlas.release();
       PaintingBinding.instance.imageCache.clear();
       PaintingBinding.instance.imageCache.clearLiveImages();
       _appIcons.clear();

@@ -46,7 +46,7 @@ void main() {
         expect(data['layers'], greaterThan(data['pictureCount'] as int));
         expect(
           data['shadowPasses'],
-          (data['cards'] as int) * SbrCardTokens.shadows.length,
+          scene == 'memory' ? (data['cards'] as int) * SbrCardTokens.shadows.length : 0,
         );
         expect(prism.LiquidGlassHost.debugHeldCaptures, 0);
         expect(prism.LiquidGlassHost.debugCaptures, count);
