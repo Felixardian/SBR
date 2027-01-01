@@ -121,6 +121,13 @@ void releaseReceiver(void *receiver) {
 std::mutex registryLock;
 std::unordered_map<uintptr_t, jobject> registry;
 uintptr_t lastToken = 0;
+// Token currently published as the process-global host, or
+// 0 when none is. Separate from lastToken (the issuance
+// high-water mark): retiring the published registration
+// re-publishes an older survivor, whose token is below
+// lastToken but must still be recognised as published
+// when it is retired in turn.
+uintptr_t publishedToken = 0;
 
 struct Call : Frame {
     jobject target = nullptr;
@@ -314,20 +321,11 @@ Java_com_sbr_box_core_SingBoxNative_nativeOpenScoped(JNIEnv *env, jobject, jobje
     return static_cast<jlong>(sbffi_hub_open_callback(deliver, ref, releaseReceiver));
 }
 
-extern "C" JNIEXPORT jlong JNICALL
-Java_com_sbr_box_core_SingBoxNative_nativeRegisterScoped(JNIEnv *env, jobject, jobject target) {
-    std::lock_guard<std::mutex> lock(registryLock);
-    if (lastToken == UINTPTR_MAX) return 0;
-    auto ref = env->NewGlobalRef(target);
-    if (!ref) return 0;
-    auto token = ++lastToken;
-    try {
-        registry.emplace(token, ref);
-    } catch (const std::bad_alloc &) {
-        env->DeleteGlobalRef(ref);
-        --lastToken;
-        return 0;
-    }
+namespace {
+// Publish `token` as the process-global platform host the
+// kernel copies at service create/reload. Caller holds
+// registryLock and `token` is a live registry entry.
+void publishHost(uintptr_t token) {
     SbPlatformCallbacks cb{};
     cb.user_data = reinterpret_cast<void *>(token);
     cb.protect_socket = protectSocket;
@@ -347,6 +345,25 @@ Java_com_sbr_box_core_SingBoxNative_nativeRegisterScoped(JNIEnv *env, jobject, j
     cb.tailscale_seal = tailscaleSeal;
     cb.tailscale_open = tailscaleOpen;
     sbffi_hub_set_platform_host(&cb);
+    publishedToken = token;
+}
+} // namespace
+
+extern "C" JNIEXPORT jlong JNICALL
+Java_com_sbr_box_core_SingBoxNative_nativeRegisterScoped(JNIEnv *env, jobject, jobject target) {
+    std::lock_guard<std::mutex> lock(registryLock);
+    if (lastToken == UINTPTR_MAX) return 0;
+    auto ref = env->NewGlobalRef(target);
+    if (!ref) return 0;
+    auto token = ++lastToken;
+    try {
+        registry.emplace(token, ref);
+    } catch (const std::bad_alloc &) {
+        env->DeleteGlobalRef(ref);
+        --lastToken;
+        return 0;
+    }
+    publishHost(token);
     return static_cast<jlong>(token);
 }
 
@@ -355,7 +372,25 @@ Java_com_sbr_box_core_SingBoxNative_nativeRetireScoped(JNIEnv *env, jobject, jlo
     std::lock_guard<std::mutex> lock(registryLock);
     auto it = registry.find(static_cast<uintptr_t>(token));
     if (it == registry.end()) return;
-    if (it->first == lastToken) sbffi_hub_set_platform_host(nullptr);
+    const bool wasPublished = it->first == publishedToken;
     env->DeleteGlobalRef(it->second);
     registry.erase(it);
+    if (!wasPublished) return;
+    // The retired registration was the published host, but
+    // an older service may still be alive (a failed create
+    // or a second service's destroy retires the newest
+    // token): clearing the host to nullptr here left that
+    // service's next reload with no platform callbacks at
+    // all. Restore the newest surviving registration;
+    // only clear when none remains.
+    uintptr_t survivor = 0;
+    for (const auto &entry : registry) {
+        if (entry.first > survivor) survivor = entry.first;
+    }
+    if (survivor != 0) {
+        publishHost(survivor);
+    } else {
+        sbffi_hub_set_platform_host(nullptr);
+        publishedToken = 0;
+    }
 }
