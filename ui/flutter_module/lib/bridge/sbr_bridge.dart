@@ -897,6 +897,59 @@ class SbrBridgeClient {
     return map;
   }
 
+  /// Poll the connected remote instance's fresh snapshot. When not
+  /// connected this returns the plain server-list snapshot.
+  Future<WireMap> refreshRemoteSnapshot() async {
+    final map = _wireMap(await _methods.invokeMethod<Object?>('remote.refreshSnapshot'), 'remote refresh');
+    _checkSchema(map);
+    return map;
+  }
+
+  Future<WireMap> selectRemoteOutbound(String group, String outbound) async {
+    final map = _wireMap(await _methods.invokeMethod<Object?>('remote.select', {
+      'group': group,
+      'outbound': outbound,
+    }), 'remote outbound selection');
+    _checkSchema(map);
+    return map;
+  }
+
+  Future<WireMap> urlTestRemoteGroup(String group) async {
+    final map = _wireMap(await _methods.invokeMethod<Object?>('remote.urltest', {
+      'group': group,
+    }), 'remote URL test');
+    _checkSchema(map);
+    return map;
+  }
+
+  Future<WireMap> setRemoteMode(String mode) async {
+    final map = _wireMap(await _methods.invokeMethod<Object?>('remote.setMode', {
+      'mode': mode,
+    }), 'remote mode change');
+    _checkSchema(map);
+    return map;
+  }
+
+  Future<WireMap> closeRemoteConnection(String id) async {
+    final map = _wireMap(await _methods.invokeMethod<Object?>('remote.closeConnection', {
+      'id': id,
+    }), 'remote connection close');
+    _checkSchema(map);
+    return map;
+  }
+
+  Future<WireMap> closeAllRemoteConnections() async {
+    final map = _wireMap(await _methods.invokeMethod<Object?>('remote.closeAllConnections'), 'remote connections close');
+    _checkSchema(map);
+    return map;
+  }
+
+  Future<WireMap> clearRemoteLogs() async {
+    final map = _wireMap(await _methods.invokeMethod<Object?>('remote.clearLogs'), 'remote log clear');
+    _checkSchema(map);
+    return map;
+  }
+
   Future<WireMap> getStunSnapshot() async {
     final map = _wireMap(await _methods.invokeMethod<Object?>('stun.snapshot'), 'STUN snapshot');
     _checkSchema(map);
