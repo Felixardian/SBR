@@ -87,7 +87,7 @@ class ExitDatabaseTest {
         val city = "东京".toByteArray(Charsets.UTF_8)
         varint(raw, BigInteger.valueOf(city.size.toLong()))
         raw.write(city)
-        raw.write(byteArrayOf(0x0d, 0xf4.toByte())) // 35.68
+        raw.write(byteArrayOf(0x0d, 0xf0.toByte())) // 35.68
         raw.write(byteArrayOf(0x36, 0x95.toByte())) // 139.73
         varint(raw, BigInteger.ONE)
         val org = "Example ISP".toByteArray(Charsets.UTF_8)
