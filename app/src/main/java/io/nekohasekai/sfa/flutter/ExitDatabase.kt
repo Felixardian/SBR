@@ -292,13 +292,14 @@ internal class ExitDatabase(
         constructor(buffer: ByteBuffer) {
             this.raw = null
             this.buffer = buffer
+            this.pos = buffer.position()
         }
 
         private fun byteAt(index: Int): Int =
             (raw?.get(index) ?: buffer!!.get(index)).toInt() and 0xff
 
         private val size: Int get() = raw?.size ?: buffer!!.limit()
-        var pos = buffer?.position() ?: 0
+        var pos = 0
 
         fun bytes(count: Int): ByteArray {
             val out = ByteArray(count) { byteAt(pos + it).toByte() }
