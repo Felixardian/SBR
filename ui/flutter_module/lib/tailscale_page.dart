@@ -8,6 +8,46 @@ import 'package:sbr_flutter_ui/bridge/sbr_bridge.dart';
 import 'package:sbr_flutter_ui/prism_editor_kit.dart';
 import 'package:sbr_flutter_ui/tool_shared.dart';
 
+/// Page error text: a readable hint for the error classes
+/// the user can act on (identity storage, login), with the
+/// kernel/host original preserved verbatim after it --
+/// never replaced by the hint alone, so logs and reports
+/// still carry the exact cause.
+String tailscaleErrorText(Object error) {
+  final original = switch (error) {
+    PlatformException(:final message, :final code) =>
+      (message == null || message.isEmpty) ? code : message,
+    _ => error.toString(),
+  };
+  final text = original.toLowerCase();
+  bool has(List<String> needles) => needles.any(text.contains);
+  final hint = switch (text) {
+    _ when has(['needs machine auth', 'needsmachineauth', 'machine auth']) =>
+      '设备等待管理员批准后才能加入 tailnet，请联系管理员批准本机。',
+    _ when has(['state_directory', 'tailscale-rust', '私有目录', '状态目录']) =>
+      'Tailscale 身份状态目录不可用，登录状态无法保存。请重启服务重试；'
+          '若反复出现，请导出日志（日志里有具体路径与 errno）。',
+    _ when has([
+        'keystore', 'seal', 'sealed', 'storage', 'permission denied',
+        'read-only', 'no space', 'errno', 'mkdir', 'chmod', '密封',
+      ]) =>
+      'Tailscale 身份存储失败（系统密钥库或私有存储不可用），'
+          '登录状态无法保存或读取。请重启服务重试；若反复出现，请导出日志。',
+    _ when has(['authorization url', 'http or https']) =>
+      '授权链接无效，无法打开浏览器登录。请重启服务后重新获取授权链接。',
+    _ when has([
+        'auth_key', 'authkey', 'unauthorized', '401', 'needslogin',
+        'needs login', 'login', 'authentication', 'auth_url', '登录', '授权',
+      ]) =>
+      'Tailscale 需要登录：请在本页打开授权链接完成浏览器登录，'
+          '或填写有效的认证密钥后重启服务。',
+    _ => null,
+  };
+  return hint == null ? original : '$hint\n原文：$original';
+}
+
+class TailscalePage extends StatefulWidget {
+
 /// Tailscale settings, structured after the FlClash client page
 /// (enable + status, front proxy, this device, routing, inbound
 /// ports, sign-in, sign-out) and rendered with RsBox full-screen
@@ -81,7 +121,7 @@ class _TailscalePageState extends State<TailscalePage> {
     } catch (error) {
       if (mounted) {
         setState(() {
-          _error = error.toString();
+          _error = tailscaleErrorText(error);
           _loading = false;
         });
       }
@@ -165,7 +205,7 @@ class _TailscalePageState extends State<TailscalePage> {
       setState(() => _data = fresh);
       widget.onChanged?.call();
     } catch (error) {
-      if (mounted) setState(() => _error = error.toString());
+      if (mounted) setState(() => _error = tailscaleErrorText(error));
       try {
         final fresh = await widget.bridge.getTailscaleConfig(widget.profileId);
         if (mounted) setState(() => _data = fresh);
@@ -285,7 +325,7 @@ class _TailscalePageState extends State<TailscalePage> {
     try {
       await widget.bridge.openTailscaleAuthUrl(url);
     } catch (error) {
-      if (mounted) setState(() => _error = error.toString());
+      if (mounted) setState(() => _error = tailscaleErrorText(error));
     }
   }
 

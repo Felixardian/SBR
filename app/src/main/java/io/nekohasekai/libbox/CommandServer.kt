@@ -1,6 +1,8 @@
 package io.nekohasekai.libbox
 
+import android.system.ErrnoException
 import android.system.Os
+import android.system.OsConstants
 import android.util.Log
 import com.sbr.box.core.KernelGenerationTracker
 import com.sbr.box.core.SingBoxNative
@@ -686,6 +688,14 @@ class CommandServer(
                     val child = sanitizeRelativePath(stateDirectory)
                         .ifEmpty { sanitizePathSegment(tag) }
                     val directory = File(File(base, "tailscale-rust"), child)
+                    // Injecting the path string alone left the
+                    // kernel to fail on a missing directory (or
+                    // create it with a mode it then rejects):
+                    // create both levels here, private 0700,
+                    // and fail the start with the exact level
+                    // and errno instead of a bare kernel
+                    // storage error.
+                    ensureTailscaleStateDirectory(tag, base, directory)
                     endpoint.put("state_directory", directory.absolutePath)
                     changed = true
                     RustCore.dispatchLog(
@@ -703,6 +713,70 @@ class CommandServer(
             RustCore.logLevel(root.optJSONObject("log")?.optString("level").orEmpty()),
             hasTailscale,
         )
+    }
+
+    /**
+     * Create every level of the injected state_directory
+     * below [base] (the `tailscale-rust` root, any cleaned
+     * relative intermediate levels, and the endpoint leaf),
+     * chmod each 0700, and verify it is a directory. Any
+     * failure aborts the start: the log and the thrown
+     * message name the path category, the path, and the
+     * errno (when the OS reported one) so the failure is
+     * diagnosable without guessing which level broke.
+     */
+    private fun ensureTailscaleStateDirectory(tag: String, base: File, directory: File) {
+        val levels = mutableListOf<File>()
+        var cursor: File? = directory
+        while (cursor != null && cursor != base) {
+            levels += cursor
+            cursor = cursor.parentFile
+        }
+        levels.reverse()
+        for ((index, level) in levels.withIndex()) {
+            val category = when {
+                index == 0 -> "tailscale-rust 根目录"
+                level == directory -> "endpoint 状态目录"
+                else -> "状态目录中间层"
+            }
+            fun fail(reason: String, errno: Int? = null): Nothing {
+                val errnoText = errno?.let { "，errno=$it（${Os.strerror(it)}）" }.orEmpty()
+                val message = "tailscale endpoint '$tag' 的 state_directory " +
+                    "$category 不可用：$reason（路径 ${level.absolutePath}$errnoText），" +
+                    "身份状态无法保存，已停止启动"
+                RustCore.dispatchLog(2, "rust-core: $message")
+                throw IllegalStateException(message)
+            }
+            if (!level.isDirectory) {
+                if (level.exists()) {
+                    fail("路径已存在但不是目录")
+                }
+                level.mkdirs()
+                if (!level.isDirectory) {
+                    // mkdirs() reports no errno; a direct
+                    // mkdir either creates it or surfaces
+                    // the real errno (EACCES/ENOSPC/EROFS...).
+                    try {
+                        Os.mkdir(level.absolutePath, OsConstants.S_IRWXU)
+                    } catch (error: ErrnoException) {
+                        if (!level.isDirectory) {
+                            fail("创建目录失败", error.errno)
+                        }
+                    }
+                    if (!level.isDirectory) {
+                        fail("创建目录失败")
+                    }
+                }
+            }
+            try {
+                Os.chmod(level.absolutePath, OsConstants.S_IRWXU)
+            } catch (error: ErrnoException) {
+                fail("设置 0700 私有权限失败", error.errno)
+            }
+            if (!level.isDirectory) {
+                fail("校验失败：不是目录")
+            }
+        }
     }
 
     /** One path segment safe to use as a directory name. */

@@ -244,7 +244,13 @@ object SingBoxNative {
             // acquired a local reference can finish without borrowing a new host.
             synchronized(createLock) {
                 handleCallbacks.remove(handle)?.let { registration ->
-                    if (eventTarget === registration) eventTarget = null
+                    // Mirror the native host restore: if this
+                    // was the event target but another service
+                    // is still registered, hand untagged events
+                    // to it instead of dropping them.
+                    if (eventTarget === registration) {
+                        eventTarget = handleCallbacks.values.firstOrNull()
+                    }
                     nativeRetireScoped(registration.token)
                 }
             }
