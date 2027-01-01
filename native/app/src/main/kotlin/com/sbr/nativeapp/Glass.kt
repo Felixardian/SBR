@@ -90,12 +90,14 @@ val LocalBarBackdrop = staticCompositionLocalOf<Backdrop?> { null }
                 when {
                     bar == BarKind.TOP -> {
                         TopGlass33(layer, source, shape, surface)
-                        Spacer(layer.background(surface.copy(.30f)))
+                        Spacer(layer.background(surface.copy(.18f)))
                     }
                     p.bottomBar == BottomBarStyle.LIQUID -> {
                         if (backdrop != null) Liquid33(layer, backdrop, shape, radius)
                         else LiquidSynthetic33(layer, source, shape, radius)
-                        Spacer(layer.background(surface.copy(.32f)))
+                        // Transparent liquid: only a light tint over the
+                        // refracted page, not a near-white wash.
+                        Spacer(layer.background(surface.copy(if (p.dark) .30f else .16f)))
                     }
                     else -> Frost33(layer, backdrop, source, shape, surface)
                 }
@@ -115,12 +117,14 @@ val LocalBarBackdrop = staticCompositionLocalOf<Backdrop?> { null }
     }
 }
 
+internal fun Palette.sceneBrush(): Brush {
+    val middle = if (!dark && primary == accents.first()) Color(0xffd3eee6) else lerp(sky,sea,.5f)
+    return Brush.linearGradient(listOf(sky, middle, sea))
+}
+
 @Composable internal fun Modifier.sceneBackground(): Modifier {
     val p = palette
-    val gradient = remember(p) {
-        val middle = if (!p.dark && p.primary == accents.first()) Color(0xffd3eee6) else lerp(p.sky,p.sea,.5f)
-        Brush.linearGradient(listOf(p.sky, middle, p.sea))
-    }
+    val gradient = remember(p) { p.sceneBrush() }
     return drawBehind { drawRect(gradient) }
 }
 

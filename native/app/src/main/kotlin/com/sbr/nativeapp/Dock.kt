@@ -11,7 +11,6 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -103,7 +102,7 @@ private class DockMotion(start: Int, private val scope: CoroutineScope) {
         }
     }
     val p = palette
-    BoxWithConstraints(Modifier.fillMaxWidth().height(58.dp)
+    BoxWithConstraints(Modifier.fillMaxWidth().height(64.dp)
         .selectableGroup().then(gestures)) {
             val cell = maxWidth / tabs.size
             val held by animateFloatAsState(if (motion.dragging) 1.06f else 1f, spring(.72f, 540f))
@@ -112,21 +111,19 @@ private class DockMotion(start: Int, private val scope: CoroutineScope) {
                 Build.VERSION.SDK_INT >= 33 && backdrop != null
             Box(Modifier.offset { IntOffset((motion.position * cell.toPx()).roundToInt(), 0) }
                 .width(cell).fillMaxHeight(), contentAlignment = Alignment.TopCenter) {
+                // Capsule geometry matches BoxProxy: 64dp bar, 56dp
+                // indicator inset 4dp, spanning icon and label. The
+                // solid fallback keeps the same shape so the capsule
+                // does not shrink to an icon-only pill.
+                val capsule = Modifier.padding(top = 4.dp).width(cell - 8.dp).height(56.dp)
+                    .graphicsLayer { scaleX = held; scaleY = 2f - held }
                 if (liquid) {
-                    // Magnifying liquid bubble over the bar, taller than
-                    // the plain pill and deforming while dragged.
-                    LiquidBubble33(
-                        Modifier.padding(top = 3.dp).width(cell - 8.dp).height(52.dp)
-                            .graphicsLayer { scaleX = held; scaleY = 2f - held },
-                        backdrop!!, RoundedCornerShape(26.dp), 26.dp
-                    )
-                    Spacer(Modifier.padding(top = 3.dp).width(cell - 8.dp).height(52.dp)
-                        .graphicsLayer { scaleX = held; scaleY = 2f - held }
-                        .background(p.card.copy(.18f), RoundedCornerShape(26.dp)))
+                    LiquidBubble33(capsule, backdrop!!, RoundedCornerShape(28.dp), 28.dp)
+                    Spacer(capsule.background(p.card.copy(.08f), RoundedCornerShape(28.dp)))
                 } else {
-                    Spacer(Modifier.padding(top = 3.dp).widthIn(max = 64.dp).fillMaxWidth().height(32.dp)
-                        .graphicsLayer { scaleX = held }
-                        .background(Brush.horizontalGradient(listOf(p.primary.copy(.20f), p.mint.copy(.22f))), CircleShape))
+                    Spacer(capsule.background(
+                        Brush.horizontalGradient(listOf(p.primary.copy(.16f), p.mint.copy(.18f))),
+                        RoundedCornerShape(28.dp)))
                 }
             }
             Row(Modifier.fillMaxSize()) {

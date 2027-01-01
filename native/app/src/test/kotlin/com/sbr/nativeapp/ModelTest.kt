@@ -55,6 +55,14 @@ class ModelTest {
         assertEquals(TopBarStyle.GLASS, look.topBar)
         assertEquals(BottomBarStyle.LIQUID, look.bottomBar)
     }
+    @Test fun barStylesResetOnce() {
+        // Stored solid/off values from before the reset are ignored once.
+        assertEquals(Triple(true, TopBarStyle.GLASS, BottomBarStyle.LIQUID),
+            barStyles(true, false, TopBarStyle.SOLID, BottomBarStyle.SOLID))
+        // After the reset is saved, the user's own choice stands.
+        assertEquals(Triple(false, TopBarStyle.SOLID, BottomBarStyle.FROST),
+            barStyles(false, false, TopBarStyle.SOLID, BottomBarStyle.FROST))
+    }
     @Test fun formatting() {
         assertEquals("25:01:01",uptime(90061))
         assertEquals("1.0 MB",amount(1048576L))

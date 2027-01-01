@@ -54,7 +54,7 @@ import kotlin.math.*
             // The floating bottom bar samples the page under it, so the
             // page body is captured and the bar overlays it; tab pages
             // carry extra bottom content padding to scroll clear.
-            val backdrop = if (Build.VERSION.SDK_INT >= 33) rememberPageBackdrop() else null
+            val backdrop = if (Build.VERSION.SDK_INT >= 33) rememberPageBackdrop(palette) else null
             CompositionLocalProvider(LocalBarBackdrop provides backdrop) {
                 Box(Modifier.fillMaxSize()) {
                     val capture = if (backdrop != null && palette.blur &&

@@ -36,8 +36,15 @@ import kotlin.math.hypot
 // bar and the floating bottom bar sample a backdrop; cards stay solid.
 // Keep RuntimeShader dependencies out of class loading on older Android.
 
+// The capture must carry the page background itself: the scene gradient
+// is drawn outside the captured box, so without this fill the bar samples
+// transparency under the page padding and the liquid effect is invisible.
 @RequiresApi(33)
-@Composable internal fun rememberPageBackdrop(): LayerBackdrop = rememberFrost()
+@Composable internal fun rememberPageBackdrop(p: Palette): LayerBackdrop =
+    rememberFrost {
+        drawRect(p.sceneBrush())
+        drawContent()
+    }
 
 @RequiresApi(33)
 internal fun Modifier.capturePage(backdrop: LayerBackdrop): Modifier = recordFrost(backdrop)
@@ -98,37 +105,62 @@ private fun glassHighlight(alpha: Float) = Highlight(
     )
 }
 
-// Self-written lens refraction: edge band bends the sampled backdrop
-// toward the centre with a chromatic split, a tilt-driven rim glow on
-// the light side and a soft shade opposite. Centre stays clear; the
-// bubble variant also magnifies what sits under it.
+// Self-written lens refraction in the backdrop texture space, following
+// the BoxProxy/Miuix sample geometry: the effect layer is padded by the
+// refraction amount and may be recorded downscaled, so every pixel
+// uniform is divided by downscaleFactor and the rect origin sits at
+// (-padding, -padding). Edge band bends the sampled page toward the
+// centre with a chromatic split; centre stays clear. The bubble variant
+// also magnifies what sits under it.
 private const val LENS_SHADER = """
 uniform shader child;
-uniform float2 origin;
-uniform float2 rectSize;
+uniform float2 size;
+uniform float2 offset;
 uniform float corner;
 uniform float band;
 uniform float amount;
 uniform float magnify;
 uniform float2 lightDir;
-half4 main(float2 xy) {
-    float2 p = xy - origin;
-    float2 center = rectSize * 0.5;
-    float2 q = abs(p - center) - (center - corner);
-    float d = length(max(q, float2(0.0))) + min(max(q.x, q.y), 0.0) - corner;
-    float t = clamp(-d / band, 0.0, 1.0);
-    float bend = (1.0 - t) * (1.0 - t);
-    float2 dir = p - center;
-    dir = dir / max(length(dir), 1.0);
-    float2 offset = dir * bend * amount + (p - center) * magnify;
-    half4 c = child.eval(xy - offset);
+
+float sdRoundRect(float2 coord, float2 halfSize, float radius) {
+    float2 q = abs(coord) - (halfSize - radius);
+    return length(max(q, float2(0.0))) + min(max(q.x, q.y), 0.0) - radius;
+}
+
+float2 gradRoundRect(float2 coord, float2 halfSize, float radius) {
+    float2 q = abs(coord) - (halfSize - radius);
+    if (q.x >= 0.0 || q.y >= 0.0) {
+        return sign(coord) * normalize(max(q, float2(0.0)) + float2(0.0001));
+    }
+    float pickX = step(q.y, q.x);
+    return sign(coord) * float2(pickX, 1.0 - pickX);
+}
+
+half4 main(float2 coord) {
+    float2 halfSize = size * 0.5;
+    float2 centered = (coord + offset) - halfSize;
+    float radius = min(corner, min(halfSize.x, halfSize.y));
+    float sd = sdRoundRect(centered, halfSize, radius);
+    float2 magnified = coord - centered * magnify;
+    if (-sd >= band) {
+        return child.eval(magnified);
+    }
+    float t = clamp(-sd / band, 0.0, 1.0);
+    float bend = 1.0 - sqrt(max(1.0 - (1.0 - t) * (1.0 - t), 0.0));
+    float gradRadius = min(radius * 1.5, min(halfSize.x, halfSize.y));
+    float2 grad = gradRoundRect(centered, halfSize, gradRadius);
+    if (magnify > 0.0) {
+        grad = normalize(grad + normalize(centered + float2(0.0001)));
+    }
+    float2 refracted = magnified - grad * bend * amount;
     float ca = bend * amount * 0.12;
-    c.r = child.eval(xy - offset - dir * ca).r;
-    c.b = child.eval(xy - offset + dir * ca).b;
-    float glow = bend * max(dot(dir, lightDir), 0.0);
-    float shade = bend * max(dot(dir, -lightDir), 0.0);
-    c.rgb += half3(glow * 0.16);
-    c.rgb -= half3(shade * 0.08);
+    half4 c = child.eval(refracted);
+    c.r = child.eval(refracted - grad * ca).r;
+    c.b = child.eval(refracted + grad * ca).b;
+    float glow = bend * max(dot(grad, lightDir), 0.0);
+    float shade = bend * max(dot(grad, -lightDir), 0.0);
+    c.rgb += half3(glow * 0.14);
+    c.rgb -= half3(shade * 0.06);
     return c;
 }
 """
@@ -141,7 +173,7 @@ half4 main(float2 xy) {
     val density = LocalDensity.current
     val radiusPx = with(density) { radius.toPx() }
     val amountPx = with(density) { amount.toPx() }
-    val bandPx = with(density) { 18.dp.toPx() }
+    val bandPx = amountPx
     val tiltState = if (tilt) rememberDeviceTilt(.1f) else null
     fun axis(value: Float): Float {
         val scaled = if (abs(value) > 1.5f) value / 9.8f else value
@@ -158,23 +190,21 @@ half4 main(float2 xy) {
             backdrop = backdrop,
             shape = { shape },
             effects = {
-                // Lens first at full resolution so pixel uniforms match
-                // the shader coordinate space, then a light blur and
-                // vibrancy on the refracted result.
-                val pad = padding
-                val w = size.width - pad * 2f
-                val h = size.height - pad * 2f
-                runtimeShaderEffect("rsbox-lens-v1", LENS_SHADER, "child") {
-                    setFloatUniform("origin", pad, pad)
-                    setFloatUniform("rectSize", w, h)
-                    setFloatUniform("corner", radiusPx)
-                    setFloatUniform("band", bandPx)
-                    setFloatUniform("amount", amountPx)
+                // BoxProxy order: vibrancy, light blur, lens last so the
+                // refracted edge stays sharp.
+                colorControls(saturation = 1.5f)
+                frost(3.dp.toPx())
+                if (padding < amountPx) padding = amountPx
+                val scale = downscaleFactor.coerceAtLeast(1f)
+                runtimeShaderEffect("rsbox-lens-v2", LENS_SHADER, "child") {
+                    setFloatUniform("size", size.width / scale, size.height / scale)
+                    setFloatUniform("offset", -padding / scale, -padding / scale)
+                    setFloatUniform("corner", radiusPx / scale)
+                    setFloatUniform("band", bandPx / scale)
+                    setFloatUniform("amount", amountPx / scale)
                     setFloatUniform("magnify", magnify)
                     setFloatUniform("lightDir", lx, ly)
                 }
-                frost(3.dp.toPx())
-                colorControls(saturation = 1.5f)
             },
             highlight = { glassHighlight(1f) }
         )

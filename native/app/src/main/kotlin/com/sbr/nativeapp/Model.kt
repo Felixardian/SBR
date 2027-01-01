@@ -29,6 +29,12 @@ data class Appearance(val tone: Tone = Tone.AUTO, val blur: Boolean = true,
     val topBar: TopBarStyle = TopBarStyle.GLASS, val bottomBar: BottomBarStyle = BottomBarStyle.LIQUID,
     val accent: Int = 0, val black: Boolean = false, val filled: Boolean = true)
 
+// One-time reset to the BoxProxy bar defaults. The old three-tier glass
+// value could be OFF (the pre-12 full-screen lens was turned off), and
+// migrating it verbatim left the new bars solid with no glass at all.
+internal fun barStyles(reset: Boolean, blur: Boolean, top: TopBarStyle, bottom: BottomBarStyle) =
+    if (reset) Triple(true, TopBarStyle.GLASS, BottomBarStyle.LIQUID) else Triple(blur, top, bottom)
+
 fun JSONArray?.objects() = (0 until (this?.length() ?: 0)).mapNotNull { this?.optJSONObject(it) }
 fun JSONObject.strings(key: String): List<String> {
     val array = optJSONArray(key) ?: return emptyList()
