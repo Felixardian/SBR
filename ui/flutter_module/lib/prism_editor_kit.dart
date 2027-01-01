@@ -522,7 +522,8 @@ class SbrGroupRowSegment extends StatelessWidget {
       SbrIconRow r => r.onTap,
       _ => null,
     };
-    final child = row is SbrPressRow ? row.child : row;
+    final current = row;
+    final child = current is SbrPressRow ? current.child : current;
     return SbrCardSegmentFrame(
       top: first,
       bottom: last,
