@@ -1,7 +1,7 @@
 package com.sbr.nativeapp
 
 import androidx.compose.animation.core.animate
-import androidx.compose.animation.core.animateColorAsState
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring

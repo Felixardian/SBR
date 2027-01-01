@@ -135,15 +135,22 @@ private class IosFlingBehavior : FlingBehavior {
         val scope = this
         var remaining = initialVelocity
         var last = 0f
-        Animatable(0f).animateDecay(
-            initialVelocity,
-            exponentialDecay(frictionMultiplier = 0.82f, absVelocityThreshold = 26f),
-        ) {
-            val delta = value - last
-            last = value
-            remaining = velocity
-            val consumed = scope.scrollBy(delta)
-            if (abs(consumed) < abs(delta) - 0.5f) cancelAnimation()
+        try {
+            Animatable(0f).animateDecay(
+                initialVelocity,
+                exponentialDecay(frictionMultiplier = 0.82f, absVelocityThreshold = 26f),
+            ) {
+                val delta = value - last
+                last = value
+                remaining = velocity
+                val consumed = scope.scrollBy(delta)
+                // Edge reached: stop decaying and hand the leftover
+                // velocity back for the overscroll bounce.
+                if (abs(consumed) < abs(delta) - 0.5f)
+                    throw kotlinx.coroutines.CancellationException()
+            }
+        } catch (_: kotlinx.coroutines.CancellationException) {
+            // remaining already holds the velocity at the edge.
         }
         return remaining
     }

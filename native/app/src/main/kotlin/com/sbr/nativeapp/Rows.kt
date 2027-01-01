@@ -1,7 +1,10 @@
+@file:OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+
 package com.sbr.nativeapp
 
+
 import androidx.compose.animation.core.animate
-import androidx.compose.animation.core.animateColorAsState
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.*
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -9,6 +12,8 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalLayoutDirection
 import kotlinx.coroutines.Job
@@ -392,7 +397,7 @@ internal fun delayTier(ms: Int): Int = when {
             .clickable(interactionSource = null, indication = null, onClick = ::dismiss),
             contentAlignment = Alignment.TopCenter) {
             Column(Modifier.widthIn(max = 620.dp).fillMaxSize().imePadding()
-                .androidx.compose.ui.layout.onSizeChanged { height = it.height.toFloat() }
+                .onSizeChanged { height = it.height.toFloat() }
                 .graphicsLayer {
                     translationY = travel * (if (height > 0f) height else 1200f) +
                         if (drag > 0f) drag else rubberBand(drag, 240f)
@@ -405,7 +410,7 @@ internal fun delayTier(ms: Int): Int = when {
                         var velocity = 0f
                         var lastTime = 0L
                         var lastDrag = 0f
-                        androidx.compose.foundation.gestures.detectVerticalDragGestures(
+                        detectVerticalDragGestures(
                             onDragStart = { velocity = 0f; lastTime = 0L; lastDrag = drag },
                             onDragEnd = {
                                 if (drag > 150.dp.toPx() || velocity > 900f) dismiss(velocity)

@@ -118,7 +118,7 @@ class MainActivity : ComponentActivity() {
     private var lastError = ""
     private var startPending by mutableStateOf(false)
     private var pendingStop by mutableStateOf(false)
-    var transition by mutableStateOf<NavTransition?>(null)
+    internal var transition by mutableStateOf<NavTransition?>(null)
         private set
     private var transitionSeq = 0L
     private var suppressTransition = false

@@ -1,4 +1,7 @@
+@file:OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+
 package com.sbr.nativeapp
+
 
 import android.content.Context
 import androidx.compose.foundation.layout.*

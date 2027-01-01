@@ -1,6 +1,7 @@
 package com.sbr.nativeapp
 
 import androidx.compose.foundation.*
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.*
 import androidx.compose.foundation.text.BasicTextField
@@ -167,13 +168,13 @@ import java.util.*
 
 @Composable internal fun Field(value: String, hint: String, masked: Boolean = false, change: (String) -> Unit) {
     var focused by remember { mutableStateOf(false) }
-    val border by androidx.compose.animation.core.animateColorAsState(
+    val border by androidx.compose.animation.animateColorAsState(
         if (focused) palette.primary else palette.dim.copy(.55f),
         IosMotion.color, label = "field-border")
     BasicTextField(value, change, Modifier.fillMaxWidth().heightIn(min = 56.dp)
         .border(if (focused) 1.5.dp else 1.dp, border, RoundedCornerShape(12.dp))
         .padding(14.dp)
-        .androidx.compose.ui.focus.onFocusChanged { focused = it.isFocused }
+        .onFocusChanged { focused = it.isFocused }
         .semantics { contentDescription = hint }, singleLine = true,
         visualTransformation = if (masked) androidx.compose.ui.text.input.PasswordVisualTransformation()
             else androidx.compose.ui.text.input.VisualTransformation.None,
