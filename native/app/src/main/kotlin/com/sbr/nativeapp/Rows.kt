@@ -202,7 +202,7 @@ internal fun delayTier(ms: Int): Int = when {
     }
 }
 @Composable internal fun Header(a: MainActivity, title: String, actions: @Composable RowScope.() -> Unit = {}) {
-    TitleBar(title, a::pop, actions)
+    TitleBar(title, a::pop, actions = actions)
 }
 
 @Composable internal fun ChoiceSheet(title: String, close: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
