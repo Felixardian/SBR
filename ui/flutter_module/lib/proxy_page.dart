@@ -161,9 +161,28 @@ extension _SbrProxyPage on _SbrHomePageState {
     );
     if (_providerTab && profileId > 0) _syncProviders(profileId);
 
-    // One grouped card from prism row Cards (press ink per row).
-    Widget groupedCard(List<Widget> rows) =>
-        _SbrMorePage(this)._groupCard(hairlineInset: 32, rows: rows);
+    // Grouped card as lazy sliver rows: an expanded group can hold 100+
+    // nodes, and building/rasterizing every row up front (one tall Column
+    // layer) is the proxy page's scroll jank. Row builders run only for
+    // rows near the viewport; segments keep the single-card look.
+    final slivers = <Widget>[];
+    void addGroup(List<Widget Function()> rows) {
+      slivers.add(
+        SliverList.builder(
+          itemCount: rows.length,
+          itemBuilder: (_, i) => SbrGroupRowSegment(
+            first: i == 0,
+            last: i == rows.length - 1,
+            hairlineInset: 32,
+            row: rows[i](),
+          ),
+        ),
+      );
+      slivers.add(const SliverToBoxAdapter(child: SizedBox(height: 12)));
+    }
+
+    void addBox(Widget child) =>
+        slivers.add(SliverToBoxAdapter(child: child));
 
     Widget nodeRow({
       required String title,
@@ -311,27 +330,32 @@ extension _SbrProxyPage on _SbrHomePageState {
       unawaited(_SbrMorePage(this)._openMoreRoute('providers'));
     }
 
-    final children = <Widget>[
-      Text(
-        '代理',
-        style: TextStyle(
-          color: colors.onSurface,
-          fontSize: 34,
-          fontWeight: FontWeight.w700,
-        ),
+    addBox(
+      Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            '代理',
+            style: TextStyle(
+              color: colors.onSurface,
+              fontSize: 34,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+          const SizedBox(height: 12),
+          SegmentedControl<bool>(
+            segments: const [(false, '代理'), (true, '提供商')],
+            value: _providerTab,
+            onChanged: (value) => setState(() => _providerTab = value),
+          ),
+          const SizedBox(height: 12),
+        ],
       ),
-      const SizedBox(height: 12),
-      SegmentedControl<bool>(
-        segments: const [(false, '代理'), (true, '提供商')],
-        value: _providerTab,
-        onChanged: (value) => setState(() => _providerTab = value),
-      ),
-      const SizedBox(height: 12),
-    ];
+    );
 
     if (!_providerTab) {
       if ((running || starting) && groups.isEmpty) {
-        children.add(
+        addBox(
           _SbrDashboardPage(this)._card(
             colors,
             Column(
@@ -378,9 +402,8 @@ extension _SbrProxyPage on _SbrHomePageState {
         for (final group in groups) {
           final expanded = _expandedGroups.contains(group.tag);
           final testing = _urlTestingGroups.contains(group.tag);
-          children.add(
-            groupedCard([
-              groupHeader(
+          addGroup([
+            () => groupHeader(
                 title: group.tag,
                 subtitle: group.selected,
                 onToggle: () => setState(() {
@@ -395,9 +418,9 @@ extension _SbrProxyPage on _SbrHomePageState {
                     ? () => unawaited(_urlTestGroup(group))
                     : null,
               ),
-              if (expanded)
-                for (final item in group.items)
-                  nodeRow(
+            if (expanded)
+              for (final item in group.items)
+                () => nodeRow(
                     title: item.tag,
                     subtitle: item.displayType,
                     selected: item.tag == group.selected,
@@ -424,18 +447,14 @@ extension _SbrProxyPage on _SbrHomePageState {
                         ? () => unawaited(_selectProxyNode(group, item))
                         : null,
                   ),
-            ]),
-          );
-          children.add(const SizedBox(height: 12));
+          ]);
         }
       } else if (_configGroups.isEmpty) {
-        children.add(
-          groupedCard([
-            _SbrMorePage(
-              this,
-            )._formRow(colors, '暂无策略组，在可视化编辑器添加', '', chevron: false),
-          ]),
-        );
+        addGroup([
+          () => _SbrMorePage(
+            this,
+          )._formRow(colors, '暂无策略组，在可视化编辑器添加', '', chevron: false),
+        ]);
       } else {
         // Stopped: config-defined groups, tap member sets default.
         for (final group in _configGroups) {
@@ -449,9 +468,8 @@ extension _SbrProxyPage on _SbrHomePageState {
               .whereType<String>()
               .toList();
           final expanded = _expandedGroups.contains(tag);
-          children.add(
-            groupedCard([
-              groupHeader(
+          addGroup([
+            () => groupHeader(
                 title: tag,
                 subtitle: [
                   type,
@@ -468,11 +486,11 @@ extension _SbrProxyPage on _SbrHomePageState {
                 if (members.isEmpty &&
                     providerRefs.isEmpty &&
                     group['use_all_providers'] != true)
-                  _SbrMorePage(
+                  () => _SbrMorePage(
                     this,
                   )._formRow(colors, '暂无成员，点 ⋯ 编辑添加', '', chevron: false),
                 for (final member in members)
-                  nodeRow(
+                  () => nodeRow(
                     title: member,
                     subtitle: '',
                     selected: member == defaultMember,
@@ -486,19 +504,18 @@ extension _SbrProxyPage on _SbrHomePageState {
                     onTap: () => unawaited(_setGroupDefault(tag, member)),
                   ),
                 for (final ref in providerRefs)
-                  _SbrMorePage(this)._formRow(colors, ref, '代理集 · 启动后显示节点'),
+                  () => _SbrMorePage(this)
+                      ._formRow(colors, ref, '代理集 · 启动后显示节点'),
                 if (group['use_all_providers'] == true)
-                  _SbrMorePage(this)._formRow(colors, '全部代理集', '启动后显示节点'),
+                  () => _SbrMorePage(this)
+                      ._formRow(colors, '全部代理集', '启动后显示节点'),
               ],
-            ]),
-          );
-          children.add(const SizedBox(height: 12));
+          ]);
         }
       }
     } else {
-      children.add(
-        groupedCard([
-          _SbrMorePage(this)._formRow(
+      addGroup([
+        () => _SbrMorePage(this)._formRow(
             colors,
             '＋ 添加代理集',
             '',
@@ -506,15 +523,13 @@ extension _SbrProxyPage on _SbrHomePageState {
             chevron: false,
             onTap: profileId > 0 ? openProvidersEditor : null,
           ),
-        ]),
-      );
-      children.add(const SizedBox(height: 12));
+      ]);
       if (profileId <= 0) {
-        children.add(_SbrMorePage(this)._emptyPanel('请先创建并选择一个配置。', colors));
+        addBox(_SbrMorePage(this)._emptyPanel('请先创建并选择一个配置。', colors));
       } else if (_providersLoading && _providersSnapshot == null) {
-        children.add(_SbrMorePage(this)._emptyPanel('正在读取代理集…', colors));
+        addBox(_SbrMorePage(this)._emptyPanel('正在读取代理集…', colors));
       } else if (_providersError != null && _providersSnapshot == null) {
-        children.add(
+        addBox(
           _SbrMorePage(this)._emptyPanel('代理集读取失败：$_providersError', colors),
         );
       } else {
@@ -532,9 +547,8 @@ extension _SbrProxyPage on _SbrHomePageState {
               }
             }
           }
-          children.add(
-            groupedCard([
-              _PressRow(
+          addGroup([
+            () => _PressRow(
                 onTap: () => setState(() {
                   if (!_expandedProviders.add(provider.tag)) {
                     _expandedProviders.remove(provider.tag);
@@ -607,7 +621,7 @@ extension _SbrProxyPage on _SbrHomePageState {
               if (expanded) ...[
                 if (nodes.isNotEmpty)
                   for (final (group, item) in nodes)
-                    nodeRow(
+                    () => nodeRow(
                       title: item.tag.substring(provider.tag.length + 1),
                       subtitle: '${group.tag} · ${item.displayType}',
                       selected: item.tag == group.selected,
@@ -620,15 +634,16 @@ extension _SbrProxyPage on _SbrHomePageState {
                     )
                 else ...[
                   if (provider.url.isNotEmpty)
-                    _SbrMorePage(this)._formRow(colors, '链接', provider.url),
+                    () => _SbrMorePage(this)
+                        ._formRow(colors, '链接', provider.url),
                   if (provider.updatedAt > 0)
-                    _SbrMorePage(this)._formRow(colors, '更新于', () {
+                    () => _SbrMorePage(this)._formRow(colors, '更新于', () {
                       final d = DateTime.fromMillisecondsSinceEpoch(
                         provider.updatedAt,
                       );
                       return '${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')} ${d.hour.toString().padLeft(2, '0')}:${d.minute.toString().padLeft(2, '0')}';
                     }()),
-                  _SbrMorePage(this)._formRow(
+                  () => _SbrMorePage(this)._formRow(
                     colors,
                     running ? '节点在代理组内显示' : '启动后显示节点',
                     '',
@@ -636,17 +651,19 @@ extension _SbrProxyPage on _SbrHomePageState {
                   ),
                 ],
               ],
-            ]),
-          );
-          children.add(const SizedBox(height: 12));
+          ]);
         }
       }
     }
 
-    return ListView(
+    return CustomScrollView(
       key: const PageStorageKey('proxy-groups'),
-      padding: const EdgeInsets.fromLTRB(16, 12, 16, 28),
-      children: children,
+      slivers: [
+        SliverPadding(
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 28),
+          sliver: SliverMainAxisGroup(slivers: slivers),
+        ),
+      ],
     );
   }
 

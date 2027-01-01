@@ -270,6 +270,46 @@ void main() {
     await tester.pumpAndSettle();
     expect(deletes, 1);
   });
+  testWidgets('group row segments build lazily and stay tappable',
+      (tester) async {
+    var built = 0;
+    var taps = 0;
+    await tester.pumpWidget(
+      prism.Theme(
+        data: prism.ThemeData(),
+        child: material.MaterialApp(
+          home: material.Scaffold(
+            body: CustomScrollView(
+              slivers: [
+                SliverList.builder(
+                  itemCount: 100,
+                  itemBuilder: (_, i) {
+                    built++;
+                    return SbrGroupRowSegment(
+                      first: i == 0,
+                      last: i == 99,
+                      row: SbrPressRow(
+                        onTap: () => taps++,
+                        child: SizedBox(height: 52, child: Text('row $i')),
+                      ),
+                    );
+                  },
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    // Only rows near the viewport exist; the other ~85 are not built.
+    expect(built, lessThan(40));
+    expect(find.text('row 0'), findsOneWidget);
+    expect(find.text('row 99'), findsNothing);
+    await tester.tap(find.text('row 0'));
+    await tester.pump();
+    expect(taps, 1);
+  });
+
   _jsonCodeEditorTests();
 }
 

@@ -447,47 +447,110 @@ class SbrGroupCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = prism.Theme.of(context).colorScheme;
-    return SbrCardFrame(
-      child: RepaintBoundary(
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            for (var i = 0; i < rows.length; i++) ...[
-              if (i > 0)
-                Container(
-                  color: colors.surfaceBright,
-                  child: Padding(
-                    padding: EdgeInsets.only(left: hairlineInset),
-                    child: const prism.Divider(height: 1),
-                  ),
-                ),
-              Builder(
-                builder: (context) {
-                  final row = rows[i];
-                  final onTap = switch (row) {
-                    SbrPressRow r => r.onTap,
-                    SbrIconRow r => r.onTap,
-                    _ => null,
-                  };
-                  final child = row is SbrPressRow ? row.child : row;
-                  return prism.Card(
-                    inert: onTap == null,
-                    onPressed: onTap,
-                    shape: prism.AppShape.vertical(
-                      top: i == 0 ? SbrTokens.radiusCard : 0,
-                      bottom: i == rows.length - 1 ? SbrTokens.radiusCard : 0,
-                    ),
-                    padding: EdgeInsets.zero,
-                    child: DefaultTextStyle.merge(
-                      style: SbrCardTokens.figures,
-                      child: child,
-                    ),
-                  );
-                },
-              ),
-            ],
-          ],
+    // A long group in one RepaintBoundary rasterizes the whole tall column
+    // as a single layer (proxy groups run to 100+ rows): first scroll pays
+    // for every row and Graphics holds the full-height texture. Past a
+    // screenful, isolate per row so only visible rows rasterize; short
+    // cards keep the single boundary.
+    final long = rows.length > 8;
+    Widget rowAt(int i) {
+      final row = rows[i];
+      final onTap = switch (row) {
+        SbrPressRow r => r.onTap,
+        SbrIconRow r => r.onTap,
+        _ => null,
+      };
+      final child = row is SbrPressRow ? row.child : row;
+      final card = prism.Card(
+        inert: onTap == null,
+        onPressed: onTap,
+        shape: prism.AppShape.vertical(
+          top: i == 0 ? SbrTokens.radiusCard : 0,
+          bottom: i == rows.length - 1 ? SbrTokens.radiusCard : 0,
         ),
+        padding: EdgeInsets.zero,
+        child: DefaultTextStyle.merge(
+          style: SbrCardTokens.figures,
+          child: child,
+        ),
+      );
+      return long ? RepaintBoundary(child: card) : card;
+    }
+
+    final column = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        for (var i = 0; i < rows.length; i++) ...[
+          if (i > 0)
+            Container(
+              color: colors.surfaceBright,
+              child: Padding(
+                padding: EdgeInsets.only(left: hairlineInset),
+                child: const prism.Divider(height: 1),
+              ),
+            ),
+          rowAt(i),
+        ],
+      ],
+    );
+    return SbrCardFrame(
+      child: long ? column : RepaintBoundary(child: column),
+    );
+  }
+}
+
+/// One row of a grouped card as a standalone sliver item (see
+/// [SbrCardSegmentFrame]): long lists build only rows near the viewport
+/// while the stacked segments keep the grouped-card look.
+class SbrGroupRowSegment extends StatelessWidget {
+  const SbrGroupRowSegment({
+    super.key,
+    required this.first,
+    required this.last,
+    this.hairlineInset = 16,
+    required this.row,
+  });
+  final bool first, last;
+  final double hairlineInset;
+  final Widget row;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = prism.Theme.of(context).colorScheme;
+    final onTap = switch (row) {
+      SbrPressRow r => r.onTap,
+      SbrIconRow r => r.onTap,
+      _ => null,
+    };
+    final child = row is SbrPressRow ? row.child : row;
+    return SbrCardSegmentFrame(
+      top: first,
+      bottom: last,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (!first)
+            Container(
+              color: colors.surfaceBright,
+              child: Padding(
+                padding: EdgeInsets.only(left: hairlineInset),
+                child: const prism.Divider(height: 1),
+              ),
+            ),
+          prism.Card(
+            inert: onTap == null,
+            onPressed: onTap,
+            shape: prism.AppShape.vertical(
+              top: first ? SbrTokens.radiusCard : 0,
+              bottom: last ? SbrTokens.radiusCard : 0,
+            ),
+            padding: EdgeInsets.zero,
+            child: DefaultTextStyle.merge(
+              style: SbrCardTokens.figures,
+              child: child,
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -640,48 +703,54 @@ class EditorGroup extends StatelessWidget {
           ),
         if (visible.isNotEmpty)
           SbrCardFrame(
-            child: RepaintBoundary(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  for (var i = 0; i < visible.length; i++) ...[
-                    if (i > 0)
-                      Container(
-                        color: colors.surfaceBright,
-                        child: const Padding(
-                          padding: EdgeInsets.only(left: 16),
-                          child: prism.Divider(height: 1),
-                        ),
-                      ),
-                    Builder(
-                      builder: (context) {
-                        final row = visible[i];
-                        // Rows own their tap/swipe/drag (EditorRow handles
-                        // onTap itself): extracting onTap here only worked
-                        // for direct EditorRows, so EditorSelectRow /
-                        // EditorCheckboxRow (which build an EditorRow
-                        // internally) were dead to taps (.39 condition
-                        // editor). Card stays inert to avoid double-firing.
-                        return prism.Card(
-                          inert: true,
-                          onPressed: null,
-                          shape: prism.AppShape.vertical(
-                            top: i == 0 ? SbrTokens.radiusCard : 0,
-                            bottom: i == visible.length - 1
-                                ? SbrTokens.radiusCard
-                                : 0,
-                          ),
-                          padding: EdgeInsets.zero,
-                          child: DefaultTextStyle.merge(
-                            style: SbrCardTokens.figures,
-                            child: row,
-                          ),
-                        );
-                      },
+            // Long editor lists (local nodes/groups) isolate per row past a
+            // screenful instead of rasterizing one tall column layer; see
+            // SbrGroupCard.
+            child: Builder(
+              builder: (context) {
+                final long = visible.length > 8;
+                Widget rowAt(int i) {
+                  // Rows own their tap/swipe/drag (EditorRow handles onTap
+                  // itself): extracting onTap here only worked for direct
+                  // EditorRows, so EditorSelectRow / EditorCheckboxRow
+                  // (which build an EditorRow internally) were dead to taps
+                  // (.39 condition editor). Card stays inert.
+                  final card = prism.Card(
+                    inert: true,
+                    onPressed: null,
+                    shape: prism.AppShape.vertical(
+                      top: i == 0 ? SbrTokens.radiusCard : 0,
+                      bottom: i == visible.length - 1
+                          ? SbrTokens.radiusCard
+                          : 0,
                     ),
+                    padding: EdgeInsets.zero,
+                    child: DefaultTextStyle.merge(
+                      style: SbrCardTokens.figures,
+                      child: visible[i],
+                    ),
+                  );
+                  return long ? RepaintBoundary(child: card) : card;
+                }
+
+                final column = Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    for (var i = 0; i < visible.length; i++) ...[
+                      if (i > 0)
+                        Container(
+                          color: colors.surfaceBright,
+                          child: const Padding(
+                            padding: EdgeInsets.only(left: 16),
+                            child: prism.Divider(height: 1),
+                          ),
+                        ),
+                      rowAt(i),
+                    ],
                   ],
-                ],
-              ),
+                );
+                return long ? column : RepaintBoundary(child: column);
+              },
             ),
           ),
       ],
