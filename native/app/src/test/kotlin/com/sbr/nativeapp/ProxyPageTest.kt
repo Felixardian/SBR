@@ -50,8 +50,9 @@ class ProxyPageTest {
         assertEquals("direct", preview.types["direct"])
         assertEquals("tailscale", preview.types["ts"])
         assertNull(preview.types["main"])
-        assertEquals("remote", preview.providerTypes["sub"])
-        assertEquals(listOf("sub"), preview.providers)
+        assertEquals("remote", preview.providers.single().kind)
+        assertEquals(0L, preview.providers.single().total)
+        assertEquals(listOf("sub"), preview.providers.map { it.tag })
         assertFalse(preview.toString().contains("omitted"))
     }
 

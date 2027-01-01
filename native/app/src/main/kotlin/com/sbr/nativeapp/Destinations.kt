@@ -47,7 +47,7 @@ import org.json.JSONObject
     fun edit(to: Page) { a.open(if (profile == null) Page.PROFILES else to) }
     fun appSettings() = settings(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${a.packageName}")))
     if (page == Page.RESOURCES) LaunchedEffect(profile, revision) {
-        if (profile != null) try { providers = a.preview(profile.id).providers }
+        if (profile != null) try { providers = a.preview(profile.id).providers.map { it.tag } }
         catch (e: CancellationException) { throw e }
         catch (_: Exception) { a.message("读取代理集失败") }
     }

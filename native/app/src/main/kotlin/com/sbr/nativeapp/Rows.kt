@@ -33,12 +33,12 @@ internal object Tint {
     Box(Modifier.fillMaxWidth().heightIn(min = 43.dp).padding(start = 6.dp, top = 2.dp),
         Alignment.CenterStart) { Label(text, 14, palette.primary, FontWeight.Medium) }
 }
-@Composable internal fun Hint(text: String) {
-    Label(text, 13, palette.dim, modifier = Modifier.padding(start = 4.dp, top = 8.dp), lines = 8)
+@Composable internal fun Hint(text: String, inset: Int = 4) {
+    Label(text, 13, palette.dim, modifier = Modifier.padding(start = inset.dp, top = 8.dp), lines = 8)
 }
 
-@Composable internal fun Group(content: @Composable ColumnScope.() -> Unit) {
-    SurfacePanel(radius = 26.dp) {
+@Composable internal fun Group(radius: Int = 26, content: @Composable ColumnScope.() -> Unit) {
+    SurfacePanel(radius = radius.dp) {
         Column(Modifier.fillMaxWidth(), content = content)
     }
 }
@@ -134,14 +134,17 @@ internal fun onAccent(p: Palette) = if (p.primary.luminance() > .18f) Color(0xff
     }
 }
 
-// Compact text button for card headers (测速 / 刷新 / ⋯ neighbours).
-// Disabled keeps its slot so the header does not jump when state flips.
-@Composable internal fun RowAction(text: String, enabled: Boolean = true, click: () -> Unit) {
-    Box(Modifier.heightIn(min = 44.dp).clip(CircleShape)
+// Text-only header action (测速 / 刷新 / ⋯): 17sp, no background fill,
+// matching the Flutter proxy page. Disabled keeps its slot so the
+// header does not jump when state flips.
+@Composable internal fun RowAction(text: String, enabled: Boolean = true,
+    description: String = text, click: () -> Unit) {
+    Box(Modifier.heightIn(min = 44.dp)
         .then(if (enabled) Modifier.clickable(role = Role.Button, onClick = click)
               else Modifier.semantics { disabled() })
-        .padding(horizontal = 10.dp), Alignment.Center) {
-        Label(text, 15, if (enabled) palette.primary else palette.dim, FontWeight.Medium)
+        .semantics { contentDescription = description }
+        .padding(horizontal = 8.dp), Alignment.Center) {
+        Label(text, 17, if (enabled) palette.primary else palette.dim)
     }
 }
 
@@ -154,23 +157,23 @@ internal fun delayTier(ms: Int): Int = when {
 }
 
 @Composable internal fun DelayChip(ms: Int) {
-    val p = palette
-    // Base tiers resolved through the colour style (monochrome greys,
-    // soft desaturates); semantic() also lightens for dark.
-    val color = p.semantic(when (delayTier(ms)) {
-        0 -> Tint.green
-        1 -> Tint.orange
-        else -> Color(0xffc62828)
+    // Semantic tiers from the Flutter page: <200 green #1E7A34,
+    // <500 orange #B25E00, otherwise red #D70015, on a 15% tint.
+    val color = palette.semantic(when (delayTier(ms)) {
+        0 -> Color(0xff1e7a34)
+        1 -> Color(0xffb25e00)
+        else -> Color(0xffd70015)
     })
     Box(Modifier.clip(CircleShape).background(color.copy(.15f))
-        .padding(horizontal = 8.dp, vertical = 3.dp), Alignment.Center) {
+        .padding(horizontal = 6.dp, vertical = 1.dp), Alignment.Center) {
         Label("${ms}ms", 12, color, FontWeight.Medium)
     }
 }
 
-// Inset node block inside a group card. The selected block takes the
-// theme tint plus a ring and a check badge on the icon slot; the icon
-// slot shows the first letter of the title and keeps titles aligned.
+// Inset node block inside a group card, matching the Flutter page:
+// margin 12x4, padding 12, radius 12; the selected block takes the
+// primary-container tint plus a primary 55% ring, and a 20dp-wide
+// check slot keeps titles aligned whether selected or not.
 @Composable internal fun NodeRow(
     title: String, subtitle: String, selected: Boolean,
     click: (() -> Unit)? = null, trailing: @Composable () -> Unit = {}
@@ -183,16 +186,11 @@ internal fun delayTier(ms: Int): Int = when {
               else Modifier)
         .press(click)
         .semantics { stateDescription = if (selected) "已选中" else "未选中" }
-        .padding(horizontal = 12.dp, vertical = 12.dp),
+        .padding(12.dp),
         verticalAlignment = Alignment.CenterVertically) {
-        Box {
-            TagIcon(title, size = 30)
-            if (selected) Box(
-                Modifier.align(Alignment.BottomEnd).offset(x = 3.dp, y = 3.dp)
-                    .size(15.dp).clip(CircleShape).background(p.primary),
-                Alignment.Center) { Mark(Glyph.CHECK, 10, Color.White) }
+        Box(Modifier.width(20.dp)) {
+            if (selected) Label("✓", 15, p.primary, FontWeight.Bold)
         }
-        Spacer(Modifier.width(10.dp))
         Column(Modifier.weight(1f)) {
             Label(title, 15, weight = if (selected) FontWeight.SemiBold else FontWeight.Normal)
             if (subtitle.isNotEmpty()) Label(subtitle, 12, p.dim)

@@ -3,11 +3,11 @@ package com.sbr.nativeapp
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.*
 import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -21,14 +21,14 @@ import java.time.format.DateTimeFormatter
 
 // Only project display tags and protocol/provider kinds. Never keep a
 // document, provider URL, server address, or authentication options in
-// the Compose state. Runtime usage (upload/download/total/expire) comes
-// from the kernel over Binder as bounded numbers only; a provider with
-// no subscription data shows none of it rather than invented numbers.
+// the Compose state. Runtime provider usage (upload/download/total/
+// expire) comes from :core rows, never from the document.
 data class ProxyGroup(val tag: String, val kind: String, val default: String,
     val members: List<String>, val providers: List<String>, val all: Boolean)
-data class ProxyPreview(val groups: List<ProxyGroup>, val providers: List<String>,
-    val types: Map<String, String> = emptyMap(),
-    val providerTypes: Map<String, String> = emptyMap())
+data class ProviderInfo(val tag: String, val kind: String,
+    val used: Long = 0, val total: Long = 0)
+data class ProxyPreview(val groups: List<ProxyGroup>, val providers: List<ProviderInfo>,
+    val types: Map<String, String> = emptyMap())
 
 fun proxyPreview(root: JSONObject): ProxyPreview {
     fun String.tag() = take(96).filterNot { it.isISOControl() || it.category == CharCategory.FORMAT }.trim()
@@ -54,14 +54,14 @@ fun proxyPreview(root: JSONObject): ProxyPreview {
                 kind !in setOf("selector", "urltest", "loadbalance")) types.putIfAbsent(tag, kind)
         }
     }
-    val providerTypes = mutableMapOf<String, String>()
+    // Traffic fields are not in the config document; used/total stay
+    // zero here and the header takes the real numbers from the :core
+    // provider rows (ProviderUsage) instead.
     val providers = root.optJSONArray("providers").objects().map { item ->
-        val tag = item.name("tag").ifEmpty { "未命名代理集" }
-        val kind = item.name("type")
-        if (kind.isNotEmpty()) providerTypes.putIfAbsent(tag, kind)
-        tag
+        ProviderInfo(item.name("tag").ifEmpty { "未命名代理集" }, item.name("type"),
+            item.optLong("upload") + item.optLong("download"), item.optLong("total"))
     }
-    return ProxyPreview(groups, providers, types, providerTypes)
+    return ProxyPreview(groups, providers, types)
 }
 
 // Expansion is keyed by tag, never by position: reordering or editing
@@ -94,6 +94,7 @@ internal fun providerNodes(tag: String, live: Collection<DelayGroup>): List<Pair
         }
     }
 }
+
 
 // Runtime provider usage as projected by :core (providerRows): positional
 // [tag, upload, download, total, expire, updated_at, nodeCount], where -1
@@ -159,33 +160,28 @@ internal fun updatedLabel(updatedAt: Long): String? = if (updatedAt !in 1..4_102
     var providers by rememberSaveable { mutableStateOf(false) }
     var savingDefault by remember { mutableStateOf<String?>(null) }
     var refreshing by remember { mutableStateOf(emptySet<String>()) }
+    // Which card's ⋯ menu is open ("group:<tag>" / "provider:<tag>").
+    // The old top-bar icon buttons and the floating round button are
+    // gone; their actions live in this menu instead.
+    var menu by rememberSaveable(profile?.id) { mutableStateOf<String?>(null) }
     val groups = data?.groups.orEmpty()
     val all = groups.isNotEmpty() && groups.all { it.tag in expanded }
-    Column {
-        TitleBar("代理", size = 34, weight = FontWeight.Bold) {
-            Pill(Glyph.ACTIVITY, "节点测速") { a.open(Page.LATENCY) }
-            Pill(Glyph.TARGET, "定位选中节点") {
-                val index = groups.indexOfFirst { it.tag in expanded }
-                when {
-                    groups.isEmpty() -> a.message("暂无策略组")
-                    providers -> providers = false
-                    else -> {
-                        val target = if (index >= 0) index else 0
-                        if (index < 0) expanded = ArrayList(expanded + groups[target].tag)
-                        scope.launch { list.animateScrollToItem(target) }
-                    }
-                }
+
+    // Page margins follow Flutter (16 / 12 / 16 / 28); the bottom
+    // adds clearance for the floating dock that overlays the page,
+    // so the last card can still scroll clear of it.
+    LazyColumn(Modifier.fillMaxSize(), state = list,
+        contentPadding = PaddingValues(16.dp, 12.dp, 16.dp, 104.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        item { Label("代理", 34, weight = FontWeight.Bold) }
+        item {
+            Segments(listOf("代理", "提供商"), if (providers) 1 else 0) {
+                providers = it == 1; menu = null
             }
-            Pill(Glyph.CLOUD, "远程资源") { a.open(Page.RESOURCES) }
-            Pill(if (all) Glyph.DOWN else Glyph.EXPAND, if (all) "全部折叠" else "全部展开") {
-                expanded = if (all) arrayListOf() else ArrayList(groups.map { it.tag })
-            }
-        }
-        Box(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
-            Segments(listOf("代理", "提供商"), if (providers) 1 else 0) { providers = it == 1 }
         }
         if (providers) {
-            ProviderTab(a, data, profile == null, live, usage, openProviders,
+            providerItems(a, data, profile == null, live, usage, openProviders, menu,
+                setMenu = { menu = it },
                 toggle = { openProviders = ArrayList(toggled(openProviders, it)) },
                 refreshing = refreshing,
                 refresh = { name ->
@@ -195,204 +191,220 @@ internal fun updatedLabel(updatedAt: Long): String? = if (updatedAt !in 1..4_102
                         done = { refreshing = refreshing - name; revision++ })
                 },
                 select = { group, member -> a.command("select", group, member) { revision++ } })
-            return@Column
+            return@LazyColumn
         }
-        LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(16.dp, 0.dp, 16.dp, 104.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            if (groups.isEmpty()) item {
-                Group {
-                    FormRow(when {
-                        failed -> "读取失败，请重新选择配置"
-                        profile == null -> "选择或创建配置"
-                        data == null -> "正在加载…"
-                        else -> "添加策略组"
-                    }, icon = Glyph.LAYERS) { a.open(if (profile == null || failed) Page.PROFILES else Page.GROUPS) }
-                }
+        if (groups.isEmpty()) item {
+            Group(radius = 30) {
+                FormRow(when {
+                    failed -> "读取失败，请重新选择配置"
+                    profile == null -> "选择或创建配置"
+                    data == null -> "正在加载…"
+                    else -> "添加策略组"
+                }) { a.open(if (profile == null || failed) Page.PROFILES else Page.GROUPS) }
             }
-            itemsIndexed(groups, key = { index, group -> "$index:${group.tag}" }) { _, group ->
-                val show = group.tag in expanded
-                val results = if (a.running) live[group.tag] else null
-                val members = results?.ordered(sort) ?: group.members
-                val selected = if (a.running) results?.selected.orEmpty()
-                    else group.default.ifBlank { group.members.firstOrNull().orEmpty() }
-                val testing = results?.status == "testing"
-                Group {
-                    Row(Modifier.fillMaxWidth().heightIn(min = 70.dp).clickable {
-                        expanded = ArrayList(toggled(expanded, group.tag))
-                    }.semantics { stateDescription = if (show) "已展开" else "已折叠" }
-                        .padding(start = 16.dp, top = 8.dp, end = 8.dp, bottom = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically) {
-                        TagIcon(group.tag, Glyph.LAYERS)
-                        Spacer(Modifier.width(14.dp))
-                        Column(Modifier.weight(1f)) {
-                            Label(group.tag, 16)
-                            Label("${group.kind} · ${selected.ifBlank { "自动" }}", 13, palette.dim)
-                        }
-                        val delay = results?.delays?.get(selected)
-                        if (delay != null) DelayChip(delay)
-                        else Label("${members.size} 节点", 12, palette.dim)
-                        RowAction(if (testing) "测速中…" else "测速", enabled = a.running && !testing) {
-                            a.command("urltest", group.tag, a.state.since.toString()) { revision++ }
-                        }
-                        Pill(Glyph.MORE, "编辑策略组") { a.open(Page.GROUPS) }
-                        Mark(if (show) Glyph.DOWN else Glyph.NEXT, 24, palette.dim)
+        }
+        itemsIndexed(groups, key = { index, group -> "$index:${group.tag}" }) { index, group ->
+            val show = group.tag in expanded
+            val results = if (a.running) live[group.tag] else null
+            val members = results?.ordered(sort) ?: group.members
+            val selected = if (a.running) results?.selected.orEmpty()
+                else group.default.ifBlank { group.members.firstOrNull().orEmpty() }
+            val testing = results?.status == "testing"
+            Group(radius = 30) {
+                // Header: no icon box, no delay chip, no arrow.
+                Row(Modifier.fillMaxWidth().clickable {
+                    expanded = ArrayList(toggled(expanded, group.tag))
+                }.semantics { stateDescription = if (show) "已展开" else "已折叠" }
+                    .padding(start = 16.dp, top = 8.dp, end = 8.dp, bottom = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f).padding(vertical = 8.dp)) {
+                        Label(group.tag, 16)
+                        Label(if (a.running) selected.ifBlank { "自动" }
+                            else listOf(group.kind, selected)
+                                .filter(String::isNotEmpty).joinToString(" · "),
+                            13, palette.dim)
                     }
-                    if (show) {
-                        Rule()
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                            TextAction(if (sort) "恢复配置顺序" else "按延迟排序") { sort = !sort }
-                        }
-                        if (results?.status == "failed") Hint("测速失败，请检查连接后重试。")
-                        if (results != null && results.total > members.size) Hint("受系统传输限制，仅显示部分成员。")
-                        if (members.isEmpty() && group.providers.isEmpty() && !group.all)
-                            Hint("暂无成员，点 ⋯ 编辑添加。")
-                        members.forEach { member ->
-                            val isSelected = member == selected
-                            val kind = data?.types?.get(member).orEmpty()
-                            val subtitle = listOf(kind,
-                                if (isSelected) (if (a.running) "已选" else "默认") else ""
-                            ).filter(String::isNotEmpty).joinToString(" · ")
-                            NodeRow(member, subtitle, isSelected, click = {
-                                when {
-                                    a.running && group.kind == "selector" ->
-                                        if (!isSelected) a.command("select", group.tag, member) { revision++ }
-                                    a.running -> a.message("此组由内核自动选择")
-                                    profile == null -> a.message("请先选择配置")
-                                    isSelected || savingDefault != null -> Unit
-                                    else -> {
-                                        savingDefault = "${group.tag}::$member"
-                                        a.saveProfile(profile, done = { ok ->
-                                            savingDefault = null
-                                            if (ok) revision++
-                                        }) { raw ->
-                                            val root = strictObject(raw)
-                                            check(setGroupDefault(root, group.tag, member)) {
-                                                "策略组不存在"
-                                            }
-                                            root.toString(2)
+                    RowAction(if (testing) "测速中…" else "测速",
+                        enabled = a.running && !testing) {
+                        a.command("urltest", group.tag, a.state.since.toString()) { revision++ }
+                    }
+                    RowAction("⋯", description = "更多操作") {
+                        menu = if (menu == "group:${group.tag}") null else "group:${group.tag}"
+                    }
+                }
+                if (menu == "group:${group.tag}") {
+                    Rule(16)
+                    FormRow("编辑策略组") { menu = null; a.open(Page.GROUPS) }
+                    FormRow("节点测速") { menu = null; a.open(Page.LATENCY) }
+                    FormRow("定位选中节点") {
+                        menu = null
+                        if (!show) expanded = ArrayList(expanded + group.tag)
+                        // +2 skips the title and segment items.
+                        scope.launch { list.animateScrollToItem(index + 2) }
+                    }
+                    FormRow("远程资源") { menu = null; a.open(Page.RESOURCES) }
+                    FormRow(if (all) "全部折叠" else "全部展开") {
+                        menu = null
+                        expanded = if (all) arrayListOf() else ArrayList(groups.map { it.tag })
+                    }
+                    FormRow(if (sort) "恢复配置顺序" else "按延迟排序") {
+                        menu = null; sort = !sort
+                    }
+                }
+                if (show) {
+                    if (results?.status == "failed") Hint("测速失败，请检查连接后重试。", 16)
+                    if (results != null && results.total > members.size)
+                        Hint("受系统传输限制，仅显示部分成员。", 16)
+                    if (members.isEmpty() && group.providers.isEmpty() && !group.all)
+                        Hint("暂无成员，点 ⋯ 编辑添加。", 16)
+                    members.forEach { member ->
+                        val isSelected = member == selected
+                        NodeRow(member, data?.types?.get(member).orEmpty(), isSelected, click = {
+                            when {
+                                a.running && group.kind == "selector" ->
+                                    if (!isSelected) a.command("select", group.tag, member) { revision++ }
+                                a.running -> a.message("此组由内核自动选择")
+                                profile == null -> a.message("请先选择配置")
+                                isSelected || savingDefault != null -> Unit
+                                else -> {
+                                    savingDefault = "${group.tag}::$member"
+                                    a.saveProfile(profile, done = { ok ->
+                                        savingDefault = null
+                                        if (ok) revision++
+                                    }) { raw ->
+                                        val root = strictObject(raw)
+                                        check(setGroupDefault(root, group.tag, member)) {
+                                            "策略组不存在"
                                         }
+                                        root.toString(2)
                                     }
                                 }
-                            }) {
-                                val ms = results?.delays?.get(member)
-                                when {
-                                    ms != null -> DelayChip(ms)
-                                    a.running -> Label(results?.label(member) ?: "未测速", 12, palette.dim)
-                                    savingDefault == "${group.tag}::$member" ->
-                                        Label("保存中…", 12, palette.dim)
-                                    !isSelected -> Label("设为默认", 12, palette.dim)
-                                }
+                            }
+                        }) {
+                            val ms = results?.delays?.get(member)
+                            when {
+                                ms != null -> DelayChip(ms)
+                                testing -> Label("测速中", 12, palette.dim)
+                                a.running && results?.status == "done" ->
+                                    Label("未响应", 12, palette.dim)
+                                savingDefault == "${group.tag}::$member" ->
+                                    Label("保存中…", 12, palette.dim)
+                                !a.running && !isSelected -> Label("设为默认", 12, palette.dim)
                             }
                         }
-                        if (!a.running) {
-                            group.providers.forEach { ref ->
-                                FormRow(ref, "代理集 · 启动后显示节点", Glyph.CLOUD, arrow = false)
-                            }
-                            if (group.all)
-                                FormRow("全部代理集", "启动后显示节点", Glyph.CLOUD, arrow = false)
-                        }
-                        Gap(8)
                     }
+                    if (!a.running) {
+                        group.providers.forEach { ref ->
+                            FormRow(ref, "代理集 · 启动后显示节点", arrow = false)
+                        }
+                        if (group.all)
+                            FormRow("全部代理集", "启动后显示节点", arrow = false)
+                    }
+                    Gap(4)
                 }
             }
         }
     }
 }
 
-@Composable private fun ProviderTab(
+private fun LazyListScope.providerItems(
     a: MainActivity, data: ProxyPreview?, noProfile: Boolean,
     live: Map<String, DelayGroup>, usage: Map<String, ProviderUsage>,
-    open: List<String>, toggle: (String) -> Unit,
+    open: List<String>, menu: String?,
+    setMenu: (String?) -> Unit, toggle: (String) -> Unit,
     refreshing: Set<String>, refresh: (String) -> Unit,
     select: (String, String) -> Unit
 ) {
-    val names = data?.providers.orEmpty()
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp, 0.dp, 16.dp, 104.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        item {
-            Group {
-                FormRow("＋ 添加代理集", icon = Glyph.PLUS, blue = true, arrow = false) {
-                    if (noProfile) a.open(Page.PROFILES) else a.edit(EntryRef(Page.PROVIDERS))
-                }
+    val providers = data?.providers.orEmpty()
+    item {
+        Group(radius = 30) {
+            FormRow("＋ 添加代理集", blue = true, arrow = false) {
+                if (noProfile) a.open(Page.PROFILES) else a.edit(EntryRef(Page.PROVIDERS))
             }
         }
-        if (noProfile) item { Hint("请先创建并选择一个配置。") }
-        else if (data == null) item { Hint("正在读取代理集…") }
-        else if (names.isEmpty()) item { Hint("当前配置没有 Provider。") }
-        itemsIndexed(names, key = { index, name -> "$index:$name" }) { _, name ->
-            val show = name in open
-            val nodes = if (a.running) providerNodes(name, live.values) else emptyList()
-            val kind = data?.providerTypes?.get(name).orEmpty()
-            val subtitle = listOf(kind,
-                if (a.running) "${nodes.size} 节点" else "启动后显示节点"
-            ).filter(String::isNotEmpty).joinToString(" · ")
-            Group {
-                Row(Modifier.fillMaxWidth().heightIn(min = 70.dp).clickable { toggle(name) }
-                    .semantics { stateDescription = if (show) "已展开" else "已折叠" }
-                    .padding(start = 16.dp, top = 8.dp, end = 8.dp, bottom = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically) {
-                    TagIcon(name, Glyph.CLOUD)
-                    Spacer(Modifier.width(14.dp))
-                    Column(Modifier.weight(1f)) {
-                        Label(name, 16)
-                        Label(subtitle, 12, palette.dim)
-                    }
-                    RowAction(if (name in refreshing) "刷新中…" else "刷新",
-                        enabled = a.running && name !in refreshing) { refresh(name) }
-                    Pill(Glyph.MORE, "编辑代理集") { a.open(Page.PROVIDERS) }
-                    Mark(if (show) Glyph.DOWN else Glyph.NEXT, 24, palette.dim)
-                }
-                // Subscription usage, only when the kernel reported it.
-                val info = if (a.running) usage[name]?.takeIf { it.hasSubscription } else null
-                if (info != null) Column(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp)) {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+    }
+    if (noProfile) item { Hint("请先创建并选择一个配置。") }
+    else if (data == null) item { Hint("正在读取代理集…") }
+    else if (providers.isEmpty()) item { Hint("当前配置没有 Provider。") }
+    itemsIndexed(providers, key = { index, provider -> "$index:${provider.tag}" }) { _, provider ->
+        val name = provider.tag
+        val show = name in open
+        val nodes = if (a.running) providerNodes(name, live.values) else emptyList()
+        val subtitle = listOf(provider.kind,
+            if (a.running) "${nodes.size} 节点" else "启动后显示节点"
+        ).filter(String::isNotEmpty).joinToString(" · ")
+        Group(radius = 30) {
+            Row(Modifier.fillMaxWidth().clickable { toggle(name) }
+                .semantics { stateDescription = if (show) "已展开" else "已折叠" }
+                .padding(start = 16.dp, top = 8.dp, end = 8.dp, bottom = 8.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f).padding(vertical = 4.dp)) {
+                    Label(name, 16)
+                    Label(subtitle, 12, palette.dim)
+                    // Subscription usage from :core, only when the
+                    // kernel reported it; no invented numbers.
+                    val info = if (a.running) usage[name]?.takeIf { it.hasSubscription } else null
+                    if (info != null) {
+                        Gap(4)
                         Label("已用 ${amount(info.used)}" +
-                            if (info.total > 0) " / ${amount(info.total)}" else "", 13, palette.dim)
-                        info.fraction?.let {
-                            Label("${(it * 100).toInt()}%", 13, palette.dim)
+                            (if (info.total > 0) " / ${amount(info.total)}" else "") +
+                            (info.fraction?.let { " · ${(it * 100).toInt()}%" } ?: ""),
+                            12, palette.dim)
+                        info.fraction?.let { fraction ->
+                            Gap(6)
+                            Box(Modifier.fillMaxWidth().height(5.dp)
+                                .clip(CircleShape)
+                                .background(palette.dim.copy(.25f))) {
+                                Box(Modifier.fillMaxWidth(fraction)
+                                    .fillMaxHeight()
+                                    .background(palette.primary,
+                                        CircleShape))
+                            }
                         }
-                    }
-                    info.fraction?.let { fraction ->
-                        Gap(6)
-                        Box(Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(3.dp))
-                            .background(palette.dim.copy(.15f))) {
-                            Box(Modifier.fillMaxWidth(fraction).fillMaxHeight()
-                                .background(palette.primary, RoundedCornerShape(3.dp)))
+                        val meta = listOfNotNull(expiryLabel(info.expire),
+                            updatedLabel(info.updatedAt))
+                        if (meta.isNotEmpty()) {
+                            Gap(4)
+                            Label(meta.joinToString(" · "), 12, palette.dim)
                         }
-                    }
-                    val meta = listOfNotNull(expiryLabel(info.expire), updatedLabel(info.updatedAt))
-                    if (meta.isNotEmpty()) {
-                        Gap(6)
-                        Label(meta.joinToString(" · "), 12, palette.dim)
                     }
                 }
-                if (show) {
-                    Rule()
-                    if (nodes.isEmpty()) {
-                        Hint(if (a.running) "节点在代理组内显示。" else "启动后显示节点。")
-                        Gap(8)
-                    }
-                    nodes.forEach { (group, member) ->
-                        val isSelected = member == group.selected
-                        val selectable = data?.groups?.firstOrNull { it.tag == group.name }
-                            ?.kind == "selector"
-                        NodeRow(member.removePrefix("$name/"),
-                            listOf(group.name, data?.types?.get(member).orEmpty())
-                                .filter(String::isNotEmpty).joinToString(" · "),
-                            isSelected, click = {
-                                when {
-                                    selectable && !isSelected -> select(group.name, member)
-                                    selectable -> Unit
-                                    else -> a.message("此组由内核自动选择")
-                                }
-                            }) {
-                            val ms = group.delays[member]
-                            if (ms != null) DelayChip(ms)
-                            else Label(group.label(member), 12, palette.dim)
-                        }
-                    }
-                    if (nodes.isNotEmpty()) Gap(8)
+                RowAction(if (name in refreshing) "刷新中…" else "刷新",
+                    enabled = a.running && name !in refreshing) { refresh(name) }
+                RowAction("⋯", description = "更多操作") {
+                    setMenu(if (menu == "provider:$name") null else "provider:$name")
                 }
+            }
+            if (menu == "provider:$name") {
+                Rule(16)
+                FormRow("编辑代理集") { setMenu(null); a.open(Page.PROVIDERS) }
+                FormRow("远程资源") { setMenu(null); a.open(Page.RESOURCES) }
+            }
+            if (show) {
+                if (nodes.isEmpty()) {
+                    Hint(if (a.running) "节点在代理组内显示。" else "启动后显示节点。", 16)
+                    Gap(8)
+                }
+                nodes.forEach { (group, member) ->
+                    val isSelected = member == group.selected
+                    val selectable = data?.groups?.firstOrNull { it.tag == group.name }
+                        ?.kind == "selector"
+                    NodeRow(member.removePrefix("$name/"),
+                        listOf(group.name, data?.types?.get(member).orEmpty())
+                            .filter(String::isNotEmpty).joinToString(" · "),
+                        isSelected, click = {
+                            when {
+                                selectable && !isSelected -> select(group.name, member)
+                                selectable -> Unit
+                                else -> a.message("此组由内核自动选择")
+                            }
+                        }) {
+                        val ms = group.delays[member]
+                        if (ms != null) DelayChip(ms)
+                        else Label(group.label(member), 12, palette.dim)
+                    }
+                }
+                if (nodes.isNotEmpty()) Gap(4)
             }
         }
     }

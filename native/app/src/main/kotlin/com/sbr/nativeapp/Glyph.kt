@@ -1,16 +1,16 @@
 package com.sbr.nativeapp
 
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.runtime.*
-import androidx.compose.ui.Alignment
+import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.*
-import androidx.compose.ui.graphics.drawscope.*
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.asComposePath
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.unit.dp
 import androidx.core.graphics.PathParser
 
@@ -63,23 +63,5 @@ enum class Glyph(val path: String) {
         scale(this.size.width / 24f, pivot = androidx.compose.ui.geometry.Offset.Zero) {
             drawPath(path, tint, style = Stroke(1.85f, cap = StrokeCap.Round, join = StrokeJoin.Round))
         }
-    }
-}
-
-internal fun iconFirstLetter(title: String): String =
-    title.firstOrNull { it.isLetterOrDigit() }?.uppercaseChar()?.toString() ?: "?"
-
-// Default icon slot for a group/provider/node row: the fallback glyph
-// (groups, providers) or the first letter of the title (nodes).
-@Composable internal fun TagIcon(title: String, fallback: Glyph? = null, size: Int = 34) {
-    val p = palette
-    Box(
-        Modifier.size(size.dp)
-            .clip(RoundedCornerShape((size * 0.32f).dp))
-            .background(p.primary.copy(.16f)),
-        Alignment.Center
-    ) {
-        if (fallback != null) Mark(fallback, (size * 0.62f).toInt(), p.primary)
-        else Label(iconFirstLetter(title), (size * 0.45f).toInt(), p.primary, FontWeight.SemiBold)
     }
 }

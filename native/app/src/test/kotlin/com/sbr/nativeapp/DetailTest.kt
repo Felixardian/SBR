@@ -31,7 +31,7 @@ class DetailTest {
         assertEquals("b",group.default)
         assertTrue(group.all)
         assertEquals(listOf("local"), group.providers)
-        assertEquals(preview.providers, group.providers)
+        assertEquals(preview.providers.map { it.tag }, group.providers)
         assertFalse(preview.toString().contains("omitted"))
     }
 
