@@ -122,7 +122,11 @@ void main() {
     // Each tile is 400x200 at DPR 3.6 (~4.1 MB RGBA): exactly two fit
     // the 8 MiB budget. Tree-order admission kept the first two cached
     // forever and replayed every lower card on each scroll frame.
-    t.view.physicalSize = const Size(400, 600) * 3.6;
+    // Viewport height 590 (not a tile multiple) so cache-area tiles
+    // have a nonzero distance and cannot tie with visible ones.
+    // Only viewport + paint-cache tiles are painted, so assert which
+    // painted pictures are admitted, not a fixed picture count.
+    t.view.physicalSize = const Size(400, 590) * 3.6;
     t.view.devicePixelRatio = 3.6;
     addTearDown(t.view.reset);
     final controller = ScrollController();
@@ -130,7 +134,7 @@ void main() {
     await t.pumpWidget(
       MediaQuery(
         data: const MediaQueryData(
-          size: Size(400, 600),
+          size: Size(400, 590),
           devicePixelRatio: 3.6,
         ),
         child: Directionality(
@@ -167,9 +171,29 @@ void main() {
           .toList();
     }
 
-    expect(admitted(), [true, true, false, false, false, false, false, false, false, false]);
+    List<int> admittedAt() => [
+      for (var i = 0; i < admitted().length; i++)
+        if (admitted()[i]) i,
+    ];
+
+    // Top: two admitted, both among the three visible tiles (0-2);
+    // painted cache tiles below the fold get nothing.
+    var at = admittedAt();
+    expect(at, hasLength(2));
+    expect(at.every((i) => i < 3), isTrue, reason: 'admitted $at at top');
     controller.jumpTo(controller.position.maxScrollExtent);
     await t.pump();
-    expect(admitted(), [false, false, false, false, false, false, false, false, true, true]);
+    // Bottom: admission moved with the viewport — two admitted among
+    // the three visible bottom tiles (the last three painted), and
+    // the cache tiles above them get nothing. Tree order would have
+    // admitted the first painted pictures instead.
+    final painted = admitted().length;
+    at = admittedAt();
+    expect(at, hasLength(2));
+    expect(
+      at.every((i) => i >= painted - 3),
+      isTrue,
+      reason: 'admitted $at of $painted painted at bottom',
+    );
   });
 }

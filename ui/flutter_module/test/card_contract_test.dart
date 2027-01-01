@@ -29,7 +29,16 @@ void main() {
           of: card,
           matching: find.byType(RepaintBoundary),
         );
-        expect(nested, name == '未连接' ? findsOneWidget : findsNothing);
+        // Exactly one nested boundary where a value ticks on its own
+        // (connection waveform, today-bytes), none on static cards:
+        // ticking repaints must not replay the whole card shadow, and
+        // static cards must not multiply retained raster.
+        expect(
+          nested,
+          name == '未连接' || name == '流量统计'
+              ? findsOneWidget
+              : findsNothing,
+        );
         final style = DefaultTextStyle.of(tester.element(text)).style;
         expect(style.fontFeatures?.any((f) => f.feature == 'tnum'), isTrue);
       }
