@@ -326,11 +326,8 @@ class CommandServer(
         // captured generation.
         val runtime = applyOverrides(content, overrides)
         val effective = runtime.content
-        // Backend selection is read by the kernel from the
-        // process environment at service create/start, so it
-        // must be set (or cleared) here, in the :core process,
-        // before nativeCreate/nativeReload below.
-        applyTailscaleBackendEnv(runtime.hasTailscale)
+        // Rust is the only Tailscale backend in the kernel;
+        // no environment selection is needed.
         cancelSamples()
         stopState.begin()
         kernelGenerationTracker.beginTransition()
@@ -545,42 +542,6 @@ class CommandServer(
     )
 
     /**
-     * Select the Tailscale backend for the upcoming
-     * create/reload via the kernel's environment contract:
-     * configs carrying a tailscale endpoint run the Rust
-     * backend (identity sealed through the host Keystore
-     * callbacks); configs without one clear the variable so
-     * a previous config in this process cannot leak the
-     * Rust selection into the kernel default. The Go
-     * sidecar packaging is untouched either way.
-     */
-    private fun applyTailscaleBackendEnv(hasTailscale: Boolean) {
-        runCatching {
-            if (hasTailscale) {
-                Os.setenv(TAILSCALE_BACKEND_ENV, "rust", true)
-                RustCore.dispatchLog(
-                    4,
-                    "rust-core: 配置含 tailscale endpoint，" +
-                        "$TAILSCALE_BACKEND_ENV=rust（Rust Tailscale 后端）",
-                )
-            } else {
-                Os.unsetenv(TAILSCALE_BACKEND_ENV)
-                RustCore.dispatchLog(
-                    4,
-                    "rust-core: 配置不含 tailscale endpoint，" +
-                        "已清除 $TAILSCALE_BACKEND_ENV（恢复内核默认后端）",
-                )
-            }
-        }.onFailure {
-            Log.w(TAG, "applyTailscaleBackendEnv failed", it)
-            RustCore.dispatchLog(
-                2,
-                "rust-core: 设置 $TAILSCALE_BACKEND_ENV 失败：${it.message}",
-            )
-        }
-    }
-
-    /**
      * Per-app proxy overrides are tun inbound fields in sing-box;
      * inject them into every tun inbound. A tun auto_redirect left
      * in an old profile is stripped from the runtime config (the
@@ -653,9 +614,10 @@ class CommandServer(
         // is app-private and excluded from backup. An
         // absolute path the user configured is left alone
         // (the kernel still enforces privacy on it).
-        // ssh_server/taildrop are Go-sidecar-only features:
-        // warn loudly and leave them in place so the kernel
-        // fails explicitly instead of silently dropping them.
+        // ssh_server/taildrop_directory need Unix host
+        // support the Android Rust backend rejects: warn
+        // loudly and leave them so the kernel fails
+        // explicitly instead of silently dropping them.
         var hasTailscale = false
         val endpoints = root.optJSONArray("endpoints") ?: JSONArray()
         for (index in 0 until endpoints.length()) {
@@ -1041,7 +1003,6 @@ class CommandServer(
 
     companion object {
         private const val TAG = "CommandServer"
-        private const val TAILSCALE_BACKEND_ENV = "SING_BOX_TAILSCALE_BACKEND"
     }
 }
 
