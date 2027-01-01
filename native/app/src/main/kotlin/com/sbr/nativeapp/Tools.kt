@@ -13,7 +13,6 @@ import androidx.compose.ui.graphics.*
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.text.BasicText
@@ -155,10 +154,9 @@ private typealias Link = Pair<Page, Glyph>
     }
 }
 
-// Theme choices that have no field on Appearance yet (colour style, bar
-// placement, tab animation, font, text scale, custom colour) persist in
-// the same "dashboard" preferences Storage.look uses, under their own
-// keys, so they survive restarts and the appearance reset can clear them.
+// Appearance reset support: the theme-page choices now live on
+// Appearance (Storage.look persists them under these same keys), and
+// clearing them plus change(Appearance()) restores every default.
 internal object ThemePrefs {
     val keys = listOf("colorStyle", "barFloating", "tabAnimation", "font",
         "followScale", "textPercent", "customColor")
@@ -168,11 +166,10 @@ internal object ThemePrefs {
     }
 }
 
-private val colorStyles = listOf("鲜明", "染色", "柔和", "单色")
+private val colorStyles = ColorStyle.entries.map { it.label }
 private val barPlacements = listOf("悬浮", "固定")
-private val tabAnimations = listOf("滑动", "淡入")
+private val tabAnimations = TabAnimation.entries.map { it.label }
 private val fontNames = listOf("系统默认", "无衬线", "衬线", "等宽")
-private val fontFamilies = listOf(FontFamily.Default, FontFamily.SansSerif, FontFamily.Serif, FontFamily.Monospace)
 
 @Composable private fun OptionRow(title: String, options: List<String>, active: Int, choose: (Int) -> Unit) {
     var open by remember { mutableStateOf(false) }
@@ -243,8 +240,7 @@ private val fontFamilies = listOf(FontFamily.Default, FontFamily.SansSerif, Font
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             Chip("取消") { close() }
             Chip("使用此颜色", true) {
-                ThemePrefs.prefs(a).edit().putInt("customColor", rgb).apply()
-                a.change(a.appearance.copy(accent = seedNames.size))
+                a.change(a.appearance.copy(accent = seedNames.size, customColor = rgb))
                 close()
             }
         }
@@ -255,14 +251,15 @@ private val fontFamilies = listOf(FontFamily.Default, FontFamily.SansSerif, Font
 @Composable internal fun ThemeEditor(a: MainActivity) {
     val look = a.appearance
     val p = palette
-    val prefs = remember { ThemePrefs.prefs(a) }
-    var colorStyle by remember { mutableIntStateOf(prefs.getInt("colorStyle", 0).coerceIn(colorStyles.indices)) }
-    var barFloating by remember { mutableIntStateOf(if (prefs.getBoolean("barFloating", true)) 0 else 1) }
-    var tabAnimation by remember { mutableIntStateOf(prefs.getInt("tabAnimation", 0).coerceIn(tabAnimations.indices)) }
-    var font by remember { mutableIntStateOf(prefs.getInt("font", 0).coerceIn(fontNames.indices)) }
-    var followScale by remember { mutableStateOf(prefs.getBoolean("followScale", true)) }
-    var textPercent by remember { mutableIntStateOf(prefs.getInt("textPercent", 100).coerceIn(80, 130)) }
-    var customColor by remember { mutableIntStateOf(prefs.getInt("customColor", 0x0066cc)) }
+    // Every choice below writes through Appearance, so NativeTheme,
+    // the dock and the tab transition consume it immediately.
+    val colorStyle = look.colorStyle.ordinal
+    val barFloating = if (look.barFloating) 0 else 1
+    val tabAnimation = look.tabAnimation.ordinal
+    val font = look.font.coerceIn(fontNames.indices)
+    val followScale = look.followScale
+    val textPercent = look.textPercent.coerceIn(80, 130)
+    val customColor = look.customColor
     var editingColor by remember { mutableStateOf(false) }
     val customActive = look.accent == seedNames.size
     Column {
@@ -362,18 +359,15 @@ private val fontFamilies = listOf(FontFamily.Default, FontFamily.SansSerif, Font
             Group {
                 Gap(8)
                 OptionRow("配色风格", colorStyles, colorStyle) {
-                    colorStyle = it
-                    prefs.edit().putInt("colorStyle", it).apply()
+                    a.change(look.copy(colorStyle = ColorStyle.entries[it]))
                 }
                 Rule(16)
                 OptionRow("底栏", barPlacements, barFloating) {
-                    barFloating = it
-                    prefs.edit().putBoolean("barFloating", it == 0).apply()
+                    a.change(look.copy(barFloating = it == 0))
                 }
                 Rule(16)
                 OptionRow("选项卡动画", tabAnimations, tabAnimation) {
-                    tabAnimation = it
-                    prefs.edit().putInt("tabAnimation", it).apply()
+                    a.change(look.copy(tabAnimation = TabAnimation.entries[it]))
                 }
                 Rule(16)
                 SwitchRow("模糊效果", look.blur) { a.change(look.copy(blur = it)) }
@@ -389,8 +383,7 @@ private val fontFamilies = listOf(FontFamily.Default, FontFamily.SansSerif, Font
             Gap(16)
             Group {
                 OptionRow("字体", fontNames, font) {
-                    font = it
-                    prefs.edit().putInt("font", it).apply()
+                    a.change(look.copy(font = it))
                 }
                 Rule(16)
                 Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
@@ -401,22 +394,18 @@ private val fontFamilies = listOf(FontFamily.Default, FontFamily.SansSerif, Font
                     Gap(10)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Chip("跟随系统", followScale) {
-                            followScale = true
-                            prefs.edit().putBoolean("followScale", true).apply()
+                            a.change(look.copy(followScale = true))
                         }
                         Chip("自定义", !followScale) {
-                            followScale = false
-                            prefs.edit().putBoolean("followScale", false).apply()
+                            a.change(look.copy(followScale = false))
                         }
                     }
                     if (!followScale) {
                         Gap(6)
                         ValueSlider((textPercent - 80) / 50f, "文本缩放") { fraction ->
                             val percent = 80 + (fraction * 50).toInt().coerceIn(0, 50)
-                            if (percent != textPercent) {
-                                textPercent = percent
-                                prefs.edit().putInt("textPercent", percent).apply()
-                            }
+                            if (percent != textPercent)
+                                a.change(look.copy(textPercent = percent))
                         }
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                             Label("80%", 13, p.dim)
@@ -424,17 +413,16 @@ private val fontFamilies = listOf(FontFamily.Default, FontFamily.SansSerif, Font
                         }
                     }
                     Gap(10)
+                    // Font and scale come from NativeTheme now, so
+                    // the preview renders exactly like the app text.
                     BasicText("预览 Preview 123",
-                        style = TextStyle(color = p.ink, fontFamily = fontFamilies[font],
-                            fontSize = (16f * if (followScale) 1f else textPercent / 100f).sp))
+                        style = TextStyle(color = p.ink,
+                            fontFamily = LocalFontFamily.current, fontSize = 16.sp))
                 }
             }
         }
     }
-    if (editingColor) CustomColorSheet(a, customColor) {
-        editingColor = false
-        customColor = prefs.getInt("customColor", customColor)
-    }
+    if (editingColor) CustomColorSheet(a, customColor) { editingColor = false }
 }
 
 @Composable private fun PreviewPhone(dark: Boolean, width: Int, height: Int, split: Boolean = false, black: Boolean = false) {

@@ -20,6 +20,9 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.Dp
 import top.yukonga.miuix.kmp.blur.Backdrop
@@ -27,32 +30,153 @@ import top.yukonga.miuix.kmp.theme.*
 
 val accents = listOf(0xFF0066CC, 0xFF0A84FF, 0xFF8E2FB8, 0xFF1E7A34, 0xFFB25E00, 0xFFD70015, 0xFF007A75).map { Color(it) }
 
+// Page gradient stops per preset seed, shared with the Flutter theme
+// (prism_editor_kit _sbrGradients): sky -> mid -> sea.
+private val gradients = listOf(
+    listOf(0xFFC9E7F1, 0xFFD3EEE6, 0xFFD9F1DF),
+    listOf(0xFFBFDDF8, 0xFFCBE6FA, 0xFFD8EFFC),
+    listOf(0xFFDCCFF5, 0xFFE3D9F7, 0xFFEADFF5),
+    listOf(0xFFC2EACD, 0xFFCFF0D8, 0xFFDCF5E0),
+    listOf(0xFFF6D9B8, 0xFFF9E3C4, 0xFFFBEED3),
+    listOf(0xFFF6CACA, 0xFFF9D8D8, 0xFFFBE4E4),
+    listOf(0xFFB8E6E2, 0xFFC4EDE9, 0xFFD2F2EE),
+).map { stops -> stops.map { Color(it) } }
+
+val themeFonts = listOf(FontFamily.Default, FontFamily.SansSerif, FontFamily.Serif, FontFamily.Monospace)
+val LocalFontFamily = staticCompositionLocalOf<FontFamily> { FontFamily.Default }
+
 @Immutable
 data class Palette(val dark: Boolean, val blur: Boolean, val topBar: TopBarStyle,
-    val bottomBar: BottomBarStyle, val primary: Color, val black: Boolean = false, val filled: Boolean = true) {
-    val ink = if (dark) Color(0xffedf6ff) else Color(0xff191c22)
-    val dim = if (dark) Color(0xffafc6d8) else Color(0xff424752)
-    val mint = if (dark) Color(0xff63e3c7) else Color(0xff008a7a)
-    val sky = if (dark && black) Color.Black else if (dark) lerp(Color(0xff0d192d),primary,.07f) else if (primary == accents.first()) Color(0xffc9e7f1) else lerp(Color.White,primary,.22f)
-    val sea = if (dark && black) Color.Black else if (dark) Color(0xff0d272a) else if (primary == accents.first()) Color(0xffd9f1df) else lerp(Color.White,primary,.14f)
-    val card = if (dark) lerp(Color(0xff172838),primary,.065f) else lerp(Color.White, primary, .047f)
+    val bottomBar: BottomBarStyle, val primary: Color, val black: Boolean = false,
+    val filled: Boolean = true, val style: ColorStyle = ColorStyle.VIVID,
+    val ink: Color, val dim: Color, val mint: Color,
+    val sky: Color, val mid: Color, val sea: Color, val card: Color) {
+    // Semantic colours (status/delay) resolved through the colour
+    // style, as in Flutter's SbrSemantic: monochrome greys by
+    // luminance, soft desaturates, dark lightens.
+    fun semantic(base: Color): Color {
+        var color = when (style) {
+            ColorStyle.MONOCHROME -> {
+                val v = (90 + base.luminance() * 110).toInt().coerceIn(0, 255)
+                Color(0xFF000000L or (v.toLong() shl 16) or (v.toLong() shl 8) or v.toLong())
+            }
+            ColorStyle.SOFT -> lerp(base, Color(0xFF808080), .30f)
+            else -> base
+        }
+        if (dark) color = lerp(color, Color.White, .22f)
+        return color
+    }
 }
 val LocalPalette = staticCompositionLocalOf<Palette> { error("Missing palette") }
 val palette: Palette @Composable get() = LocalPalette.current
 // Page capture the floating bottom bar samples (Android 13+ only).
 val LocalBarBackdrop = staticCompositionLocalOf<Backdrop?> { null }
 
+private fun styleSeed(seed: Color, style: ColorStyle): Color = when (style) {
+    ColorStyle.SOFT -> lerp(seed, Color(0xFF808080), .45f)
+    ColorStyle.MONOCHROME -> Color(0xFF808080)
+    else -> seed
+}
+
+// Seed with HSL lightness forced, so a near-white custom colour still
+// yields gradient stops below the card (Flutter _gradientStops).
+private fun withLightness(color: Color, lightness: Float): Color {
+    val r = color.red; val g = color.green; val b = color.blue
+    val max = maxOf(r, g, b); val min = minOf(r, g, b)
+    val delta = max - min
+    val hue = when {
+        delta == 0f -> 0f
+        max == r -> ((g - b) / delta % 6f + 6f) % 6f
+        max == g -> (b - r) / delta + 2f
+        else -> (r - g) / delta + 4f
+    } * 60f
+    val sat = if (delta == 0f) 0f else delta / (1f - kotlin.math.abs(max + min - 1f))
+    val c = (1f - kotlin.math.abs(2f * lightness - 1f)) * sat
+    val x = c * (1f - kotlin.math.abs(hue / 60f % 2f - 1f))
+    val m = lightness - c / 2f
+    val (rr, gg, bb) = when {
+        hue < 60f -> Triple(c, x, 0f)
+        hue < 120f -> Triple(x, c, 0f)
+        hue < 180f -> Triple(0f, c, x)
+        hue < 240f -> Triple(0f, x, c)
+        hue < 300f -> Triple(x, 0f, c)
+        else -> Triple(c, 0f, x)
+    }
+    return Color(rr + m, gg + m, bb + m)
+}
+
+internal fun paletteFor(look: Appearance, dark: Boolean): Palette {
+    val custom = look.accent >= accents.size
+    val rawSeed = if (custom) Color(0xFF000000 or (look.customColor.toLong() and 0xFFFFFF))
+        else accents[look.accent.coerceIn(accents.indices)]
+    val seed = styleSeed(rawSeed, look.colorStyle)
+    val primary = if (dark) lerp(seed, Color.White, .47f) else seed
+    val ink = if (dark) Color(0xffedf6ff) else Color(0xff191c22)
+    val dim = if (dark) Color(0xffafc6d8) else Color(0xff424752)
+    val mintBase = if (dark) Color(0xff63e3c7) else Color(0xff008a7a)
+    val mint = when (look.colorStyle) {
+        ColorStyle.MONOCHROME -> {
+            val v = (90 + mintBase.luminance() * 110).toInt().coerceIn(0, 255)
+            Color(0xFF000000L or (v.toLong() shl 16) or (v.toLong() shl 8) or v.toLong())
+        }
+        ColorStyle.SOFT -> lerp(mintBase, Color(0xFF808080), .30f)
+        else -> mintBase
+    }
+    val stops = when {
+        dark && look.black -> listOf(Color.Black, Color.Black, Color.Black)
+        dark -> {
+            val sky = lerp(Color(0xff0d192d), primary, .07f)
+            val sea = lerp(Color(0xff0d272a), primary, .05f)
+            listOf(sky, lerp(sky, sea, .5f), sea)
+        }
+        look.colorStyle == ColorStyle.MONOCHROME ->
+            listOf(Color(0xFFD9D9D9), Color(0xFFE2E2E2), Color(0xFFE8E8E8))
+        else -> {
+            val base = if (custom) {
+                val tint = withLightness(rawSeed, .46f)
+                listOf(.69f, .75f, .81f).map { lerp(tint, Color.White, it) }
+            } else gradients[look.accent.coerceIn(gradients.indices)]
+            when (look.colorStyle) {
+                ColorStyle.TINTED -> base.map { lerp(it, rawSeed, .10f) }
+                ColorStyle.SOFT -> base.map { lerp(it, Color.White, .35f) }
+                else -> base
+            }
+        }
+    }
+    // Card fill factors shared with Flutter sbrCardColor: tinted
+    // deepest, soft/monochrome palest, always lighter than the page.
+    val card = if (dark) lerp(Color(0xFF242424), seed,
+            if (look.colorStyle == ColorStyle.TINTED) .17f else .10f)
+        else lerp(seed, Color.White, when (look.colorStyle) {
+            ColorStyle.TINTED -> .85f
+            ColorStyle.SOFT -> .93f
+            ColorStyle.MONOCHROME -> .92f
+            ColorStyle.VIVID -> .90f
+        })
+    return Palette(dark, look.blur, look.topBar, look.bottomBar, primary,
+        look.black, look.filled, look.colorStyle, ink, dim, mint,
+        stops[0], stops[1], stops[2], card)
+}
+
 @Composable fun NativeTheme(look: Appearance, content: @Composable () -> Unit) {
     val dark = look.tone == Tone.DARK || look.tone == Tone.AUTO && isSystemInDarkTheme()
-    val p = remember(dark, look) {
-        val hue = accents[look.accent.coerceIn(accents.indices)]
-        Palette(dark, look.blur, look.topBar, look.bottomBar, if (dark) lerp(hue, Color.White, .47f) else hue, look.black, look.filled)
-    }
+    val p = remember(dark, look) { paletteFor(look, dark) }
     val colors = remember(p) {
         if (dark) darkColorScheme(primary = p.primary, background = p.sky, onBackground = p.ink)
         else lightColorScheme(primary = p.primary, background = p.sky, onBackground = p.ink)
     }
-    MiuixTheme(colors = colors) { CompositionLocalProvider(LocalPalette provides p, content = content) }
+    // Text scale: follow the system font scale, or pin it to the
+    // chosen percent of the base size (slider 80-130%).
+    val density = LocalDensity.current
+    val scaled = remember(density, look.followScale, look.textPercent) {
+        if (look.followScale) density
+        else Density(density.density, look.textPercent.coerceIn(80, 130) / 100f)
+    }
+    MiuixTheme(colors = colors) {
+        CompositionLocalProvider(LocalPalette provides p, LocalDensity provides scaled,
+            LocalFontFamily provides themeFonts[look.font.coerceIn(themeFonts.indices)],
+            content = content)
+    }
 }
 
 @Composable fun SurfacePanel(
@@ -139,10 +263,8 @@ val LocalBarBackdrop = staticCompositionLocalOf<Backdrop?> { null }
     }
 }
 
-internal fun Palette.sceneBrush(): Brush {
-    val middle = if (!dark && primary == accents.first()) Color(0xffd3eee6) else lerp(sky,sea,.5f)
-    return Brush.linearGradient(listOf(sky, middle, sea))
-}
+internal fun Palette.sceneBrush(): Brush =
+    Brush.linearGradient(listOf(sky, mid, sea))
 
 @Composable internal fun Modifier.sceneBackground(): Modifier {
     val p = palette

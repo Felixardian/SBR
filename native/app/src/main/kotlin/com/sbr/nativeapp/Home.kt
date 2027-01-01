@@ -38,7 +38,7 @@ import kotlin.math.*
     Text(s, modifier, color = color, fontSize = size.sp, fontWeight = weight,
         lineHeight = (size * 1.28f).sp, maxLines = lines, overflow = TextOverflow.Ellipsis,
         textAlign = if (end) TextAlign.End else TextAlign.Start,
-        style = TextStyle(fontFeatureSettings = "tnum"))
+        style = TextStyle(fontFeatureSettings = "tnum", fontFamily = LocalFontFamily.current))
 }
 @Composable fun Heading(icon: Glyph, text: String, modifier: Modifier = Modifier) {
     Row(modifier, horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -76,9 +76,9 @@ internal fun homeUptime(seconds: Long): String {
 }
 
 // "City · Country" when a city is known and differs from the country,
-// otherwise the country alone. The bundled geo data is country-level
-// (no city field reaches the UI yet), so today this shows the country;
-// the city slot is wired for when a city source exists.
+// otherwise the country alone. City comes from the bundled SBRGEO2
+// database (DB-IP Lite city, CC BY 4.0); the map marker uses the city
+// coordinates, falling back to the country centroid.
 internal fun placeLabel(country: String, city: String = ""): String =
     if (city.isNotBlank() && city != country) "$city · $country" else country
 
@@ -107,16 +107,50 @@ internal fun networkTypeLabel(iface: String, running: Boolean): String = when {
                     val capture = if (backdrop != null && palette.blur &&
                         palette.bottomBar != BottomBarStyle.SOLID)
                         Modifier.capturePage(backdrop) else Modifier
+                    // Tab transition per theme setting: slide in from
+                    // the direction of travel, or fade. Detail pages
+                    // (no dock tab) keep the last tab so returning to
+                    // it does not replay the transition.
+                    val tabOrder = listOf(Page.HOME, Page.PROXY, Page.TOOLS, Page.SETTINGS)
+                    var shownTab by remember { mutableStateOf(page.dock) }
+                    var direction by remember { mutableIntStateOf(1) }
+                    val progress = remember { Animatable(1f) }
+                    LaunchedEffect(page.dock) {
+                        val next = page.dock ?: return@LaunchedEffect
+                        val previous = shownTab
+                        shownTab = next
+                        if (previous != null && previous != next) {
+                            direction = if (tabOrder.indexOf(next) >
+                                tabOrder.indexOf(previous)) 1 else -1
+                            progress.snapTo(0f)
+                            progress.animateTo(1f, tween(240, easing = FastOutSlowInEasing))
+                        }
+                    }
+                    val slide = a.appearance.tabAnimation == TabAnimation.SLIDE
                     Box(Modifier.fillMaxSize().then(capture)) {
-                        saved.SaveableStateProvider(page.name) {
-                            if (page == Page.HOME) Home(a, scroll) else Details(a, page)
+                        Box(Modifier.fillMaxSize().graphicsLayer {
+                            val p = progress.value
+                            if (slide) translationX = direction * (1f - p) * size.width * .12f
+                            else alpha = p
+                        }) {
+                            saved.SaveableStateProvider(page.name) {
+                                if (page == Page.HOME) Home(a, scroll) else Details(a, page)
+                            }
                         }
                     }
                     val tab = page.dock
                     if (tab != null) {
-                        Box(Modifier.align(Alignment.BottomCenter).padding(vertical = 8.dp)
-                            .widthIn(max = 344.dp).fillMaxWidth(.88f)) {
-                            SurfacePanel(radius = 32.dp, bar = BarKind.BOTTOM) { Dock(tab, a::open) }
+                        if (a.appearance.barFloating) {
+                            Box(Modifier.align(Alignment.BottomCenter).padding(vertical = 8.dp)
+                                .widthIn(max = 344.dp).fillMaxWidth(.88f)) {
+                                SurfacePanel(radius = 32.dp, bar = BarKind.BOTTOM) { Dock(tab, a::open) }
+                            }
+                        } else {
+                            // Fixed bar: full width, square corners,
+                            // flush with the bottom edge.
+                            Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth()) {
+                                SurfacePanel(radius = 0.dp, bar = BarKind.BOTTOM) { Dock(tab, a::open) }
+                            }
                         }
                     }
                 }
@@ -369,9 +403,12 @@ internal fun networkTypeLabel(iface: String, running: Boolean): String = when {
             if (a.running) Column(Modifier.align(Alignment.TopEnd)
                 .padding(top=14.dp,end=20.dp).fillMaxWidth(.86f),
                 horizontalAlignment=Alignment.End) {
-                val place = placeLabel(exit.country)
+                val place = placeLabel(exit.country, exit.city)
                 Label(place.ifEmpty { if (exit.pending) "定位中…" else "位置未知" },
-                    if (place.isEmpty()) 16 else 26, weight=FontWeight.Bold,
+                    // City names run long ("San Francisco · 美国");
+                    // step down so the label fits instead of ellipsising.
+                    if (place.isEmpty()) 16 else if (exit.city.isNotBlank()) 22 else 26,
+                    weight=FontWeight.Bold,
                     modifier=Modifier.fillMaxWidth(), end=true)
                 Spacer(Modifier.height(3.dp))
                 val org = exit.org.ifEmpty {

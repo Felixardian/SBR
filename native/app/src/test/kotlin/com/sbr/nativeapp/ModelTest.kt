@@ -49,6 +49,16 @@ class ModelTest {
         assertEquals(Exit(),d.update(payload.put("state","STOPPING")).exit)
         assertEquals(Exit(),d.update(payload.put("state","OFF")).exit)
     }
+    @Test fun cityExitParsed() {
+        val payload = JSONObject().put("state","RUNNING").put("ip","192.0.2.1")
+            .put("country","中国").put("city","Hangzhou").put("org","Example ISP")
+            .put("latitude",30.26).put("longitude",120.15)
+        val exit = Dashboard().update(payload).exit
+        assertEquals("Hangzhou",exit.city)
+        assertEquals("Hangzhou · 中国",placeLabel(exit.country,exit.city))
+        assertEquals(30.26,exit.lat!!,0.001)
+        assertEquals(120.15,exit.lon!!,0.001)
+    }
     @Test fun barGlassDefaults() {
         val look = Appearance()
         assertTrue(look.blur)

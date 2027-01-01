@@ -72,6 +72,56 @@ class ExitDatabaseTest {
         assertEquals("2026-12", db.edition())
     }
 
+    private fun fixtureV2(): ByteArray {
+        val raw = ByteArrayOutputStream()
+        raw.write("SBRGEO2\n".toByteArray(Charsets.US_ASCII))
+        varint(raw, BigInteger.ONE)
+        raw.write("JP".toByteArray(Charsets.US_ASCII))
+        val country = "日本".toByteArray(Charsets.UTF_8)
+        varint(raw, BigInteger.valueOf(country.size.toLong()))
+        raw.write(country)
+        raw.write(byteArrayOf(0x0e, 0x74)) // centroid 36.68
+        raw.write(byteArrayOf(0x35, 0x3c)) // 136.28
+        varint(raw, BigInteger.ONE) // one city
+        varint(raw, BigInteger.ZERO) // country index
+        val city = "东京".toByteArray(Charsets.UTF_8)
+        varint(raw, BigInteger.valueOf(city.size.toLong()))
+        raw.write(city)
+        raw.write(byteArrayOf(0x0d, 0xf0.toByte())) // 35.68
+        raw.write(byteArrayOf(0x36, 0x95.toByte())) // 139.73
+        varint(raw, BigInteger.ONE)
+        val org = "Example ISP".toByteArray(Charsets.UTF_8)
+        varint(raw, BigInteger.valueOf(org.size.toLong()))
+        raw.write(org)
+        fun ip(text: String) = BigInteger(1, InetAddress.getByName(text).address)
+        val v4 = listOf(Triple(ip("203.0.113.0"), ip("203.0.113.255"), 0))
+        val v6 = listOf(Triple(ip("2001:db8::"), ip("2001:db8:ffff:ffff:ffff:ffff:ffff:ffff"), 0))
+        ranges(raw, v4); ranges(raw, v6); ranges(raw, v4); ranges(raw, v6)
+        ranges(raw, v4) // city IPv4 ranges, index-delta encoded (0)
+        // City IPv6 ranges are keyed by the top 64 bits: 2001:db8::/32
+        // is hi=0x20010db800000000, span 0, city index delta 0.
+        varint(raw, BigInteger.ONE)
+        varint(raw, BigInteger("20010db800000000", 16))
+        varint(raw, BigInteger.ZERO)
+        varint(raw, BigInteger.ZERO)
+        return raw.toByteArray()
+    }
+
+    @Test
+    fun lookupCityRangesV2() {
+        val bytes = fixtureV2()
+        val db = ExitDatabase { bytes.inputStream() }
+        val hit = db.lookup(InetAddress.getByName("203.0.113.9"))
+        assertEquals("日本", hit["country"])
+        assertEquals("东京", hit["city"])
+        assertEquals("Example ISP", hit["org"])
+        // Marker lands on city coordinates, not the country centroid.
+        assertEquals(35.68, hit["latitude"] as Double, 0.001)
+        assertEquals(139.73, hit["longitude"] as Double, 0.001)
+        assertEquals("东京", db.lookup(InetAddress.getByName("2001:db8::1"))["city"])
+        assertTrue(db.lookup(InetAddress.getByName("192.0.2.1")).isEmpty())
+    }
+
     // AAPT unpacks *.gz assets into the APK as the raw payload
     // (exit-geo.bin); the bundled database must load in that form too,
     // or the proxy card shows 位置未知 on device.

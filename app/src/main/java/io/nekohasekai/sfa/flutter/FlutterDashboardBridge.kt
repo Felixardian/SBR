@@ -48,10 +48,13 @@ internal class FlutterDashboardBridge(
 
     // AAPT strips the .gz suffix and unpacks the asset into the APK as
     // exit-geo.bin; fall back to that name when the source name is absent.
-    private val geo = ExitDatabase {
-        runCatching { context.assets.open(ExitDatabase.ASSET) }
-            .getOrElse { context.assets.open(ExitDatabase.ASSET.removeSuffix(".gz")) }
-    }
+    private val geo = ExitDatabase(
+        openAsset = {
+            runCatching { context.assets.open(ExitDatabase.ASSET) }
+                .getOrElse { context.assets.open(ExitDatabase.ASSET.removeSuffix(".gz")) }
+        },
+        cacheDir = context.cacheDir,
+    )
     private val layout by lazy { context.getSharedPreferences("dashboard", Context.MODE_PRIVATE) }
 
     fun handleDashboard(call: MethodCall, result: MethodChannel.Result) {

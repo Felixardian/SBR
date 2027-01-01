@@ -139,7 +139,9 @@ class TunnelService : VpnService(), PlatformCallbacks {
     private var stage = "配置检查"
     private var previousInterface = ""
     private val connectivity by lazy { getSystemService(ConnectivityManager::class.java) }
-    private val db by lazy { ExitDatabase {
+    // cacheDir lets the SBRGEO2 reader memory-map the encoded city
+    // section instead of holding it on the heap (see ExitDatabase).
+    private val db by lazy { ExitDatabase(cacheDir = cacheDir) {
         try { assets.open("geo/exit-geo.bin") } catch (_: java.io.IOException) { assets.open("geo/exit-geo.bin.gz") }
     } }
     private val networkChange = object : ConnectivityManager.NetworkCallback() {

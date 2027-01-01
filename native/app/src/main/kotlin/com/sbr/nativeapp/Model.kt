@@ -23,11 +23,25 @@ enum class TopBarStyle(val label: String) { GLASS("玻璃"), SOLID("实色") }
 enum class BottomBarStyle(val label: String) { LIQUID("液态玻璃"), FROST("毛玻璃"), SOLID("实色") }
 enum class BarKind { NONE, TOP, BOTTOM }
 enum class Tone(val label: String) { AUTO("自动"), LIGHT("浅色"), DARK("深色") }
+// Colour style semantics mirror the Flutter theme (prism_editor_kit):
+// vivid keeps the seed, tinted deepens surface tint, soft desaturates
+// the seed, monochrome greys seed and semantics.
+enum class ColorStyle(val label: String) {
+    VIVID("鲜明"), TINTED("染色"), SOFT("柔和"), MONOCHROME("单色")
+}
+enum class TabAnimation(val label: String) { SLIDE("滑动"), FADE("淡入") }
 // BoxProxy-style bar settings: blur master switch, glass top bar,
-// liquid-glass bottom bar. Cards never take glass.
+// liquid-glass bottom bar. Cards never take glass. accent indexes the
+// preset seeds; accent == seed count means the custom colour below.
+// Every field here is consumed by NativeTheme/Screen (Palette, dock
+// placement, tab animation, font family, text scale).
 data class Appearance(val tone: Tone = Tone.AUTO, val blur: Boolean = true,
     val topBar: TopBarStyle = TopBarStyle.GLASS, val bottomBar: BottomBarStyle = BottomBarStyle.LIQUID,
-    val accent: Int = 0, val black: Boolean = false, val filled: Boolean = true)
+    val accent: Int = 0, val black: Boolean = false, val filled: Boolean = true,
+    val colorStyle: ColorStyle = ColorStyle.VIVID, val barFloating: Boolean = true,
+    val tabAnimation: TabAnimation = TabAnimation.SLIDE, val font: Int = 0,
+    val followScale: Boolean = true, val textPercent: Int = 100,
+    val customColor: Int = 0x0066CC)
 
 // One-time reset to the BoxProxy bar defaults. The old three-tier glass
 // value could be OFF (the pre-12 full-screen lens was turned off), and
@@ -159,7 +173,8 @@ object Config {
 
 enum class Phase { OFF, STARTING, RUNNING, STOPPING }
 data class Exit(val ip: String = "", val country: String = "", val org: String = "",
-                val lat: Double? = null, val lon: Double? = null, val pending: Boolean = false)
+                val lat: Double? = null, val lon: Double? = null, val pending: Boolean = false,
+                val city: String = "")
 data class FlowPoint(val up: Long, val down: Long)
 data class Reading(val time: Long, val up: Long, val down: Long)
 data class Meter(val last: Reading? = null, val history: List<FlowPoint> = emptyList()) {
@@ -192,7 +207,8 @@ data class Dashboard(
             state, start, o.optString("profile"), o.optString("mode"),
             if (live) Exit(o.optString("ip"), o.optString("country"), o.optString("org"),
                 o.optDouble("latitude").takeIf { it in -90.0..90.0 },
-                o.optDouble("longitude").takeIf { it in -180.0..180.0 }, o.optBoolean("pending")) else Exit(),
+                o.optDouble("longitude").takeIf { it in -180.0..180.0 }, o.optBoolean("pending"),
+                o.optString("city")) else Exit(),
             o.optString("error"),
             if (!live) Meter() else (if (since == start) meter else Meter()).sample(point),
             o.optInt("connections"), o.optString("net"), o.optInt("cache", -1),

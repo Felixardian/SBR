@@ -34,17 +34,31 @@ class Storage(private val app: Context) {
                 top = TopBarStyle.entries.getOrNull(prefs.getInt("topbar",0)) ?: TopBarStyle.GLASS,
                 bottom = BottomBarStyle.entries.getOrNull(prefs.getInt("bottombar",0)) ?: BottomBarStyle.LIQUID
             )
+            // Theme-page choices persisted under their own keys before
+            // they had Appearance fields; keep the same keys/defaults
+            // so stored values carry over unchanged.
             return Appearance(Tone.entries.getOrNull(prefs.getInt("tone",0)) ?: Tone.AUTO,
                 blur, top, bottom,
                 prefs.getInt("accent",0),
-                prefs.getBoolean("black", false), prefs.getBoolean("filled", true))
+                prefs.getBoolean("black", false), prefs.getBoolean("filled", true),
+                ColorStyle.entries.getOrNull(prefs.getInt("colorStyle",0)) ?: ColorStyle.VIVID,
+                prefs.getBoolean("barFloating", true),
+                TabAnimation.entries.getOrNull(prefs.getInt("tabAnimation",0)) ?: TabAnimation.SLIDE,
+                prefs.getInt("font",0).coerceIn(0,3),
+                prefs.getBoolean("followScale", true),
+                prefs.getInt("textPercent",100).coerceIn(80,130),
+                prefs.getInt("customColor",0x0066CC) and 0xFFFFFF)
         }
         set(value) {
             prefs.edit().putInt("tone",value.tone.ordinal).putBoolean("blur",value.blur)
                 .putInt("topbar",value.topBar.ordinal).putInt("bottombar",value.bottomBar.ordinal)
                 .putBoolean("bars14", true)
                 .remove("glass")
-                .putInt("accent",value.accent).putBoolean("black",value.black).putBoolean("filled",value.filled).apply()
+                .putInt("accent",value.accent).putBoolean("black",value.black).putBoolean("filled",value.filled)
+                .putInt("colorStyle",value.colorStyle.ordinal).putBoolean("barFloating",value.barFloating)
+                .putInt("tabAnimation",value.tabAnimation.ordinal).putInt("font",value.font)
+                .putBoolean("followScale",value.followScale).putInt("textPercent",value.textPercent)
+                .putInt("customColor",value.customColor).apply()
         }
     private val folder get() = File(app.noBackupFilesDir, "profiles").apply { mkdirs() }
     private fun file(id: String): File {

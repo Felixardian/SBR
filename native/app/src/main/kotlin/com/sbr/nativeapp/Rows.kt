@@ -154,12 +154,14 @@ internal fun delayTier(ms: Int): Int = when {
 }
 
 @Composable internal fun DelayChip(ms: Int) {
-    val dark = palette.dark
-    val color = when (delayTier(ms)) {
-        0 -> if (dark) Color(0xff5fd68a) else Tint.green
-        1 -> if (dark) Color(0xffffb35c) else Tint.orange
-        else -> if (dark) Color(0xffff7a72) else Color(0xffc62828)
-    }
+    val p = palette
+    // Base tiers resolved through the colour style (monochrome greys,
+    // soft desaturates); semantic() also lightens for dark.
+    val color = p.semantic(when (delayTier(ms)) {
+        0 -> Tint.green
+        1 -> Tint.orange
+        else -> Color(0xffc62828)
+    })
     Box(Modifier.clip(CircleShape).background(color.copy(.15f))
         .padding(horizontal = 8.dp, vertical = 3.dp), Alignment.Center) {
         Label("${ms}ms", 12, color, FontWeight.Medium)
@@ -247,7 +249,8 @@ internal fun delayTier(ms: Int): Int = when {
         horizontalArrangement = Arrangement.spacedBy(16.dp)) {
         Mark(Glyph.SEARCH, 24, p.dim)
         BasicTextField(value, change, Modifier.weight(1f).semantics { contentDescription = hint },
-            textStyle = TextStyle(color = p.ink, fontSize = 16.sp), cursorBrush = SolidColor(p.primary),
+            textStyle = TextStyle(color = p.ink, fontSize = 16.sp, fontFamily = LocalFontFamily.current),
+            cursorBrush = SolidColor(p.primary),
             singleLine = true, decorationBox = { field ->
                 Box {
                     if (value.isEmpty()) Label(hint, 16, p.dim)
