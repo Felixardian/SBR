@@ -18,6 +18,7 @@ import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.dp
@@ -254,7 +255,7 @@ class MainActivity : ComponentActivity() {
                 // shadow, cancelling springs it back, completing
                 // springs it off. A page guard (unsaved changes)
                 // claims the gesture and springs the page back.
-                PredictiveBackHandler(enabled = route.size > 1) { events ->
+                PredictiveBackHandler(enabled = route.size > 1 && transition == null) { events ->
                     var cancelled = false
                     try {
                         events.collect { back.snapTo(it.progress) }
@@ -286,7 +287,7 @@ class MainActivity : ComponentActivity() {
                 // Home root: the same swipe leaves to the launcher
                 // with the task (and the VPN in :core) still running,
                 // instead of finishing the activity.
-                PredictiveBackHandler(enabled = route.size == 1) { events ->
+                PredictiveBackHandler(enabled = route.size == 1 && transition == null) { events ->
                     var cancelled = false
                     try {
                         events.collect { back.snapTo(it.progress) }
@@ -312,7 +313,7 @@ class MainActivity : ComponentActivity() {
                         if (transition?.id == nav.id) transition = null
                     }
                 }
-                Box(Modifier.fillMaxSize().sceneBackground()) {
+                Box(Modifier.fillMaxSize().clipToBounds().sceneBackground()) {
                     val background = Modifier.sceneBackground()
                     val top = page
                     when {
@@ -368,14 +369,12 @@ class MainActivity : ComponentActivity() {
                                         translationX = -size.width * 0.30f * t
                                     NavKind.POP ->
                                         translationX = -size.width * 0.30f * (1f - t)
-                                    NavKind.TAB -> {
-                                        translationX = -direction * 36.dp.toPx() * t
-                                        alpha = 1f - t
-                                    }
+                                    NavKind.TAB ->
+                                        translationX = -direction * size.width * t
                                 }
                             }.then(background)) {
                                 Screen(this@MainActivity, under, homeScroll,
-                                    showDock = nav.kind == NavKind.POP)
+                                    showDock = nav.kind != NavKind.TAB)
                             }
                             if (nav.kind != NavKind.TAB) {
                                 Box(Modifier.fillMaxSize().background(Color.Black.copy(
@@ -391,15 +390,15 @@ class MainActivity : ComponentActivity() {
                                         translationX = size.width * t
                                         shadowElevation = 28.dp.toPx() * (1f - t)
                                     }
-                                    NavKind.TAB -> {
-                                        translationX = direction * 36.dp.toPx() * (1f - t)
-                                        alpha = t
-                                        scaleX = 0.992f + 0.008f * t
-                                        scaleY = 0.992f + 0.008f * t
-                                    }
+                                    NavKind.TAB ->
+                                        translationX = direction * size.width * (1f - t)
                                 }
                             }.then(background)) {
-                                Screen(this@MainActivity, over, homeScroll)
+                                Screen(this@MainActivity, over, homeScroll,
+                                    showDock = nav.kind != NavKind.TAB)
+                            }
+                            if (nav.kind == NavKind.TAB) {
+                                nav.to.dock?.let { DockOverlay(this@MainActivity, it) }
                             }
                         }
                         else -> Box(Modifier.fillMaxSize().then(background)) {

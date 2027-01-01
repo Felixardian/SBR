@@ -112,52 +112,38 @@ internal fun networkTypeLabel(iface: String, running: Boolean): String = when {
                     val capture = if (backdrop != null && palette.blur &&
                         palette.bottomBar != BottomBarStyle.SOLID)
                         Modifier.capturePage(backdrop) else Modifier
-                    // Tab transition per theme setting: slide in from
-                    // the direction of travel, or fade. Detail pages
-                    // (no dock tab) keep the last tab so returning to
-                    // it does not replay the transition.
-                    val tabOrder = listOf(Page.HOME, Page.PROXY, Page.TOOLS, Page.SETTINGS)
-                    var shownTab by remember { mutableStateOf(page.dock) }
-                    var direction by remember { mutableIntStateOf(1) }
-                    val progress = remember { Animatable(1f) }
-                    LaunchedEffect(page.dock) {
-                        val next = page.dock ?: return@LaunchedEffect
-                        val previous = shownTab
-                        shownTab = next
-                        if (previous != null && previous != next) {
-                            direction = if (tabOrder.indexOf(next) >
-                                tabOrder.indexOf(previous)) 1 else -1
-                            progress.snapTo(0f)
-                            progress.animateTo(1f, tween(240, easing = FastOutSlowInEasing))
-                        }
-                    }
-                    val slide = a.appearance.tabAnimation == TabAnimation.SLIDE
+                    // No page transition here: MainActivity is the single
+                    // transition driver. A second slide/fade inside Screen
+                    // double-drove tab switches and ghosted both pages.
                     Box(Modifier.fillMaxSize().then(capture)) {
-                        Box(Modifier.fillMaxSize().graphicsLayer {
-                            val p = progress.value
-                            if (slide) translationX = direction * (1f - p) * size.width * .12f
-                            else alpha = p
-                        }) {
-                            saved.SaveableStateProvider(page.name) {
-                                if (page == Page.HOME) Home(a, scroll) else Details(a, page)
-                            }
+                        saved.SaveableStateProvider(page.name) {
+                            if (page == Page.HOME) Home(a, scroll) else Details(a, page)
                         }
                     }
                     val tab = page.dock
-                    if (tab != null && showDock) {
-                        if (a.appearance.barFloating) {
-                            Box(Modifier.align(Alignment.BottomCenter).padding(vertical = 8.dp)
-                                .widthIn(max = 344.dp).fillMaxWidth(.88f)) {
-                                SurfacePanel(radius = 32.dp, bar = BarKind.BOTTOM) { Dock(tab, a::open) }
-                            }
-                        } else {
-                            // Fixed bar: full width, square corners,
-                            // flush with the bottom edge.
-                            Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth()) {
-                                SurfacePanel(radius = 0.dp, bar = BarKind.BOTTOM) { Dock(tab, a::open) }
-                            }
-                        }
-                    }
+                    if (tab != null && showDock) DockOverlay(a, tab, applyInsets = false)
+                }
+            }
+        }
+    }
+}
+
+// The bottom bar as its own layer: during a tab transition neither
+// page carries a dock; MainActivity overlays this once, static, so
+// the bar never slides, fades, or doubles with the pages.
+@Composable fun DockOverlay(a: MainActivity, tab: Page, applyInsets: Boolean = true) {
+    Box(Modifier.fillMaxSize().then(if (applyInsets)
+        Modifier.windowInsetsPadding(WindowInsets.safeDrawing).imePadding() else Modifier),
+        Alignment.TopCenter) {
+        Box(Modifier.widthIn(max=620.dp).fillMaxSize()) {
+            if (a.appearance.barFloating) {
+                Box(Modifier.align(Alignment.BottomCenter).padding(vertical = 8.dp)
+                    .widthIn(max = 344.dp).fillMaxWidth(.88f)) {
+                    SurfacePanel(radius = 32.dp, bar = BarKind.BOTTOM) { Dock(tab, a::open) }
+                }
+            } else {
+                Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth()) {
+                    SurfacePanel(radius = 0.dp, bar = BarKind.BOTTOM) { Dock(tab, a::open) }
                 }
             }
         }

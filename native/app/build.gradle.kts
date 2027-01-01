@@ -25,8 +25,8 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         minSdk = 26
         targetSdk = 37
-        versionName = "native.16"
-        versionCode = 16
+        versionName = "native.17"
+        versionCode = 17
         ndk { abiFilters += "arm64-v8a" }
     }
     signingConfigs {
