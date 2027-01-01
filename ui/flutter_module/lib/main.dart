@@ -64,7 +64,7 @@ class _SbrHomePageState extends State<SbrHomePage>
   bool _loading = true;
   int _selectedTab = 0;
   bool _providerTab = false;
-  bool _foreground = true;
+  bool _foreground = false;
   bool _gpuTrimmed = false;
   final _homeSeconds = ValueNotifier<int>(0);
   final _todayBytes = ValueNotifier<int?>(null);
@@ -367,6 +367,9 @@ class _SbrHomePageState extends State<SbrHomePage>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    // A cached engine can mount this page after the pause notification.
+    final lifecycle = WidgetsBinding.instance.lifecycleState;
+    _foreground = lifecycle == null || lifecycle == AppLifecycleState.resumed;
     unawaited(_connect());
     unawaited(_readLayout());
     unawaited(_loadTraffic(_trafficPeriod));

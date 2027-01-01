@@ -114,6 +114,7 @@ class CommandClient internal constructor(
     private var previousStatus: StatusMessage? = null
     private var previousConnections: Map<String, Connection> = emptyMap()
     private var connectionsResetPending = true
+    private var localPoll = ConnectionPoll()
     private var lastGroupsJson: String? = null
     private var lastOutboundsJson: String? = null
 
@@ -255,6 +256,7 @@ class CommandClient internal constructor(
             try {
                 previousStatus = null
                 previousConnections = emptyMap()
+                localPoll = ConnectionPoll()
                 connectionsResetPending = true
                 lastGroupsJson = null
                 lastOutboundsJson = null
@@ -530,7 +532,9 @@ class CommandClient internal constructor(
 
     private fun pollConnections(server: CommandServer, active: Session) {
         runCatching {
-            emitConnectionEvents(active, Snapshots.connectionsFromJson(server.connectionSnapshot()))
+            server.pollLocalConnections(localPoll) { snapshot ->
+                emitConnectionEvents(active, Snapshots.connectionsFromJson(snapshot))
+            }
         }.onFailure { if (it !is SnapshotBusy) Log.w(TAG, "connections poll failed", it) }
     }
 

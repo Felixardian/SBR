@@ -79,6 +79,20 @@ class CommandServer(
         return snapshot
     }
 
+    // The always-on traffic recorder needs the same cadence as before,
+    // but an unchanged table does not need a JNI round trip per row.
+    internal fun pollLocalConnections(poll: ConnectionPoll, deliver: (JSONArray) -> Unit) {
+        val window = connectionWindow ?: throw SnapshotBusy()
+        poll.read(
+            window,
+            status = { JSONObject(SingBoxNative.nativeStatus(requireRunningHandle())) },
+            deliver = { raw ->
+                if (window !== connectionWindow || !running) throw SnapshotBusy()
+                deliver(JSONArray(raw))
+            },
+        )
+    }
+
     internal fun closeConnections(id: String? = null) {
         val current = requireRunningHandle()
         val window = connectionWindow
@@ -1059,11 +1073,11 @@ internal class ConnectionWindow(
     private val revision = AtomicLong()
 
     @Synchronized
-    fun read(): String {
+    fun read(fresh: Boolean = false): String {
         val now = clock()
         val version = revision.get()
         last?.let {
-            if (sampledVersion == version && now - sampledAt in 0L until 100_000_000L) return it
+            if (!fresh && sampledVersion == version && now - sampledAt in 0L until 100_000_000L) return it
         }
         val raw = load()
         if (revision.get() != version) throw SnapshotBusy()
