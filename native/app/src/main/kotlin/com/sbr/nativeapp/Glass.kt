@@ -11,10 +11,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.*
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.Dp
 import top.yukonga.miuix.kmp.blur.Backdrop
@@ -52,7 +57,7 @@ val LocalBarBackdrop = staticCompositionLocalOf<Backdrop?> { null }
 
 @Composable fun SurfacePanel(
     modifier: Modifier = Modifier,
-    radius: Dp = 28.dp,
+    radius: Dp = 30.dp,
     action: (() -> Unit)? = null,
     strong: Boolean = false,
     bar: BarKind = BarKind.NONE,
@@ -65,7 +70,24 @@ val LocalBarBackdrop = staticCompositionLocalOf<Backdrop?> { null }
     // Glass belongs to the bars only: progressive glass on top, frost or
     // liquid glass on the floating bottom bar. Cards stay solid tinted
     // surfaces in every setting; blur off or a solid style is plain.
-    Box((if (fill) modifier.fillMaxWidth() else modifier).clip(shape).then(touch)) {
+    // Cards (never the bars) carry the shared frame: radius 30 by
+    // default, a tight contact shadow plus a soft lifted shadow in
+    // navy at low alpha, and a hairline edge over the fill so the
+    // boundary stays visible on the gradient in both themes.
+    val frame = if (bar != BarKind.NONE) Modifier else Modifier
+        .shadow(1.dp, shape, clip = false,
+            ambientColor = Color(0x10102840), spotColor = Color(0x10102840))
+        .shadow(10.dp, shape, clip = false,
+            ambientColor = Color(0x12102840), spotColor = Color(0x12102840))
+        .drawWithContent {
+            drawContent()
+            val inset = .25.dp.toPx()
+            drawRoundRect(p.ink.copy(.055f), Offset(inset, inset),
+                Size(size.width - 2 * inset, size.height - 2 * inset),
+                CornerRadius((radius.toPx() - inset).coerceAtLeast(0f)),
+                style = Stroke(.5.dp.toPx()))
+        }
+    Box((if (fill) modifier.fillMaxWidth() else modifier).then(frame).clip(shape).then(touch)) {
         val layer = Modifier.matchParentSize()
         val surface = if (strong) lerp(p.card,p.primary,.025f) else p.card
         val solid = bar == BarKind.NONE || !p.blur ||

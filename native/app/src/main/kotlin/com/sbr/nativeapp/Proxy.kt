@@ -3,11 +3,9 @@ package com.sbr.nativeapp
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.*
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -15,11 +13,16 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 
-// Only project display tags. Never keep a document, provider URL, server
-// address, or authentication options in the Compose state.
+// Only project display tags and protocol/provider kinds. Never keep a
+// document, provider URL, server address, or authentication options in
+// the Compose state. The native provider model carries no traffic,
+// total, or expiry fields, so the provider tab shows none of those
+// rather than inventing numbers.
 data class ProxyGroup(val tag: String, val kind: String, val default: String,
     val members: List<String>, val providers: List<String>, val all: Boolean)
-data class ProxyPreview(val groups: List<ProxyGroup>, val providers: List<String>)
+data class ProxyPreview(val groups: List<ProxyGroup>, val providers: List<String>,
+    val types: Map<String, String> = emptyMap(),
+    val providerTypes: Map<String, String> = emptyMap())
 
 fun proxyPreview(root: JSONObject): ProxyPreview {
     fun String.tag() = take(96).filterNot { it.isISOControl() || it.category == CharCategory.FORMAT }.trim()
@@ -34,23 +37,70 @@ fun proxyPreview(root: JSONObject): ProxyPreview {
         ProxyGroup(item.name("tag").ifBlank { "未命名策略组" }, kind, item.name("default"),
             item.tags("outbounds"), item.tags("providers"), item.optBoolean("use_all_providers"))
     }
-    return ProxyPreview(groups, root.optJSONArray("providers").objects().map {
-        it.name("tag").ifEmpty { "未命名代理集" }
-    })
+    // Protocol kind per member tag, for the node-row subtitle. Provider
+    // nodes only exist at runtime, so they simply have no entry here.
+    val types = mutableMapOf<String, String>()
+    for (key in listOf("outbounds", "endpoints")) {
+        for (item in root.optJSONArray(key).objects()) {
+            val tag = item.name("tag")
+            val kind = item.name("type")
+            if (tag.isNotEmpty() && kind.isNotEmpty() &&
+                kind !in setOf("selector", "urltest", "loadbalance")) types.putIfAbsent(tag, kind)
+        }
+    }
+    val providerTypes = mutableMapOf<String, String>()
+    val providers = root.optJSONArray("providers").objects().map { item ->
+        val tag = item.name("tag").ifEmpty { "未命名代理集" }
+        val kind = item.name("type")
+        if (kind.isNotEmpty()) providerTypes.putIfAbsent(tag, kind)
+        tag
+    }
+    return ProxyPreview(groups, providers, types, providerTypes)
+}
+
+// Expansion is keyed by tag, never by position: reordering or editing
+// the config must not move an open card onto a different group.
+internal fun toggled(tags: List<String>, tag: String): List<String> =
+    if (tag in tags) tags - tag else tags + tag
+
+// Stopped service: point a config group's default at one of its members.
+// Returns false when no such group exists, so the caller can refuse to
+// save instead of writing an unchanged document back.
+internal fun setGroupDefault(root: JSONObject, groupTag: String, member: String): Boolean {
+    for (item in root.optJSONArray("outbounds").objects()) {
+        if (item.optString("tag") == groupTag &&
+            item.optString("type") in setOf("selector", "urltest", "loadbalance")) {
+            item.put("default", member)
+            return true
+        }
+    }
+    return false
+}
+
+// Runtime members belonging to one provider, deduplicated across the
+// groups that include them. Each entry keeps its group so the row can
+// switch that group's selection.
+internal fun providerNodes(tag: String, live: Collection<DelayGroup>): List<Pair<DelayGroup, String>> {
+    val seen = mutableSetOf<String>()
+    return buildList {
+        for (group in live) for (member in group.members) {
+            if (member.startsWith("$tag/") && seen.add(member)) add(group to member)
+        }
+    }
 }
 
 @Composable internal fun ProxyPage(a: MainActivity) {
     val profile = a.profile
     var data by remember(profile) { mutableStateOf<ProxyPreview?>(null) }
     var failed by remember(profile) { mutableStateOf(false) }
-    LaunchedEffect(profile) {
-        if (profile != null) try { data = a.preview(profile.id) }
+    var revision by remember { mutableIntStateOf(0) }
+    LaunchedEffect(profile, revision) {
+        if (profile != null) try { data = a.preview(profile.id); failed = false }
         catch (e: CancellationException) { throw e }
         catch (_: Exception) { failed = true }
     }
     var live by remember(a.state.since) { mutableStateOf(emptyMap<String, DelayGroup>()) }
     var sort by rememberSaveable { mutableStateOf(false) }
-    var revision by remember { mutableIntStateOf(0) }
     LaunchedEffect(a.state.since, a.ready, revision) {
         if (a.running && a.ready) while (true) {
             live = a.rows("group").map(DelayGroup::read).associateBy { it.name }
@@ -59,42 +109,64 @@ fun proxyPreview(root: JSONObject): ProxyPreview {
     }
     val list = rememberLazyListState()
     val scope = rememberCoroutineScope()
-    var expanded by rememberSaveable(profile?.id) { mutableStateOf(intArrayOf()) }
+    var expanded by rememberSaveable(profile?.id) { mutableStateOf(arrayListOf<String>()) }
+    var openProviders by rememberSaveable(profile?.id) { mutableStateOf(arrayListOf<String>()) }
     var providers by rememberSaveable { mutableStateOf(false) }
+    var savingDefault by remember { mutableStateOf<String?>(null) }
+    var refreshing by remember { mutableStateOf(emptySet<String>()) }
     val groups = data?.groups.orEmpty()
-    val all = groups.isNotEmpty() && expanded.size == groups.size
+    val all = groups.isNotEmpty() && groups.all { it.tag in expanded }
+    // Client-side icons by tag (SharedPreferences only, never config).
+    val iconPrefs = remember { IconPrefs(a) }
+    var icons by remember { mutableStateOf(iconPrefs.all()) }
+    var editingIcon by remember { mutableStateOf<IconTarget?>(null) }
+    editingIcon?.let { target ->
+        IconEditor(target, icons[iconPrefKey(target.kind, target.tag)],
+            save = { url ->
+                val ok = if (url == null) { iconPrefs.remove(target.kind, target.tag); true }
+                    else iconPrefs.put(target.kind, target.tag, url)
+                        .also { if (it) IconLoader.forget(url) }
+                if (ok) icons = iconPrefs.all()
+                ok
+            },
+            close = { editingIcon = null })
+        return
+    }
     Column {
-        TitleBar("代理") {
+        TitleBar("代理", size = 34, weight = FontWeight.Bold) {
             Pill(Glyph.ACTIVITY, "节点测速") { a.open(Page.LATENCY) }
             Pill(Glyph.TARGET, "定位选中节点") {
-                if (groups.isNotEmpty()) {
-                    val index = expanded.firstOrNull() ?: 0
-                    if (expanded.isEmpty()) expanded = intArrayOf(index)
-                    scope.launch { list.animateScrollToItem(index) }
-                } else a.message("暂无策略组")
+                val index = groups.indexOfFirst { it.tag in expanded }
+                when {
+                    groups.isEmpty() -> a.message("暂无策略组")
+                    providers -> providers = false
+                    else -> {
+                        val target = if (index >= 0) index else 0
+                        if (index < 0) expanded = ArrayList(expanded + groups[target].tag)
+                        scope.launch { list.animateScrollToItem(target) }
+                    }
+                }
             }
             Pill(Glyph.CLOUD, "远程资源") { a.open(Page.RESOURCES) }
             Pill(if (all) Glyph.DOWN else Glyph.EXPAND, if (all) "全部折叠" else "全部展开") {
-                expanded = if (all) intArrayOf() else groups.indices.toList().toIntArray()
+                expanded = if (all) arrayListOf() else ArrayList(groups.map { it.tag })
             }
         }
         Box(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
             Segments(listOf("代理", "提供商"), if (providers) 1 else 0) { providers = it == 1 }
         }
         if (providers) {
-            ScrollBody(top = 0) {
-                Group {
-                    FormRow("添加代理集", icon = Glyph.PLUS) {
-                        if (profile == null) a.open(Page.PROFILES) else a.edit(EntryRef(Page.PROVIDERS))
-                    }
-                    data?.providers.orEmpty().forEach { name ->
-                        Rule()
-                        FormRow(name, icon = Glyph.CLOUD) { a.open(Page.PROVIDERS) }
-                    }
-                }
-                if (profile == null) Hint("请先创建并选择一个配置。")
-                else if (data?.providers.isNullOrEmpty()) Hint("当前配置没有 Provider。")
-            }
+            ProviderTab(a, data, profile == null, live, openProviders, icons,
+                editIcon = { editingIcon = it },
+                toggle = { openProviders = ArrayList(toggled(openProviders, it)) },
+                refreshing = refreshing,
+                refresh = { name ->
+                    refreshing = refreshing + name
+                    a.command("refresh", name,
+                        failed = { refreshing = refreshing - name },
+                        done = { refreshing = refreshing - name; revision++ })
+                },
+                select = { group, member -> a.command("select", group, member) { revision++ } })
             return@Column
         }
         LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(16.dp, 0.dp, 16.dp, 104.dp),
@@ -109,49 +181,179 @@ fun proxyPreview(root: JSONObject): ProxyPreview {
                     }, icon = Glyph.LAYERS) { a.open(if (profile == null || failed) Page.PROFILES else Page.GROUPS) }
                 }
             }
-            itemsIndexed(groups) { index, group ->
-                val show = index in expanded
-                val results = live[group.tag]
+            itemsIndexed(groups, key = { index, group -> "$index:${group.tag}" }) { _, group ->
+                val show = group.tag in expanded
+                val results = if (a.running) live[group.tag] else null
                 val members = results?.ordered(sort) ?: group.members
                 val selected = if (a.running) results?.selected.orEmpty()
                     else group.default.ifBlank { group.members.firstOrNull().orEmpty() }
+                val testing = results?.status == "testing"
                 Group {
                     Row(Modifier.fillMaxWidth().heightIn(min = 70.dp).clickable {
-                        expanded = if (show) expanded.filterNot { it == index }.toIntArray() else expanded + index
+                        expanded = ArrayList(toggled(expanded, group.tag))
                     }.semantics { stateDescription = if (show) "已展开" else "已折叠" }
-                        .padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Badge(Glyph.LAYERS)
+                        .padding(start = 16.dp, top = 8.dp, end = 8.dp, bottom = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        TagIcon(group.tag, icons[iconPrefKey(IconKind.GROUP, group.tag)],
+                            Glyph.LAYERS) { editingIcon = IconTarget(IconKind.GROUP, group.tag) }
                         Spacer(Modifier.width(14.dp))
                         Column(Modifier.weight(1f)) {
-                            Label(group.tag, 17, weight = FontWeight.Medium)
-                            Label("${group.kind} · ${selected.ifBlank { "自动" }}", 14, palette.dim)
+                            Label(group.tag, 16)
+                            Label("${group.kind} · ${selected.ifBlank { "自动" }}", 13, palette.dim)
                         }
-                        Label(results?.delays?.get(selected)?.let { "$it ms" } ?: members.size.toString(), 12, palette.dim)
-                        Spacer(Modifier.width(12.dp))
+                        val delay = results?.delays?.get(selected)
+                        if (delay != null) DelayChip(delay)
+                        else Label("${members.size} 节点", 12, palette.dim)
+                        RowAction(if (testing) "测速中…" else "测速", enabled = a.running && !testing) {
+                            a.command("urltest", group.tag, a.state.since.toString()) { revision++ }
+                        }
+                        Pill(Glyph.MORE, "编辑策略组") { a.open(Page.GROUPS) }
                         Mark(if (show) Glyph.DOWN else Glyph.NEXT, 24, palette.dim)
                     }
                     if (show) {
                         Rule()
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            TextAction(if (results?.status == "testing") "测速中…" else "手动测速") {
-                                a.command("urltest", group.tag, a.state.since.toString()) { revision++ }
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                            TextAction("组图标") {
+                                editingIcon = IconTarget(IconKind.GROUP, group.tag)
                             }
                             TextAction(if (sort) "恢复配置顺序" else "按延迟排序") { sort = !sort }
                         }
                         if (results?.status == "failed") Hint("测速失败，请检查连接后重试。")
                         if (results != null && results.total > members.size) Hint("受系统传输限制，仅显示部分成员。")
+                        if (members.isEmpty() && group.providers.isEmpty() && !group.all)
+                            Hint("暂无成员，点 ⋯ 编辑添加。")
                         members.forEach { member ->
-                            Rule()
-                            FormRow(member, listOfNotNull(
-                                if (member == selected) (if (a.running) "已选" else "默认") else null,
-                                results?.label(member)
-                            ).joinToString(" · "), icon = if (member == selected) Glyph.CHECK else Glyph.GLOBE, arrow = false) {
-                                if (!a.running) a.message("连接后可切换节点")
-                                else if (group.kind == "selector") a.command("select", group.tag, member) { revision++ }
-                                else a.message("此组由内核自动选择")
+                            val isSelected = member == selected
+                            val kind = data?.types?.get(member).orEmpty()
+                            val subtitle = listOf(kind,
+                                if (isSelected) (if (a.running) "已选" else "默认") else ""
+                            ).filter(String::isNotEmpty).joinToString(" · ")
+                            NodeRow(member, subtitle, isSelected,
+                                iconUrl = icons[iconPrefKey(IconKind.NODE, member)],
+                                editIcon = { editingIcon = IconTarget(IconKind.NODE, member) },
+                                click = {
+                                when {
+                                    a.running && group.kind == "selector" ->
+                                        if (!isSelected) a.command("select", group.tag, member) { revision++ }
+                                    a.running -> a.message("此组由内核自动选择")
+                                    profile == null -> a.message("请先选择配置")
+                                    isSelected || savingDefault != null -> Unit
+                                    else -> {
+                                        savingDefault = "${group.tag}::$member"
+                                        a.saveProfile(profile, done = { ok ->
+                                            savingDefault = null
+                                            if (ok) revision++
+                                        }) { raw ->
+                                            val root = strictObject(raw)
+                                            check(setGroupDefault(root, group.tag, member)) {
+                                                "策略组不存在"
+                                            }
+                                            root.toString(2)
+                                        }
+                                    }
+                                }
+                            }) {
+                                val ms = results?.delays?.get(member)
+                                when {
+                                    ms != null -> DelayChip(ms)
+                                    a.running -> Label(results?.label(member) ?: "未测速", 12, palette.dim)
+                                    savingDefault == "${group.tag}::$member" ->
+                                        Label("保存中…", 12, palette.dim)
+                                    !isSelected -> Label("设为默认", 12, palette.dim)
+                                }
                             }
                         }
+                        if (!a.running) {
+                            group.providers.forEach { ref ->
+                                FormRow(ref, "代理集 · 启动后显示节点", Glyph.CLOUD, arrow = false)
+                            }
+                            if (group.all)
+                                FormRow("全部代理集", "启动后显示节点", Glyph.CLOUD, arrow = false)
+                        }
+                        Gap(8)
                     }
+                }
+            }
+        }
+    }
+}
+
+@Composable private fun ProviderTab(
+    a: MainActivity, data: ProxyPreview?, noProfile: Boolean,
+    live: Map<String, DelayGroup>, open: List<String>, icons: Map<String, String>,
+    editIcon: (IconTarget) -> Unit, toggle: (String) -> Unit,
+    refreshing: Set<String>, refresh: (String) -> Unit,
+    select: (String, String) -> Unit
+) {
+    val names = data?.providers.orEmpty()
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp, 0.dp, 16.dp, 104.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        item {
+            Group {
+                FormRow("＋ 添加代理集", icon = Glyph.PLUS, blue = true, arrow = false) {
+                    if (noProfile) a.open(Page.PROFILES) else a.edit(EntryRef(Page.PROVIDERS))
+                }
+            }
+        }
+        if (noProfile) item { Hint("请先创建并选择一个配置。") }
+        else if (data == null) item { Hint("正在读取代理集…") }
+        else if (names.isEmpty()) item { Hint("当前配置没有 Provider。") }
+        itemsIndexed(names, key = { index, name -> "$index:$name" }) { _, name ->
+            val show = name in open
+            val nodes = if (a.running) providerNodes(name, live.values) else emptyList()
+            val kind = data?.providerTypes?.get(name).orEmpty()
+            val subtitle = listOf(kind,
+                if (a.running) "${nodes.size} 节点" else "启动后显示节点"
+            ).filter(String::isNotEmpty).joinToString(" · ")
+            Group {
+                Row(Modifier.fillMaxWidth().heightIn(min = 70.dp).clickable { toggle(name) }
+                    .semantics { stateDescription = if (show) "已展开" else "已折叠" }
+                    .padding(start = 16.dp, top = 8.dp, end = 8.dp, bottom = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    TagIcon(name, icons[iconPrefKey(IconKind.PROVIDER, name)],
+                        Glyph.CLOUD) { editIcon(IconTarget(IconKind.PROVIDER, name)) }
+                    Spacer(Modifier.width(14.dp))
+                    Column(Modifier.weight(1f)) {
+                        Label(name, 16)
+                        Label(subtitle, 12, palette.dim)
+                    }
+                    RowAction(if (name in refreshing) "刷新中…" else "刷新",
+                        enabled = a.running && name !in refreshing) { refresh(name) }
+                    Pill(Glyph.MORE, "编辑代理集") { a.open(Page.PROVIDERS) }
+                    Mark(if (show) Glyph.DOWN else Glyph.NEXT, 24, palette.dim)
+                }
+                if (show) {
+                    Rule()
+                    if (nodes.isEmpty()) {
+                        Hint(if (a.running) "节点在代理组内显示。" else "启动后显示节点。")
+                        Gap(8)
+                    }
+                    nodes.forEach { (group, member) ->
+                        val isSelected = member == group.selected
+                        val selectable = data?.groups?.firstOrNull { it.tag == group.name }
+                            ?.kind == "selector"
+                        NodeRow(member.removePrefix("$name/"),
+                            listOf(group.name, data?.types?.get(member).orEmpty())
+                                .filter(String::isNotEmpty).joinToString(" · "),
+                            isSelected,
+                            iconUrl = icons[iconPrefKey(IconKind.NODE, member)],
+                            editIcon = {
+                                editIcon(IconTarget(IconKind.NODE, member,
+                                    member.removePrefix("$name/")))
+                            },
+                            click = {
+                                when {
+                                    selectable && !isSelected -> select(group.name, member)
+                                    selectable -> Unit
+                                    else -> a.message("此组由内核自动选择")
+                                }
+                            }) {
+                            val ms = group.delays[member]
+                            if (ms != null) DelayChip(ms)
+                            else Label(group.label(member), 12, palette.dim)
+                        }
+                    }
+                    if (nodes.isNotEmpty()) Gap(8)
                 }
             }
         }
@@ -208,7 +410,9 @@ fun proxyPreview(root: JSONObject): ProxyPreview {
                         Label(name, 16, modifier = Modifier.weight(1f))
                         if (name == group.selected) Mark(Glyph.CHECK, 18, palette.mint)
                         Spacer(Modifier.width(12.dp))
-                        Label(group.label(name), 15, if (name in group.delays) palette.primary else palette.dim)
+                        val ms = group.delays[name]
+                        if (ms != null) DelayChip(ms)
+                        else Label(group.label(name), 15, palette.dim)
                     }
                     Rule(16)
                 }

@@ -119,6 +119,7 @@ internal fun onAccent(p: Palette) = if (p.primary.luminance() > .18f) Color(0xff
     }
 }
 @Composable internal fun TitleBar(title: String, back: (() -> Unit)? = null,
+    size: Int = 24, weight: FontWeight = FontWeight.SemiBold,
     actions: @Composable RowScope.() -> Unit = {}) {
     Row(Modifier.fillMaxWidth().heightIn(min = 60.dp).padding(start = 16.dp, end = 16.dp, top = 12.dp),
         verticalAlignment = Alignment.CenterVertically) {
@@ -128,8 +129,76 @@ internal fun onAccent(p: Palette) = if (p.primary.luminance() > .18f) Color(0xff
             }
             Spacer(Modifier.width(12.dp))
         }
-        Label(title, 24, weight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+        Label(title, size, weight = weight, modifier = Modifier.weight(1f))
         actions()
+    }
+}
+
+// Compact text button for card headers (测速 / 刷新 / ⋯ neighbours).
+// Disabled keeps its slot so the header does not jump when state flips.
+@Composable internal fun RowAction(text: String, enabled: Boolean = true, click: () -> Unit) {
+    Box(Modifier.heightIn(min = 44.dp).clip(CircleShape)
+        .then(if (enabled) Modifier.clickable(role = Role.Button, onClick = click)
+              else Modifier.semantics { disabled() })
+        .padding(horizontal = 10.dp), Alignment.Center) {
+        Label(text, 15, if (enabled) palette.primary else palette.dim, FontWeight.Medium)
+    }
+}
+
+// Delay tiers shared by the proxy and latency pages:
+// <200ms green, <500ms orange, otherwise red.
+internal fun delayTier(ms: Int): Int = when {
+    ms < 200 -> 0
+    ms < 500 -> 1
+    else -> 2
+}
+
+@Composable internal fun DelayChip(ms: Int) {
+    val dark = palette.dark
+    val color = when (delayTier(ms)) {
+        0 -> if (dark) Color(0xff5fd68a) else Tint.green
+        1 -> if (dark) Color(0xffffb35c) else Tint.orange
+        else -> if (dark) Color(0xffff7a72) else Color(0xffc62828)
+    }
+    Box(Modifier.clip(CircleShape).background(color.copy(.15f))
+        .padding(horizontal = 8.dp, vertical = 3.dp), Alignment.Center) {
+        Label("${ms}ms", 12, color, FontWeight.Medium)
+    }
+}
+
+// Inset node block inside a group card. The selected block takes the
+// theme tint plus a ring and a check badge on the icon slot; the icon
+// slot (client-side icon, else first letter) keeps titles aligned and
+// tapping it opens the icon editor without selecting the node.
+@Composable internal fun NodeRow(
+    title: String, subtitle: String, selected: Boolean,
+    iconUrl: String? = null, editIcon: (() -> Unit)? = null,
+    click: (() -> Unit)? = null, trailing: @Composable () -> Unit = {}
+) {
+    val p = palette
+    Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)
+        .clip(RoundedCornerShape(12.dp))
+        .background(if (selected) p.primary.copy(.16f) else p.dim.copy(.08f))
+        .then(if (selected) Modifier.border(1.dp, p.primary.copy(.55f), RoundedCornerShape(12.dp))
+              else Modifier)
+        .press(click)
+        .semantics { stateDescription = if (selected) "已选中" else "未选中" }
+        .padding(horizontal = 12.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        Box {
+            TagIcon(title, iconUrl, size = 30, edit = editIcon)
+            if (selected) Box(
+                Modifier.align(Alignment.BottomEnd).offset(x = 3.dp, y = 3.dp)
+                    .size(15.dp).clip(CircleShape).background(p.primary),
+                Alignment.Center) { Mark(Glyph.CHECK, 10, Color.White) }
+        }
+        Spacer(Modifier.width(10.dp))
+        Column(Modifier.weight(1f)) {
+            Label(title, 15, weight = if (selected) FontWeight.SemiBold else FontWeight.Normal)
+            if (subtitle.isNotEmpty()) Label(subtitle, 12, p.dim)
+        }
+        Spacer(Modifier.width(8.dp))
+        trailing()
     }
 }
 @Composable internal fun Header(a: MainActivity, title: String, actions: @Composable RowScope.() -> Unit = {}) {

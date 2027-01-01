@@ -1,16 +1,22 @@
 package com.sbr.nativeapp
 
 import android.content.*
-import android.provider.Settings
 import androidx.compose.foundation.*
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.*
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.*
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.text.BasicText
 import androidx.compose.ui.unit.dp
 
 private val seedNames = listOf("蓝薄荷", "iOS 蓝", "紫", "绿", "橙", "红", "青")
@@ -35,7 +41,7 @@ private typealias Link = Pair<Page, Glyph>
                 Page.DIAGNOSTICS to Glyph.ACTIVITY, Page.REMOTE to Glyph.MONITOR, Page.BACKUP to Glyph.CLOUD)
             Section("通用")
             Group {
-                FormRow("主题", seedNames.getOrElse(a.appearance.accent) { seedNames.first() }, Glyph.PAINT) { a.open(Page.CUSTOM) }
+                FormRow("主题", if (a.appearance.accent == seedNames.size) "自定义" else seedNames.getOrElse(a.appearance.accent) { seedNames.first() }, Glyph.PAINT) { a.open(Page.CUSTOM) }
                 Rule()
                 FormRow("设置", icon = Glyph.GEAR) { a.open(Page.SETTINGS) }
                 Rule()
@@ -57,7 +63,7 @@ private typealias Link = Pair<Page, Glyph>
             IndexGroup(a, "网络", Page.NETWORK_SETTINGS to Glyph.GLOBE)
             IndexGroup(a, "资源", Page.PROFILES to Glyph.DOC, Page.UPDATES to Glyph.REFRESH, Page.BACKUP to Glyph.CLOUD)
             IndexGroup(a, "外部", Page.NOTIFICATIONS to Glyph.BELL, Page.ACCESS to Glyph.MONITOR)
-            IndexGroup(a, "外观", Page.CUSTOM to Glyph.PAINT, Page.THEME to Glyph.PAINT, Page.LANGUAGE to Glyph.GLOBE)
+            IndexGroup(a, "外观", Page.CUSTOM to Glyph.PAINT, Page.LANGUAGE to Glyph.GLOBE)
             IndexGroup(a, "更多", Page.MORE to Glyph.GEAR, Page.LAYOUT to Glyph.APPS, Page.ABOUT to Glyph.INFO)
         }
     }
@@ -149,9 +155,116 @@ private typealias Link = Pair<Page, Glyph>
     }
 }
 
+// Theme choices that have no field on Appearance yet (colour style, bar
+// placement, tab animation, font, text scale, custom colour) persist in
+// the same "dashboard" preferences Storage.look uses, under their own
+// keys, so they survive restarts and the appearance reset can clear them.
+internal object ThemePrefs {
+    val keys = listOf("colorStyle", "barFloating", "tabAnimation", "font",
+        "followScale", "textPercent", "customColor")
+    fun prefs(a: MainActivity) = a.getSharedPreferences("dashboard", Context.MODE_PRIVATE)
+    fun clear(a: MainActivity) {
+        prefs(a).edit().apply { keys.forEach { remove(it) } }.apply()
+    }
+}
+
+private val colorStyles = listOf("鲜明", "染色", "柔和", "单色")
+private val barPlacements = listOf("悬浮", "固定")
+private val tabAnimations = listOf("滑动", "淡入")
+private val fontNames = listOf("系统默认", "无衬线", "衬线", "等宽")
+private val fontFamilies = listOf(FontFamily.Default, FontFamily.SansSerif, FontFamily.Serif, FontFamily.Monospace)
+
+@Composable private fun OptionRow(title: String, options: List<String>, active: Int, choose: (Int) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    FormRow(title, options.getOrElse(active) { options.first() }, arrow = true) { open = true }
+    if (open) ChoiceSheet(title, { open = false }) {
+        options.forEachIndexed { index, name ->
+            Row(Modifier.fillMaxWidth().heightIn(min = 54.dp)
+                .clickable { choose(index); open = false }
+                .semantics { selected = index == active }
+                .padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Label(name, 16, modifier = Modifier.weight(1f))
+                if (index == active) Mark(Glyph.CHECK)
+            }
+            if (index < options.lastIndex) Rule(8)
+        }
+    }
+}
+
+/** 0..1 slider with tap + drag; foundation only, no material dependency. */
+@Composable private fun ValueSlider(value: Float, label: String, change: (Float) -> Unit) {
+    val p = palette
+    BoxWithConstraints(Modifier.fillMaxWidth().height(36.dp)
+        .semantics { contentDescription = label }
+        .pointerInput(Unit) {
+            detectTapGestures { offset -> change((offset.x / size.width).coerceIn(0f, 1f)) }
+        }
+        .pointerInput(Unit) {
+            detectDragGestures { event, _ ->
+                event.consume()
+                change((event.position.x / size.width).coerceIn(0f, 1f))
+            }
+        }, contentAlignment = Alignment.CenterStart) {
+        val fraction = value.coerceIn(0f, 1f)
+        Box(Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp))
+            .background(p.dim.copy(.2f)))
+        Box(Modifier.fillMaxWidth(fraction).height(6.dp).clip(RoundedCornerShape(3.dp))
+            .background(p.primary))
+        Box(Modifier.offset(x = (maxWidth - 26.dp) * fraction).size(26.dp)
+            .clip(CircleShape).background(Color.White)
+            .border(1.dp, p.dim.copy(.35f), CircleShape))
+    }
+}
+
+@Composable private fun CustomColorSheet(a: MainActivity, initial: Int, close: () -> Unit) {
+    var red by remember { mutableFloatStateOf(((initial shr 16) and 0xff) / 255f) }
+    var green by remember { mutableFloatStateOf(((initial shr 8) and 0xff) / 255f) }
+    var blue by remember { mutableFloatStateOf((initial and 0xff) / 255f) }
+    val rgb = ((red * 255).toInt() shl 16) or ((green * 255).toInt() shl 8) or (blue * 255).toInt()
+    ChoiceSheet("自定义颜色", close) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(52.dp).clip(CircleShape).background(Color(0xff000000 or rgb.toLong())))
+            Spacer(Modifier.width(16.dp))
+            Label("#%06X".format(rgb), 17, weight = FontWeight.SemiBold)
+        }
+        Gap(8)
+        listOf("红" to red, "绿" to green, "蓝" to blue).forEachIndexed { index, (name, value) ->
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Label(name, 15, modifier = Modifier.width(28.dp))
+                Box(Modifier.weight(1f)) {
+                    ValueSlider(value, name) {
+                        when (index) { 0 -> red = it; 1 -> green = it; else -> blue = it }
+                    }
+                }
+                Label("${(value * 255).toInt()}", 14, palette.dim, modifier = Modifier.width(40.dp), end = true)
+            }
+        }
+        Gap(12)
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Chip("取消") { close() }
+            Chip("使用此颜色", true) {
+                ThemePrefs.prefs(a).edit().putInt("customColor", rgb).apply()
+                a.change(a.appearance.copy(accent = seedNames.size))
+                close()
+            }
+        }
+        Gap(8)
+    }
+}
+
 @Composable internal fun ThemeEditor(a: MainActivity) {
     val look = a.appearance
     val p = palette
+    val prefs = remember { ThemePrefs.prefs(a) }
+    var colorStyle by remember { mutableIntStateOf(prefs.getInt("colorStyle", 0).coerceIn(colorStyles.indices)) }
+    var barFloating by remember { mutableIntStateOf(if (prefs.getBoolean("barFloating", true)) 0 else 1) }
+    var tabAnimation by remember { mutableIntStateOf(prefs.getInt("tabAnimation", 0).coerceIn(tabAnimations.indices)) }
+    var font by remember { mutableIntStateOf(prefs.getInt("font", 0).coerceIn(fontNames.indices)) }
+    var followScale by remember { mutableStateOf(prefs.getBoolean("followScale", true)) }
+    var textPercent by remember { mutableIntStateOf(prefs.getInt("textPercent", 100).coerceIn(80, 130)) }
+    var customColor by remember { mutableIntStateOf(prefs.getInt("customColor", 0x0066cc)) }
+    var editingColor by remember { mutableStateOf(false) }
+    val customActive = look.accent == seedNames.size
     Column {
         Header(a, "主题")
         ScrollBody(top = 15, bottom = 56) {
@@ -162,11 +275,11 @@ private typealias Link = Pair<Page, Glyph>
                     Label(if (look.tone == Tone.AUTO) "系统默认" else look.tone.label, 21, weight = FontWeight.Bold)
                     Gap(12)
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Chip("鲜明")
-                        Chip("悬浮")
+                        Chip(colorStyles[colorStyle])
+                        Chip(barPlacements[barFloating])
                     }
                     Gap(7)
-                    Chip("跟随系统")
+                    Chip(if (followScale) "跟随系统" else "字号 $textPercent%")
                 }
             }
             Gap(20)
@@ -221,7 +334,7 @@ private typealias Link = Pair<Page, Glyph>
                 Column(Modifier.padding(18.dp)) {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                         Label("主题色彩", 17, weight = FontWeight.SemiBold)
-                        Label(seedNames.getOrElse(look.accent) { seedNames.first() }, 13, p.dim)
+                        Label(if (customActive) "自定义" else seedNames.getOrElse(look.accent) { seedNames.first() }, 13, p.dim)
                     }
                     Gap(14)
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -233,17 +346,35 @@ private typealias Link = Pair<Page, Glyph>
                                 if (look.accent == index) Mark(Glyph.CHECK, 21, Color.White)
                             }
                         }
+                        Box(Modifier.weight(1f).padding(2.dp).aspectRatio(1f).clip(CircleShape)
+                            .background(Color(0xff000000 or customColor.toLong()))
+                            .border(1.dp, p.dim.copy(.4f), CircleShape)
+                            .clickable { editingColor = true }
+                            .semantics { contentDescription = "自定义颜色"; selected = customActive },
+                            Alignment.Center) {
+                            if (customActive) Mark(Glyph.CHECK, 21, Color.White)
+                            else Mark(Glyph.PLUS, 18, Color.White)
+                        }
                     }
                 }
             }
             Gap(16)
             Group {
                 Gap(8)
-                FormRow("配色风格", "鲜明")
+                OptionRow("配色风格", colorStyles, colorStyle) {
+                    colorStyle = it
+                    prefs.edit().putInt("colorStyle", it).apply()
+                }
                 Rule(16)
-                FormRow("底栏", "悬浮")
+                OptionRow("底栏", barPlacements, barFloating) {
+                    barFloating = it
+                    prefs.edit().putBoolean("barFloating", it == 0).apply()
+                }
                 Rule(16)
-                FormRow("选项卡动画", "滑动")
+                OptionRow("选项卡动画", tabAnimations, tabAnimation) {
+                    tabAnimation = it
+                    prefs.edit().putInt("tabAnimation", it).apply()
+                }
                 Rule(16)
                 SwitchRow("模糊效果", look.blur) { a.change(look.copy(blur = it)) }
                 Rule(16)
@@ -257,15 +388,52 @@ private typealias Link = Pair<Page, Glyph>
             }
             Gap(16)
             Group {
-                FormRow("字体", "系统默认")
+                OptionRow("字体", fontNames, font) {
+                    font = it
+                    prefs.edit().putInt("font", it).apply()
+                }
                 Rule(16)
-                FormRow("文本缩放", "跟随系统")
-                Row(Modifier.fillMaxWidth().padding(18.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Chip("跟随系统", true)
-                    Chip("自定义") { a.startActivity(Intent(Settings.ACTION_DISPLAY_SETTINGS)) }
+                Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Label("文本缩放", 16)
+                        Label(if (followScale) "跟随系统" else "$textPercent%", 15, p.dim)
+                    }
+                    Gap(10)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Chip("跟随系统", followScale) {
+                            followScale = true
+                            prefs.edit().putBoolean("followScale", true).apply()
+                        }
+                        Chip("自定义", !followScale) {
+                            followScale = false
+                            prefs.edit().putBoolean("followScale", false).apply()
+                        }
+                    }
+                    if (!followScale) {
+                        Gap(6)
+                        ValueSlider((textPercent - 80) / 50f, "文本缩放") { fraction ->
+                            val percent = 80 + (fraction * 50).toInt().coerceIn(0, 50)
+                            if (percent != textPercent) {
+                                textPercent = percent
+                                prefs.edit().putInt("textPercent", percent).apply()
+                            }
+                        }
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Label("80%", 13, p.dim)
+                            Label("130%", 13, p.dim)
+                        }
+                    }
+                    Gap(10)
+                    BasicText("预览 Preview 123",
+                        style = TextStyle(color = p.ink, fontFamily = fontFamilies[font],
+                            fontSize = (16f * if (followScale) 1f else textPercent / 100f).sp))
                 }
             }
         }
+    }
+    if (editingColor) CustomColorSheet(a, customColor) {
+        editingColor = false
+        customColor = prefs.getInt("customColor", customColor)
     }
 }
 

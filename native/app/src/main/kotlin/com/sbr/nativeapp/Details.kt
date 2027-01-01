@@ -37,7 +37,7 @@ import kotlin.math.*
         Page.GENERAL -> GeneralEditor(a)
         Page.DNS_EDITOR -> DnsEditor(a)
         Page.SETTINGS -> SettingsIndex(a)
-        Page.CUSTOM -> ThemeEditor(a)
+        Page.CUSTOM, Page.THEME -> ThemeEditor(a)
         Page.GLASS -> Column {
             Header(a, page.title)
             ScrollBody(top = 16) {

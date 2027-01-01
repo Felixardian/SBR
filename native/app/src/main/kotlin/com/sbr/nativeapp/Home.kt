@@ -20,7 +20,9 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.input.pointer.*
+import androidx.compose.animation.core.*
 import androidx.compose.ui.semantics.*
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.*
 import androidx.compose.ui.unit.*
@@ -31,9 +33,12 @@ import kotlin.math.*
 @Composable fun Label(s: String, size: Int = 15, color: Color = palette.ink,
                       weight: FontWeight = FontWeight.Normal, modifier: Modifier = Modifier,
                       end: Boolean = false, lines: Int = 1) {
+    // Tabular figures everywhere a Label is used, so ticking timers,
+    // rates and counts keep a fixed digit width instead of jittering.
     Text(s, modifier, color = color, fontSize = size.sp, fontWeight = weight,
         lineHeight = (size * 1.28f).sp, maxLines = lines, overflow = TextOverflow.Ellipsis,
-        textAlign = if (end) TextAlign.End else TextAlign.Start)
+        textAlign = if (end) TextAlign.End else TextAlign.Start,
+        style = TextStyle(fontFeatureSettings = "tnum"))
 }
 @Composable fun Heading(icon: Glyph, text: String, modifier: Modifier = Modifier) {
     Row(modifier, horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -45,6 +50,48 @@ import kotlin.math.*
         .semantics { contentDescription = description; role = Role.Button }, Alignment.Center) {
         Mark(icon,22,palette.ink)
     }
+}
+
+// Busy spinner for the connection card: a 20dp arc, matching the
+// size of the reference activity indicator, in the card's ink.
+@Composable private fun Spinner(color: Color) {
+    val turn = rememberInfiniteTransition(label = "busy")
+    val angle by turn.animateFloat(0f, 360f,
+        infiniteRepeatable(tween(900, easing = LinearEasing)), label = "busy-angle")
+    Canvas(Modifier.size(20.dp).semantics { contentDescription = "处理中" }) {
+        drawArc(color, angle, 270f, false,
+            topLeft = Offset(1.5.dp.toPx(), 1.5.dp.toPx()),
+            size = androidx.compose.ui.geometry.Size(size.width - 3.dp.toPx(), size.height - 3.dp.toPx()),
+            style = Stroke(2.dp.toPx(), cap = StrokeCap.Round))
+    }
+}
+
+// Elapsed label without a leading hour field until an hour passes:
+// "07:42" first, then "1:07:42".
+internal fun homeUptime(seconds: Long): String {
+    val total = seconds.coerceAtLeast(0)
+    fun two(v: Long) = v.toString().padStart(2, '0')
+    val rest = "${two(total / 60 % 60)}:${two(total % 60)}"
+    return if (total >= 3600) "${total / 3600}:$rest" else rest
+}
+
+// "City · Country" when a city is known and differs from the country,
+// otherwise the country alone. The bundled geo data is country-level
+// (no city field reaches the UI yet), so today this shows the country;
+// the city slot is wired for when a city source exists.
+internal fun placeLabel(country: String, city: String = ""): String =
+    if (city.isNotBlank() && city != country) "$city · $country" else country
+
+// The dashboard state carries the physical interface name; the card
+// shows its type instead of the raw name.
+internal fun networkTypeLabel(iface: String, running: Boolean): String = when {
+    iface.startsWith("wlan") || iface.startsWith("wifi") -> "Wi-Fi"
+    iface.startsWith("rmnet") || iface.startsWith("ccmni") ||
+        iface.startsWith("pdp") || iface.startsWith("wwan") -> "蜂窝数据"
+    iface.startsWith("eth") -> "以太网"
+    iface.isNotBlank() -> "已连接"
+    running -> "检测中"
+    else -> "未连接"
 }
 
 @Composable fun Screen(a: MainActivity, page: Page, scroll: LazyListState) {
@@ -87,19 +134,28 @@ import kotlin.math.*
         Box(Modifier.weight(1f)) {
             SurfacePanel(
                 Modifier.semantics { contentDescription = "切换配置" },
-                radius = 24.dp, bar = BarKind.TOP, fill = false,
+                radius = 21.dp, bar = BarKind.TOP, fill = false,
                 action = { a.open(Page.PROFILES) }
             ) {
-                Row(Modifier.heightIn(min = 48.dp).padding(horizontal = 16.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Mark(Glyph.LAYERS, 22, palette.ink)
-                    Label(a.profile?.name ?: "尚未选择配置", 16, weight = FontWeight.Medium)
+                Row(Modifier.width(IntrinsicSize.Max).height(42.dp).padding(horizontal = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Mark(Glyph.LAYERS, 19, palette.primary)
+                    Spacer(Modifier.width(8.dp))
+                    Label(a.profile?.name ?: "尚未选择配置", 16, weight = FontWeight.SemiBold,
+                        modifier = Modifier.weight(1f, fill = false))
+                    Spacer(Modifier.width(6.dp))
+                    Mark(Glyph.DOWN, 18, palette.dim)
                 }
             }
         }
-        SurfacePanel(radius = 23.dp, bar = BarKind.TOP, fill = false) {
-            ButtonIcon(Glyph.PEN, "编辑卡片") { a.open(Page.LAYOUT) }
+        Spacer(Modifier.width(12.dp))
+        SurfacePanel(radius = 24.dp, bar = BarKind.TOP, fill = false) {
+            Box(Modifier.size(48.dp).clip(CircleShape)
+                .clickable { a.open(Page.LAYOUT) }
+                .semantics { contentDescription = "编辑卡片"; role = Role.Button },
+                Alignment.Center) {
+                Mark(Glyph.PEN, 21, palette.ink)
+            }
         }
     }
 }
@@ -132,10 +188,10 @@ import kotlin.math.*
                     row.forEach { tile ->
                         val traffic = tile == Tile.TRAFFIC
                         SurfacePanel(Modifier.weight(1f), action={ a.open(if (traffic) Page.TRAFFIC else Page.LOGS) }) {
-                            Column(Modifier.padding(horizontal=20.dp,vertical=18.dp).fillMaxWidth().heightIn(min=76.dp),verticalArrangement=Arrangement.SpaceBetween) {
+                            Column(Modifier.padding(horizontal=20.dp,vertical=18.dp).fillMaxWidth().height(76.dp),verticalArrangement=Arrangement.SpaceBetween) {
                                 Heading(if (traffic) Glyph.TRAFFIC else Glyph.DOC,tile.label)
-                                Label(if (traffic) "今天 " + amount(a.state.today) else "查看",13,palette.dim,
-                                    modifier=Modifier.align(Alignment.End))
+                                Label(if (traffic && a.state.today > 0) "今天 " + amount(a.state.today) else "查看",
+                                    13,palette.dim,FontWeight.Medium,modifier=Modifier.align(Alignment.End))
                             }
                         }
                     }
@@ -150,6 +206,9 @@ import kotlin.math.*
 @Composable private fun LinkCard(a: MainActivity) {
     val d = a.state
     val active = d.running
+    // Busy covers the tap-pending window before the phase flips, not
+    // just STARTING/STOPPING: the card is disabled and spins meanwhile.
+    val busy = a.locked
     val ink = if (active) Color.White else palette.ink
     val status = when (d.phase) {
         Phase.OFF -> "未连接"
@@ -158,45 +217,79 @@ import kotlin.math.*
         Phase.STOPPING -> "断开中"
     }
     val p = palette
+    // The state meter keeps 48 samples; the card accumulates its own
+    // 60-sample window (seeded from the meter, reset per session) so
+    // the waveform spans a full minute at the 1 s cadence.
+    val samples = remember(d.since) {
+        mutableStateListOf<FlowPoint>().apply { addAll(d.meter.history.takeLast(60)) }
+    }
+    var seen by remember(d.since) { mutableLongStateOf(d.meter.last?.time ?: 0L) }
+    LaunchedEffect(d.meter.last?.time) {
+        val at = d.meter.last?.time ?: return@LaunchedEffect
+        val point = d.meter.current ?: return@LaunchedEffect
+        if (at > seen) {
+            seen = at
+            samples.add(point)
+            while (samples.size > 60) samples.removeAt(0)
+        }
+    }
     SurfacePanel(Modifier.fillMaxWidth().semantics(mergeDescendants=true) {
         role = Role.Button; contentDescription = if (active) "停止代理服务" else "启动代理服务"
-    }, action=a::toggle, strong=true) {
+        if (busy) disabled()
+    }, action=if (busy) null else a::toggle, strong=true) {
         val overlay = if (active) Brush.linearGradient(listOf(
             lerp(Color(0xff1964db),p.primary,.24f).copy(.96f),Color(0xff007e80).copy(.92f)))
             else Brush.linearGradient(listOf(p.primary.copy(.055f),p.mint.copy(.065f)))
-        Column(Modifier.fillMaxWidth().heightIn(min=132.dp).background(overlay).padding(16.dp),
-            verticalArrangement=Arrangement.Center, horizontalAlignment=if (active) Alignment.End else Alignment.Start) {
-            Label(status,24,ink,FontWeight.SemiBold)
+        Column(Modifier.fillMaxWidth().heightIn(min=132.dp).background(overlay)
+            .padding(horizontal=22.dp,vertical=16.dp), verticalArrangement=Arrangement.Center) {
+            Row(verticalAlignment=Alignment.CenterVertically) {
+                Column(Modifier.weight(1f),
+                    horizontalAlignment=if (active) Alignment.End else Alignment.Start) {
+                    Label(status,30,ink,FontWeight.Bold)
+                    Spacer(Modifier.height(4.dp))
+                    if (active) {
+                        Label(if (d.since > 0) homeUptime((SystemClock.elapsedRealtime()-d.since)/1000) else "—",
+                            19,ink,FontWeight.SemiBold)
+                        Spacer(Modifier.height(3.dp))
+                        Label(d.exit.ip.ifEmpty { if (d.exit.pending) "获取出口 IP…" else "出口 IP 暂不可用" },14,
+                            ink,FontWeight.Medium,modifier=Modifier.fillMaxWidth(),end=true)
+                    } else Label(if (busy) "请稍候" else "轻点连接",14,p.dim)
+                }
+                if (busy) {
+                    Spacer(Modifier.width(12.dp))
+                    Spinner(ink)
+                }
+            }
             if (active) {
-                Label(uptime((SystemClock.elapsedRealtime()-d.since)/1000),19,ink,FontWeight.Medium)
-                Spacer(Modifier.height(3.dp))
-                Label(d.exit.ip.ifEmpty { if (d.exit.pending) "获取出口 IP…" else "出口 IP 暂不可用" },14,
-                    ink.copy(.92f),modifier=Modifier.fillMaxWidth(),end=true)
                 Spacer(Modifier.height(10.dp))
-                Wave(d.meter.history)
-            } else Label(if (d.busy) "请稍候" else "轻点连接",14,p.dim)
+                Wave(samples, onDark=true)
+            }
         }
     }
 }
 
-@Composable fun Wave(history: List<FlowPoint>) {
+// Two sampled-rate lines over a 60-sample window, normalised to the
+// window peak (floored at 1 KB/s so idle noise stays flat). No area
+// fill. On the connection gradient both lines are white (download
+// stronger); on a solid card they take the theme colours instead.
+@Composable fun Wave(history: List<FlowPoint>, onDark: Boolean = false) {
+    val downColor = if (onDark) Color.White.copy(.92f) else palette.primary
+    val upColor = if (onDark) Color.White.copy(.5f) else palette.mint
     Canvas(Modifier.fillMaxWidth().height(36.dp).semantics { contentDescription="上行与下行实时采样" }) {
-        if (history.size < 2) return@Canvas
-        val peak = history.maxOf { max(it.up,it.down) }.coerceAtLeast(1)
+        val points = history.takeLast(60)
+        if (points.size < 2) return@Canvas
+        val peak = points.maxOf { max(it.up,it.down) }.coerceAtLeast(1024)
         fun trace(color: Color, value: (FlowPoint) -> Long) {
             val line = Path()
-            val left = (48-history.size)*size.width/47
-            history.forEachIndexed { i, point ->
-                val x = left+i*size.width/47
-                val y = size.height-2f-(size.height-4f)*value(point).toFloat()/peak
+            points.forEachIndexed { i, point ->
+                val x = size.width*(i+60-points.size)/59
+                val y = size.height-2f-(size.height-6f)*value(point).toFloat()/peak
                 if (i == 0) line.moveTo(x,y) else line.lineTo(x,y)
             }
-            drawPath(line, color, style=Stroke(1.5.dp.toPx(),join=StrokeJoin.Round))
-            line.lineTo(size.width,size.height); line.lineTo(left,size.height); line.close()
-            drawPath(line,Brush.verticalGradient(listOf(color.copy(.28f),Color.Transparent)))
+            drawPath(line, color, style=Stroke(1.8.dp.toPx(),cap=StrokeCap.Round,join=StrokeJoin.Round))
         }
-        trace(Color(0xff84ffe5)) { it.down }
-        trace(Color.White) { it.up }
+        trace(downColor) { it.down }
+        trace(upColor) { it.up }
     }
 }
 
@@ -217,7 +310,7 @@ import kotlin.math.*
             view = view.transform(size.width, size.height, 0f, 0f, 0f, 0f, factor)
         }
         Box(Modifier.fillMaxWidth().height(166.dp).onSizeChanged { size=it }
-            .clip(RoundedCornerShape(28.dp))
+            .clip(RoundedCornerShape(30.dp))
             .semantics {
                 role = Role.Button
                 onClick("打开本地节点") { a.open(Page.NODES); true }
@@ -268,18 +361,30 @@ import kotlin.math.*
                 }
             }
             val card = palette.card
-            Spacer(Modifier.matchParentSize().background(Brush.verticalGradient(listOf(
-                card.copy(.1f),Color.Transparent,card.copy(.82f)))))
-            Badge(Glyph.GLOBE, Modifier.align(Alignment.TopStart).padding(16.dp))
-            Column(Modifier.align(Alignment.TopEnd).padding(16.dp).fillMaxWidth(.7f),
+            // Diagonal haze: strongest behind the bottom-left title and
+            // the top-right place label, clear through the middle.
+            Spacer(Modifier.matchParentSize().background(Brush.linearGradient(
+                listOf(card.copy(.96f),card.copy(.04f),card.copy(.92f)),
+                start=Offset(0f,1000f), end=Offset(1000f,0f))))
+            if (a.running) Column(Modifier.align(Alignment.TopEnd)
+                .padding(top=14.dp,end=20.dp).fillMaxWidth(.86f),
                 horizontalAlignment=Alignment.End) {
-                Label(if (a.running) exit.country.ifEmpty { if (exit.pending) "定位中…" else "位置未知" }
-                    else a.profile?.name ?: "未选择配置", 23, weight=FontWeight.SemiBold)
-                Label(if (a.running) exit.org.ifEmpty { "未知服务商" }
-                    else "${a.profile?.info?.nodes ?: 0} 个节点", 14)
+                val place = placeLabel(exit.country)
+                Label(place.ifEmpty { if (exit.pending) "定位中…" else "位置未知" },
+                    if (place.isEmpty()) 16 else 26, weight=FontWeight.Bold,
+                    modifier=Modifier.fillMaxWidth(), end=true)
+                Spacer(Modifier.height(3.dp))
+                val org = exit.org.ifEmpty {
+                    if (exit.lat != null && exit.lon != null) "未知服务商" else ""
+                }
+                if (org.isNotEmpty()) Label(org,13,weight=FontWeight.Medium,
+                    modifier=Modifier.fillMaxWidth(), end=true)
             }
-            Label("代理", 17, weight=FontWeight.Medium,
-                modifier=Modifier.align(Alignment.BottomStart).padding(start=16.dp, bottom=32.dp))
+            Column(Modifier.align(Alignment.BottomStart).padding(start=20.dp,bottom=16.dp)) {
+                Label("代理",19,weight=FontWeight.Bold)
+                Spacer(Modifier.height(2.dp))
+                Label("总计 " + (a.profile?.info?.nodes?.toString() ?: "—"),14)
+            }
         }
         // This is a sibling, so neither the map click nor its pan recognizer
         // can intercept reset. Accessibility also sees two independent actions.
@@ -314,7 +419,7 @@ import kotlin.math.*
                         Row(Modifier.weight(1f).height(44.dp).clip(RoundedCornerShape(14.dp)).background(color)
                             .clickable { a.chooseMode(mode) }.semantics { selected = chosen; role=Role.RadioButton },
                             horizontalArrangement=Arrangement.Center,verticalAlignment=Alignment.CenterVertically) {
-                            Mark(icon,17,ink); Spacer(Modifier.width(5.dp)); Label(label,15,ink,FontWeight.SemiBold)
+                            Mark(icon,18,ink); Spacer(Modifier.width(5.dp)); Label(label,15,ink,FontWeight.SemiBold)
                         }
                     }
                 }
@@ -326,19 +431,20 @@ import kotlin.math.*
     val state=a.state
     val rate=state.meter.current
     SurfacePanel(action={ a.open(Page.NETWORK) }) {
-        Column(Modifier.fillMaxWidth().heightIn(min=115.dp).padding(horizontal=20.dp,vertical=16.dp)) {
+        Column(Modifier.fillMaxWidth().padding(horizontal=20.dp,vertical=18.dp)) {
             Row(verticalAlignment=Alignment.CenterVertically) {
                 Heading(Glyph.NET,"网络",Modifier.weight(1f))
-                Label(if (state.running) state.network.ifBlank { "已连接" } else "未连接",13,palette.dim)
+                Label(networkTypeLabel(state.network,state.running),13,palette.dim)
             }
             Spacer(Modifier.height(14.dp))
             Row {
                 val total=state.meter.last?.let { it.up+it.down }
                 listOf("上行" to rate?.up,"下行" to rate?.down,"总流量" to total).forEachIndexed { i,(title,n) ->
+                    if (i > 0) Spacer(Modifier.width(10.dp))
                     Column(Modifier.weight(1f), horizontalAlignment=Alignment.End) {
                         Label(title,13,palette.dim)
                         Spacer(Modifier.height(4.dp))
-                        Label(amount(n)+if(i<2 && n!=null) "/s" else "",16,weight=FontWeight.SemiBold)
+                        Label(amount(n)+if(i<2 && n!=null) "/s" else "",17,weight=FontWeight.SemiBold)
                     }
                 }
             }
@@ -351,34 +457,64 @@ import kotlin.math.*
     Row(horizontalArrangement=Arrangement.spacedBy(14.dp)) {
         for (dns in listOf(false,true)) {
             SurfacePanel(Modifier.weight(1f), action={a.open(if(dns) Page.DNS else Page.RULES)}) {
-                Column(Modifier.fillMaxWidth().padding(16.dp).heightIn(min=80.dp),horizontalAlignment=Alignment.End) {
-                    Heading(if(dns) Glyph.DNS else Glyph.LIST,if(dns) "DNS" else "规则",Modifier.align(Alignment.Start))
-                    Spacer(Modifier.height(10.dp))
-                    Label(if (!dns) info?.rules?.toString() ?: "—" else when {
-                        state.dnsFailed -> "异常"; state.dnsMs<0 -> "—"; state.dnsMs==0L -> "<1 ms"; else -> state.dnsMs.toString()+" ms"
-                    },18,weight=FontWeight.Bold)
-                    Label(if (!dns) "集合 " + (info?.sets ?: "—") else if(state.dnsCache<0) "等待查询"
-                        else (if(state.dnsFailed) "异常" else if(state.dnsMs<0) "待查询" else "正常")+" · 总计 "+state.dnsCache,
-                        12,palette.dim)
+                // Value block on top, heading row pinned to the bottom.
+                // Disconnected, the value block disappears entirely and
+                // only the heading remains at the bottom of the card.
+                Column(Modifier.fillMaxWidth().padding(horizontal=20.dp,vertical=18.dp).height(76.dp),
+                    verticalArrangement=Arrangement.SpaceBetween) {
+                    if (state.running) Column(Modifier.fillMaxWidth(),horizontalAlignment=Alignment.End) {
+                        Label(if (!dns) info?.rules?.toString() ?: "—" else when {
+                            state.dnsMs<0 -> "—"; state.dnsMs==0L -> "<1 ms"; else -> state.dnsMs.toString()+" ms"
+                        },25,weight=FontWeight.Bold)
+                        Spacer(Modifier.height(2.dp))
+                        Label(if (!dns) "总计" else if(state.dnsCache<0) "接口不可用"
+                            else (if(state.dnsFailed) "异常" else if(state.dnsMs<0) "待查询" else "正常")+" · 总计 "+state.dnsCache,
+                            12,if (dns && state.dnsFailed) Color(0xffd70015) else palette.dim,
+                            FontWeight.Medium)
+                    } else Spacer(Modifier.height(1.dp))
+                    Row(verticalAlignment=Alignment.CenterVertically) {
+                        Heading(if(dns) Glyph.DNS else Glyph.LIST,if(dns) "DNS" else "规则",Modifier.weight(1f))
+                        if (!dns && state.running)
+                            Label("集合 " + (info?.sets?.toString() ?: "—"),12,palette.dim,FontWeight.Medium)
+                    }
                 }
             }
         }
     }
 }
+@OptIn(ExperimentalLayoutApi::class)
 @Composable private fun MemoryCard(a: MainActivity) {
     val m=a.memory
     SurfacePanel(action={a.open(Page.MEMORY)}) {
-        Row(Modifier.heightIn(min = 112.dp).padding(16.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+        Row(Modifier.padding(horizontal=20.dp,vertical=18.dp),verticalAlignment=Alignment.CenterVertically) {
+            Box(Modifier.size(44.dp).background(palette.ink.copy(if (palette.dark) .10f else .06f),
+                RoundedCornerShape(12.dp)),Alignment.Center) {
+                Mark(Glyph.CHIP,22,palette.primary)
+            }
+            Spacer(Modifier.width(16.dp))
             Column(Modifier.weight(1f)) {
-                Heading(Glyph.CHIP,"内存信息")
+                Label("内存信息",16,weight=FontWeight.SemiBold)
                 Spacer(Modifier.height(6.dp))
-                Label("RSS "+amount(m.rss)+"  原生堆 "+amount(m.heap),11,palette.dim,lines=2)
+                FlowRow(horizontalArrangement=Arrangement.spacedBy(6.dp),
+                    verticalArrangement=Arrangement.spacedBy(4.dp)) {
+                    MetaChip("RSS "+amount(m.rss),accent=true)
+                    MetaChip("原生堆 "+amount(m.heap))
+                }
             }
             Column(horizontalAlignment=Alignment.End) {
                 Label(amount(m.headline),15,weight=FontWeight.Bold)
                 Label("PSS − 图形",11,palette.dim)
             }
-            Mark(Glyph.NEXT,18,palette.dim)
+            Spacer(Modifier.width(4.dp))
+            Mark(Glyph.NEXT,20,palette.dim)
         }
+    }
+}
+
+@Composable private fun MetaChip(text: String, accent: Boolean = false) {
+    Box(Modifier.clip(RoundedCornerShape(999.dp))
+        .background(if (accent) palette.primary.copy(.14f) else palette.ink.copy(.06f))
+        .padding(horizontal=8.dp,vertical=4.dp)) {
+        Label(text,11,if (accent) palette.primary else palette.dim,FontWeight.Medium)
     }
 }

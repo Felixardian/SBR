@@ -21,7 +21,7 @@ class Storage(private val app: Context) {
     fun mode(id: String) = prefs.getString("mode.$id", null)
     fun setMode(id: String, mode: String) { prefs.edit().putString("mode.$id", mode).apply() }
     var cards: List<Tile>
-        get() = Tile.restore(prefs.getString("order", null))
+        get() = storedCards(prefs.getString("order", null))
         set(rows) { prefs.edit().putString("order", rows.joinToString(",") { it.name }).apply() }
     var look: Appearance
         get() {
@@ -213,6 +213,13 @@ class Storage(private val app: Context) {
         if (selected == id) selected = all().firstOrNull()?.id.orEmpty()
     }
 }
+
+// A stored empty string means the user deleted every card: keep the
+// dashboard empty instead of restoring the default set. Only a
+// never-saved value (null) or one with no recognised card at all
+// falls back to the defaults inside Tile.restore.
+internal fun storedCards(raw: String?): List<Tile> =
+    if (raw == "") emptyList() else Tile.restore(raw)
 
 // Android JSONObject accepts comments, bare names and trailing content.
 // Reject those and duplicate keys before formatting or changing a document.

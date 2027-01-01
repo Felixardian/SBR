@@ -58,27 +58,10 @@ import org.json.JSONObject
         }
         ScrollBody(top = when (page) {
             Page.SYSTEM -> 13
-            Page.THEME -> 30
             Page.MORE, Page.PER_APP, Page.LANGUAGE, Page.OVERRIDE -> 16
             else -> 24
         }) {
             when (page) {
-                Page.THEME -> Group {
-                    Caption("外观", 16)
-                    Tone.entries.forEachIndexed { i, tone ->
-                        if (i > 0) Rule(16)
-                        Row(Modifier.fillMaxWidth().heightIn(min = 64.dp)
-                            .clickable { a.change(a.appearance.copy(tone = tone)) }
-                            .semantics { selected = tone == a.appearance.tone }
-                            .padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Column(Modifier.weight(1f)) {
-                                Label(tone.label, 16)
-                                Label(listOf("跟随系统的外观设置", "始终使用浅色外观", "始终使用深色外观")[i], 14, palette.dim)
-                            }
-                            if (tone == a.appearance.tone) Mark(Glyph.CHECK)
-                        }
-                    }
-                }
                 Page.BACKGROUND -> {
                     Group { DescriptionRow("快捷磁贴", "在系统快捷设置中点按 RsBox VPN，连接当前配置或断开。", "添加") { a.addVpnTile() } }
                     Gap(12)
@@ -191,7 +174,7 @@ import org.json.JSONObject
                     Gap(12)
                     TextAction("清理地图缓存") { Earth.clear(); a.message("地图缓存已清理") }
                     TextAction("恢复默认卡片") { a.arrange(Tile.restore(null)); a.message("已恢复默认卡片") }
-                    TextAction("恢复外观设置") { a.change(Appearance()) }
+                    TextAction("恢复外观设置") { ThemePrefs.clear(a); a.change(Appearance()) }
                     Hint("这些操作只影响本地显示，不会删除配置文件。")
                 }
                 Page.ACCESS -> Group { DescriptionRow("外部访问", "在入站列表中检查监听地址、端口及访问范围。") { edit(Page.INBOUNDS) } }

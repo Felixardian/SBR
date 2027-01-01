@@ -68,4 +68,23 @@ class ModelTest {
         assertEquals("1.0 MB",amount(1048576L))
         assertEquals("—",amount(null))
     }
+    @Test fun deletedAllCardsStayDeleted() {
+        // Stored "" is the user's empty dashboard, not a first run.
+        assertEquals(emptyList<Tile>(),storedCards(""))
+        assertEquals(Tile.entries.toList(),storedCards(null))
+        assertEquals(listOf(Tile.NET),storedCards("NET"))
+    }
+    @Test fun homeLabels() {
+        assertEquals("07:42",homeUptime(462))
+        assertEquals("1:07:42",homeUptime(4062))
+        assertEquals("00:00",homeUptime(-5))
+        assertEquals("日本",placeLabel("日本"))
+        assertEquals("东京 · 日本",placeLabel("日本","东京"))
+        assertEquals("日本",placeLabel("日本","日本"))
+        assertEquals("Wi-Fi",networkTypeLabel("wlan0",true))
+        assertEquals("蜂窝数据",networkTypeLabel("rmnet_data0",true))
+        assertEquals("以太网",networkTypeLabel("eth0",true))
+        assertEquals("检测中",networkTypeLabel("",true))
+        assertEquals("未连接",networkTypeLabel("",false))
+    }
 }
