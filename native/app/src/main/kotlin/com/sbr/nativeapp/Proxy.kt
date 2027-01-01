@@ -3,21 +3,27 @@ package com.sbr.nativeapp
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.*
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
+import org.json.JSONArray
 import org.json.JSONObject
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 
 // Only project display tags and protocol/provider kinds. Never keep a
 // document, provider URL, server address, or authentication options in
-// the Compose state. The native provider model carries no traffic,
-// total, or expiry fields, so the provider tab shows none of those
-// rather than inventing numbers.
+// the Compose state. Runtime usage (upload/download/total/expire) comes
+// from the kernel over Binder as bounded numbers only; a provider with
+// no subscription data shows none of it rather than invented numbers.
 data class ProxyGroup(val tag: String, val kind: String, val default: String,
     val members: List<String>, val providers: List<String>, val all: Boolean)
 data class ProxyPreview(val groups: List<ProxyGroup>, val providers: List<String>,
@@ -89,6 +95,36 @@ internal fun providerNodes(tag: String, live: Collection<DelayGroup>): List<Pair
     }
 }
 
+// Runtime provider usage as projected by :core (providerRows): positional
+// [tag, upload, download, total, expire, updated_at, nodeCount], where -1
+// marks "the provider reported no subscription". expire/updated_at are
+// Unix seconds; 0 or negative means unknown, never a fabricated date.
+internal data class ProviderUsage(
+    val tag: String, val upload: Long, val download: Long, val total: Long,
+    val expire: Long, val updatedAt: Long, val nodeCount: Int
+) {
+    val hasSubscription get() = upload >= 0 || download >= 0 || total > 0 || expire > 0
+    val used get() = upload.coerceAtLeast(0) + download.coerceAtLeast(0)
+    // Null when there is no total to measure against (unlimited/unknown):
+    // the tab then shows the used amount with no bar.
+    val fraction: Float? get() = if (total > 0) (used.toFloat() / total).coerceIn(0f, 1f) else null
+
+    companion object {
+        fun read(row: JSONArray): ProviderUsage = ProviderUsage(
+            row.optString(0), row.optLong(1, -1), row.optLong(2, -1), row.optLong(3, -1),
+            row.optLong(4, -1), row.optLong(5), row.optInt(6))
+    }
+}
+
+private val expiryFormat = DateTimeFormatter.ofPattern("yyyy-MM-dd")
+private val updatedFormat = DateTimeFormatter.ofPattern("MM-dd HH:mm")
+// Bounded to 1970..2100: a provider reporting milliseconds (or garbage)
+// must hide the date, not crash composition.
+internal fun expiryLabel(expire: Long): String? = if (expire !in 1..4_102_444_800) null else
+    "到期 " + expiryFormat.format(Instant.ofEpochSecond(expire).atZone(ZoneId.systemDefault()))
+internal fun updatedLabel(updatedAt: Long): String? = if (updatedAt !in 1..4_102_444_800) null else
+    "更新 " + updatedFormat.format(Instant.ofEpochSecond(updatedAt).atZone(ZoneId.systemDefault()))
+
 @Composable internal fun ProxyPage(a: MainActivity) {
     val profile = a.profile
     var data by remember(profile) { mutableStateOf<ProxyPreview?>(null) }
@@ -105,6 +141,15 @@ internal fun providerNodes(tag: String, live: Collection<DelayGroup>): List<Pair
         if (a.running && a.ready) while (true) {
             live = a.rows("group").map(DelayGroup::read).associateBy { it.name }
             kotlinx.coroutines.delay(if (live.values.any { it.status == "testing" }) 650 else 3000)
+        }
+    }
+    // Provider usage changes on refresh, not per packet: a fixed 3s poll,
+    // separate from the group loop so urltest bursts don't multiply it.
+    var usage by remember(a.state.since) { mutableStateOf(emptyMap<String, ProviderUsage>()) }
+    LaunchedEffect(a.state.since, a.ready, revision) {
+        if (a.running && a.ready) while (true) {
+            usage = a.rows("provider").map(ProviderUsage::read).associateBy { it.tag }
+            kotlinx.coroutines.delay(3000)
         }
     }
     val list = rememberLazyListState()
@@ -156,7 +201,7 @@ internal fun providerNodes(tag: String, live: Collection<DelayGroup>): List<Pair
             Segments(listOf("代理", "提供商"), if (providers) 1 else 0) { providers = it == 1 }
         }
         if (providers) {
-            ProviderTab(a, data, profile == null, live, openProviders, icons,
+            ProviderTab(a, data, profile == null, live, usage, openProviders, icons,
                 editIcon = { editingIcon = it },
                 toggle = { openProviders = ArrayList(toggled(openProviders, it)) },
                 refreshing = refreshing,
@@ -280,7 +325,8 @@ internal fun providerNodes(tag: String, live: Collection<DelayGroup>): List<Pair
 
 @Composable private fun ProviderTab(
     a: MainActivity, data: ProxyPreview?, noProfile: Boolean,
-    live: Map<String, DelayGroup>, open: List<String>, icons: Map<String, String>,
+    live: Map<String, DelayGroup>, usage: Map<String, ProviderUsage>,
+    open: List<String>, icons: Map<String, String>,
     editIcon: (IconTarget) -> Unit, toggle: (String) -> Unit,
     refreshing: Set<String>, refresh: (String) -> Unit,
     select: (String, String) -> Unit
@@ -321,6 +367,30 @@ internal fun providerNodes(tag: String, live: Collection<DelayGroup>): List<Pair
                         enabled = a.running && name !in refreshing) { refresh(name) }
                     Pill(Glyph.MORE, "编辑代理集") { a.open(Page.PROVIDERS) }
                     Mark(if (show) Glyph.DOWN else Glyph.NEXT, 24, palette.dim)
+                }
+                // Subscription usage, only when the kernel reported it.
+                val info = if (a.running) usage[name]?.takeIf { it.hasSubscription } else null
+                if (info != null) Column(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp)) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Label("已用 ${amount(info.used)}" +
+                            if (info.total > 0) " / ${amount(info.total)}" else "", 13, palette.dim)
+                        info.fraction?.let {
+                            Label("${(it * 100).toInt()}%", 13, palette.dim)
+                        }
+                    }
+                    info.fraction?.let { fraction ->
+                        Gap(6)
+                        Box(Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(3.dp))
+                            .background(palette.dim.copy(.15f))) {
+                            Box(Modifier.fillMaxWidth(fraction).fillMaxHeight()
+                                .background(palette.primary, RoundedCornerShape(3.dp)))
+                        }
+                    }
+                    val meta = listOfNotNull(expiryLabel(info.expire), updatedLabel(info.updatedAt))
+                    if (meta.isNotEmpty()) {
+                        Gap(6)
+                        Label(meta.joinToString(" · "), 12, palette.dim)
+                    }
                 }
                 if (show) {
                     Rule()

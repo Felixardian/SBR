@@ -280,6 +280,10 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    // Oneway into :core, where the log ring lives. Works stopped or running;
+    // the page keeps its watermark until a shrunken snapshot confirms it.
+    internal fun clearLogs() { runCatching { endpoint?.clearLogs() } }
+
     internal fun command(action: String, group: String = "", member: String = "",
                          failed: () -> Unit = {}, done: () -> Unit = {}) {
         val binder = endpoint

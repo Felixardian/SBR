@@ -31,6 +31,27 @@ internal data class DelayGroup(
     }
 }
 
+// Provider usage projection: [tag, upload, download, total, expire,
+// updated_at, nodeCount]. Only bounded numbers cross Binder — never the
+// provider URL or its node names. Absent subscription is -1 in all four
+// usage slots so the UI can tell "no data" from a real zero.
+internal fun providerRows(input: JSONArray): String {
+    val rows = JSONArray()
+    for (item in input.objects().take(100)) {
+        val tag = (item.opt("tag") as? String)?.takeIf {
+            it.length in 1..96 && it == it.trim() && it.none { c -> c.isISOControl() || c.category == CharCategory.FORMAT }
+        } ?: continue
+        val sub = item.optJSONObject("subscription")
+        fun bytes(key: String) = if (sub == null) -1L else sub.optLong(key).coerceAtLeast(0)
+        rows.put(JSONArray().put(tag)
+            .put(bytes("upload")).put(bytes("download")).put(bytes("total"))
+            .put(if (sub == null) -1L else sub.optLong("expire"))
+            .put(item.optLong("updated_at").coerceAtLeast(0))
+            .put(item.optJSONArray("nodes")?.length() ?: 0))
+    }
+    return rows.toString()
+}
+
 // Wire format is positional to keep even large provider lists below Binder's
 // transaction limit. Skip invalid tags instead of issuing commands on prefixes.
 internal fun groupRows(input: JSONArray, states: Map<String, String>): String {

@@ -222,11 +222,11 @@ import org.json.JSONObject
                     DestinationCard {
                         Label("软件", 15, weight = FontWeight.Medium)
                         Gap(6)
-                        InfoLine("应用版本", "native.14")
-                        InfoLine("构建版本", "10")
+                        InfoLine("应用版本", "native.16")
+                        InfoLine("构建版本", "16")
                         InfoLine("应用包名", a.packageName)
                         InfoLine("Android SDK", android.os.Build.VERSION.SDK_INT.toString())
-                        InfoLine("内核版本", "1326c50")
+                        InfoLine("内核版本", "e398db9")
                     }
                 }
                 else -> Unit

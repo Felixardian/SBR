@@ -51,6 +51,7 @@ private object Bus {
         events.addLast(LocalTime.now().withNano(0).toString() + "  " + line)
     }
     @Synchronized fun history() = JSONArray(events.toList())
+    @Synchronized fun clear() = events.clear()
 }
 
 class CoreBinderService : Service() {
@@ -109,6 +110,9 @@ class CoreBinderService : Service() {
                 Bus.worker.submit<Boolean> { owner.operate(action, group, member) }.get(5, TimeUnit.SECONDS)
             }.getOrDefault(false)
         }
+        // The ring lives here, not in the tunnel: clearing works while
+        // stopped too, and no later snapshot can resurrect cleared lines.
+        override fun clearLogs() = Bus.clear()
         override fun disconnect() { Bus.tunnel?.requestStop() }
     }
     override fun onBind(intent: Intent) = endpoint
@@ -280,9 +284,11 @@ class TunnelService : VpnService(), PlatformCallbacks {
         val input = when (kind) {
             "network" -> JSONArray(Native.nativeConnections(handle))
             "group" -> JSONArray(Native.nativeGroups(handle))
+            "provider" -> JSONArray(Native.nativeProviders(handle))
             else -> return "[]"
         }
         if (kind == "group") return groupRows(input, probes)
+        if (kind == "provider") return providerRows(input)
         val result = JSONArray()
         for (i in 0 until minOf(input.length(), 100)) {
             val item = input.optJSONObject(i) ?: continue

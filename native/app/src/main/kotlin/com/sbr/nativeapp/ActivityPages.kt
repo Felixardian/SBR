@@ -120,6 +120,14 @@ internal fun logsAfterClear(snapshot: List<String>, cleared: List<String>): List
     return snapshot.drop(keep)
 }
 
+/** The watermark only guards the window before :core confirms the clear.
+ *  Appends grow the ring and eviction holds it at 500, so a snapshot
+ *  smaller than the watermark means the core buffer really was emptied
+ *  (or the process restarted): drop the watermark so lines arriving
+ *  after the clear — even one identical to a cleared line — all show. */
+internal fun watermarkAfter(snapshot: List<String>, cleared: List<String>): List<String> =
+    if (cleared.isNotEmpty() && snapshot.size < cleared.size) emptyList() else cleared
+
 @Composable internal fun Connections(a: MainActivity) {
     val d = a.state
     var query by remember { mutableStateOf("") }
@@ -260,6 +268,9 @@ internal fun logsAfterClear(snapshot: List<String>, cleared: List<String>): List
     // the buffer (paused copy included) and only lines arriving afterwards
     // are kept, instead of hiding matching strings forever.
     var cleared by remember { mutableStateOf<List<String>>(emptyList()) }
+    // Once a snapshot comes back smaller than the watermark, :core has
+    // emptied its ring and the watermark has done its job.
+    LaunchedEffect(a.state.logs) { cleared = watermarkAfter(a.state.logs, cleared) }
     var level by rememberSaveable { mutableIntStateOf(0) }
     var query by remember { mutableStateOf("") }
     val buffer = logsAfterClear(paused ?: a.state.logs, cleared)
@@ -275,10 +286,13 @@ internal fun logsAfterClear(snapshot: List<String>, cleared: List<String>): List
             }
             Chip(if (paused == null) "暂停" else "继续") { paused = if (paused == null) buffer else null }
             Chip("清空") {
-                // Watermark is always the full current snapshot, even
-                // while paused, so lines cleared earlier cannot return.
+                // Clear the ring in :core over IPC so no later snapshot
+                // resurrects these lines. The watermark (always the full
+                // current snapshot, even while paused) covers the window
+                // until a shrunken snapshot confirms the core clear.
                 cleared = a.state.logs
                 paused = null
+                a.clearLogs()
             }
         }
         Gap(12)

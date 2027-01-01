@@ -44,7 +44,7 @@ private typealias Link = Pair<Page, Glyph>
                 Rule()
                 FormRow("设置", icon = Glyph.GEAR) { a.open(Page.SETTINGS) }
                 Rule()
-                FormRow("关于", "native.14", Glyph.INFO) { a.open(Page.ABOUT) }
+                FormRow("关于", "native.16", Glyph.INFO) { a.open(Page.ABOUT) }
             }
             IndexGroup(a, "网络工具", Page.IPERF to Glyph.TRAFFIC, Page.TERMINAL to Glyph.TERMINAL)
             IndexGroup(a, "资源", Page.RESOURCES to Glyph.DOWNLOAD)
@@ -109,9 +109,9 @@ private typealias Link = Pair<Page, Glyph>
                 Page.ABOUT -> {
                     Section("RsBox")
                     Group {
-                        FormRow("应用版本", "native.14")
+                        FormRow("应用版本", "native.16")
                         Rule(16)
-                        Description("内核", "netlab-core · 1326c50")
+                        Description("内核", "netlab-core · e398db9")
                         Rule(16)
                         FormRow("界面", "Compose + Miuix")
                         Rule(16)

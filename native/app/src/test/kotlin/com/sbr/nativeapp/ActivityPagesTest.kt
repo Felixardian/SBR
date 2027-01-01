@@ -91,4 +91,19 @@ class ActivityPagesTest {
         // No clear recorded: everything shows.
         assertEquals(before, logsAfterClear(before, emptyList()))
     }
+
+    @Test fun watermarkDropsOnceCoreClearIsConfirmed() {
+        val cleared = listOf("a", "b", "c")
+        // Snapshot still carrying cleared lines: watermark stays on guard.
+        assertEquals(cleared, watermarkAfter(cleared, cleared))
+        assertEquals(cleared, watermarkAfter(cleared + "d", cleared))
+        // Core emptied its ring: snapshot shrank, watermark drops and
+        // post-clear lines show — even one identical to a cleared line.
+        assertEquals(emptyList<String>(), watermarkAfter(emptyList(), cleared))
+        assertEquals(emptyList<String>(), watermarkAfter(listOf("c"), cleared))
+        assertEquals(listOf("c"), logsAfterClear(listOf("c"),
+            watermarkAfter(listOf("c"), cleared)))
+        // No watermark recorded: nothing to drop.
+        assertEquals(emptyList<String>(), watermarkAfter(listOf("x"), emptyList()))
+    }
 }

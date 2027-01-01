@@ -10,5 +10,6 @@ interface ICore {
     String rows(String kind);
     String dnsPage(long since, int offset);
     boolean operate(String action, String group, String member);
+    oneway void clearLogs();
     oneway void disconnect();
 }
