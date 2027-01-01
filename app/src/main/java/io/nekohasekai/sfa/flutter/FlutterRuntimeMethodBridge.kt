@@ -216,10 +216,8 @@ internal object AppMemoryInfo {
         ) + kernelStats()
     }
 
-    /** Kernel statistics merged flat; absent when the service is stopped. */
+    /** :core process sample merged flat; absent when stopped. */
     private fun kernelStats(): Map<String, Any?> {
-        // Kernel stats come from the :core process; absent or
-        // stopped degrades to the host-only snapshot as before.
         val sample = runCatching {
             io.nekohasekai.libbox.CoreIpcClient.executeObject("memoryStats")
         }.getOrNull() ?: return emptyMap()
@@ -227,17 +225,6 @@ internal object AppMemoryInfo {
             val out = mutableMapOf<String, Any?>()
             for (field in listOf("rss", "pss", "cpuMs")) {
                 if (!sample.isNull(field)) out["core_$field"] = sample.getLong(field)
-            }
-            val obj = sample.optJSONObject("kernel") ?: return@runCatching out
-            out["kernelRunning"] = true
-            val keys = obj.keys()
-            while (keys.hasNext()) {
-                val key = keys.next()
-                out["kernel_$key"] = when (val value = obj.get(key)) {
-                    is Number -> value.toLong()
-                    is Boolean -> value
-                    else -> value.toString()
-                }
             }
             out
         }.getOrDefault(emptyMap())

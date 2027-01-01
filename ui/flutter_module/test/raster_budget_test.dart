@@ -183,10 +183,10 @@ void main() {
     expect(at.every((i) => i < 3), isTrue, reason: 'admitted $at at top');
     controller.jumpTo(controller.position.maxScrollExtent);
     await t.pump();
-    // Bottom: admission moved with the viewport — two admitted among
-    // the three visible bottom tiles (the last three painted), and
-    // the cache tiles above them get nothing. Tree order would have
-    // admitted the first painted pictures instead.
+    // Bottom: admission moved with the viewport — the two fully
+    // visible bottom tiles are admitted; the partly visible tile
+    // above them and the viewport's own oversized picture (last
+    // painted, never fits the budget) get nothing.
     final painted = admitted().length;
     at = admittedAt();
     expect(at, hasLength(2));

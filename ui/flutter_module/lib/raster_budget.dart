@@ -115,7 +115,8 @@ class SbrRasterBudgetLayer extends ContainerLayer {
   }
 
   void _select(ContainerLayer parent, int budget) {
-    final candidates = <(PictureLayer, double, int)>[];
+    // (picture, distance to viewport, visible overlap area, bytes)
+    final candidates = <(PictureLayer, double, double, int)>[];
     void collect(ContainerLayer node, Offset origin) {
       for (var child = node.firstChild; child != null; child = child.nextSibling) {
         final childOrigin =
@@ -132,15 +133,21 @@ class SbrRasterBudgetLayer extends ContainerLayer {
                     4
               : maxBytes + 1;
           final rect = bounds.shift(childOrigin);
-          candidates.add((child, _distance(rect), bytes));
+          candidates.add((child, _distance(rect), _overlap(rect), bytes));
         }
       }
     }
 
     collect(parent, Offset.zero);
-    candidates.sort((a, b) => a.$2.compareTo(b.$2));
+    // Nearest first; among equally near (all visible) prefer the most
+    // visible, so a fully on-screen card is cached before a sliver of
+    // the next one instead of tree order deciding.
+    candidates.sort((a, b) {
+      final byDistance = a.$2.compareTo(b.$2);
+      return byDistance != 0 ? byDistance : b.$3.compareTo(a.$3);
+    });
     var remaining = budget;
-    for (final (picture, _, bytes) in candidates) {
+    for (final (picture, _, _, bytes) in candidates) {
       if (bytes > remaining) {
         if (!picture.willChangeHint) {
           _excluded[picture] = true;
@@ -154,6 +161,13 @@ class SbrRasterBudgetLayer extends ContainerLayer {
         }
       }
     }
+  }
+
+  double _overlap(Rect rect) {
+    final view = _visibleRect;
+    if (view.isEmpty || rect.isEmpty) return 0;
+    final visible = rect.intersect(view);
+    return visible.isEmpty ? 0 : visible.width * visible.height;
   }
 
   // Gap between a picture and the viewport; 0 when any part is visible.

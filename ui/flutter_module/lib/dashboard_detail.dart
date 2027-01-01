@@ -203,7 +203,7 @@ class _CardEditorState extends State<_CardEditor> {
                       ),
                       const SizedBox(height: 8),
                       Text(
-                        '内置 ${widget.edition ?? ''} · 本机离线查询出口国家、服务商和位置，位置为国家中心估算值',
+                        '内置 ${widget.edition ?? ''} · 本机离线查询出口城市、国家、服务商和位置，位置为城市级估算值',
                         style: TextStyle(
                           fontSize: 14,
                           color: colors.onSurfaceVariant,

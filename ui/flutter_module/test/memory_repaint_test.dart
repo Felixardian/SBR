@@ -78,7 +78,8 @@ void main() {
         find.byType(SbrGlassBackground),
       );
       final top = recording(t, title);
-      final kernel = recording(t, find.text('共享空闲缓冲'));
+      expect(find.text('规则程序（含主表）'), findsNothing);
+      expect(find.text('共享空闲缓冲'), findsNothing);
       final curve = recording(t, _curve);
       final count = h.count('app.memory');
       final passes = prism.LiquidGlassHost.debugCaptures;
@@ -96,7 +97,6 @@ void main() {
         same(background),
       );
       expect(recording(t, title), same(top));
-      expect(recording(t, find.text('共享空闲缓冲')), same(kernel));
       expect(prism.LiquidGlassHost.debugCaptures, passes);
       await h.finish(t);
     },

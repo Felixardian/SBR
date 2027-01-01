@@ -471,7 +471,11 @@ extension _SbrDashboardPage on _SbrHomePageState {
     Widget proxy() {
       final exit = running ? _exit : null;
       final hasGeo = exit?.latitude != null && exit?.longitude != null;
-      final label = exit?.country ?? '';
+      final label = exit == null
+          ? ''
+          : exit.city.isNotEmpty && exit.city != exit.country
+          ? '${exit.city} · ${exit.country}'
+          : exit.country;
       final Color sea = dark
           ? tint(blue, .24)
           : tint(const Color(0xff81bffc), .48);
@@ -1420,14 +1424,8 @@ extension _SbrDashboardPage on _SbrHomePageState {
   Widget _watchMemory(Widget Function() build) =>
       ListenableBuilder(listenable: _memorySample, builder: (_, _) => build());
 
-  // Memory page (FlClash structure, full-screen): UI PSS excluding Graphics +
-  // red curve, cleanup broom, rule/shared-buffer card,
-  // expandable diagnostics, script & network group (kernel
-  // stats, estimates labelled), process memory group.
-  int? _kernelStat(String key) {
-    final value = _memoryInfo?['kernel_$key'];
-    return value is int ? value : null;
-  }
+  // Memory page (FlClash structure, full-screen): UI PSS excluding
+  // Graphics + red curve, cleanup broom, process memory groups.
 
   Widget _memoryRow(dynamic colors, String label, String value) {
     return Padding(
@@ -1484,11 +1482,6 @@ extension _SbrDashboardPage on _SbrHomePageState {
         ),
       ],
     );
-  }
-
-  String _statBytes(String key) {
-    final value = _kernelStat(key);
-    return value == null ? '未提供' : _formatBytes(value);
   }
 
   Widget _memoryHeadline(dynamic colors) {
@@ -1618,32 +1611,6 @@ extension _SbrDashboardPage on _SbrHomePageState {
         ),
         const SizedBox(height: 20),
         _watchMemory(
-          () => SbrCard(
-            child: Column(
-              children: [
-                _memoryIconRow(
-                  colors,
-                  material.Icons.list_alt_rounded,
-                  SbrSemantic.purple,
-                  '规则程序（含主表）',
-                  _statBytes('ruleProgramBytesEstimate'),
-                ),
-                const Padding(
-                  padding: EdgeInsets.only(left: 58),
-                  child: Divider(height: 1),
-                ),
-                _memoryIconRow(
-                  colors,
-                  material.Icons.memory_rounded,
-                  SbrSemantic.red,
-                  '共享空闲缓冲',
-                  _statBytes('sharedIdleBufferBytes'),
-                ),
-              ],
-            ),
-          ),
-        ),
-        _watchMemory(
           () => _memoryGroup(colors, '界面进程', [
             ('RSS', _memoryLabel('rss')),
             ('PSS − 图形', _uiPssLabel),
@@ -1687,46 +1654,6 @@ extension _SbrDashboardPage on _SbrHomePageState {
     return SbrRasterBudget(child: list);
   }
 
-  Widget _memoryIconRow(
-    dynamic colors,
-    IconData icon,
-    Color tileColor,
-    String label,
-    String value,
-  ) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 12),
-      child: Row(
-        children: [
-          Container(
-            width: 44,
-            height: 44,
-            decoration: BoxDecoration(
-              color: tileColor,
-              borderRadius: BorderRadius.circular(12),
-            ),
-            child: Icon(icon, size: 22, color: const Color(0xFFFFFFFF)),
-          ),
-          const SizedBox(width: 16),
-          Expanded(
-            child: Text(
-              label,
-              style: TextStyle(color: colors.onSurface, fontSize: 16),
-            ),
-          ),
-          if (value.isNotEmpty)
-            Text(
-              value,
-              style: TextStyle(
-                color: colors.onSurface,
-                fontSize: 16,
-                fontWeight: FontWeight.w600,
-              ),
-            ),
-        ],
-      ),
-    );
-  }
 }
 
 /// Red PSS curve with dashed peak line and end dot (FlClash style).

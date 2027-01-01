@@ -2,6 +2,7 @@ import 'dart:collection';
 import 'dart:io' show zlib;
 import 'dart:math' as math;
 import 'dart:typed_data';
+import 'dart:ui' as ui;
 
 import 'package:flutter/services.dart' show rootBundle;
 import 'package:flutter/widgets.dart';
@@ -147,15 +148,40 @@ class EarthPainter extends CustomPainter {
     size.height / 2 - (lat - _lat) * _scale(size),
   );
 
-  @override
-  void paint(Canvas canvas, Size size) {
+  // Recorded coastline picture, reused across scroll rasterizations:
+  // replaying tile drawPaths on every frame is the map's main cost.
+  // Keyed by everything the picture depends on; the marker is drawn
+  // separately and never enters the cache. Bounded to two entries
+  // (current card plus one theme/size variant), evicted ones disposed.
+  static final _pictures =
+      LinkedHashMap<
+        (EarthAtlas, double?, double?, Size, Color, Color, Color),
+        ui.Picture
+      >();
+  static int debugPictureRecords = 0;
+  static int get debugCachedPictures => _pictures.length;
+  static void debugClearPictures() {
+    for (final picture in _pictures.values) {
+      picture.dispose();
+    }
+    _pictures.clear();
+    debugPictureRecords = 0;
+  }
+
+  ui.Picture _picture(Size size) {
+    final key = (atlas!, latitude, longitude, size, sea, land, urban);
+    final hit = _pictures.remove(key);
+    if (hit != null) {
+      _pictures[key] = hit;
+      return hit;
+    }
+    debugPictureRecords++;
     final rect = Offset.zero & size;
-    final paint = Paint()..color = sea;
-    canvas.drawRect(rect, paint);
-    if (atlas == null || size.isEmpty) return;
+    final recorder = ui.PictureRecorder();
+    final canvas = Canvas(recorder, rect);
+    final paint = Paint();
     final sx = _xScale(size), sy = _scale(size);
     final dx = size.width / (2 * sx), dy = size.height / (2 * sy);
-    canvas.save();
     canvas.clipRect(rect);
     final palette = [land, sea, urban];
     void draw(int id, double left, double bottom, double span) {
@@ -185,6 +211,26 @@ class EarthPainter extends CustomPainter {
           draw(1 + y * 72 + x % 72, x * 5.0 - 180, y * 5.0 - 90, 5);
         }
       }
+    } else {
+      draw(0, -180, -90, 360);
+      draw(0, 180, -90, 360);
+    }
+    final picture = recorder.endRecording();
+    _pictures[key] = picture;
+    while (_pictures.length > 2) {
+      _pictures.remove(_pictures.keys.first)?.dispose();
+    }
+    return picture;
+  }
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final rect = Offset.zero & size;
+    final paint = Paint()..color = sea;
+    canvas.drawRect(rect, paint);
+    if (atlas == null || size.isEmpty) return;
+    canvas.drawPicture(_picture(size));
+    if (regional) {
       final point = project(size, _lat, _lon);
       canvas.drawCircle(
         point,
@@ -193,11 +239,7 @@ class EarthPainter extends CustomPainter {
       );
       canvas.drawCircle(point, 9, paint..color = const Color(0xffffffff));
       canvas.drawCircle(point, 6, paint..color = marker);
-    } else {
-      draw(0, -180, -90, 360);
-      draw(0, 180, -90, 360);
     }
-    canvas.restore();
   }
 
   @override
