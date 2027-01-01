@@ -28,11 +28,14 @@ class InteractionTest {
         val right = track.drag(1f,1000f)
         assertTrue(right > 2f && right < 3f)
         assertEquals(2, track.nearest(right))
-        // Resistance grows the further past the edge you pull.
-        val near = track.drag(0f,-60f)
-        val far = track.drag(0f,-240f)
-        assertTrue(kotlin.math.abs(far) > kotlin.math.abs(near))
-        assertTrue(kotlin.math.abs(far - near) < kotlin.math.abs(near))
+        // Resistance grows the further past the edge you pull: equal
+        // extra pulls move the capsule less and less.
+        val near = kotlin.math.abs(track.drag(0f,-60f))
+        val mid = kotlin.math.abs(track.drag(0f,-120f))
+        val far = kotlin.math.abs(track.drag(0f,-180f))
+        assertTrue(mid > near && far > mid)
+        assertTrue(mid - near < near)
+        assertTrue(far - mid < mid - near)
     }
 
     @Test fun reversalUsesTotalDisplacement() {
