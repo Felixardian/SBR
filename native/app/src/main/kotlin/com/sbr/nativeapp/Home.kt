@@ -20,6 +20,8 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.input.pointer.*
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.*
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.TextStyle
@@ -46,7 +48,8 @@ import kotlin.math.*
     }
 }
 @Composable fun ButtonIcon(icon: Glyph, description: String, click: () -> Unit) {
-    Box(Modifier.size(46.dp).clip(CircleShape).clickable(onClick = click)
+    Box(Modifier.size(46.dp).iosPress(click, scale = 0.88f, dim = 0.75f)
+        .clip(CircleShape)
         .semantics { contentDescription = description; role = Role.Button }, Alignment.Center) {
         Mark(icon,22,palette.ink)
     }
@@ -94,7 +97,8 @@ internal fun networkTypeLabel(iface: String, running: Boolean): String = when {
     else -> "未连接"
 }
 
-@Composable fun Screen(a: MainActivity, page: Page, scroll: LazyListState) {
+@Composable fun Screen(a: MainActivity, page: Page, scroll: LazyListState,
+    showDock: Boolean = true) {
     Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing).imePadding(),Alignment.TopCenter) {
         Box(Modifier.widthIn(max=620.dp).fillMaxSize()) {
             val saved = rememberSaveableStateHolder()
@@ -139,7 +143,7 @@ internal fun networkTypeLabel(iface: String, running: Boolean): String = when {
                         }
                     }
                     val tab = page.dock
-                    if (tab != null) {
+                    if (tab != null && showDock) {
                         if (a.appearance.barFloating) {
                             Box(Modifier.align(Alignment.BottomCenter).padding(vertical = 8.dp)
                                 .widthIn(max = 344.dp).fillMaxWidth(.88f)) {
@@ -184,8 +188,9 @@ internal fun networkTypeLabel(iface: String, running: Boolean): String = when {
         }
         Spacer(Modifier.width(12.dp))
         SurfacePanel(radius = 24.dp, bar = BarKind.TOP, fill = false) {
-            Box(Modifier.size(48.dp).clip(CircleShape)
-                .clickable { a.open(Page.LAYOUT) }
+            Box(Modifier.size(48.dp)
+                .iosPress({ a.open(Page.LAYOUT) }, scale = 0.88f, dim = 0.75f)
+                .clip(CircleShape)
                 .semantics { contentDescription = "编辑卡片"; role = Role.Button },
                 Alignment.Center) {
                 Mark(Glyph.PEN, 21, palette.ink)
@@ -206,11 +211,14 @@ internal fun networkTypeLabel(iface: String, running: Boolean): String = when {
             }
         }
     }
-    LazyColumn(Modifier.fillMaxSize(), state = scroll, verticalArrangement=Arrangement.spacedBy(14.dp),
+    LazyColumn(Modifier.fillMaxSize().iosOverscroll(), state = scroll,
+        flingBehavior = rememberIosFling(),
+        verticalArrangement=Arrangement.spacedBy(14.dp),
         contentPadding=PaddingValues(top=12.dp, bottom=104.dp)) {
         item("header") { Top(a) }
         items(rows, key={ it.first().name }) { row ->
-            Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+            Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp)
+                .animateItem(placementSpec = spring(dampingRatio = 0.88f, stiffness = 250f))) {
             when(row.first()) {
                 Tile.LINK -> LinkCard(a)
                 Tile.MAP -> MapCard(a)
@@ -267,26 +275,36 @@ internal fun networkTypeLabel(iface: String, running: Boolean): String = when {
             while (samples.size > 60) samples.removeAt(0)
         }
     }
+    val thock = rememberThock()
     SurfacePanel(Modifier.fillMaxWidth().semantics(mergeDescendants=true) {
         role = Role.Button; contentDescription = if (active) "停止代理服务" else "启动代理服务"
         if (busy) disabled()
-    }, action=if (busy) null else a::toggle, strong=true) {
+    }, action=if (busy) null else ({ thock(); a.toggle() }), strong=true) {
         val overlay = if (active) Brush.linearGradient(listOf(
             lerp(Color(0xff1964db),p.primary,.24f).copy(.96f),Color(0xff007e80).copy(.92f)))
             else Brush.linearGradient(listOf(p.primary.copy(.055f),p.mint.copy(.065f)))
-        Column(Modifier.fillMaxWidth().heightIn(min=132.dp).background(overlay)
+        Column(Modifier.fillMaxWidth().heightIn(min=132.dp)
+            .animateContentSize(spring(dampingRatio = 0.88f, stiffness = 250f))
+            .background(overlay)
             .padding(horizontal=22.dp,vertical=16.dp), verticalArrangement=Arrangement.Center) {
             Row(verticalAlignment=Alignment.CenterVertically) {
                 Column(Modifier.weight(1f),
                     horizontalAlignment=if (active) Alignment.End else Alignment.Start) {
-                    Label(status,30,ink,FontWeight.Bold)
+                    Crossfade(status, animationSpec = IosMotion.page,
+                        label = "link-status") { text ->
+                        Label(text,30,ink,FontWeight.Bold)
+                    }
                     Spacer(Modifier.height(4.dp))
                     if (active) {
                         Label(if (d.since > 0) homeUptime((SystemClock.elapsedRealtime()-d.since)/1000) else "—",
                             19,ink,FontWeight.SemiBold)
                         Spacer(Modifier.height(3.dp))
-                        Label(d.exit.ip.ifEmpty { if (d.exit.pending) "获取出口 IP…" else "出口 IP 暂不可用" },14,
-                            ink,FontWeight.Medium,modifier=Modifier.fillMaxWidth(),end=true)
+                        Crossfade(d.exit.ip.ifEmpty {
+                                if (d.exit.pending) "获取出口 IP…" else "出口 IP 暂不可用" },
+                            animationSpec = IosMotion.page, label = "link-exit") { text ->
+                            Label(text,14,ink,FontWeight.Medium,
+                                modifier=Modifier.fillMaxWidth(),end=true)
+                        }
                     } else Label(if (busy) "请稍候" else "轻点连接",14,p.dim)
                 }
                 if (busy) {
@@ -375,7 +393,8 @@ internal fun networkTypeLabel(iface: String, running: Boolean): String = when {
                         }
                     } while (count > 0)
                 }
-            }.clickable(onClickLabel = "打开本地节点") { a.open(Page.NODES) }) {
+            }.clickable(interactionSource = null, indication = null,
+                onClickLabel = "打开本地节点") { a.open(Page.NODES) }) {
             Box(Modifier.matchParentSize().graphicsLayer {
                 scaleX = view.zoom
                 scaleY = view.zoom
@@ -404,12 +423,15 @@ internal fun networkTypeLabel(iface: String, running: Boolean): String = when {
                 .padding(top=14.dp,end=20.dp).fillMaxWidth(.86f),
                 horizontalAlignment=Alignment.End) {
                 val place = placeLabel(exit.country, exit.city)
-                Label(place.ifEmpty { if (exit.pending) "定位中…" else "位置未知" },
+                Crossfade(place.ifEmpty { if (exit.pending) "定位中…" else "位置未知" },
+                    animationSpec = IosMotion.page, label = "map-place") { text ->
                     // City names run long ("San Francisco · 美国");
                     // step down so the label fits instead of ellipsising.
-                    if (place.isEmpty()) 16 else if (exit.city.isNotBlank()) 22 else 26,
-                    weight=FontWeight.Bold,
-                    modifier=Modifier.fillMaxWidth(), end=true)
+                    Label(text,
+                        if (place.isEmpty()) 16 else if (exit.city.isNotBlank()) 22 else 26,
+                        weight=FontWeight.Bold,
+                        modifier=Modifier.fillMaxWidth(), end=true)
+                }
                 Spacer(Modifier.height(3.dp))
                 val org = exit.org.ifEmpty {
                     if (exit.lat != null && exit.lon != null) "未知服务商" else ""
@@ -438,8 +460,11 @@ internal fun networkTypeLabel(iface: String, running: Boolean): String = when {
 }
 
 @Composable fun Modes(a: MainActivity) {
+    val tick = rememberTick()
     SurfacePanel {
-        Column(Modifier.heightIn(min = 113.dp).padding(horizontal=20.dp,vertical=18.dp)) {
+        Column(Modifier.heightIn(min = 113.dp)
+            .animateContentSize(spring(dampingRatio = 0.88f, stiffness = 250f))
+            .padding(horizontal=20.dp,vertical=18.dp)) {
             Heading(Glyph.ROUTE,"出站")
             Spacer(Modifier.height(4.dp))
             val modes = a.profile?.info?.modes.orEmpty()
@@ -447,14 +472,25 @@ internal fun networkTypeLabel(iface: String, running: Boolean): String = when {
             for (group in modes.chunked(3)) {
                 Spacer(Modifier.height(8.dp))
                 Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-                    for (mode in group) {
+                    for (mode in group) key(mode) {
                         val chosen = a.chosen == mode
-                        val ink = if (chosen) Color.White else palette.dim
+                        // The capsule fill and ink cross-fade on the
+                        // spring curve as selection hands over, and
+                        // the button scales under the finger.
+                        val ink by animateColorAsState(
+                            if (chosen) Color.White else palette.dim,
+                            IosMotion.color, label = "mode-ink")
                         val label = when(mode) { "Rule" -> "规则"; "Global" -> "全局"; "Direct" -> "直连"; else -> mode }
                         val icon = when(mode) { "Rule" -> Glyph.LIST; "Global" -> Glyph.GLOBE; "Direct" -> Glyph.REPLY; else -> Glyph.ROUTE }
-                        val color = if (chosen) lerp(palette.primary,Color.Black,if (palette.dark) .31f else 0f) else palette.primary.copy(.08f)
-                        Row(Modifier.weight(1f).height(44.dp).clip(RoundedCornerShape(14.dp)).background(color)
-                            .clickable { a.chooseMode(mode) }.semantics { selected = chosen; role=Role.RadioButton },
+                        val color by animateColorAsState(
+                            if (chosen) lerp(palette.primary,Color.Black,if (palette.dark) .31f else 0f)
+                            else palette.primary.copy(.08f),
+                            IosMotion.color, label = "mode-fill")
+                        Row(Modifier.weight(1f).height(44.dp)
+                            .iosPress({ if (!chosen) tick(); a.chooseMode(mode) },
+                                scale = 0.94f, dim = 0.88f, role = Role.RadioButton)
+                            .clip(RoundedCornerShape(14.dp)).background(color)
+                            .semantics { selected = chosen; role=Role.RadioButton },
                             horizontalArrangement=Arrangement.Center,verticalAlignment=Alignment.CenterVertically) {
                             Mark(icon,18,ink); Spacer(Modifier.width(5.dp)); Label(label,15,ink,FontWeight.SemiBold)
                         }

@@ -12,11 +12,13 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
@@ -63,6 +65,15 @@ internal fun nextRoute(stack: List<Page>, to: Page): List<Page> = when {
     else -> stack + to
 }
 
+internal enum class NavKind { PUSH, POP, TAB }
+internal data class NavTransition(val from: Page, val to: Page, val kind: NavKind, val id: Long)
+
+internal fun navKind(from: Page, to: Page, before: List<Page>, after: List<Page>): NavKind = when {
+    from.dock != null && to.dock != null -> NavKind.TAB
+    after.size < before.size -> NavKind.POP
+    else -> NavKind.PUSH
+}
+
 data class Footprint(val pss: Long = 0, val graphics: Long = 0, val rss: Long = 0, val heap: Long = 0) {
     val headline get() = (pss - graphics).coerceAtLeast(0)
     companion object {
@@ -107,6 +118,18 @@ class MainActivity : ComponentActivity() {
     private var lastError = ""
     private var startPending by mutableStateOf(false)
     private var pendingStop by mutableStateOf(false)
+    var transition by mutableStateOf<NavTransition?>(null)
+        private set
+    private var transitionSeq = 0L
+    private var suppressTransition = false
+    /**
+     * A page may claim the back gesture (unsaved-changes prompt).
+     * Returning true keeps the page and springs it back into place.
+     */
+    internal var backGuard: (() -> Boolean)? = null
+    private var pendingMode = ""
+    private var pendingModeUntil = 0L
+    private var lastToggleAt = 0L
     val locked get() = !ready || startPending || pendingStop || state.busy || loading
     val running get() = state.running
 
@@ -154,9 +177,18 @@ class MainActivity : ComponentActivity() {
                     ready = true
                     if (data.phase != Phase.OFF || data.error.isNotEmpty()) startPending = false
                     if (data.running && data.profile.isNotEmpty() && data.profile != selected) pick(data.profile)
-                    if (data.running && data.mode in profile?.info?.modes.orEmpty() && data.mode != chosen) {
-                        chosen = data.mode
-                        storage.setMode(selected,chosen)
+                    if (data.running && data.mode in profile?.info?.modes.orEmpty()) {
+                        // The capsule already moved optimistically; do
+                        // not let a stale snapshot bounce it back while
+                        // the core is still applying the switch.
+                        if (data.mode == pendingMode) pendingMode = ""
+                        if (data.mode != chosen &&
+                            (pendingMode.isEmpty() ||
+                                SystemClock.elapsedRealtime() > pendingModeUntil)) {
+                            chosen = data.mode
+                            pendingMode = ""
+                            storage.setMode(selected, chosen)
+                        }
                     }
                     if (data.error.isNotBlank() && data.error != lastError) message(data.error)
                     lastError = data.error
@@ -197,7 +229,7 @@ class MainActivity : ComponentActivity() {
         exportId = savedInstanceState?.getString("exportId")
         if (page == Page.ENTRY) {
             val section = savedInstanceState?.getString("entryPage")
-            if (section == null) pop()
+            if (section == null) { suppressTransition = true; pop() }
             else entry = EntryRef(Page.valueOf(section), savedInstanceState.getInt("entryIndex"),
                 savedInstanceState.getBoolean("endpoint"))
         }
@@ -215,30 +247,162 @@ class MainActivity : ComponentActivity() {
                 }
                 val back = remember { Animatable(0f) }
                 val homeScroll = rememberLazyListState()
-                // One AndroidX back consumer. At the root the system handles Home itself.
+                // System predictive back only — no custom edge gesture
+                // stacked on top of it. The page follows the finger
+                // with iOS parallax: the page beneath sits 30% behind
+                // under a dim veil, the top page carries an edge
+                // shadow, cancelling springs it back, completing
+                // springs it off. A page guard (unsaved changes)
+                // claims the gesture and springs the page back.
                 PredictiveBackHandler(enabled = route.size > 1) { events ->
+                    var cancelled = false
                     try {
                         events.collect { back.snapTo(it.progress) }
-                        if (back.value > 0f) back.animateTo(1f, tween(100))
-                        pop()
-                    } finally { withContext(NonCancellable) { back.snapTo(0f) } }
-                }
-                Box(Modifier.fillMaxSize()) {
-                    run {
-                        val background = Modifier.sceneBackground()
-                        val preview = back.value > 0f && route.size > 1
-                        val top = page
-                        if (preview) key("preview", route.size) {
-                            Box(Modifier.fillMaxSize().then(background)) {
-                                Screen(this@MainActivity, route[route.lastIndex - 1], homeScroll)
+                    } catch (_: CancellationException) {
+                        cancelled = true
+                    }
+                    withContext(NonCancellable) {
+                        when {
+                            cancelled -> back.animateTo(0f, IosMotion.page)
+                            backGuard?.invoke() == true ->
+                                back.animateTo(0f, IosMotion.page)
+                            else -> {
+                                if (back.value > 0.05f) {
+                                    // Gesture already moved the page:
+                                    // spring it the rest of the way off.
+                                    back.animateTo(1f, IosMotion.page)
+                                    suppressTransition = true
+                                    pop()
+                                    back.snapTo(0f)
+                                } else {
+                                    // Back button: no drag happened, so
+                                    // run the normal pop transition.
+                                    pop()
+                                }
                             }
                         }
-                        // Keep the dock in composition across tabs. The page body
-                        // owns its own key so each detail still starts at the top.
-                        Box(Modifier.fillMaxSize().graphicsLayer {
-                            translationX = size.width * back.value
-                            alpha = 1f - .25f * back.value
-                        }.then(background)) {
+                    }
+                }
+                // Home root: the same swipe leaves to the launcher
+                // with the task (and the VPN in :core) still running,
+                // instead of finishing the activity.
+                PredictiveBackHandler(enabled = route.size == 1) { events ->
+                    var cancelled = false
+                    try {
+                        events.collect { back.snapTo(it.progress) }
+                    } catch (_: CancellationException) {
+                        cancelled = true
+                    }
+                    withContext(NonCancellable) {
+                        if (cancelled) {
+                            back.animateTo(0f, IosMotion.page)
+                        } else {
+                            moveTaskToBack(true)
+                            back.snapTo(0f)
+                        }
+                    }
+                }
+                val nav = transition
+                val navProgress = remember(nav?.id) {
+                    Animatable(if (nav == null) 1f else 0f)
+                }
+                LaunchedEffect(nav?.id) {
+                    if (nav != null) {
+                        navProgress.animateTo(1f, IosMotion.page)
+                        if (transition?.id == nav.id) transition = null
+                    }
+                }
+                Box(Modifier.fillMaxSize().sceneBackground()) {
+                    val background = Modifier.sceneBackground()
+                    val top = page
+                    when {
+                        back.value > 0f && route.size > 1 -> {
+                            val progress = back.value
+                            key("preview", route.size) {
+                                Box(Modifier.fillMaxSize().graphicsLayer {
+                                    translationX = -size.width * 0.30f * (1f - progress)
+                                }.then(background)) {
+                                    Screen(this@MainActivity,
+                                        route[route.lastIndex - 1], homeScroll)
+                                }
+                                Box(Modifier.fillMaxSize().background(
+                                    Color.Black.copy(alpha = 0.18f * (1f - progress))))
+                            }
+                            Box(Modifier.fillMaxSize().graphicsLayer {
+                                translationX = size.width * progress
+                                shadowElevation = 28.dp.toPx() * progress
+                            }.then(background)) {
+                                Screen(this@MainActivity, top, homeScroll)
+                                Box(Modifier.align(androidx.compose.ui.Alignment.CenterStart)
+                                    .width(18.dp).fillMaxHeight().background(
+                                        androidx.compose.ui.graphics.Brush.horizontalGradient(
+                                            listOf(Color.Black.copy(alpha = 0.16f * progress),
+                                                Color.Transparent))))
+                            }
+                        }
+                        back.value > 0f -> {
+                            val progress = back.value
+                            Box(Modifier.fillMaxSize().graphicsLayer {
+                                translationX = size.width * 0.92f * progress
+                                scaleX = 1f - 0.04f * progress
+                                scaleY = 1f - 0.04f * progress
+                                alpha = 1f - 0.12f * progress
+                                shape = RoundedCornerShape((28f * progress).dp)
+                                clip = true
+                                shadowElevation = 28.dp.toPx() * progress
+                            }.then(background)) {
+                                Screen(this@MainActivity, top, homeScroll)
+                            }
+                        }
+                        nav != null -> {
+                            val t = navProgress.value
+                            val dockOrder = listOf(Page.HOME, Page.PROXY, Page.TOOLS, Page.SETTINGS)
+                            val direction = (dockOrder.indexOf(nav.to) -
+                                dockOrder.indexOf(nav.from)).coerceIn(-1, 1)
+                                .takeIf { it != 0 } ?: 1
+                            val under = if (nav.kind == NavKind.POP) nav.to else nav.from
+                            val over = if (nav.kind == NavKind.POP) nav.from else nav.to
+                            Box(Modifier.fillMaxSize().graphicsLayer {
+                                when (nav.kind) {
+                                    NavKind.PUSH ->
+                                        translationX = -size.width * 0.30f * t
+                                    NavKind.POP ->
+                                        translationX = -size.width * 0.30f * (1f - t)
+                                    NavKind.TAB -> {
+                                        translationX = -direction * 36.dp.toPx() * t
+                                        alpha = 1f - t
+                                    }
+                                }
+                            }.then(background)) {
+                                Screen(this@MainActivity, under, homeScroll,
+                                    showDock = nav.kind == NavKind.POP)
+                            }
+                            if (nav.kind != NavKind.TAB) {
+                                Box(Modifier.fillMaxSize().background(Color.Black.copy(
+                                    alpha = 0.18f * if (nav.kind == NavKind.PUSH) t else 1f - t)))
+                            }
+                            Box(Modifier.fillMaxSize().graphicsLayer {
+                                when (nav.kind) {
+                                    NavKind.PUSH -> {
+                                        translationX = size.width * (1f - t)
+                                        shadowElevation = 28.dp.toPx() * t
+                                    }
+                                    NavKind.POP -> {
+                                        translationX = size.width * t
+                                        shadowElevation = 28.dp.toPx() * (1f - t)
+                                    }
+                                    NavKind.TAB -> {
+                                        translationX = direction * 36.dp.toPx() * (1f - t)
+                                        alpha = t
+                                        scaleX = 0.992f + 0.008f * t
+                                        scaleY = 0.992f + 0.008f * t
+                                    }
+                                }
+                            }.then(background)) {
+                                Screen(this@MainActivity, over, homeScroll)
+                            }
+                        }
+                        else -> Box(Modifier.fillMaxSize().then(background)) {
                             Screen(this@MainActivity, top, homeScroll)
                         }
                     }
@@ -259,9 +423,26 @@ class MainActivity : ComponentActivity() {
     val parentPage get() = route.getOrNull(route.lastIndex - 1) ?: Page.HOME
     fun open(to: Page) {
         if (page == to) return
-        route = nextRoute(route, to)
+        val before = route
+        val after = nextRoute(route, to)
+        if (after == before) return
+        transition = NavTransition(page, to, navKind(page, to, before, after),
+            ++transitionSeq)
+        route = after
     }
-    fun pop() { if (route.size > 1) route = route.dropLast(1) }
+    fun pop() {
+        if (route.size <= 1) return
+        val from = page
+        val before = route
+        route = route.dropLast(1)
+        if (suppressTransition) {
+            suppressTransition = false
+            transition = null
+        } else {
+            transition = NavTransition(from, page,
+                navKind(from, page, before, route), ++transitionSeq)
+        }
+    }
     fun message(s: String) = Toast.makeText(this, s, Toast.LENGTH_SHORT).show()
     fun change(look: Appearance) { appearance = look; storage.look = look }
     fun arrange(next: List<Tile>) { cards = next.distinct(); storage.cards = cards }
@@ -304,8 +485,13 @@ class MainActivity : ComponentActivity() {
                 runCatching { binder.operate(action, group, member) }.getOrDefault(false)
             }
             if (ok) {
+                // A node switch takes effect in the core at once;
+                // mark the exit lookup pending immediately so the
+                // home card and map refresh instead of showing the
+                // previous node's address until the next poll.
+                if (action == "select") state = state.copy(exit = Exit(pending = true))
                 done()
-                if (action != "urltest") message("操作完成")
+                if (action !in setOf("urltest", "select")) message("操作完成")
             } else {
                 failed()
                 message(if (action == "urltest") "请等待当前测速完成或重新连接" else "内核未能完成此操作")
@@ -315,8 +501,24 @@ class MainActivity : ComponentActivity() {
 
     fun chooseMode(value: String) {
         if (locked || profile == null || value !in profile!!.info.modes) return
-        if (running) runCatching { endpoint?.setMode(value) }.onFailure { message("无法切换模式") }
-        else { chosen = value; storage.setMode(selected, value) }
+        if (value == chosen) return
+        if (running) {
+            // Move the capsule now; the poll confirms against the
+            // core and only reverts if it never applies.
+            val previous = chosen
+            chosen = value
+            pendingMode = value
+            pendingModeUntil = SystemClock.elapsedRealtime() + 2500
+            state = state.copy(exit = Exit(pending = true))
+            storage.setMode(selected, value)
+            runCatching { checkNotNull(endpoint).setMode(value) }
+                .onFailure {
+                    chosen = previous
+                    pendingMode = ""
+                    storage.setMode(selected, previous)
+                    message("无法切换模式")
+                }
+        } else { chosen = value; storage.setMode(selected, value) }
     }
     private fun pick(id: String) {
         selected = id
@@ -558,6 +760,11 @@ class MainActivity : ComponentActivity() {
 
     fun toggle() {
         if (locked) return
+        // The card already disables while busy; this also absorbs a
+        // double-tap landing before the busy state composes.
+        val now = SystemClock.elapsedRealtime()
+        if (now - lastToggleAt < 600) return
+        lastToggleAt = now
         if (running) {
             pendingStop = true
             runCatching { checkNotNull(endpoint).disconnect() }

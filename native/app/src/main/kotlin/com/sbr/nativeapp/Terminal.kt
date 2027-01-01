@@ -52,7 +52,9 @@ internal fun consoleReply(command: String, state: Dashboard, summary: Summary?, 
             Gap(12)
             Box(Modifier.weight(1f)) {
                 Group {
-                    Column(Modifier.fillMaxSize().verticalScroll(scroll).padding(16.dp)) {
+                    Column(Modifier.fillMaxSize().iosOverscroll()
+                        .verticalScroll(scroll, flingBehavior = rememberIosFling())
+                        .padding(16.dp)) {
                         lines.forEach { BasicText(it, Modifier.padding(bottom = 12.dp), style = style) }
                     }
                 }

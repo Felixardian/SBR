@@ -113,7 +113,9 @@ internal data class DnsSnapshot(val total: Int, val rows: List<DnsRow>, val next
                 else -> "显示 ${visible.size} 条 · 共 ${snapshot.total} 条缓存记录"
             }, 13, palette.dim, modifier = Modifier.padding(start = 4.dp))
             Gap(12)
-            LazyColumn(Modifier.fillMaxWidth().weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            LazyColumn(Modifier.fillMaxWidth().weight(1f).iosOverscroll(),
+                flingBehavior = rememberIosFling(),
+                verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (state.running && !loading && !failed && visible.isEmpty()) item {
                     Hint(if (query.isBlank()) "暂无 DNS 记录" else "已读取的记录中没有匹配项")
                 }

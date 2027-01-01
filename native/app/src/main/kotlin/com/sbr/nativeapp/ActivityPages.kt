@@ -183,7 +183,8 @@ internal fun watermarkAfter(snapshot: List<String>, cleared: List<String>): List
                 Gap(8)
                 Label(if (d.running) "等待活动连接" else "运行服务后连接会显示在这里", 14, palette.dim)
             }
-            else LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp),
+            else LazyColumn(Modifier.iosOverscroll(), flingBehavior = rememberIosFling(),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
                 contentPadding = PaddingValues(bottom = 28.dp)) {
                 if (d.connected > 100) item { Hint("仅列出前 100 个连接") }
                 items(groups, key = { it.first }) { (minute, members) ->
@@ -252,7 +253,7 @@ internal fun watermarkAfter(snapshot: List<String>, cleared: List<String>): List
                 Box(Modifier.fillMaxSize(), Alignment.Center) {
                     Label(if (!d.running) "连接后可查看" else if (entries.isEmpty()) "暂无规则" else "没有匹配的规则", 15, palette.dim)
                 }
-            } else LazyColumn {
+            } else LazyColumn(Modifier.iosOverscroll(), flingBehavior = rememberIosFling()) {
                 items(visible) {
                     FormRow(it.subtitle.ifBlank { it.title }, it.detail)
                     Rule(0)
@@ -299,7 +300,7 @@ internal fun watermarkAfter(snapshot: List<String>, cleared: List<String>): List
         Label("日志（${events.size}）", 15, palette.dim)
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceAround) {
             listOf("复制", "分享", "保存", "崩溃报告").forEach { action ->
-                Label(action, 15, palette.primary, modifier = Modifier.clickable {
+                Label(action, 15, palette.primary, modifier = Modifier.iosPress({
                     val text = events.joinToString("\n")
                     when {
                         action == "崩溃报告" -> a.message("暂无崩溃报告")
@@ -310,7 +311,7 @@ internal fun watermarkAfter(snapshot: List<String>, cleared: List<String>): List
                             .setType("text/plain").putExtra(Intent.EXTRA_TEXT, text), "分享运行事件"))
                         else -> a.saveEvents(text)
                     }
-                }.padding(vertical = 12.dp))
+                }, scale = 0.9f, dim = 0.7f).padding(vertical = 12.dp))
             }
         }
         if (events.isEmpty()) Empty("暂无日志", "调整级别或搜索词")

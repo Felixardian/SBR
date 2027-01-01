@@ -13,7 +13,19 @@ internal class TabTrack(width: Float, count: Int, private val rtl: Boolean) {
         val center = (if (rtl) last - position else position) + .5f
         return abs(x / step - center) <= .5f
     }
-    fun drag(start: Float, delta: Float): Float =
-        (start + (if (rtl) -delta else delta) / step).coerceIn(0f,last.toFloat())
+
+    /**
+     * Finger-following position in tab units. Past either end the
+     * capsule keeps moving but with rubber-band resistance, so it
+     * stretches against the edge instead of stopping dead.
+     */
+    fun drag(start: Float, delta: Float): Float {
+        val raw = start + (if (rtl) -delta else delta) / step
+        return when {
+            raw < 0f -> rubberBand(raw, 1f)
+            raw > last -> last + rubberBand(raw - last, 1f)
+            else -> raw
+        }
+    }
     fun nearest(position: Float): Int = position.roundToInt().coerceIn(0,last)
 }

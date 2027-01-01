@@ -1,6 +1,5 @@
 package com.sbr.nativeapp
 
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -176,7 +175,8 @@ internal fun providerCards(root: JSONObject): List<ProviderCard> {
                     else -> "暂无条目，轻点右上角的加号添加。"
                 }, 15, palette.dim, lines = 3)
             }
-        } else LazyColumn(Modifier.fillMaxWidth().weight(1f),
+        } else LazyColumn(Modifier.fillMaxWidth().weight(1f).iosOverscroll(),
+            flingBehavior = rememberIosFling(),
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 0.dp),
             verticalArrangement = Arrangement.spacedBy(2.dp)) {
             itemsIndexed(filtered) { _, row ->
@@ -223,7 +223,7 @@ internal fun providerCards(root: JSONObject): List<ProviderCard> {
 }
 
 @Composable private fun AddOption(title: String, icon: Glyph, action: () -> Unit) {
-    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(onClick = action)
+    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).press(action)
         .padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
         Mark(icon, 21)
         Spacer(Modifier.width(16.dp))
@@ -337,8 +337,9 @@ internal fun providerCards(root: JSONObject): List<ProviderCard> {
 }
 
 @Composable internal fun DropdownField(name: String, value: String, click: () -> Unit) {
-    Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).border(1.dp, palette.dim.copy(.5f), RoundedCornerShape(12.dp))
-        .clickable(onClick = click).padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).press(click, scale = 0.985f)
+        .border(1.dp, palette.dim.copy(.5f), RoundedCornerShape(12.dp))
+        .padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
             Label(name, 12, palette.dim)
             Label(value, 16)
@@ -418,6 +419,7 @@ private fun fields(section: Page): List<Pair<String, String>> = when (section) {
     var providerState by remember(profile, ref) { mutableStateOf<ProviderFormState?>(null) }
     var selected by remember(profile, ref) { mutableStateOf(emptySet<Int>()) }
     val scope = rememberCoroutineScope()
+    val savedFeedback = rememberThock()
     LaunchedEffect(profile, ref) {
         if (profile == null) return@LaunchedEffect
         try {
@@ -463,7 +465,20 @@ private fun fields(section: Page): List<Pair<String, String>> = when (section) {
         catch (_: Exception) { failure = "未能读取配置。请返回并重新打开。" }
     }
     fun back() { if (!a.loading) { if (dirty) confirm = "放弃未保存的修改？" else a.pop() } }
-    BackHandler { back() }
+    // Claim the predictive-back gesture only when there is something
+    // to lose: the page springs back and the prompt appears. Clean
+    // editors fall through to the follow-finger pop in MainActivity.
+    val guardState by rememberUpdatedState(dirty to a.loading)
+    DisposableEffect(a) {
+        a.backGuard = {
+            val (isDirty, isLoading) = guardState
+            if (isDirty && !isLoading) {
+                confirm = "放弃未保存的修改？"
+                true
+            } else false
+        }
+        onDispose { a.backGuard = null }
+    }
     fun nodeText(validate: Boolean): String? {
         val obj = JSONObject(draft)
         val spec = NodeSchemas.find(obj.optString("type"), endpoint)
@@ -508,7 +523,10 @@ private fun fields(section: Page): List<Pair<String, String>> = when (section) {
         val checked = selected
         val joined = providerState?.joined ?: emptySet()
         a.saveProfile(profile, done = { ok ->
-            if (ok && page == a.page) a.pop() else if (!ok) failure = "未保存。请检查 JSON 语法、字段类型与引用。"
+            if (ok && page == a.page) {
+                savedFeedback()
+                a.pop()
+            } else if (!ok) failure = "未保存。请检查 JSON 语法、字段类型与引用。"
         }) { original ->
             if (ref == null) text else strictObject(original).apply {
                 val value = if (remove) null else strictObject(text)
@@ -543,7 +561,8 @@ private fun fields(section: Page): List<Pair<String, String>> = when (section) {
         if (!ready) Hint(if (profile == null) "请先选择配置" else "正在读取…")
         else if (json) {
             BasicTextField(draft, { draft = it; dirty = true; failure = "" },
-                Modifier.weight(1f).fillMaxWidth().padding(horizontal = 12.dp)
+                Modifier.weight(1f).fillMaxWidth().imeNestedScroll()
+                    .padding(horizontal = 12.dp)
                     .background(palette.card, RoundedCornerShape(12.dp)).padding(14.dp)
                     .semantics { contentDescription = "sing-box JSON 配置编辑器" },
                 enabled = !a.loading, textStyle = TextStyle(color = palette.ink, fontSize = 14.sp,

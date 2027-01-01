@@ -114,9 +114,10 @@ internal suspend fun runPerf(context: Context, request: PerfRequest) = runInterr
 
 @Composable internal fun ToolButton(label: String, enabled: Boolean = true, action: () -> Unit) {
     val p = palette
-    Box(Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(RoundedCornerShape(16.dp))
-        .background(if (enabled) p.primary else p.dim.copy(.12f))
-        .clickable(enabled = enabled, role = Role.Button, onClick = action), Alignment.Center) {
+    Box(Modifier.fillMaxWidth().heightIn(min = 48.dp)
+        .iosPress(action, enabled = enabled, scale = 0.97f, dim = 0.88f)
+        .clip(RoundedCornerShape(16.dp))
+        .background(if (enabled) p.primary else p.dim.copy(.12f)), Alignment.Center) {
         Label(label, 16, if (enabled) onAccent(p) else p.dim, FontWeight.SemiBold)
     }
 }

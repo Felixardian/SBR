@@ -1,13 +1,17 @@
 package com.sbr.nativeapp
 
 import android.os.Build
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
@@ -190,7 +194,17 @@ internal fun paletteFor(look: Appearance, dark: Boolean): Palette {
 ) {
     val p = palette
     val shape = remember(radius) { RoundedCornerShape(radius) }
-    val touch = if (action != null) Modifier.clickable(role = Role.Button, onClick = action) else Modifier
+    // iOS card press: the whole panel (frame, fill and content) scales
+    // down slightly while held and springs back on release, no ripple.
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val held = pressed && action != null
+    val pressScale by animateFloatAsState(
+        if (held) 0.982f else 1f,
+        if (held) IosMotion.pressIn else IosMotion.pressOut, label = "card-press")
+    val touch = if (action != null) Modifier.clickable(
+        interactionSource = interaction, indication = null,
+        role = Role.Button, onClick = action) else Modifier
     // Glass belongs to the bars only: progressive glass on top, frost or
     // liquid glass on the floating bottom bar. Cards stay solid tinted
     // surfaces in every setting; blur off or a solid style is plain.
@@ -211,7 +225,9 @@ internal fun paletteFor(look: Appearance, dark: Boolean): Palette {
                 CornerRadius((radius.toPx() - inset).coerceAtLeast(0f)),
                 style = Stroke(.5.dp.toPx()))
         }
-    Box((if (fill) modifier.fillMaxWidth() else modifier).then(frame).clip(shape).then(touch)) {
+    Box((if (fill) modifier.fillMaxWidth() else modifier)
+        .graphicsLayer { scaleX = pressScale; scaleY = pressScale }
+        .then(frame).clip(shape).then(touch)) {
         val layer = Modifier.matchParentSize()
         val surface = if (strong) lerp(p.card,p.primary,.025f) else p.card
         val solid = bar == BarKind.NONE || !p.blur ||

@@ -15,12 +15,24 @@ class InteractionTest {
         assertTrue(track.grab(1.5f,400f))
     }
 
-    @Test fun snapBoundaryAndClamping() {
+    @Test fun snapBoundaryAndRubberBand() {
         assertEquals(0, track.nearest(track.drag(0f,99f)))
         assertEquals(1, track.nearest(track.drag(0f,101f)))
         assertEquals(2, track.nearest(track.drag(0f,302f)))
-        assertEquals(0f, track.drag(1f,-1000f),0f)
-        assertEquals(2f, track.drag(1f,1000f),0f)
+        // Past either end the capsule keeps moving against rubber-band
+        // resistance instead of stopping dead, but never reaches a
+        // full extra tab, and still snaps back to the end tab.
+        val left = track.drag(1f,-1000f)
+        assertTrue(left < 0f && left > -1f)
+        assertEquals(0, track.nearest(left))
+        val right = track.drag(1f,1000f)
+        assertTrue(right > 2f && right < 3f)
+        assertEquals(2, track.nearest(right))
+        // Resistance grows the further past the edge you pull.
+        val near = track.drag(0f,-60f)
+        val far = track.drag(0f,-240f)
+        assertTrue(kotlin.math.abs(far) > kotlin.math.abs(near))
+        assertTrue(kotlin.math.abs(far - near) < kotlin.math.abs(near))
     }
 
     @Test fun reversalUsesTotalDisplacement() {

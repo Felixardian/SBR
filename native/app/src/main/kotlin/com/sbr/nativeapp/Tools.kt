@@ -9,6 +9,8 @@ import androidx.compose.foundation.shape.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.*
@@ -177,7 +179,7 @@ private val fontNames = listOf("系统默认", "无衬线", "衬线", "等宽")
     if (open) ChoiceSheet(title, { open = false }) {
         options.forEachIndexed { index, name ->
             Row(Modifier.fillMaxWidth().heightIn(min = 54.dp)
-                .clickable { choose(index); open = false }
+                .press({ choose(index); open = false })
                 .semantics { selected = index == active }
                 .padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Label(name, 16, modifier = Modifier.weight(1f))
@@ -191,23 +193,43 @@ private val fontNames = listOf("系统默认", "无衬线", "衬线", "等宽")
 /** 0..1 slider with tap + drag; foundation only, no material dependency. */
 @Composable private fun ValueSlider(value: Float, label: String, change: (Float) -> Unit) {
     val p = palette
+    var held by remember { mutableStateOf(false) }
+    val thumbScale by androidx.compose.animation.core.animateFloatAsState(
+        if (held) 1.28f else 1f, IosMotion.control, label = "slider-thumb")
+    val trackHeight by androidx.compose.animation.core.animateFloatAsState(
+        if (held) 9f else 6f, IosMotion.control, label = "slider-track")
     BoxWithConstraints(Modifier.fillMaxWidth().height(36.dp)
         .semantics { contentDescription = label }
         .pointerInput(Unit) {
-            detectTapGestures { offset -> change((offset.x / size.width).coerceIn(0f, 1f)) }
+            detectTapGestures(
+                onPress = { offset ->
+                    held = true
+                    change((offset.x / size.width).coerceIn(0f, 1f))
+                    tryAwaitRelease()
+                    held = false
+                },
+            )
         }
         .pointerInput(Unit) {
-            detectDragGestures { event, _ ->
+            detectDragGestures(
+                onDragStart = { held = true },
+                onDragEnd = { held = false },
+                onDragCancel = { held = false },
+            ) { event, _ ->
                 event.consume()
                 change((event.position.x / size.width).coerceIn(0f, 1f))
             }
         }, contentAlignment = Alignment.CenterStart) {
         val fraction = value.coerceIn(0f, 1f)
-        Box(Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp))
+        Box(Modifier.fillMaxWidth().height(trackHeight.dp)
+            .clip(RoundedCornerShape(trackHeight.dp / 2))
             .background(p.dim.copy(.2f)))
-        Box(Modifier.fillMaxWidth(fraction).height(6.dp).clip(RoundedCornerShape(3.dp))
+        Box(Modifier.fillMaxWidth(fraction).height(trackHeight.dp)
+            .clip(RoundedCornerShape(trackHeight.dp / 2))
             .background(p.primary))
         Box(Modifier.offset(x = (maxWidth - 26.dp) * fraction).size(26.dp)
+            .graphicsLayer { scaleX = thumbScale; scaleY = thumbScale }
+            .shadow(3.dp, CircleShape, clip = false)
             .clip(CircleShape).background(Color.White)
             .border(1.dp, p.dim.copy(.35f), CircleShape))
     }
@@ -287,8 +309,8 @@ private val fontNames = listOf("系统默认", "无衬线", "衬线", "等宽")
                     Row {
                         Tone.entries.forEach { tone ->
                             val active = look.tone == tone
-                            Column(Modifier.weight(1f).clip(RoundedCornerShape(14.dp))
-                                .clickable { a.change(look.copy(tone = tone)) }
+                            Column(Modifier.weight(1f).press({ a.change(look.copy(tone = tone)) }, scale = 0.96f)
+                                .clip(RoundedCornerShape(14.dp))
                                 .semantics { selected = active }, horizontalAlignment = Alignment.CenterHorizontally) {
                                 Box(Modifier.height(99.dp).fillMaxWidth(.94f)
                                     .border(2.dp, if (active) p.primary else Color.Transparent, RoundedCornerShape(14.dp)),
@@ -312,8 +334,8 @@ private val fontNames = listOf("系统默认", "无衬线", "衬线", "等宽")
                     Row {
                         listOf("标准", "纯黑").forEachIndexed { index, name ->
                             val active = (index == 1) == look.black
-                            Column(Modifier.weight(1f).clip(RoundedCornerShape(14.dp))
-                                .clickable { a.change(look.copy(black = index == 1)) }.semantics { selected = active },
+                            Column(Modifier.weight(1f).press({ a.change(look.copy(black = index == 1)) }, scale = 0.96f)
+                                .clip(RoundedCornerShape(14.dp)).semantics { selected = active },
                                 horizontalAlignment = Alignment.CenterHorizontally) {
                                 Box(Modifier.fillMaxWidth(.95f).height(99.dp).border(2.dp,
                                     if (active) p.primary else Color.Transparent, RoundedCornerShape(14.dp)),
@@ -336,17 +358,19 @@ private val fontNames = listOf("系统默认", "无衬线", "衬线", "等宽")
                     Gap(14)
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                         accents.forEachIndexed { index, color ->
-                            Box(Modifier.weight(1f).padding(2.dp).aspectRatio(1f).clip(CircleShape).background(color)
-                                .clickable { a.change(look.copy(accent = index)) }
+                            Box(Modifier.weight(1f).padding(2.dp).aspectRatio(1f)
+                                .press({ a.change(look.copy(accent = index)) }, scale = 0.86f)
+                                .clip(CircleShape).background(color)
                                 .semantics { contentDescription = seedNames[index]; selected = look.accent == index },
                                 Alignment.Center) {
                                 if (look.accent == index) Mark(Glyph.CHECK, 21, Color.White)
                             }
                         }
-                        Box(Modifier.weight(1f).padding(2.dp).aspectRatio(1f).clip(CircleShape)
+                        Box(Modifier.weight(1f).padding(2.dp).aspectRatio(1f)
+                            .press({ editingColor = true }, scale = 0.86f)
+                            .clip(CircleShape)
                             .background(Color(0xff000000 or customColor.toLong()))
                             .border(1.dp, p.dim.copy(.4f), CircleShape)
-                            .clickable { editingColor = true }
                             .semantics { contentDescription = "自定义颜色"; selected = customActive },
                             Alignment.Center) {
                             if (customActive) Mark(Glyph.CHECK, 21, Color.White)

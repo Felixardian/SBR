@@ -17,7 +17,7 @@ import java.text.SimpleDateFormat
 import java.util.*
 
 @Composable private fun ConfigAction(label: String, icon: Glyph, click: () -> Unit) {
-    Row(Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = click)
+    Row(Modifier.fillMaxWidth().press(click)
         .heightIn(min = 52.dp).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
         Badge(icon, tint = if (icon == Glyph.PEN || icon == Glyph.APPS) palette.primary else palette.mint)
         Spacer(Modifier.width(12.dp))
@@ -51,8 +51,9 @@ import java.util.*
                 a.profiles.forEachIndexed { i, profile ->
                     if (i > 0) Rule(16)
                     val active = a.selected == profile.id
-                    Row(Modifier.fillMaxWidth().background(palette.primary.copy(if (active) .10f else 0f))
-                        .clickable { a.select(profile) }.semantics { selected = active }
+                    Row(Modifier.fillMaxWidth().press({ a.select(profile) })
+                        .background(palette.primary.copy(if (active) .10f else 0f))
+                        .semantics { selected = active }
                         .heightIn(min = 72.dp).padding(start = 12.dp, end = 8.dp),
                         verticalAlignment = Alignment.CenterVertically) {
                         Box(Modifier.size(48.dp), Alignment.Center) {
@@ -160,13 +161,19 @@ import java.util.*
 }
 
 @Composable internal fun TextAction(text: String, click: () -> Unit) {
-    Box(Modifier.heightIn(min = 48.dp).clip(CircleShape).clickable(role = Role.Button, onClick = click)
+    Box(Modifier.heightIn(min = 48.dp).iosPress(click, scale = 0.92f, dim = 0.7f).clip(CircleShape)
         .padding(horizontal = 14.dp), Alignment.Center) { Label(text, 15, palette.primary, FontWeight.Medium) }
 }
 
 @Composable internal fun Field(value: String, hint: String, masked: Boolean = false, change: (String) -> Unit) {
+    var focused by remember { mutableStateOf(false) }
+    val border by androidx.compose.animation.core.animateColorAsState(
+        if (focused) palette.primary else palette.dim.copy(.55f),
+        IosMotion.color, label = "field-border")
     BasicTextField(value, change, Modifier.fillMaxWidth().heightIn(min = 56.dp)
-        .border(1.dp, palette.dim.copy(.55f), RoundedCornerShape(12.dp)).padding(14.dp)
+        .border(if (focused) 1.5.dp else 1.dp, border, RoundedCornerShape(12.dp))
+        .padding(14.dp)
+        .androidx.compose.ui.focus.onFocusChanged { focused = it.isFocused }
         .semantics { contentDescription = hint }, singleLine = true,
         visualTransformation = if (masked) androidx.compose.ui.text.input.PasswordVisualTransformation()
             else androidx.compose.ui.text.input.VisualTransformation.None,

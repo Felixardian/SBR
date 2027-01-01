@@ -1,5 +1,7 @@
 package com.sbr.nativeapp
 
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
@@ -160,6 +162,38 @@ internal fun updatedLabel(updatedAt: Long): String? = if (updatedAt !in 1..4_102
     var providers by rememberSaveable { mutableStateOf(false) }
     var savingDefault by remember { mutableStateOf<String?>(null) }
     var refreshing by remember { mutableStateOf(emptySet<String>()) }
+    // Optimistic selection: the check mark moves the instant a node
+    // is tapped; the core confirms on the next group snapshot, and a
+    // failed command rolls the mark back.
+    var optimistic by remember(profile?.id, a.state.since) {
+        mutableStateOf(emptyMap<String, String>())
+    }
+    var pendingTests by remember { mutableStateOf(emptySet<String>()) }
+    val tick = rememberTick()
+    LaunchedEffect(live) {
+        optimistic = optimistic.filter { (tag, member) ->
+            live[tag]?.selected != member
+        }
+        pendingTests = pendingTests.filter { live[it]?.status != "testing" }.toSet()
+    }
+    fun selectNode(group: String, member: String) {
+        optimistic = optimistic + (group to member)
+        tick()
+        a.command("select", group, member,
+            failed = { optimistic = optimistic - group },
+            done = { revision++ })
+    }
+    fun testGroup(tag: String) {
+        pendingTests = pendingTests + tag
+        tick()
+        scope.launch {
+            kotlinx.coroutines.delay(6000)
+            pendingTests = pendingTests - tag
+        }
+        a.command("urltest", tag, a.state.since.toString(),
+            failed = { pendingTests = pendingTests - tag },
+            done = { revision++ })
+    }
     // Which card's ⋯ menu is open ("group:<tag>" / "provider:<tag>").
     // The old top-bar icon buttons and the floating round button are
     // gone; their actions live in this menu instead.
@@ -170,7 +204,8 @@ internal fun updatedLabel(updatedAt: Long): String? = if (updatedAt !in 1..4_102
     // Page margins follow Flutter (16 / 12 / 16 / 28); the bottom
     // adds clearance for the floating dock that overlays the page,
     // so the last card can still scroll clear of it.
-    LazyColumn(Modifier.fillMaxSize(), state = list,
+    LazyColumn(Modifier.fillMaxSize().iosOverscroll(), state = list,
+        flingBehavior = rememberIosFling(),
         contentPadding = PaddingValues(16.dp, 12.dp, 16.dp, 104.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item { Label("代理", 34, weight = FontWeight.Bold) }
@@ -180,7 +215,7 @@ internal fun updatedLabel(updatedAt: Long): String? = if (updatedAt !in 1..4_102
             }
         }
         if (providers) {
-            providerItems(a, data, profile == null, live, usage, openProviders, menu,
+            providerItems(a, data, profile == null, live, usage, optimistic, openProviders, menu,
                 setMenu = { menu = it },
                 toggle = { openProviders = ArrayList(toggled(openProviders, it)) },
                 refreshing = refreshing,
@@ -190,7 +225,7 @@ internal fun updatedLabel(updatedAt: Long): String? = if (updatedAt !in 1..4_102
                         failed = { refreshing = refreshing - name },
                         done = { refreshing = refreshing - name; revision++ })
                 },
-                select = { group, member -> a.command("select", group, member) { revision++ } })
+                select = { group, member -> selectNode(group, member) })
             return@LazyColumn
         }
         if (groups.isEmpty()) item {
@@ -207,14 +242,17 @@ internal fun updatedLabel(updatedAt: Long): String? = if (updatedAt !in 1..4_102
             val show = group.tag in expanded
             val results = if (a.running) live[group.tag] else null
             val members = results?.ordered(sort) ?: group.members
-            val selected = if (a.running) results?.selected.orEmpty()
+            val selected = if (a.running)
+                optimistic[group.tag] ?: results?.selected.orEmpty()
                 else group.default.ifBlank { group.members.firstOrNull().orEmpty() }
-            val testing = results?.status == "testing"
+            val testing = results?.status == "testing" || group.tag in pendingTests
             Group(radius = 30) {
+              Column(Modifier.animateContentSize(
+                  spring(dampingRatio = 0.88f, stiffness = 250f))) {
                 // Header: no icon box, no delay chip, no arrow.
-                Row(Modifier.fillMaxWidth().clickable {
+                Row(Modifier.fillMaxWidth().press({
                     expanded = ArrayList(toggled(expanded, group.tag))
-                }.semantics { stateDescription = if (show) "已展开" else "已折叠" }
+                }).semantics { stateDescription = if (show) "已展开" else "已折叠" }
                     .padding(start = 16.dp, top = 8.dp, end = 8.dp, bottom = 8.dp),
                     verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f).padding(vertical = 8.dp)) {
@@ -226,7 +264,7 @@ internal fun updatedLabel(updatedAt: Long): String? = if (updatedAt !in 1..4_102
                     }
                     RowAction(if (testing) "测速中…" else "测速",
                         enabled = a.running && !testing) {
-                        a.command("urltest", group.tag, a.state.since.toString()) { revision++ }
+                        testGroup(group.tag)
                     }
                     RowAction("⋯", description = "更多操作") {
                         menu = if (menu == "group:${group.tag}") null else "group:${group.tag}"
@@ -262,7 +300,7 @@ internal fun updatedLabel(updatedAt: Long): String? = if (updatedAt !in 1..4_102
                         NodeRow(member, data?.types?.get(member).orEmpty(), isSelected, click = {
                             when {
                                 a.running && group.kind == "selector" ->
-                                    if (!isSelected) a.command("select", group.tag, member) { revision++ }
+                                    if (!isSelected) selectNode(group.tag, member)
                                 a.running -> a.message("此组由内核自动选择")
                                 profile == null -> a.message("请先选择配置")
                                 isSelected || savingDefault != null -> Unit
@@ -302,6 +340,7 @@ internal fun updatedLabel(updatedAt: Long): String? = if (updatedAt !in 1..4_102
                     }
                     Gap(4)
                 }
+              }
             }
         }
     }
@@ -310,6 +349,7 @@ internal fun updatedLabel(updatedAt: Long): String? = if (updatedAt !in 1..4_102
 private fun LazyListScope.providerItems(
     a: MainActivity, data: ProxyPreview?, noProfile: Boolean,
     live: Map<String, DelayGroup>, usage: Map<String, ProviderUsage>,
+    optimistic: Map<String, String>,
     open: List<String>, menu: String?,
     setMenu: (String?) -> Unit, toggle: (String) -> Unit,
     refreshing: Set<String>, refresh: (String) -> Unit,
@@ -334,7 +374,9 @@ private fun LazyListScope.providerItems(
             if (a.running) "${nodes.size} 节点" else "启动后显示节点"
         ).filter(String::isNotEmpty).joinToString(" · ")
         Group(radius = 30) {
-            Row(Modifier.fillMaxWidth().clickable { toggle(name) }
+          Column(Modifier.animateContentSize(
+              spring(dampingRatio = 0.88f, stiffness = 250f))) {
+            Row(Modifier.fillMaxWidth().press({ toggle(name) })
                 .semantics { stateDescription = if (show) "已展开" else "已折叠" }
                 .padding(start = 16.dp, top = 8.dp, end = 8.dp, bottom = 8.dp),
                 verticalAlignment = Alignment.CenterVertically) {
@@ -386,7 +428,8 @@ private fun LazyListScope.providerItems(
                     Gap(8)
                 }
                 nodes.forEach { (group, member) ->
-                    val isSelected = member == group.selected
+                    val isSelected = member ==
+                        (optimistic[group.name] ?: group.selected)
                     val selectable = data?.groups?.firstOrNull { it.tag == group.name }
                         ?.kind == "selector"
                     NodeRow(member.removePrefix("$name/"),
@@ -406,6 +449,7 @@ private fun LazyListScope.providerItems(
                 }
                 if (nodes.isNotEmpty()) Gap(4)
             }
+          }
         }
     }
 }
@@ -414,7 +458,15 @@ private fun LazyListScope.providerItems(
     var groups by remember(a.state.since) { mutableStateOf<List<DelayGroup>?>(null) }
     var revision by remember { mutableIntStateOf(0) }
     var sort by rememberSaveable { mutableStateOf(true) }
-    val testing = groups?.any { it.status == "testing" } == true
+    var pending by remember { mutableStateOf(emptySet<String>()) }
+    val scope = rememberCoroutineScope()
+    val tick = rememberTick()
+    val testing = groups?.any { it.status == "testing" } == true || pending.isNotEmpty()
+    LaunchedEffect(groups) {
+        pending = pending.filter { name ->
+            groups.orEmpty().firstOrNull { it.name == name }?.status != "testing"
+        }.toSet()
+    }
     LaunchedEffect(a.state.since, a.ready, revision) {
         if (a.running && a.ready) while (true) {
             groups = a.rows("group").map(DelayGroup::read)
@@ -423,7 +475,9 @@ private fun LazyListScope.providerItems(
     }
     Column {
         Header(a, "节点测速")
-        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp, 8.dp, 16.dp, 32.dp)) {
+        LazyColumn(Modifier.fillMaxSize().iosOverscroll(),
+            flingBehavior = rememberIosFling(),
+            contentPadding = PaddingValues(16.dp, 8.dp, 16.dp, 32.dp)) {
             item {
                 Segments(listOf("配置顺序", "延迟升序"), if (sort) 1 else 0) { sort = it == 1 }
                 Hint("由内核通过组内各成员访问测试地址。仅改变显示顺序，不改写配置。")
@@ -444,12 +498,20 @@ private fun LazyListScope.providerItems(
                         FormRow(group.name, "${group.delays.size} / ${group.total} 可达", Glyph.LAYERS, Tint.teal, arrow = false)
                         Rule()
                         FormRow(when {
-                            group.status == "testing" -> "测速中…"
+                            group.status == "testing" || group.name in pending -> "测速中…"
                             testing -> "请等待其他组完成"
                             group.status == "failed" -> "测速失败，重试"
                             else -> "手动测速"
                         }, icon = Glyph.ACTIVITY, arrow = false, blue = !testing, click = if (testing) null else ({
-                            a.command("urltest", group.name, a.state.since.toString()) { revision++ }
+                            pending = pending + group.name
+                            tick()
+                            scope.launch {
+                                kotlinx.coroutines.delay(6000)
+                                pending = pending - group.name
+                            }
+                            a.command("urltest", group.name, a.state.since.toString(),
+                                failed = { pending = pending - group.name },
+                                done = { revision++ })
                         }))
                     }
                     if (group.members.size < group.total) Hint("受系统传输限制，仅展示部分成员。")

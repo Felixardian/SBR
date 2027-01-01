@@ -102,7 +102,9 @@ internal class ServerBook(context: Context, alias: String = "rsbox.servers.v1") 
     LaunchedEffect(book) { perform() }
     Column {
         Header(a, "远程控制") { Pill(Glyph.REFRESH, "刷新") { perform() } }
-        Column(Modifier.fillMaxSize().verticalScroll(scroll).padding(horizontal = 16.dp, vertical = 12.dp)) {
+        Column(Modifier.fillMaxSize().imeNestedScroll().iosOverscroll()
+            .verticalScroll(scroll, flingBehavior = rememberIosFling())
+            .padding(horizontal = 16.dp, vertical = 12.dp)) {
             Group {
                 Label("可在本机加密保存和编辑服务器。当前内核尚未提供远程控制连接，节点切换与测速仅作用于本机。",
                     14, palette.dim, modifier = Modifier.padding(16.dp), lines = 6)

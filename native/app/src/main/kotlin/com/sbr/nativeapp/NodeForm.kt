@@ -1,6 +1,10 @@
 package com.sbr.nativeapp
 
+import androidx.compose.animation.core.animateColorAsState
 import androidx.compose.foundation.*
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -10,6 +14,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.semantics.*
@@ -47,20 +52,20 @@ import org.json.JSONObject
             Box(Modifier.weight(1f)) {
                 if (field.kind == ValueKind.FLAG) {
                     val mandatory = field in spec.required && value == "true"
+                    val interaction = remember(field.key) { MutableInteractionSource() }
+                    val pressed by interaction.collectIsPressedAsState()
+                    val tick = rememberTick()
                     Row(Modifier.fillMaxWidth().heightIn(min = 44.dp)
-                        .toggleable(value == "true", enabled = !mandatory, role = Role.Switch) {
+                        .toggleable(value == "true", interactionSource = interaction,
+                            indication = null, enabled = !mandatory, role = Role.Switch) {
+                            tick()
                             edit(field.key, it.toString())
                         }, verticalAlignment = Alignment.CenterVertically) {
                         Label(field.title, 15, modifier = Modifier.weight(1f))
                         Label(if (value == "true") "已开启" else "已关闭", 14,
                             if (value == "true") palette.mint else palette.dim)
                         Spacer(Modifier.width(10.dp))
-                        Box(Modifier.width(46.dp).height(28.dp).clip(RoundedCornerShape(14.dp))
-                            .background(if (value == "true") palette.mint else palette.dim.copy(.35f))
-                            .padding(3.dp), contentAlignment = if (value == "true")
-                                Alignment.CenterEnd else Alignment.CenterStart) {
-                            Box(Modifier.size(22.dp).clip(RoundedCornerShape(11.dp)).background(palette.card))
-                        }
+                        IosSwitch(value == "true", pressed)
                     }
                 } else if (field.key == "detour" && detours.isNotEmpty() && field.key !in custom) {
                     DropdownField(field.title, value.ifBlank { "直连（无前置）" }) { sheet = "detour" }
@@ -128,7 +133,7 @@ import org.json.JSONObject
                 }
                 if (spec.advanced.isNotEmpty()) {
                     if (spec.optional.isNotEmpty()) Rule(16)
-                    Row(Modifier.fillMaxWidth().clickable { expanded = !expanded }.heightIn(min = 56.dp)
+                    Row(Modifier.fillMaxWidth().press({ expanded = !expanded }).heightIn(min = 56.dp)
                         .padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                         Label("高级设置", 16, modifier = Modifier.weight(1f))
                         Label(if (expanded) "收起" else "展开", 14, palette.primary)
@@ -149,17 +154,28 @@ import org.json.JSONObject
             groups.forEachIndexed { i, group ->
                 if (i > 0) Rule(16)
                 val checked = group.index in selected
+                val tick = rememberTick()
+                val fill by animateColorAsState(
+                    if (checked) palette.mint else Color.Transparent,
+                    IosMotion.color, label = "checkbox-fill")
+                val mark by androidx.compose.animation.core.animateFloatAsState(
+                    if (checked) 1f else 0f, IosMotion.control, label = "checkbox-mark")
                 Row(Modifier.fillMaxWidth().heightIn(min = 58.dp)
-                    .toggleable(checked, role = Role.Checkbox) { select(group.index) }
+                    .toggleable(checked, interactionSource = null, indication = null,
+                        role = Role.Checkbox) { tick(); select(group.index) }
                     .padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Label(group.tag, 16, lines = 2)
                         Label(group.type, 12, palette.dim)
                     }
                     val shape = RoundedCornerShape(6.dp)
-                    Box(Modifier.size(23.dp).clip(shape)
-                        .then(if (checked) Modifier.background(palette.mint) else Modifier.border(1.dp, palette.dim, shape)),
-                        Alignment.Center) { if (checked) Mark(Glyph.CHECK, 17, palette.card) }
+                    Box(Modifier.size(23.dp).clip(shape).background(fill)
+                        .border(1.dp, if (checked) palette.mint else palette.dim, shape),
+                        Alignment.Center) {
+                        if (mark > 0.01f) Box(Modifier.graphicsLayer {
+                            scaleX = mark; scaleY = mark; alpha = mark
+                        }) { Mark(Glyph.CHECK, 17, palette.card) }
+                    }
                 }
             }
         }
@@ -264,21 +280,27 @@ import org.json.JSONObject
     }
     val colors = palette
     val problem = field.problem(value, required)
+    var focused by remember(field.key) { mutableStateOf(false) }
+    val border by animateColorAsState(when {
+        problem != null && value.isNotBlank() -> Color(0xffd70015)
+        focused -> colors.primary
+        else -> colors.dim.copy(.32f)
+    }, IosMotion.color, label = "field-border")
     Column(Modifier.fillMaxWidth()
-        .border(1.dp, if (problem != null && value.isNotBlank()) Color(0xffd70015) else colors.dim.copy(.32f),
-            RoundedCornerShape(13.dp))
+        .border(if (focused) 1.5.dp else 1.dp, border, RoundedCornerShape(13.dp))
         .padding(horizontal = 13.dp, vertical = 8.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Label(field.title + if (required) " *" else "", 12, colors.dim, modifier = Modifier.weight(1f))
             if (field.kind == ValueKind.SECRET && value.isNotEmpty())
                 Label(if (revealed) "隐藏" else "显示", 12, colors.primary,
-                    modifier = Modifier.clickable { revealed = !revealed }.padding(4.dp))
+                    modifier = Modifier.iosPress({ revealed = !revealed }, scale = 0.9f, dim = 0.7f).padding(4.dp))
             if (multi && value.isNotBlank() && problem == null)
-                Label("整理", 12, colors.primary, modifier = Modifier.clickable {
+                Label("整理", 12, colors.primary, modifier = Modifier.iosPress({
                     runCatching { prettyJson(value).trim() }.getOrNull()?.let(onEdit)
-                }.padding(4.dp))
+                }, scale = 0.9f, dim = 0.7f).padding(4.dp))
         }
         BasicTextField(value, onEdit, Modifier.fillMaxWidth().heightIn(min = 28.dp)
+            .onFocusChanged { focused = it.isFocused }
             .semantics { contentDescription = field.title }, singleLine = !multi, maxLines = if (multi) 6 else 1,
             keyboardOptions = KeyboardOptions(keyboardType = when {
                 secret -> KeyboardType.Password
