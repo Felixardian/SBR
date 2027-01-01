@@ -175,6 +175,9 @@ object SingBoxNative {
     private fun request(method: String, params: JSONObject): Any? =
         hub.request(method, params)
 
+    private fun request(method: String, params: JSONObject, timeoutMs: Long): Any? =
+        hub.request(method, params, timeoutMs)
+
     private fun callVoid(method: String, params: JSONObject) {
         request(method, params)
     }
@@ -603,6 +606,92 @@ object SingBoxNative {
             "tun.adoptFd",
             serviceParams(handle).put("tag", tag).put("fd_handle", fdHandle)
         )
+
+    // Remote control (hub remote.* methods): a handle-less
+    // kernel-side client session to another sing-box instance's
+    // api service, like ui.* above. These run in the UI process
+    // on purpose: the UI already loads the kernel library for
+    // ui.* transforms, remote control must work while the local
+    // VPN service is stopped, and the session must not die with
+    // the :core process on a VPN toggle. The secret goes only
+    // into the hub params; it is never logged or echoed back.
+    // On a kernel without remote.* the hub replies with an
+    // unknown-method error, which the caller classifies as
+    // "kernel does not support remote control".
+    //
+    // Routing note: this app is not excluded from its own VPN,
+    // so while the local VPN runs, the remote connection from
+    // this process enters the TUN and follows the local routing
+    // rules (a LAN remote server needs a direct/private rule;
+    // a public one may egress via a proxy outbound). There is
+    // no protect() path here: protect belongs to the :core
+    // service's platform registration.
+
+    private fun remoteSnapshotResult(method: String, result: Any?): JSONObject =
+        when (result) {
+            is JSONObject -> result
+            is String -> JSONObject(result)
+            else -> throw IllegalStateException("hub method $method returned no snapshot")
+        }
+
+    /** Connect and return the full remote snapshot. */
+    fun nativeRemoteConnect(url: String, secret: String): JSONObject =
+        remoteSnapshotResult(
+            "remote.connect",
+            request(
+                "remote.connect",
+                JSONObject().put("url", url).put("secret", secret),
+                REMOTE_CONNECT_TIMEOUT_MS,
+            ),
+        )
+
+    fun nativeRemoteSnapshot(): JSONObject =
+        remoteSnapshotResult(
+            "remote.snapshot",
+            request("remote.snapshot", JSONObject(), REMOTE_SNAPSHOT_TIMEOUT_MS),
+        )
+
+    fun nativeRemoteSelect(group: String, outbound: String) =
+        request(
+            "remote.select",
+            JSONObject().put("group", group).put("outbound", outbound),
+            REMOTE_ACTION_TIMEOUT_MS,
+        )
+
+    fun nativeRemoteUrlTest(group: String) =
+        request(
+            "remote.urltest",
+            JSONObject().put("group", group),
+            REMOTE_URLTEST_TIMEOUT_MS,
+        )
+
+    fun nativeRemoteSetMode(mode: String) =
+        request(
+            "remote.set_mode",
+            JSONObject().put("mode", mode),
+            REMOTE_ACTION_TIMEOUT_MS,
+        )
+
+    fun nativeRemoteCloseConnection(id: String) =
+        request(
+            "remote.close_connection",
+            JSONObject().put("id", id),
+            REMOTE_ACTION_TIMEOUT_MS,
+        )
+
+    fun nativeRemoteCloseAllConnections() =
+        request("remote.close_all_connections", JSONObject(), REMOTE_ACTION_TIMEOUT_MS)
+
+    fun nativeRemoteClearLogs() =
+        request("remote.clear_logs", JSONObject(), REMOTE_ACTION_TIMEOUT_MS)
+
+    fun nativeRemoteDisconnect() =
+        request("remote.disconnect", JSONObject(), REMOTE_ACTION_TIMEOUT_MS)
+
+    private const val REMOTE_CONNECT_TIMEOUT_MS: Long = 20_000
+    private const val REMOTE_SNAPSHOT_TIMEOUT_MS: Long = 10_000
+    private const val REMOTE_ACTION_TIMEOUT_MS: Long = 15_000
+    private const val REMOTE_URLTEST_TIMEOUT_MS: Long = 90_000
 
     /**
      * Close the hub session (process teardown / tests).
