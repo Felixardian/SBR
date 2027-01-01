@@ -1,12 +1,15 @@
 package io.nekohasekai.libbox
 
+import android.system.Os
 import android.util.Log
 import com.sbr.box.core.KernelGenerationTracker
 import com.sbr.box.core.SingBoxNative
 import com.sbr.box.core.parseKernelGeneration
+import io.nekohasekai.sfa.Application
 import io.nekohasekai.sfa.bg.DefaultNetworkMonitor
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.ScheduledThreadPoolExecutor
 import java.util.concurrent.TimeUnit
@@ -307,6 +310,11 @@ class CommandServer(
         // captured generation.
         val runtime = applyOverrides(content, overrides)
         val effective = runtime.content
+        // Backend selection is read by the kernel from the
+        // process environment at service create/start, so it
+        // must be set (or cleared) here, in the :core process,
+        // before nativeCreate/nativeReload below.
+        applyTailscaleBackendEnv(runtime.hasTailscale)
         cancelSamples()
         stopState.begin()
         kernelGenerationTracker.beginTransition()
@@ -517,7 +525,44 @@ class CommandServer(
         val wantsTun: Boolean = false,
         val controller: String = "",
         val logLevel: Int = 6,
+        val hasTailscale: Boolean = false,
     )
+
+    /**
+     * Select the Tailscale backend for the upcoming
+     * create/reload via the kernel's environment contract:
+     * configs carrying a tailscale endpoint run the Rust
+     * backend (identity sealed through the host Keystore
+     * callbacks); configs without one clear the variable so
+     * a previous config in this process cannot leak the
+     * Rust selection into the kernel default. The Go
+     * sidecar packaging is untouched either way.
+     */
+    private fun applyTailscaleBackendEnv(hasTailscale: Boolean) {
+        runCatching {
+            if (hasTailscale) {
+                Os.setenv(TAILSCALE_BACKEND_ENV, "rust", true)
+                RustCore.dispatchLog(
+                    4,
+                    "rust-core: 配置含 tailscale endpoint，" +
+                        "$TAILSCALE_BACKEND_ENV=rust（Rust Tailscale 后端）",
+                )
+            } else {
+                Os.unsetenv(TAILSCALE_BACKEND_ENV)
+                RustCore.dispatchLog(
+                    4,
+                    "rust-core: 配置不含 tailscale endpoint，" +
+                        "已清除 $TAILSCALE_BACKEND_ENV（恢复内核默认后端）",
+                )
+            }
+        }.onFailure {
+            Log.w(TAG, "applyTailscaleBackendEnv failed", it)
+            RustCore.dispatchLog(
+                2,
+                "rust-core: 设置 $TAILSCALE_BACKEND_ENV 失败：${it.message}",
+            )
+        }
+    }
 
     /**
      * Per-app proxy overrides are tun inbound fields in sing-box;
@@ -583,13 +628,99 @@ class CommandServer(
                     "当前内核不支持自动重定向，保存的配置未修改",
             )
         }
+        // Tailscale endpoints run on the Rust backend (env
+        // selection in startOrReloadServiceLocked). Its
+        // identity state_directory must be a private (0700)
+        // directory: a missing/empty/relative value is
+        // rewritten at runtime -- saved profile untouched --
+        // to an absolute path under noBackupFilesDir, which
+        // is app-private and excluded from backup. An
+        // absolute path the user configured is left alone
+        // (the kernel still enforces privacy on it).
+        // ssh_server/taildrop are Go-sidecar-only features:
+        // warn loudly and leave them in place so the kernel
+        // fails explicitly instead of silently dropping them.
+        var hasTailscale = false
+        val endpoints = root.optJSONArray("endpoints") ?: JSONArray()
+        for (index in 0 until endpoints.length()) {
+            val endpoint = endpoints.optJSONObject(index) ?: continue
+            if (endpoint.optString("type") != "tailscale") continue
+            hasTailscale = true
+            val tag = endpoint.optString("tag").ifEmpty { "endpoint-$index" }
+            val sshServer = endpoint.opt("ssh_server")
+            val sshEnabled = when (sshServer) {
+                is JSONObject -> sshServer.optBoolean("enabled", false)
+                is Boolean -> sshServer
+                else -> false
+            }
+            if (sshEnabled) {
+                RustCore.dispatchLog(
+                    3,
+                    "rust-core: tailscale endpoint '$tag' 启用了 ssh_server：" +
+                        "Rust Tailscale 后端不支持，启动将显式报错（配置未剥改）",
+                )
+            }
+            if (endpoint.optString("taildrop_directory").isNotEmpty()) {
+                RustCore.dispatchLog(
+                    3,
+                    "rust-core: tailscale endpoint '$tag' 配置了 taildrop_directory：" +
+                        "Rust Tailscale 后端不支持，启动将显式报错（配置未剥改）",
+                )
+            }
+            val stateDirectory = endpoint.optString("state_directory")
+            if (stateDirectory.isEmpty() || !File(stateDirectory).isAbsolute) {
+                val base = runCatching { Application.application.noBackupFilesDir }
+                    .getOrNull()
+                if (base == null) {
+                    RustCore.dispatchLog(
+                        2,
+                        "rust-core: tailscale endpoint '$tag' 的 state_directory " +
+                            "需要注入私有目录，但 Application 不可用，未注入",
+                    )
+                } else {
+                    // Relative value: keep its cleaned subpath
+                    // (dropping "."/".." segments so it cannot
+                    // escape the private base); missing/empty
+                    // or fully-cleaned-away: fall back to the
+                    // sanitized tag, one identity per endpoint.
+                    val child = sanitizeRelativePath(stateDirectory)
+                        .ifEmpty { sanitizePathSegment(tag) }
+                    val directory = File(File(base, "tailscale-rust"), child)
+                    endpoint.put("state_directory", directory.absolutePath)
+                    changed = true
+                    RustCore.dispatchLog(
+                        4,
+                        "rust-core: tailscale endpoint '$tag' state_directory " +
+                            "运行时注入 ${directory.absolutePath}（保存的配置未修改）",
+                    )
+                }
+            }
+        }
         return RuntimeConfig(
             if (changed) root.toString() else content,
             wantsTun,
             experimental.optJSONObject("clash_api")?.optString("external_controller").orEmpty(),
             RustCore.logLevel(root.optJSONObject("log")?.optString("level").orEmpty()),
+            hasTailscale,
         )
     }
+
+    /** One path segment safe to use as a directory name. */
+    private fun sanitizePathSegment(segment: String): String =
+        segment.replace(Regex("[^A-Za-z0-9._-]"), "_")
+            .takeIf { it.isNotEmpty() && it != "." && it != ".." }
+            ?: "default"
+
+    /**
+     * Cleaned relative subpath: "."/".." and empty segments
+     * dropped, each remaining segment sanitized, so the
+     * result can never escape its private base directory.
+     * Empty when nothing usable remains.
+     */
+    private fun sanitizeRelativePath(path: String): String =
+        path.split('/')
+            .filter { it.isNotEmpty() && it != "." && it != ".." }
+            .joinToString("/") { sanitizePathSegment(it) }
 
     private fun mergePackages(inbound: JSONObject, key: String, packages: List<String>): List<String> {
         val existing = inbound.optJSONArray(key)?.let { array ->
@@ -822,6 +953,7 @@ class CommandServer(
 
     companion object {
         private const val TAG = "CommandServer"
+        private const val TAILSCALE_BACKEND_ENV = "SING_BOX_TAILSCALE_BACKEND"
     }
 }
 

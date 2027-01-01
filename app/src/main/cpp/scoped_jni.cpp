@@ -236,6 +236,61 @@ int dnsExchange(void *key, const uint8_t *data, size_t n, uint8_t *out, size_t c
     return c.failed() ? 1 : 0;
 }
 
+// Tailscale identity seal/open (host Keystore AEAD). Same
+// byte[] in/out shape as dnsExchange, with a second input
+// array for the AAD: 0 ok, 2 out too small (*out_len =
+// required capacity, nothing copied), anything else failure
+// (including the Java side returning null). The kernel must
+// never fall back to plaintext on failure.
+int tailscaleCrypto(void *key, const char *name,
+                    const uint8_t *aad, size_t aad_len,
+                    const uint8_t *input, size_t input_len,
+                    uint8_t *out, size_t out_cap, size_t *out_len) {
+    Call c(key);
+    auto id = c.lookup(name, "([B[B)[B");
+    if (!id || !out_len) return 1;
+    if ((!aad && aad_len > 0) || (!input && input_len > 0)) return 1;
+    if (aad_len > INT_MAX || input_len > INT_MAX) return 1;
+    auto aadBytes = c.env->NewByteArray(static_cast<jsize>(aad_len));
+    if (!aadBytes) return 1;
+    if (aad_len > 0) {
+        c.env->SetByteArrayRegion(aadBytes, 0, static_cast<jsize>(aad_len),
+                                  reinterpret_cast<const jbyte *>(aad));
+    }
+    auto inputBytes = c.env->NewByteArray(static_cast<jsize>(input_len));
+    if (!inputBytes) return 1;
+    if (input_len > 0) {
+        c.env->SetByteArrayRegion(inputBytes, 0, static_cast<jsize>(input_len),
+                                  reinterpret_cast<const jbyte *>(input));
+    }
+    if (c.failed()) return 1;
+    auto bytes = static_cast<jbyteArray>(
+        c.env->CallObjectMethod(c.target, id, aadBytes, inputBytes));
+    if (c.failed() || !bytes) return 1;
+    const jsize count = c.env->GetArrayLength(bytes);
+    *out_len = static_cast<size_t>(count);
+    if (*out_len > out_cap) return 2;
+    if (count > 0 && !out) return 1;
+    if (count > 0) {
+        c.env->GetByteArrayRegion(bytes, 0, count, reinterpret_cast<jbyte *>(out));
+    }
+    return c.failed() ? 1 : 0;
+}
+
+int tailscaleSeal(void *key, const uint8_t *aad, size_t aad_len,
+                  const uint8_t *input, size_t input_len,
+                  uint8_t *out, size_t out_cap, size_t *out_len) {
+    return tailscaleCrypto(key, "tailscaleSeal", aad, aad_len,
+                           input, input_len, out, out_cap, out_len);
+}
+
+int tailscaleOpen(void *key, const uint8_t *aad, size_t aad_len,
+                  const uint8_t *input, size_t input_len,
+                  uint8_t *out, size_t out_cap, size_t *out_len) {
+    return tailscaleCrypto(key, "tailscaleOpen", aad, aad_len,
+                           input, input_len, out, out_cap, out_len);
+}
+
 int dnsLookup(void *key, const char *network, const char *domain, char *out, int cap) {
     Call c(key);
     auto id = c.lookup("localDnsLookup", "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;");
@@ -285,6 +340,12 @@ Java_com_sbr_box_core_SingBoxNative_nativeRegisterScoped(JNIEnv *env, jobject, j
     cb.local_dns_raw = dnsRaw;
     cb.local_dns_exchange = dnsExchange;
     cb.local_dns_lookup = dnsLookup;
+    // Appended at the end of SbPlatformCallbacks by the kernel
+    // pin carrying the Rust Tailscale host-storage contract;
+    // the previous pin's header has no such fields, so this
+    // only compiles once the pin is bumped (expected).
+    cb.tailscale_seal = tailscaleSeal;
+    cb.tailscale_open = tailscaleOpen;
     sbffi_hub_set_platform_host(&cb);
     return static_cast<jlong>(token);
 }

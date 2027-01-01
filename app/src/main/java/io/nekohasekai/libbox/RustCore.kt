@@ -420,6 +420,15 @@ internal class PlatformCallbacksAdapter(
         return runCatching { transport.lookup(ctx, network, domain); answer }.getOrNull()
     }
 
+    // Rust Tailscale identity sealed storage (AndroidKeyStore
+    // AES/GCM, AAD-bound; see TailscaleKeystore). Null on any
+    // failure -- the kernel must not fall back to plaintext.
+    override fun tailscaleSeal(aad: ByteArray, clear: ByteArray): ByteArray? =
+        TailscaleKeystore.seal(aad, clear)
+
+    override fun tailscaleOpen(aad: ByteArray, sealed: ByteArray): ByteArray? =
+        TailscaleKeystore.open(aad, sealed)
+
     override fun onLog(level: Int, message: String) {
         RustCore.dispatchLog(level, message)
     }

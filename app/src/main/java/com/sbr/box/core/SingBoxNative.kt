@@ -71,6 +71,30 @@ interface PlatformCallbacks {
     fun localDnsRaw(): Boolean?
     fun localDnsExchange(query: ByteArray): ByteArray?
     fun localDnsLookup(network: String, domain: String): String?
+
+    /**
+     * Seal Tailscale identity state with the host Keystore
+     * AEAD key (AES/GCM), binding [aad] as additional
+     * authenticated data so a sealed blob cannot be replayed
+     * under a different identity/record. Returns the sealed
+     * bytes, or null on any failure. Failure must never fall
+     * back to storing/returning plaintext: the kernel treats
+     * null as a hard error. Default null = host does not
+     * provide sealed storage (kernel then refuses to persist
+     * the Rust Tailscale identity rather than writing it
+     * unprotected).
+     */
+    fun tailscaleSeal(aad: ByteArray, clear: ByteArray): ByteArray? = null
+
+    /**
+     * Open bytes produced by [tailscaleSeal] under the same
+     * [aad]. Returns the plaintext, or null on any failure
+     * (including a permanently invalidated Keystore key, in
+     * which case the identity is unrecoverable and must be
+     * re-registered). Never returns unauthenticated bytes.
+     */
+    fun tailscaleOpen(aad: ByteArray, sealed: ByteArray): ByteArray? = null
+
     fun onLog(level: Int, message: String)
     fun onClashMode(mode: String)
     fun onSelect(group: String, member: String)
