@@ -161,22 +161,6 @@ internal fun updatedLabel(updatedAt: Long): String? = if (updatedAt !in 1..4_102
     var refreshing by remember { mutableStateOf(emptySet<String>()) }
     val groups = data?.groups.orEmpty()
     val all = groups.isNotEmpty() && groups.all { it.tag in expanded }
-    // Client-side icons by tag (SharedPreferences only, never config).
-    val iconPrefs = remember { IconPrefs(a) }
-    var icons by remember { mutableStateOf(iconPrefs.all()) }
-    var editingIcon by remember { mutableStateOf<IconTarget?>(null) }
-    editingIcon?.let { target ->
-        IconEditor(target, icons[iconPrefKey(target.kind, target.tag)],
-            save = { url ->
-                val ok = if (url == null) { iconPrefs.remove(target.kind, target.tag); true }
-                    else iconPrefs.put(target.kind, target.tag, url)
-                        .also { if (it) IconLoader.forget(url) }
-                if (ok) icons = iconPrefs.all()
-                ok
-            },
-            close = { editingIcon = null })
-        return
-    }
     Column {
         TitleBar("代理", size = 34, weight = FontWeight.Bold) {
             Pill(Glyph.ACTIVITY, "节点测速") { a.open(Page.LATENCY) }
@@ -201,8 +185,7 @@ internal fun updatedLabel(updatedAt: Long): String? = if (updatedAt !in 1..4_102
             Segments(listOf("代理", "提供商"), if (providers) 1 else 0) { providers = it == 1 }
         }
         if (providers) {
-            ProviderTab(a, data, profile == null, live, usage, openProviders, icons,
-                editIcon = { editingIcon = it },
+            ProviderTab(a, data, profile == null, live, usage, openProviders,
                 toggle = { openProviders = ArrayList(toggled(openProviders, it)) },
                 refreshing = refreshing,
                 refresh = { name ->
@@ -239,8 +222,7 @@ internal fun updatedLabel(updatedAt: Long): String? = if (updatedAt !in 1..4_102
                     }.semantics { stateDescription = if (show) "已展开" else "已折叠" }
                         .padding(start = 16.dp, top = 8.dp, end = 8.dp, bottom = 8.dp),
                         verticalAlignment = Alignment.CenterVertically) {
-                        TagIcon(group.tag, icons[iconPrefKey(IconKind.GROUP, group.tag)],
-                            Glyph.LAYERS) { editingIcon = IconTarget(IconKind.GROUP, group.tag) }
+                        TagIcon(group.tag, Glyph.LAYERS)
                         Spacer(Modifier.width(14.dp))
                         Column(Modifier.weight(1f)) {
                             Label(group.tag, 16)
@@ -258,9 +240,6 @@ internal fun updatedLabel(updatedAt: Long): String? = if (updatedAt !in 1..4_102
                     if (show) {
                         Rule()
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                            TextAction("组图标") {
-                                editingIcon = IconTarget(IconKind.GROUP, group.tag)
-                            }
                             TextAction(if (sort) "恢复配置顺序" else "按延迟排序") { sort = !sort }
                         }
                         if (results?.status == "failed") Hint("测速失败，请检查连接后重试。")
@@ -273,10 +252,7 @@ internal fun updatedLabel(updatedAt: Long): String? = if (updatedAt !in 1..4_102
                             val subtitle = listOf(kind,
                                 if (isSelected) (if (a.running) "已选" else "默认") else ""
                             ).filter(String::isNotEmpty).joinToString(" · ")
-                            NodeRow(member, subtitle, isSelected,
-                                iconUrl = icons[iconPrefKey(IconKind.NODE, member)],
-                                editIcon = { editingIcon = IconTarget(IconKind.NODE, member) },
-                                click = {
+                            NodeRow(member, subtitle, isSelected, click = {
                                 when {
                                     a.running && group.kind == "selector" ->
                                         if (!isSelected) a.command("select", group.tag, member) { revision++ }
@@ -326,8 +302,7 @@ internal fun updatedLabel(updatedAt: Long): String? = if (updatedAt !in 1..4_102
 @Composable private fun ProviderTab(
     a: MainActivity, data: ProxyPreview?, noProfile: Boolean,
     live: Map<String, DelayGroup>, usage: Map<String, ProviderUsage>,
-    open: List<String>, icons: Map<String, String>,
-    editIcon: (IconTarget) -> Unit, toggle: (String) -> Unit,
+    open: List<String>, toggle: (String) -> Unit,
     refreshing: Set<String>, refresh: (String) -> Unit,
     select: (String, String) -> Unit
 ) {
@@ -356,8 +331,7 @@ internal fun updatedLabel(updatedAt: Long): String? = if (updatedAt !in 1..4_102
                     .semantics { stateDescription = if (show) "已展开" else "已折叠" }
                     .padding(start = 16.dp, top = 8.dp, end = 8.dp, bottom = 8.dp),
                     verticalAlignment = Alignment.CenterVertically) {
-                    TagIcon(name, icons[iconPrefKey(IconKind.PROVIDER, name)],
-                        Glyph.CLOUD) { editIcon(IconTarget(IconKind.PROVIDER, name)) }
+                    TagIcon(name, Glyph.CLOUD)
                     Spacer(Modifier.width(14.dp))
                     Column(Modifier.weight(1f)) {
                         Label(name, 16)
@@ -405,13 +379,7 @@ internal fun updatedLabel(updatedAt: Long): String? = if (updatedAt !in 1..4_102
                         NodeRow(member.removePrefix("$name/"),
                             listOf(group.name, data?.types?.get(member).orEmpty())
                                 .filter(String::isNotEmpty).joinToString(" · "),
-                            isSelected,
-                            iconUrl = icons[iconPrefKey(IconKind.NODE, member)],
-                            editIcon = {
-                                editIcon(IconTarget(IconKind.NODE, member,
-                                    member.removePrefix("$name/")))
-                            },
-                            click = {
+                            isSelected, click = {
                                 when {
                                     selectable && !isSelected -> select(group.name, member)
                                     selectable -> Unit

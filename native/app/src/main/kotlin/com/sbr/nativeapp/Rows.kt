@@ -170,11 +170,9 @@ internal fun delayTier(ms: Int): Int = when {
 
 // Inset node block inside a group card. The selected block takes the
 // theme tint plus a ring and a check badge on the icon slot; the icon
-// slot (client-side icon, else first letter) keeps titles aligned and
-// tapping it opens the icon editor without selecting the node.
+// slot shows the first letter of the title and keeps titles aligned.
 @Composable internal fun NodeRow(
     title: String, subtitle: String, selected: Boolean,
-    iconUrl: String? = null, editIcon: (() -> Unit)? = null,
     click: (() -> Unit)? = null, trailing: @Composable () -> Unit = {}
 ) {
     val p = palette
@@ -188,7 +186,7 @@ internal fun delayTier(ms: Int): Int = when {
         .padding(horizontal = 12.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically) {
         Box {
-            TagIcon(title, iconUrl, size = 30, edit = editIcon)
+            TagIcon(title, size = 30)
             if (selected) Box(
                 Modifier.align(Alignment.BottomEnd).offset(x = 3.dp, y = 3.dp)
                     .size(15.dp).clip(CircleShape).background(p.primary),

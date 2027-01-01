@@ -184,6 +184,13 @@ class MainActivity : ComponentActivity() {
     }
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // native.16 removed client icon sets. Drop the legacy tag->URL
+        // preferences and image cache left by older installs; after the
+        // first cleanup both are already gone, so this is a no-op.
+        lifecycleScope.launch(Dispatchers.IO) {
+            deleteSharedPreferences("client_icons")
+            File(cacheDir, "client-icons").deleteRecursively()
+        }
         enableEdgeToEdge()
         route = savedInstanceState?.getStringArrayList("route")?.mapNotNull { runCatching { Page.valueOf(it) }.getOrNull() }?.takeIf { it.isNotEmpty() } ?: listOf(Page.HOME)
         if (savedInstanceState == null && intent.action == OPEN_PROFILES) open(Page.PROFILES)
