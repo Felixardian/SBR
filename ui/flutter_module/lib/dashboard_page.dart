@@ -741,7 +741,10 @@ extension _SbrDashboardPage on _SbrHomePageState {
                 if (!running) const SizedBox.shrink(),
                 if (running)
                   if (dns)
-                    ValueListenableBuilder<_HomeMeter>(
+                    // Own boundary: the 1 s DNS sample must not repaint
+                    // the card shadow (same rule as waveform/network).
+                    RepaintBoundary(
+                      child: ValueListenableBuilder<_HomeMeter>(
                       valueListenable: _meter,
                       builder: (_, m, child) => Column(
                         crossAxisAlignment: CrossAxisAlignment.end,
@@ -770,6 +773,7 @@ extension _SbrDashboardPage on _SbrHomePageState {
                             weight: FontWeight.w500,
                           ),
                         ],
+                      ),
                       ),
                     )
                   else
@@ -831,13 +835,15 @@ extension _SbrDashboardPage on _SbrHomePageState {
                 _cardLabels[id]!,
               ),
               if (traffic)
-                ValueListenableBuilder<int?>(
+                RepaintBoundary(
+                  child: ValueListenableBuilder<int?>(
                   valueListenable: _todayBytes,
                   builder: (_, n, child) => fit(
                     n == null ? '查看' : '今天 ${_formatBytes(n)}',
                     13,
                     muted,
                     weight: FontWeight.w500,
+                    ),
                   ),
                 )
               else
@@ -962,7 +968,10 @@ extension _SbrDashboardPage on _SbrHomePageState {
       }
     }
     final list = ListView(
-      scrollCacheExtent: const ScrollCacheExtent.pixels(0),
+      // Home is eight cards: pre-build/raster the next screenful so a
+      // card never builds mid-scroll. Zero cache extent saved a little
+      // retained raster and paid for it with scroll jank.
+      scrollCacheExtent: const ScrollCacheExtent.pixels(600),
       addAutomaticKeepAlives: false,
       key: const PageStorageKey('home'),
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 28),

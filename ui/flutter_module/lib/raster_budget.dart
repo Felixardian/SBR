@@ -80,6 +80,7 @@ class _BudgetBox extends RenderProxyBox with WidgetsBindingObserver {
   void paint(PaintingContext context, Offset offset) {
     final budget = (layer as SbrRasterBudgetLayer?) ?? SbrRasterBudgetLayer();
     budget._ratio = _ratio;
+    budget._visibleRect = offset & size;
     layer = budget;
     context.pushLayer(budget, super.paint, offset);
   }
@@ -89,6 +90,11 @@ class SbrRasterBudgetLayer extends ContainerLayer {
   static const maxBytes = 8 << 20;
   double _ratio = 1;
   bool _visible = true;
+  // Viewport rect in the same space accumulated layer offsets produce.
+  // Admission is by distance to this rect, not tree order: tree order
+  // admitted the top cards and left every card below the fold replaying
+  // its shadow blur on each scroll frame.
+  Rect _visibleRect = Rect.zero;
 
   // Weak keys distinguish our vetoes from the painter's original willChange.
   // Neither the budget nor an inactive page owns any pictures or bitmaps.
@@ -108,37 +114,62 @@ class SbrRasterBudgetLayer extends ContainerLayer {
     super.updateSubtreeNeedsAddToScene();
   }
 
-  int _select(ContainerLayer parent, int remaining) {
-    for (
-      var child = parent.firstChild;
-      child != null;
-      child = child.nextSibling
-    ) {
-      if (child is ContainerLayer) {
-        remaining = _select(child, remaining);
-      } else if (child is PictureLayer) {
-        if (child.willChangeHint && _excluded[child] != true) continue;
-        final bounds = child.canvasBounds;
-        // RGBA estimate at physical DPR, not a GPU allocation measurement.
-        final bytes = bounds.isFinite && !bounds.isEmpty
-            ? (bounds.width * _ratio).ceil() *
-                  (bounds.height * _ratio).ceil() *
-                  4
-            : maxBytes + 1;
-        if (bytes > remaining) {
-          if (!child.willChangeHint) {
-            _excluded[child] = true;
-            child.willChangeHint = true;
-          }
-        } else {
-          remaining -= bytes;
-          if (child.willChangeHint) {
-            child.willChangeHint = false;
-            _excluded[child] = null;
-          }
+  void _select(ContainerLayer parent, int budget) {
+    final candidates = <(PictureLayer, double, int)>[];
+    void collect(ContainerLayer node, Offset origin) {
+      for (var child = node.firstChild; child != null; child = child.nextSibling) {
+        final childOrigin =
+            origin + (child is OffsetLayer ? child.offset : Offset.zero);
+        if (child is ContainerLayer) {
+          collect(child, childOrigin);
+        } else if (child is PictureLayer) {
+          if (child.willChangeHint && _excluded[child] != true) continue;
+          final bounds = child.canvasBounds;
+          // RGBA estimate at physical DPR, not a GPU allocation measurement.
+          final bytes = bounds.isFinite && !bounds.isEmpty
+              ? (bounds.width * _ratio).ceil() *
+                    (bounds.height * _ratio).ceil() *
+                    4
+              : maxBytes + 1;
+          final rect = bounds.shift(childOrigin + child.offset);
+          candidates.add((child, _distance(rect), bytes));
         }
       }
     }
-    return remaining;
+
+    collect(parent, Offset.zero);
+    candidates.sort((a, b) => a.$2.compareTo(b.$2));
+    var remaining = budget;
+    for (final (picture, _, bytes) in candidates) {
+      if (bytes > remaining) {
+        if (!picture.willChangeHint) {
+          _excluded[picture] = true;
+          picture.willChangeHint = true;
+        }
+      } else {
+        remaining -= bytes;
+        if (picture.willChangeHint) {
+          picture.willChangeHint = false;
+          _excluded[picture] = null;
+        }
+      }
+    }
+  }
+
+  // Gap between a picture and the viewport; 0 when any part is visible.
+  double _distance(Rect rect) {
+    final view = _visibleRect;
+    if (view.isEmpty || rect.isEmpty) return 0;
+    final dx = rect.right < view.left
+        ? view.left - rect.right
+        : rect.left > view.right
+        ? rect.left - view.right
+        : 0.0;
+    final dy = rect.bottom < view.top
+        ? view.top - rect.bottom
+        : rect.top > view.bottom
+        ? rect.top - view.bottom
+        : 0.0;
+    return dx + dy;
   }
 }

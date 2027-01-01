@@ -117,4 +117,59 @@ void main() {
       await h.finish(t);
     },
   );
+
+  testWidgets('admission follows the viewport, not tree order', (t) async {
+    // Each tile is 400x200 at DPR 3.6 (~4.1 MB RGBA): exactly two fit
+    // the 8 MiB budget. Tree-order admission kept the first two cached
+    // forever and replayed every lower card on each scroll frame.
+    t.view.physicalSize = const Size(400, 600) * 3.6;
+    t.view.devicePixelRatio = 3.6;
+    addTearDown(t.view.reset);
+    final controller = ScrollController();
+    addTearDown(controller.dispose);
+    await t.pumpWidget(
+      MediaQuery(
+        data: const MediaQueryData(
+          size: Size(400, 600),
+          devicePixelRatio: 3.6,
+        ),
+        child: Directionality(
+          textDirection: TextDirection.ltr,
+          child: SbrRasterBudget(
+            child: ListView(
+              controller: controller,
+              scrollCacheExtent: const ScrollCacheExtent.pixels(10000),
+              children: [
+                for (var i = 0; i < 10; i++)
+                  RepaintBoundary(
+                    child: SizedBox(
+                      height: 200,
+                      child: ColoredBox(color: Color(0xff000000 + i)),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    await t.pump();
+    List<bool> admitted() {
+      final root = t.binding.renderViews.single.debugLayer!;
+      final budget = root
+          .depthFirstIterateChildren()
+          .whereType<SbrRasterBudgetLayer>()
+          .single;
+      return budget
+          .depthFirstIterateChildren()
+          .whereType<PictureLayer>()
+          .map((p) => !p.willChangeHint)
+          .toList();
+    }
+
+    expect(admitted(), [true, true, false, false, false, false, false, false, false, false]);
+    controller.jumpTo(controller.position.maxScrollExtent);
+    await t.pump();
+    expect(admitted(), [false, false, false, false, false, false, false, false, true, true]);
+  });
 }
