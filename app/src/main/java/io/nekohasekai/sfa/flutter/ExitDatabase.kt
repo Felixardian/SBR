@@ -18,8 +18,8 @@ import java.util.zip.GZIPInputStream
  * No network access; lookup never leaves the device.
  */
 internal class ExitDatabase(
-    private val openAsset: () -> InputStream,
     private val cacheDir: File? = null,
+    private val openAsset: () -> InputStream,
 ) {
 
     fun edition(): String = EDITION
