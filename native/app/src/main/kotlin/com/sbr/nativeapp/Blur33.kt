@@ -194,8 +194,8 @@ half4 main(float2 coord) {
                 // refracted edge stays sharp.
                 colorControls(saturation = 1.5f)
                 frost(3.dp.toPx())
-                if (padding < amountPx) padding = kotlin.math.ceil(amountPx).toInt()
-                val scale = downscaleFactor.coerceAtLeast(1f)
+                if (padding < amountPx) padding = amountPx
+                val scale = downscaleFactor.toFloat().coerceAtLeast(1f)
                 runtimeShaderEffect("rsbox-lens-v2", LENS_SHADER, "child") {
                     setFloatUniform("size", size.width / scale, size.height / scale)
                     setFloatUniform("offset", -padding / scale, -padding / scale)
