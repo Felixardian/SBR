@@ -62,7 +62,9 @@ void main() {
     expect(EarthPainter.debugPictureRecords, 1);
     expect(EarthPainter.debugPictureHits, 1);
     expect(EarthPainter.debugRasterRecords, 1);
+    expect(atlas.cachedTiles, greaterThan(0));
     EarthAtlas.release();
+    expect(atlas.cachedTiles, 0);
     expect(EarthPainter.debugCachedPictures, 0);
     paintOnce(painter(atlas, lat: null, lon: null), size);
     expect(EarthPainter.debugRasterRecords, 2);

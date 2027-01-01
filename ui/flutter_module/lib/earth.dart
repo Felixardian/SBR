@@ -25,16 +25,19 @@ class EarthAtlas {
 
   // A regional viewport intersects at most 2x2 five-degree tiles plus the
   // world tile; six entries cover pan/zoom churn without retaining paths.
-  final _tiles = LruCache<int, List<Path>>(6);
+  // Keep this cache separate from the atlas object so release() can drop
+  // decompressed paths while a FutureBuilder still holds an old snapshot.
+  static final _tiles = LruCache<(ByteData, int), List<Path>>(6);
   int get cachedTiles => _tiles.length;
   static void release() {
     _pending = null;
+    _tiles.clear();
     EarthPainter._clearCache();
   }
 
   int _offset(int index) => data.getUint32(4 + index * 4, Endian.little);
 
-  List<Path> tile(int id) => _tiles.get(id, () {
+  List<Path> tile(int id) => _tiles.get((data, id), () {
     final start = _offset(id);
     final end = _offset(id + 1);
     if (start == end) return const [];
@@ -78,6 +81,7 @@ class LruCache<K, V extends Object> {
   final int capacity;
   final _items = LinkedHashMap<K, V>();
   int get length => _items.length;
+  void clear() => _items.clear();
   V get(K key, V Function() create) {
     final value = _items.remove(key) ?? create();
     _items[key] = value;

@@ -468,7 +468,7 @@ class _SbrHomePageState extends State<SbrHomePage>
   }
 
   // Bounded LRU (was unbounded): each entry holds the icon PNG
-  // bytes; 128 entries match the host cache and stay a few MB.
+  // bytes; 64 entries match the image-cache cap and stay a few MB.
   Future<(Uint8List?, String)> _appIcon(String packageName) {
     final hit = _appIcons.remove(packageName);
     if (hit != null) {
@@ -545,11 +545,7 @@ class _SbrHomePageState extends State<SbrHomePage>
       _memoryCleanResult = null;
     });
     // Dart side: decoded bitmaps + icon bytes.
-    PaintingBinding.instance.imageCache.clear();
-    PaintingBinding.instance.imageCache.clearLiveImages();
-    _appIcons.clear();
-    _connectionPrevTotals.clear();
-    _connectionRates.clear();
+    _releaseUiCaches(clearConnectionRates: true);
     try {
       await _bridge.clearMemoryCaches();
     } catch (_) {
@@ -592,6 +588,17 @@ class _SbrHomePageState extends State<SbrHomePage>
   String _memoryLabel(String key) {
     final bytes = _memoryInfo?[key];
     return bytes is int && bytes >= 0 ? _formatBytes(bytes) : '—';
+  }
+
+  void _releaseUiCaches({bool clearConnectionRates = false}) {
+    EarthAtlas.release();
+    PaintingBinding.instance.imageCache.clear();
+    PaintingBinding.instance.imageCache.clearLiveImages();
+    _appIcons.clear();
+    if (clearConnectionRates) {
+      _connectionPrevTotals.clear();
+      _connectionRates.clear();
+    }
   }
 
   String _formatRate(double bytesPerSecond) =>
@@ -812,12 +819,7 @@ class _SbrHomePageState extends State<SbrHomePage>
   // Graphics buffers were the dominant PSS share on device.
   @override
   void didHaveMemoryPressure() {
-    EarthAtlas.release();
-    PaintingBinding.instance.imageCache.clear();
-    PaintingBinding.instance.imageCache.clearLiveImages();
-    _appIcons.clear();
-    _connectionPrevTotals.clear();
-    _connectionRates.clear();
+    _releaseUiCaches(clearConnectionRates: true);
     if (_activeStream != 'connections') _connections = null;
     if (_moreRoute != 'logs') _logs = null;
     if (_moreRoute != 'memory') {
@@ -845,10 +847,7 @@ class _SbrHomePageState extends State<SbrHomePage>
       }
       // Background: release decoded bitmaps incl. live images and
       // cached icon bytes; all refetch on return.
-      EarthAtlas.release();
-      PaintingBinding.instance.imageCache.clear();
-      PaintingBinding.instance.imageCache.clearLiveImages();
-      _appIcons.clear();
+      _releaseUiCaches();
     }
   }
 
@@ -1175,10 +1174,6 @@ class _SbrHomePageState extends State<SbrHomePage>
   void _handleSystemBack() {
     // Sole back entry point (system gesture/button via PopScope):
     // unwind exactly one level; exit only at the home root.
-    debugPrint(
-      'SbrBack popRoute tab=$_selectedTab more=$_moreRoute '
-      'editing=${_editingProfile != null}',
-    );
     if (_profileDocumentSaving) return;
     if (_editingProfile != null) {
       _SbrProfileDomain(this)._closeProfileEditor();
