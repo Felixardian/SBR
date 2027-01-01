@@ -138,7 +138,25 @@ void main() {
     expect(find.text('启用 Tailscale'), findsOneWidget);
     expect(find.text('状态'), findsOneWidget);
     expect(find.text('未启用'), findsOneWidget);
+    // FlClash structure: front proxy, this device, routing, inbound
+    // ports and sign-in sections with right-aligned row values.
+    expect(find.text('前置代理'), findsWidgets);
+    expect(find.text('直连'), findsOneWidget);
+    expect(find.text('本机'), findsOneWidget);
+    expect(find.text('设备名称'), findsOneWidget);
+    expect(find.text('临时设备'), findsOneWidget);
+    expect(find.text('接受子网路由'), findsOneWidget);
+    expect(find.text('入站端口'), findsOneWidget);
+    expect(find.text('控制服务器'), findsOneWidget);
+    expect(find.text('Tailscale 官方'), findsOneWidget);
+    expect(find.text('认证密钥'), findsOneWidget);
+
+    // Exit-node picking lives on the status page, like FlClash.
+    await tester.tap(find.text('状态'));
+    await tester.pumpAndSettle();
+    expect(find.text('Tailscale 状态'), findsOneWidget);
     expect(find.text('出口节点'), findsOneWidget);
+    expect(find.text('不使用'), findsOneWidget);
   });
 
   testWidgets('WARP route renders supported registration transports', (tester) async {

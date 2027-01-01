@@ -74,6 +74,33 @@ class TailscaleConfigTest {
     }
 
     @Test
+    fun detourTargetsListGroupsFirstAndSkipTailscale() {
+        val root = JSONObject(
+            """{"outbounds":[{"type":"vless","tag":"node-a"},{"type":"selector","tag":"group-a"},{"type":"direct","tag":"direct"}],""" +
+                """"endpoints":[{"type":"tailscale","tag":"ts"},{"type":"wireguard","tag":"wg"}]}""",
+        )
+        val targets = tailscaleDetourTargets(root)
+        assertEquals(listOf("group-a", "node-a", "direct", "wg"), targets.map { it["tag"] })
+        assertEquals("selector", targets[0]["type"])
+    }
+
+    @Test
+    fun stashFieldEditsPreserveUnknownFieldsWhileDisabled() {
+        val stash = JSONObject(
+            """{"type":"tailscale","tag":"ts","hostname":"phone","custom":"keep"}""",
+        )
+        val next = updateTailscaleStashField(stash, "hostname", "new-phone")
+        assertEquals("new-phone", next.getString("hostname"))
+        assertEquals("keep", next.getString("custom"))
+        val cleared = updateTailscaleStashField(next, "hostname", " ")
+        assertFalse(cleared.has("hostname"))
+        assertEquals("keep", cleared.getString("custom"))
+        val created = updateTailscaleStashField(null, "ephemeral", true)
+        assertEquals("tailscale", created.getString("type"))
+        assertTrue(created.getBoolean("ephemeral"))
+    }
+
+    @Test
     fun disablingWithoutRouteObjectIsHarmless() {
         val root = JSONObject("""{"endpoints":[{"type":"tailscale","tag":"ts"}]}""")
         setTailscaleEnabled(root, false, null)
