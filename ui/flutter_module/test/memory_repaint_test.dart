@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:prism_ui/prism_ui.dart' as prism;
 import 'package:sbr_flutter_ui/sbr_card.dart';
 import 'package:sbr_flutter_ui/sbr_glass.dart';
+import 'package:sbr_flutter_ui/raster_budget.dart';
 import 'package:sbr_flutter_ui/theme_settings.dart';
 import 'runtime_fixture.dart';
 
@@ -98,6 +99,40 @@ void main() {
       );
       expect(recording(t, title), same(top));
       expect(prism.LiquidGlassHost.debugCaptures, passes);
+      await h.finish(t);
+    },
+  );
+
+  testWidgets(
+    'memory scrolling retains the flat panels, curve and background layers',
+    (t) async {
+      final h = RuntimeFixture()..theme['glass'] = 'off';
+      await h.mount(t, height: 900);
+      await h.open(t, '内存信息');
+      await t.pumpAndSettle();
+
+      final budget = t.widget<SbrRasterBudget>(find.byType(SbrRasterBudget));
+      expect(budget.fixedOrder, true);
+      expect(t.widget<SbrCard>(find.byType(SbrCard).first).flat, true);
+      final curveWidget = t.widget<CustomPaint>(_curve);
+      expect(curveWidget.isComplex, true);
+      expect(curveWidget.willChange, false);
+
+      final root = t.binding.renderViews.single.debugLayer!;
+      PictureLayer background() =>
+          root.depthFirstIterateChildren().whereType<PictureLayer>().firstWhere(
+            (layer) =>
+                layer.canvasBounds ==
+                t.getRect(find.byType(SbrGlassBackground)),
+          );
+
+      final before = recording(t, _curve);
+      final pageBackground = background();
+      final scrollable = t.state<ScrollableState>(find.byType(Scrollable));
+      scrollable.position.jumpTo(40);
+      await t.pump();
+      expect(recording(t, _curve), same(before));
+      expect(background(), same(pageBackground));
       await h.finish(t);
     },
   );

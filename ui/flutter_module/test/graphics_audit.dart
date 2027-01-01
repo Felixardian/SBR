@@ -36,6 +36,9 @@ Map<String, Object> auditScene(WidgetTester t, {required double dpr}) {
   }
   final pictures = layers.whereType<PictureLayer>();
   final screen = t.getRect(find.byType(SbrGlassBackground));
+  final background = t.widget<SbrGlassBackground>(
+    find.byType(SbrGlassBackground),
+  );
   final cards = <Size>[];
   final shadowed = <Size>[];
   var boundaries = 0;
@@ -100,6 +103,8 @@ Map<String, Object> auditScene(WidgetTester t, {required double dpr}) {
     'shadowBytes': shadows.fold<int>(0, (a, b) => a + b),
     'maxShadowBytes': shadows.fold<int>(0, math.max),
     'gradientBytes': rgba(screen.size, dpr),
+    'backgroundGradient': background.decoration.gradient != null,
+    'backgroundGlow': background.glow != null,
     'gradientNoCache': pictures.any(
       (p) => p.willChangeHint && p.canvasBounds == screen,
     ),

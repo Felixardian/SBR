@@ -949,6 +949,13 @@ class _SbrHomePageState extends State<SbrHomePage>
       2 => 1,
       _ => 2,
     };
+    // The memory detail is a diagnostic surface. A solid page avoids
+    // replaying a full-screen gradient behind every scroll composition while
+    // leaving the home and other routes unchanged.
+    final memoryDetail = _selectedTab == 3 && _moreRoute == 'memory';
+    final pageDecoration = memoryDetail
+        ? BoxDecoration(color: SurfaceLevel.page.colorOf(colors))
+        : sbrPageDecoration(colors);
 
     return PopScope<Object?>(
       // Keep the embedded Flutter route alive. Android back is forwarded by
@@ -966,8 +973,8 @@ class _SbrHomePageState extends State<SbrHomePage>
           children: [
             Positioned.fill(
               child: SbrGlassBackground(
-                decoration: sbrPageDecoration(colors),
-                glow: sbrGradientGlowColor(colors),
+                decoration: pageDecoration,
+                glow: memoryDetail ? null : sbrGradientGlowColor(colors),
               ),
             ),
             SafeArea(

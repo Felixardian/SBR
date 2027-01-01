@@ -2,7 +2,6 @@ import 'dart:convert';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:prism_ui/prism_ui.dart' as prism;
-import 'package:sbr_flutter_ui/sbr_card.dart';
 import 'graphics_audit.dart';
 import 'runtime_fixture.dart';
 
@@ -44,10 +43,7 @@ void main() {
         expect(data['gradientNoCache'], true);
         expect(data['pictureCount'], greaterThan(0));
         expect(data['layers'], greaterThan(data['pictureCount'] as int));
-        expect(
-          data['shadowPasses'],
-          scene == 'memory' ? (data['cards'] as int) * SbrCardTokens.shadows.length : 0,
-        );
+        expect(data['shadowPasses'], 0);
         expect(prism.LiquidGlassHost.debugHeldCaptures, 0);
         expect(prism.LiquidGlassHost.debugCaptures, count);
         return data;
@@ -69,6 +65,10 @@ void main() {
       final memory = read('memory');
       expect(memory['curveBytes'], greaterThan(0));
       expect(memory['cards'], lessThan(top['cards'] as int));
+      expect(memory['shadowPasses'], 0);
+      expect(memory['shadowBytes'], 0);
+      expect(memory['backgroundGradient'], false);
+      expect(memory['backgroundGlow'], false);
       await h.finish(t);
     });
   }
