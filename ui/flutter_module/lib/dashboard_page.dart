@@ -1483,6 +1483,10 @@ extension _SbrDashboardPage on _SbrHomePageState {
           ),
         ),
         SbrCard(
+          // The memory detail is a diagnostic list. Its rows already have a
+          // solid surface and dividers, so the two blurred panel passes only
+          // add raster work while the list is moving.
+          flat: true,
           child: Column(
             children: [
               for (var i = 0; i < rows.length; i++) ...[
@@ -1615,7 +1619,11 @@ extension _SbrDashboardPage on _SbrHomePageState {
           height: 110,
           child: _watchMemory(
             () => CustomPaint(
-              willChange: true,
+              // The sample list changes on the timer, not during a scroll.
+              // Keep the small curve in its repaint boundary so scrolling
+              // changes only the sliver transform and composition.
+              isComplex: true,
+              willChange: false,
               painter: _MemoryCurvePainter(List.of(_memoryHistory)),
               size: Size.infinite,
             ),
@@ -1663,7 +1671,9 @@ extension _SbrDashboardPage on _SbrHomePageState {
         ),
       ],
     );
-    return SbrRasterBudget(child: list);
+    // Every ListView child is already a repaint boundary. Stable admission
+    // keeps scroll transforms from changing cache hints on each frame.
+    return SbrRasterBudget(fixedOrder: true, child: list);
   }
 
 }

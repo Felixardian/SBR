@@ -10,6 +10,7 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.os.Build
+import android.os.PowerManager
 import android.util.Log
 import androidx.annotation.StringRes
 import androidx.core.app.NotificationCompat
@@ -163,9 +164,15 @@ class ServiceNotification(private val service: Service) :
 
     suspend fun start() {
         if (Settings.dynamicNotification && checkPermission()) {
-            commandClient.connect()
             withContext(Dispatchers.Main) {
+                // Register first. A service started or reloaded while the
+                // screen is already off receives no initial SCREEN_OFF.
                 registerReceiver()
+                if (service.getSystemService(PowerManager::class.java)?.isInteractive == true) {
+                    commandClient.connect()
+                } else {
+                    commandClient.disconnect()
+                }
             }
         }
     }

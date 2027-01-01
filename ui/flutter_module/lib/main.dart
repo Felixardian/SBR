@@ -64,7 +64,7 @@ class _SbrHomePageState extends State<SbrHomePage>
   bool _loading = true;
   int _selectedTab = 0;
   bool _providerTab = false;
-  bool _foreground = true;
+  bool _foreground = false;
   bool _gpuTrimmed = false;
   final _homeSeconds = ValueNotifier<int>(0);
   final _todayBytes = ValueNotifier<int?>(null);
@@ -367,6 +367,9 @@ class _SbrHomePageState extends State<SbrHomePage>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    // A cached engine can mount this page after the pause notification.
+    final lifecycle = WidgetsBinding.instance.lifecycleState;
+    _foreground = lifecycle == null || lifecycle == AppLifecycleState.resumed;
     unawaited(_connect());
     unawaited(_readLayout());
     unawaited(_loadTraffic(_trafficPeriod));
@@ -949,6 +952,13 @@ class _SbrHomePageState extends State<SbrHomePage>
       2 => 1,
       _ => 2,
     };
+    // The memory detail is a diagnostic surface. A solid page avoids
+    // replaying a full-screen gradient behind every scroll composition while
+    // leaving the home and other routes unchanged.
+    final memoryDetail = _selectedTab == 3 && _moreRoute == 'memory';
+    final pageDecoration = memoryDetail
+        ? BoxDecoration(color: SurfaceLevel.page.colorOf(colors))
+        : sbrPageDecoration(colors);
 
     return PopScope<Object?>(
       // Keep the embedded Flutter route alive. Android back is forwarded by
@@ -966,8 +976,8 @@ class _SbrHomePageState extends State<SbrHomePage>
           children: [
             Positioned.fill(
               child: SbrGlassBackground(
-                decoration: sbrPageDecoration(colors),
-                glow: sbrGradientGlowColor(colors),
+                decoration: pageDecoration,
+                glow: memoryDetail ? null : sbrGradientGlowColor(colors),
               ),
             ),
             SafeArea(

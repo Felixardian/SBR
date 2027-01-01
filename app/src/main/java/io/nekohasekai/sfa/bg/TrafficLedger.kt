@@ -15,7 +15,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.util.Calendar
 import kotlin.math.max
@@ -656,6 +655,7 @@ internal class TrafficRecorder(context: Context) : CommandClient.Handler {
         synchronized(lock) {
             if (running) return
             running = true
+            scheduleFlushLocked()
             reconnectAttempt = 0
         }
         scope.launch {
@@ -671,12 +671,6 @@ internal class TrafficRecorder(context: Context) : CommandClient.Handler {
             }.onFailure { Log.w(TAG, "Unable to prune traffic history", it) }
         }
         client.connect()
-        flushJob = scope.launch {
-            while (isActive) {
-                delay(FLUSH_INTERVAL_MS)
-                flush()
-            }
-        }
     }
 
     /**
@@ -688,12 +682,12 @@ internal class TrafficRecorder(context: Context) : CommandClient.Handler {
         val wasRunning = synchronized(lock) {
             val previous = running
             running = false
+            flushJob?.cancel()
+            flushJob = null
             previous
         }
         reconnectJob?.cancel()
         reconnectJob = null
-        flushJob?.cancel()
-        flushJob = null
         if (wasRunning) client.disconnect()
         flush()
     }
@@ -751,6 +745,7 @@ internal class TrafficRecorder(context: Context) : CommandClient.Handler {
             for (delta in deltas) {
                 pending.merge(delta)
             }
+            scheduleFlushLocked()
             shouldFlush = pending.size >= FLUSH_KEY_THRESHOLD || (!running && pending.size != 0)
         }
         if (shouldFlush && flushing.compareAndSet(false, true)) {
@@ -764,8 +759,21 @@ internal class TrafficRecorder(context: Context) : CommandClient.Handler {
         }
     }
 
-    private fun flush() {
+    // One deadline per nonempty batch. New events do not postpone it.
+    // Under lock, including retries after a transient store failure.
+    private fun scheduleFlushLocked() {
+        if (!running || pending.size == 0 || flushJob != null) return
+        flushJob = scope.launch {
+            delay(FLUSH_INTERVAL_MS)
+            flush(coroutineContext[Job])
+        }
+    }
+
+    private fun flush(owner: Job? = null) {
         val batch = synchronized(lock) {
+            if (owner != null && flushJob !== owner) return
+            if (owner == null) flushJob?.cancel()
+            flushJob = null
             if (pending.size == 0) return
             pending.drain()
         }
@@ -778,6 +786,7 @@ internal class TrafficRecorder(context: Context) : CommandClient.Handler {
                     for (delta in batch) {
                         pending.merge(delta)
                     }
+                    scheduleFlushLocked()
                 }
             }
     }
