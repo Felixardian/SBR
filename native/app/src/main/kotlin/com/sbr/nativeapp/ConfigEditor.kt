@@ -20,20 +20,62 @@ import kotlinx.coroutines.*
 import org.json.JSONArray
 import org.json.JSONObject
 
+internal data class ProviderCard(
+    val ref: EntryRef, val tag: String, val type: String,
+    val interval: String, val groups: List<String>
+)
+
+internal fun providerCards(root: JSONObject): List<ProviderCard> {
+    val list = root.optJSONArray("providers") ?: return emptyList()
+    return buildList {
+        for (index in 0 until list.length()) {
+            val item = list.optJSONObject(index) ?: continue
+            val tag = item.optString("tag").ifBlank { "未命名代理集" }
+            val joined = root.optJSONArray("outbounds").objects()
+                .filter { group ->
+                    group.optString("type") in Document.groupTypes &&
+                        (group.opt("use_all_providers") == true ||
+                            (0 until (group.optJSONArray("providers")?.length() ?: 0))
+                                .any { group.optJSONArray("providers")?.opt(it) == tag })
+                }
+                .map { it.optString("tag") }.filter(String::isNotBlank)
+            add(ProviderCard(EntryRef(Page.PROVIDERS, index), tag,
+                item.optString("type").ifBlank { "未知类型" },
+                item.optString("update_interval"), joined))
+        }
+    }
+}
+
 @Composable internal fun EntryList(a: MainActivity, page: Page) {
     val profile = a.profile
     var query by rememberSaveable { mutableStateOf("") }
     var entries by remember(profile, page) { mutableStateOf<List<EntryLabel>?>(null) }
+    var cards by remember(profile, page) { mutableStateOf<List<ProviderCard>?>(null) }
     var error by remember(profile, page) { mutableStateOf(false) }
     var options by remember(profile, page) { mutableStateOf<EntryRef?>(null) }
     var addNode by remember { mutableStateOf(false) }
     var revision by remember { mutableIntStateOf(0) }
+    var expanded by rememberSaveable(profile?.id, page) { mutableStateOf(arrayListOf<String>()) }
+    var refreshing by remember { mutableStateOf(emptySet<String>()) }
+    var live by remember(a.state.since) { mutableStateOf(emptyMap<String, DelayGroup>()) }
     LaunchedEffect(profile, page, revision) {
         if (profile != null) try {
             val raw = a.profileJson(profile.id)
-            entries = withContext(Dispatchers.Default) { Document.entries(JSONObject(raw), page) }
+            val parsed = withContext(Dispatchers.Default) {
+                val root = JSONObject(raw)
+                Document.entries(root, page) to
+                    if (page == Page.PROVIDERS) providerCards(root) else null
+            }
+            entries = parsed.first
+            cards = parsed.second
         } catch (e: CancellationException) { throw e }
         catch (_: Exception) { error = true }
+    }
+    LaunchedEffect(page, a.state.since, a.ready, revision) {
+        if (page == Page.PROVIDERS && a.running && a.ready) while (true) {
+            live = a.rows("group").map(DelayGroup::read).associateBy { it.name }
+            delay(3000)
+        }
     }
     val filtered = remember(entries, query) {
         val text = query.trim()
@@ -61,7 +103,70 @@ import org.json.JSONObject
             return@Column
         }
         Box(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) { Search(query, "搜索") { query = it } }
-        if (filtered.isEmpty()) {
+        if (page == Page.PROVIDERS && !cards.isNullOrEmpty()) {
+            val text = query.trim()
+            val visible = cards.orEmpty().filter {
+                text.isEmpty() || it.tag.contains(text, true) || it.type.contains(text, true) ||
+                    it.groups.any { group -> group.contains(text, true) }
+            }
+            if (visible.isEmpty()) {
+                Box(Modifier.fillMaxWidth().weight(1f).padding(horizontal = 24.dp), Alignment.Center) {
+                    Label("没有匹配的 Provider", 15, palette.dim)
+                }
+            } else LazyColumn(Modifier.fillMaxWidth().weight(1f),
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 0.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                itemsIndexed(visible, key = { _, card -> card.ref.index }) { _, card ->
+                    val show = card.tag in expanded
+                    val nodes = if (a.running) providerNodes(card.tag, live.values)
+                        else emptyList()
+                    val subtitle = listOf(card.type,
+                        if (card.interval.isBlank()) "手动更新" else "每 ${card.interval} 更新",
+                        if (a.running) "${nodes.size} 节点" else "启动后显示节点数")
+                        .joinToString(" · ")
+                    Group {
+                        Row(Modifier.fillMaxWidth().heightIn(min = 70.dp)
+                            .clickable { expanded = ArrayList(toggled(expanded, card.tag)) }
+                            .semantics { stateDescription = if (show) "已展开" else "已折叠" }
+                            .padding(start = 16.dp, top = 8.dp, end = 8.dp, bottom = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Label(card.tag, 16)
+                                Label(subtitle, 12, palette.dim)
+                            }
+                            RowAction(if (card.tag in refreshing) "更新中…" else "立即更新",
+                                enabled = a.running && card.tag !in refreshing) {
+                                refreshing = refreshing + card.tag
+                                a.command("refresh", card.tag,
+                                    failed = { refreshing = refreshing - card.tag },
+                                    done = { refreshing = refreshing - card.tag; revision++ })
+                            }
+                            Pill(Glyph.MORE, "条目选项") { options = card.ref }
+                            Mark(if (show) Glyph.DOWN else Glyph.NEXT, 24, palette.dim)
+                        }
+                        if (show) {
+                            Rule(16)
+                            FormRow("策略组",
+                                card.groups.joinToString("、").ifBlank { "未加入" },
+                                arrow = false)
+                            if (nodes.isEmpty()) {
+                                Hint(if (a.running) "节点在代理组内显示。" else "启动后显示节点。")
+                                Gap(8)
+                            }
+                            nodes.forEach { (group, member) ->
+                                Rule(16)
+                                FormRow(member.removePrefix("${card.tag}/"),
+                                    group.label(member), arrow = false)
+                            }
+                            Rule(16)
+                            FormRow("编辑", blue = true) { a.edit(card.ref) }
+                        }
+                    }
+                }
+                item { Hint("保存前会校验配置。立即更新需要先连接 VPN。") }
+                item { Gap(20) }
+            }
+        } else if (filtered.isEmpty()) {
             Box(Modifier.fillMaxWidth().weight(1f).padding(horizontal = 24.dp), Alignment.Center) {
                 Label(when {
                     error -> "读取失败，请检查配置文件。"
@@ -128,58 +233,105 @@ import org.json.JSONObject
 
 @Composable internal fun GeneralEditor(a: MainActivity) {
     val profile = a.profile
-    var level by remember(profile) { mutableStateOf("") }
-    var mode by remember(profile) { mutableStateOf(profile?.info?.preferred.orEmpty()) }
-    var menu by remember { mutableStateOf("") }
+    var fields by remember(profile) { mutableStateOf<List<GeneralField>?>(null) }
+    var initial by remember(profile) { mutableStateOf<Map<String, Any?>>(emptyMap()) }
     var error by remember(profile) { mutableStateOf(false) }
+    var sheet by remember { mutableStateOf<GeneralField?>(null) }
+    // Only fields the user actually touched are written back; a null
+    // value removes the field so kernel defaults apply again.
+    val changes = remember(profile) { mutableStateMapOf<String, Any?>() }
+    val texts = remember(profile) { mutableStateMapOf<String, String>() }
     LaunchedEffect(profile) {
         if (profile == null) return@LaunchedEffect
         try {
             val raw = a.profileJson(profile.id)
-            level = withContext(Dispatchers.Default) { JSONObject(raw).optJSONObject("log")?.optString("level") }
-                .orEmpty().ifBlank { "info" }
+            val loaded = withContext(Dispatchers.Default) {
+                val root = JSONObject(raw)
+                fun tags(key: String, parent: JSONObject? = root) =
+                    parent?.optJSONArray(key).objects()
+                        .mapNotNull { (it.opt("tag") as? String)?.trim()?.takeIf(String::isNotBlank) }
+                        .distinct()
+                val list = generalFieldList(
+                    tags("servers", root.optJSONObject("dns")),
+                    tags("outbounds") + tags("endpoints"),
+                    Config.summarize(root).modes)
+                list to list.associate { it.path to generalValue(root, it.path) }
+            }
+            fields = loaded.first
+            initial = loaded.second
+            texts.clear()
+            loaded.first.filter { it.kind == GeneralKind.TEXT }.forEach { field ->
+                texts[field.path] = (loaded.second[field.path] as? String).orEmpty()
+            }
         } catch (e: CancellationException) { throw e }
         catch (_: Exception) { error = true }
     }
+    fun current(field: GeneralField): Any? =
+        if (changes.containsKey(field.path)) changes[field.path] else initial[field.path]
     Column {
         Header(a, "通用") {
-            TextAction("保存") {
-                if (profile != null && level.isNotEmpty()) {
-                    a.saveProfile(profile, mode, done = { if (it && a.page == Page.GENERAL) a.pop() }) { raw ->
-                        strictObject(raw).apply { Document.general(this, level, mode) }.toString(2)
+            TextAction(if (a.loading) "校验中" else "保存") {
+                if (profile == null || fields == null) {
+                    a.message("请先选择可用的配置")
+                } else {
+                    val pending = LinkedHashMap(changes)
+                    texts.forEach { (path, text) ->
+                        val value = text.trim()
+                        val before = (initial[path] as? String).orEmpty()
+                        if (value != before) pending[path] = value.ifEmpty { null }
                     }
-                } else a.message("请先选择可用的配置")
+                    if (pending.isEmpty()) a.message("没有修改")
+                    else {
+                        val mode = pending["experimental.clash_api.default_mode"] as? String
+                        a.saveProfile(profile, mode?.takeIf(String::isNotBlank),
+                            done = { if (it && a.page == Page.GENERAL) a.pop() }) { raw ->
+                            strictObject(raw).apply { Document.generalFields(this, pending) }
+                                .toString(2)
+                        }
+                    }
+                }
             }
         }
         ScrollBody(top = 16) {
-            Caption("行为", 16)
-            Group {
-                Column(Modifier.padding(16.dp)) {
-                    if (mode.isEmpty()) Label("当前配置未设置出站模式", 14, palette.dim)
-                    else DropdownField("模式", mode) { menu = "模式" }
-                    Gap(12)
-                    DropdownField("日志级别", level) { menu = "日志级别" }
+            if (error) Hint("无法读取配置")
+            else if (profile == null) Hint("请先选择配置")
+            else if (fields == null) Hint("正在读取…")
+            fields.orEmpty().groupBy { it.section }.forEach { (section, rows) ->
+                Caption(section, 16)
+                Group {
+                    rows.forEachIndexed { i, field ->
+                        if (i > 0) Rule(16)
+                        when (field.kind) {
+                            GeneralKind.BOOL -> SwitchRow(field.title,
+                                current(field) == true) { changes[field.path] = it }
+                            GeneralKind.ENUM -> {
+                                val value = (current(field) as? String).orEmpty()
+                                // Keep a hand-written value selectable even
+                                // when it is outside the known options.
+                                SelectRow(field.title, value) { sheet = field }
+                            }
+                            GeneralKind.TEXT -> ValueRow(field.title,
+                                texts[field.path].orEmpty(), masked = field.masked) {
+                                texts[field.path] = it
+                            }
+                        }
+                    }
                 }
+                Gap(18)
             }
-            Gap(20)
-            Caption("来源", 16)
-            Group { FormRow("当前配置", profile?.name.orEmpty(), arrow = true) { a.open(Page.RAW) } }
-            Hint(if (error) "无法读取配置" else "出站模式取自配置中的 clash_mode 条件。保存前会由内核校验。")
+            if (fields != null) {
+                Caption("来源", 16)
+                Group { FormRow("当前配置", profile?.name.orEmpty(), arrow = true) { a.open(Page.RAW) } }
+                Hint("只保存本页修改的字段，清空即移除该字段，未展示字段保持不变。保存前会由内核校验。")
+            }
         }
     }
-    if (menu.isNotEmpty()) Dialog({ menu = "" }) {
-        Column(Modifier.widthIn(max = 280.dp).padding(bottom = 70.dp).background(palette.card, RoundedCornerShape(20.dp))
-            .verticalScroll(rememberScrollState()).padding(vertical = 8.dp)) {
-        val modes = menu == "模式"
-        (if (modes) profile?.info?.modes.orEmpty() else Document.levels).forEach { option ->
-            Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable {
-                if (modes) mode = option else level = option
-                menu = ""
-            }.padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
-                Label(option, 16, modifier = Modifier.weight(1f))
-                if (option == (if (modes) mode else level)) Mark(Glyph.CHECK)
-            }
-        }
+    sheet?.let { field ->
+        val value = (current(field) as? String).orEmpty()
+        val options = (field.options + value).filter(String::isNotBlank).distinct()
+        OptionsSheet(field.title, options, value, clearLabel = "未设置",
+            close = { sheet = null }) { chosen ->
+            changes[field.path] = chosen.ifEmpty { null }
         }
     }
 }
@@ -222,8 +374,18 @@ import org.json.JSONObject
     }
 }
 
+internal data class EditorLoad(
+    val draft: String,
+    val memberships: List<Membership> = emptyList(),
+    val detours: List<String> = emptyList(),
+    val resolvers: List<String> = emptyList(),
+    val candidates: List<RefOption> = emptyList(),
+    val providerTags: List<String> = emptyList(),
+    val providerGroups: List<ProviderGroup> = emptyList(),
+    val original: JSONObject? = null
+)
+
 private fun fields(section: Page): List<Pair<String, String>> = when (section) {
-    Page.GROUPS -> listOf("tag" to "名称", "type" to "类型", "outbounds" to "成员（用逗号分隔）", "default" to "默认出站")
     Page.ROUTES -> listOf("action" to "动作", "outbound" to "出站", "domain_suffix" to "域名后缀（用逗号分隔）")
     Page.DNS_RULES -> listOf("action" to "动作", "server" to "服务器", "domain_suffix" to "域名后缀（用逗号分隔）")
     Page.SERVERS -> listOf("tag" to "名称", "type" to "类型", "server" to "服务器")
@@ -243,10 +405,17 @@ private fun fields(section: Page): List<Pair<String, String>> = when (section) {
     var confirm by remember { mutableStateOf("") }
     val edits = remember(profile, ref) { mutableStateMapOf<String, String>() }
     val isNode = ref?.section == Page.NODES || ref?.section == Page.ENDPOINTS
+    val isGroup = ref?.section == Page.GROUPS
+    val isProvider = ref?.section == Page.PROVIDERS
     var endpoint by remember(profile, ref) { mutableStateOf(ref?.endpoint == true || ref?.section == Page.ENDPOINTS) }
     var memberships by remember(profile, ref) { mutableStateOf(emptyList<Membership>()) }
     var detours by remember(profile, ref) { mutableStateOf(emptyList<String>()) }
     var resolvers by remember(profile, ref) { mutableStateOf(emptyList<String>()) }
+    var candidates by remember(profile, ref) { mutableStateOf(emptyList<RefOption>()) }
+    var providerTagList by remember(profile, ref) { mutableStateOf(emptyList<String>()) }
+    var providerGroupList by remember(profile, ref) { mutableStateOf(emptyList<ProviderGroup>()) }
+    var groupState by remember(profile, ref) { mutableStateOf<GroupFormState?>(null) }
+    var providerState by remember(profile, ref) { mutableStateOf<ProviderFormState?>(null) }
     var selected by remember(profile, ref) { mutableStateOf(emptySet<Int>()) }
     val scope = rememberCoroutineScope()
     LaunchedEffect(profile, ref) {
@@ -254,7 +423,7 @@ private fun fields(section: Page): List<Pair<String, String>> = when (section) {
         try {
             val source = a.profileJson(profile.id)
             val loaded = withContext(Dispatchers.Default) {
-                if (ref == null) Triple(source, emptyList<Membership>(), emptyList<String>() to emptyList<String>())
+                if (ref == null) EditorLoad(source)
                 else {
                     val root = JSONObject(source)
                     val node = if (isNode && ref.index < 0) {
@@ -263,18 +432,32 @@ private fun fields(section: Page): List<Pair<String, String>> = when (section) {
                     fun tags(array: org.json.JSONArray?) = array.objects()
                         .mapNotNull { (it.opt("tag") as? String)?.takeIf(String::isNotBlank) }
                     val self = node.optString("tag")
-                    val refs = (tags(root.optJSONArray("outbounds")) + tags(root.optJSONArray("endpoints")))
-                        .filter { it != self }.distinct() to
-                        tags(root.optJSONObject("dns")?.optJSONArray("servers")).distinct()
-                    Triple(prettyJson(node.toString()),
-                        if (isNode) Document.memberships(root, ref) else emptyList(), refs)
+                    EditorLoad(
+                        draft = prettyJson(node.toString()),
+                        memberships = if (isNode) Document.memberships(root, ref) else emptyList(),
+                        detours = (tags(root.optJSONArray("outbounds")) +
+                            tags(root.optJSONArray("endpoints")))
+                            .filter { it != self }.distinct(),
+                        resolvers = tags(root.optJSONObject("dns")?.optJSONArray("servers")).distinct(),
+                        candidates = if (isGroup) Document.refOptions(root, self) else emptyList(),
+                        providerTags = if (isGroup) Document.providerTags(root) else emptyList(),
+                        providerGroups = if (isProvider) Document.providerGroups(root, ref)
+                            else emptyList(),
+                        original = if (isGroup || isProvider) JSONObject(node.toString()) else null)
                 }
             }
-            draft = loaded.first
-            memberships = loaded.second
-            detours = loaded.third.first
-            resolvers = loaded.third.second
-            selected = loaded.second.filter { it.checked }.map { it.index }.toSet()
+            draft = loaded.draft
+            memberships = loaded.memberships
+            detours = loaded.detours
+            resolvers = loaded.resolvers
+            candidates = loaded.candidates
+            providerTagList = loaded.providerTags
+            providerGroupList = loaded.providerGroups
+            groupState = if (isGroup) loaded.original?.let(::GroupFormState) else null
+            providerState = if (isProvider) loaded.original?.let {
+                ProviderFormState(it, loaded.providerGroups)
+            } else null
+            selected = loaded.memberships.filter { it.checked }.map { it.index }.toSet()
             ready = true
         } catch (e: CancellationException) { throw e }
         catch (_: Exception) { failure = "未能读取配置。请返回并重新打开。" }
@@ -306,16 +489,37 @@ private fun fields(section: Page): List<Pair<String, String>> = when (section) {
     }
     fun save(remove: Boolean = false) {
         if (!ready || profile == null || a.loading) return
-        val text = if (remove) "" else if (isNode && !json) nodeText(true) ?: return else updated()
+        val text = when {
+            remove -> ""
+            isNode && !json -> nodeText(true) ?: return
+            isGroup && !json -> {
+                val state = groupState ?: return
+                state.problem()?.let { failure = it; return }
+                state.build().toString(2)
+            }
+            isProvider && !json -> {
+                val state = providerState ?: return
+                state.problem()?.let { failure = it; return }
+                state.build().toString(2)
+            }
+            else -> updated()
+        }
         val nodeRef = ref?.copy(endpoint = endpoint)
         val checked = selected
+        val joined = providerState?.joined ?: emptySet()
         a.saveProfile(profile, done = { ok ->
             if (ok && page == a.page) a.pop() else if (!ok) failure = "未保存。请检查 JSON 语法、字段类型与引用。"
         }) { original ->
             if (ref == null) text else strictObject(original).apply {
                 val value = if (remove) null else strictObject(text)
-                if (isNode) Document.saveNode(this, checkNotNull(nodeRef), value, checked)
-                else Document.replace(this, ref, value)
+                when {
+                    isNode -> Document.saveNode(this, checkNotNull(nodeRef), value, checked)
+                    // Rename/membership sync applies even when the entry
+                    // was finished in the JSON editor.
+                    isGroup -> Document.saveGroup(this, ref, value)
+                    isProvider -> Document.saveProvider(this, ref, value, joined)
+                    else -> Document.replace(this, ref, value)
+                }
             }.toString(2)
         }
     }
@@ -379,6 +583,26 @@ private fun fields(section: Page): List<Pair<String, String>> = when (section) {
                     }
                 })
             }
+        } else if (ref != null && isGroup && groupState != null) {
+            val state = groupState!!
+            val obj = remember(draft) { JSONObject(draft) }
+            GroupForm(state, obj, candidates, providerTagList,
+                edit = { dirty = true; failure = "" },
+                raw = {
+                    val problem = state.problem()
+                    if (problem != null) failure = problem
+                    else { draft = state.build().toString(2); json = true; failure = "" }
+                })
+        } else if (ref != null && isProvider && providerState != null) {
+            val state = providerState!!
+            val obj = remember(draft) { JSONObject(draft) }
+            ProviderForm(state, obj, ref.index < 0, providerGroupList,
+                edit = { dirty = true; failure = "" },
+                raw = {
+                    val problem = state.problem()
+                    if (problem != null) failure = problem
+                    else { draft = state.build().toString(2); json = true; failure = "" }
+                })
         } else if (ref != null) ScrollBody(top = 16) {
             val obj = remember(draft) { JSONObject(draft) }
             Caption("基本信息", 16)
