@@ -11,6 +11,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import top.yukonga.miuix.kmp.blur.Backdrop
+import top.yukonga.miuix.kmp.blur.LayerBackdrop
 import top.yukonga.miuix.kmp.blur.BlendColorEntry
 import top.yukonga.miuix.kmp.blur.BlurBlendMode
 import top.yukonga.miuix.kmp.blur.BlurColors
@@ -36,10 +37,10 @@ import kotlin.math.hypot
 // Keep RuntimeShader dependencies out of class loading on older Android.
 
 @RequiresApi(33)
-@Composable internal fun rememberPageBackdrop(): Backdrop = rememberFrost()
+@Composable internal fun rememberPageBackdrop(): LayerBackdrop = rememberFrost()
 
 @RequiresApi(33)
-internal fun Modifier.capturePage(backdrop: Backdrop): Modifier = recordFrost(backdrop)
+internal fun Modifier.capturePage(backdrop: LayerBackdrop): Modifier = recordFrost(backdrop)
 
 private fun glassHighlight(alpha: Float) = Highlight(
     width = 1.dp,
