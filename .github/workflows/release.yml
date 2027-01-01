@@ -109,7 +109,7 @@ jobs:
           apk=$(find app/build/outputs/apk -name "*arm64-v8a*.apk" | head -1); test -n "$apk"
           echo "APK: $apk"
           case "$version" in *rusttest*) ;; *) echo "::error::version $version is not a rusttest version; refusing to publish"; exit 1;; esac
-          gh release create "v$version" "$apk" --repo "$GITHUB_REPOSITORY" --title "RsBox $version" --draft --notes "RsBox $version（applicationId com.sbr.box.rusttest，可覆盖 .94，同签名保留配置）。内核 netlab-core @b1c4c10。Tailscale 安卓宿主接线：含 tailscale endpoint 的配置自动切 Rust 后端（SING_BOX_TAILSCALE_BACKEND=rust），身份用 AndroidKeyStore AES-GCM 密封存私有目录（noBackupFilesDir/tailscale-rust），auth_key 首次注册后重启 resume 不重复注册；SSH/Taildrop 仍只有 Go 后端、Rust 后端显式报错。134 真连已全过，本包真机验注册/互通/MagicDNS/切网。draft 需登录 GitHub 下载。" || gh release upload "v$version" "$apk" --repo "$GITHUB_REPOSITORY" --clobber
+          gh release create "v$version" "$apk" --repo "$GITHUB_REPOSITORY" --title "RsBox $version" --draft --notes "RsBox $version（applicationId com.sbr.box.rusttest，可覆盖 .98/.97/.95，同签名保留配置）。内核 netlab-core @e1af591（含 88b9dee 交互登录+Storage 错误分类、9c6405b 独立 fork 切换、b1c4c10 安卓宿主接线）。Tailscale 浏览器登录修复：无 auth_key 时内核发出 auth_url，页面可打开浏览器授权，授权后进入 Running；Storage 错误可诊断：身份存储失败按类别报错，不再只报笼统错误；状态目录由客户端自建并收紧为 0700；宿主回调在 endpoint 退役/重建后恢复，不再丢事件。含 tailscale endpoint 的配置自动切 Rust 后端，身份用 AndroidKeyStore AES-GCM 密封存私有目录，重启 resume 不重复注册。真机复验：启动含 Tailscale 的配置→页面出现 auth_url→浏览器授权→状态 Running→重启应用确认 resume 直接 Running。draft 需登录 GitHub 下载。" || gh release upload "v$version" "$apk" --repo "$GITHUB_REPOSITORY" --clobber
       - name: Remove signing key
         if: always()
         run: rm -f app/release.keystore
