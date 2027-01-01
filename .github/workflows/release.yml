@@ -109,7 +109,7 @@ jobs:
           apk=$(find app/build/outputs/apk -name "*arm64-v8a*.apk" | head -1); test -n "$apk"
           echo "APK: $apk"
           case "$version" in *rusttest*) ;; *) echo "::error::version $version is not a rusttest version; refusing to publish"; exit 1;; esac
-          gh release create "v$version" "$apk" --repo "$GITHUB_REPOSITORY" --title "RsBox $version" --draft --notes "RsBox $version（applicationId com.sbr.box.rusttest，可覆盖 .93，同签名保留配置）。内核 netlab-core @e398db9（未升级 pin）。全量代码审计低风险修复：EarthAtlas.release() 清空解压 tile 路径 LRU；手动清理/内存压力/退后台统一 _releaseUiCaches()；移除返回键生产 debugPrint。功能视觉不变。高风险项（内存页阴影、全屏渐变、Geo mmap PSS、日志异步化）只报告未改。真机滑动/PSS 待验。draft 需登录 GitHub 下载。" || gh release upload "v$version" "$apk" --repo "$GITHUB_REPOSITORY" --clobber
+          gh release create "v$version" "$apk" --repo "$GITHUB_REPOSITORY" --title "RsBox $version" --draft --notes "RsBox $version（applicationId com.sbr.box.rusttest，可覆盖 .94，同签名保留配置）。内核 netlab-core @b1c4c10。Tailscale 安卓宿主接线：含 tailscale endpoint 的配置自动切 Rust 后端（SING_BOX_TAILSCALE_BACKEND=rust），身份用 AndroidKeyStore AES-GCM 密封存私有目录（noBackupFilesDir/tailscale-rust），auth_key 首次注册后重启 resume 不重复注册；SSH/Taildrop 仍只有 Go 后端、Rust 后端显式报错。134 真连已全过，本包真机验注册/互通/MagicDNS/切网。draft 需登录 GitHub 下载。" || gh release upload "v$version" "$apk" --repo "$GITHUB_REPOSITORY" --clobber
       - name: Remove signing key
         if: always()
         run: rm -f app/release.keystore
