@@ -131,7 +131,7 @@ class SbrRasterBudgetLayer extends ContainerLayer {
                     (bounds.height * _ratio).ceil() *
                     4
               : maxBytes + 1;
-          final rect = bounds.shift(childOrigin + child.offset);
+          final rect = bounds.shift(childOrigin);
           candidates.add((child, _distance(rect), bytes));
         }
       }
