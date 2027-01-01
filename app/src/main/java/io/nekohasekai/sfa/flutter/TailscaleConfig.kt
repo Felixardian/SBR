@@ -114,6 +114,47 @@ internal fun setTailscaleEnabled(
     return removed?.let { JSONObject(it.toString()) }
 }
 
+/**
+ * Detour candidates for the settings-page picker: outbound and
+ * non-Tailscale endpoint tags from the same profile, groups first
+ * (selector/urltest/loadbalance), then nodes, each in config order.
+ */
+internal fun tailscaleDetourTargets(root: JSONObject): List<Map<String, String>> {
+    val groups = mutableListOf<Map<String, String>>()
+    val nodes = mutableListOf<Map<String, String>>()
+    for (key in listOf("outbounds", "endpoints")) {
+        val array = root.optJSONArray(key) ?: continue
+        for (i in 0 until array.length()) {
+            val item = array.optJSONObject(i) ?: continue
+            val type = item.optString("type")
+            val tag = item.optString("tag")
+            if (tag.isEmpty() || type == "tailscale") continue
+            val entry = mapOf("tag" to tag, "type" to type)
+            if (type in setOf("selector", "urltest", "loadbalance")) groups += entry else nodes += entry
+        }
+    }
+    return (groups + nodes).distinctBy { it["tag"] }
+}
+
+/**
+ * Edit one field on the stashed endpoint while Tailscale is disabled
+ * (the FlClash settings page edits stored settings before enabling).
+ * Unknown fields in the stash are preserved exactly.
+ */
+internal fun updateTailscaleStashField(stash: JSONObject?, key: String, value: Any?): JSONObject {
+    val endpoint = stash?.let { JSONObject(it.toString()) }
+        ?: JSONObject().put("type", "tailscale").put("tag", "tailscale")
+    if (endpoint.optString("type") != "tailscale") endpoint.put("type", "tailscale")
+    if (endpoint.optString("tag").isEmpty()) endpoint.put("tag", "tailscale")
+    when {
+        value == null || value == false || (value is String && value.isBlank()) ->
+            endpoint.remove(key)
+        value is String -> endpoint.put(key, value.trim())
+        else -> endpoint.put(key, value)
+    }
+    return endpoint
+}
+
 /** Set one field on the managed endpoint; blank strings and false remove the key. */
 internal fun updateTailscaleField(root: JSONObject, key: String, value: Any?) {
     val index = tailscaleEndpointIndex(root)

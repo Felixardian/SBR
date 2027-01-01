@@ -67,11 +67,13 @@ internal class FlutterTailscaleBridge(
         return mapOf(
             "schemaVersion" to FlutterWireFormat.SCHEMA_VERSION,
             "profileId" to id,
+            "profileName" to runCatching { profiles.get(id).name }.getOrDefault(""),
             "revision" to (document["revision"] as? String ?: ""),
             "enabled" to (index != null),
             "endpointJson" to safe?.toString(),
             "hasAuthKey" to (raw?.optString("auth_key").orEmpty().isNotEmpty()),
             "extraEndpointCount" to (tailscaleCount - if (index != null) 1 else 0).coerceAtLeast(0),
+            "detourTargets" to tailscaleDetourTargets(root),
         )
     }
 
@@ -124,11 +126,18 @@ internal class FlutterTailscaleBridge(
                     }
                 }
             }
-            require(tailscaleEndpointIndex(root) >= 0) {
-                "Enable Tailscale before editing its settings"
+            if (tailscaleEndpointIndex(root) >= 0) {
+                updateTailscaleField(root, field!!, value)
+                profiles.writeContent(id, root.toString(), expectedRevision)
+            } else {
+                // Disabled: edit the stashed endpoint so settings can be
+                // prepared before enabling (FlClash behaviour). The
+                // profile content itself is untouched.
+                val stash = prefs.getString("endpoint_stash", null)
+                    ?.let { runCatching { JSONObject(it) }.getOrNull() }
+                val next = updateTailscaleStashField(stash, field!!, value)
+                prefs.edit().putString("endpoint_stash", next.toString()).apply()
             }
-            updateTailscaleField(root, field!!, value)
-            profiles.writeContent(id, root.toString(), expectedRevision)
         }
         return configSnapshot(id)
     }
