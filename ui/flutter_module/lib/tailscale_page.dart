@@ -46,8 +46,6 @@ String tailscaleErrorText(Object error) {
   return hint == null ? original : '$hint\n原文：$original';
 }
 
-class TailscalePage extends StatefulWidget {
-
 /// Tailscale settings, structured after the FlClash client page
 /// (enable + status, front proxy, this device, routing, inbound
 /// ports, sign-in, sign-out) and rendered with RsBox full-screen
