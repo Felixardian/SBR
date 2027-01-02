@@ -108,7 +108,7 @@ jobs:
           apk=$(find app/build/outputs/apk -name "*arm64-v8a*.apk" | head -1); test -n "$apk"
           echo "APK: $apk"
           case "$version" in *rusttest*) ;; *) echo "::error::version $version is not a rusttest version; refusing to publish"; exit 1;; esac
-          gh release create "v$version" "$apk" --repo "$GITHUB_REPOSITORY" --title "RsBox $version" --draft --notes "RsBox $version（applicationId com.sbr.box.rusttest，可覆盖 .104，同签名保留配置）。内核 netlab-core @9da98cc：上传优化（QUIC 向量写合并上限64KiB + TUN 校验和本机序累加折叠去 rev32，桌面样本噪声大、未宣称追平官方）+ auto_redirect DNS 解析/ICMP 重复包修复。真机验收：hy2 上传/下载/温度与 .104 A/B、熄屏静置1小时累计CPU增量<60秒。draft 需登录 GitHub 下载。" || gh release upload "v$version" "$apk" --repo "$GITHUB_REPOSITORY" --clobber
+          gh release create "v$version" "$apk" --repo "$GITHUB_REPOSITORY" --title "RsBox $version" --draft --notes "RsBox $version（可覆盖 .105，同签名保留配置）。内核 netlab-core @626f991：auto_redirect verdict 回上游 NF_REPEAT、DNSEx 双形状解析、TUN 最大 IPv6 缓冲、安卓 auto_redirect 开关默认关（需 root，失败回退 TUN）。真机验收：日常启动、开关开/关启动不黑洞、hy2 测速。draft 需登录 GitHub 下载。" || gh release upload "v$version" "$apk" --repo "$GITHUB_REPOSITORY" --clobber
       - name: Remove signing key
         if: always()
         run: rm -f app/release.keystore
