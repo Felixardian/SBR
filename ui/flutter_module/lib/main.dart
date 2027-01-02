@@ -650,6 +650,9 @@ class _SbrHomePageState extends State<SbrHomePage>
                   cacheHeight: 96,
                   fit: BoxFit.cover,
                   gaplessPlayback: true,
+                  // A bad icon must fall back to the letter tile, never
+                  // take the whole page down via ErrorWidget.
+                  errorBuilder: (context, error, stackTrace) => letter(),
                 );
               },
             ),

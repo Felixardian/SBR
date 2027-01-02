@@ -1477,7 +1477,9 @@ class _PopupAnchorState extends State<PopupAnchor> {
       return;
     }
     final boundary = _sourceKey.currentContext?.findRenderObject();
-    if (boundary is! RenderRepaintBoundary || !boundary.hasSize) {
+    if (boundary is! RenderRepaintBoundary ||
+        !boundary.hasSize ||
+        boundary.size.isEmpty) {
       return;
     }
     final pixelRatio = MediaQuery.devicePixelRatioOf(context);
