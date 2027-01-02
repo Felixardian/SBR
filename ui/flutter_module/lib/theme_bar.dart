@@ -12,6 +12,26 @@ class _BottomNavigation extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if (SbrLiquid.enabled) {
+      return Padding(
+        key: sbrTheme.fixedBar ? const ValueKey('fixed-bar') : null,
+        padding: sbrTheme.fixedBar
+            ? EdgeInsets.zero
+            : const EdgeInsets.fromLTRB(16, 0, 16, 8),
+        child: lgw.GlassTabBar.bottom(
+          quality: SbrLiquid.chrome,
+          selectedIndex: selectedIndex,
+          onTabSelected: onSelected,
+          tabs: [
+            for (final item in destinations)
+              lgw.GlassTab(
+                icon: GlyphIcon(item.glyph, size: 24),
+                label: item.label,
+              ),
+          ],
+        ),
+      );
+    }
     if (!sbrTheme.fixedBar) {
       return SbrGlassControl.dock(
         child: NavigationDock(

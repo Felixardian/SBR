@@ -134,7 +134,7 @@ void main() {
     ));
     await tester.pumpAndSettle();
 
-    await tester.tap(find.byType(prism.PopupAnchor).first);
+    await tester.tap(find.text('⋮').first);
     await tester.pumpAndSettle();
     await tester.tap(find.text('删除'));
     await tester.pumpAndSettle();

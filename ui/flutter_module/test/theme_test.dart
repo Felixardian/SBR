@@ -1,6 +1,7 @@
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:prism_ui/prism_ui.dart' as prism;
+import 'package:liquid_glass_widgets/liquid_glass_widgets.dart' as lgw;
 import 'package:sbr_flutter_ui/main.dart';
 import 'package:sbr_flutter_ui/theme_settings.dart';
 import 'runtime_fixture.dart';
@@ -181,7 +182,7 @@ void main() {
     await hit(t, 'row-bottomBar');
     await hit(t, 'pick-bottomBar-floating');
     await h.back(t);
-    expect(find.byType(prism.NavigationDock), findsOneWidget);
+    expect(find.byType(lgw.GlassTabBar), findsOneWidget);
     await h.finish(t);
   });
 
@@ -252,7 +253,8 @@ void main() {
             prism.LiquidGlassScope.of(t.element(target('theme-phone'))),
             level == 'ultra',
           );
-          expect(prism.LiquidGlassHost.debugLastCapture!.panes, isNotEmpty);
+          // Trial: chrome/cards are liquid_glass_widgets, prism panes are gone.
+          expect(prism.LiquidGlassHost.debugLastCapture!.panes, isEmpty);
         }
       }
       await h.finish(t);

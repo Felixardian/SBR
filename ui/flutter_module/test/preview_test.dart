@@ -2,6 +2,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sbr_flutter_ui/bridge/sbr_bridge.dart';
 import 'package:prism_ui/prism_ui.dart' as prism;
+import 'package:liquid_glass_widgets/liquid_glass_widgets.dart' as lgw;
 import 'package:sbr_flutter_ui/main.dart';
 
 void main() {
@@ -69,14 +70,9 @@ void main() {
         .widgetList<prism.LiquidGlassHost>(find.byType(prism.LiquidGlassHost))
         .where((host) => host.enabled);
     expect(activeHosts, hasLength(1));
-    final panels = prism.LiquidGlassHost.debugLastCapture!.panes;
-    expect(panels, hasLength(3));
-    expect(panels.last.atlas, same(panels.first.atlas));
-    expect(panels.first.slot.overlaps(panels.last.slot), isFalse);
-    expect(
-      panels.last.pane.size,
-      tester.getSize(find.byType(prism.FloatingNavigationBar)),
-    );
+    // Trial: chrome is liquid_glass_widgets; prism capture has no panes.
+    expect(prism.LiquidGlassHost.debugLastCapture!.panes, isEmpty);
+    expect(find.byType(lgw.GlassTabBar), findsOneWidget);
     expect(find.text('首页'), findsWidgets);
     expect(find.text('尚未选择配置'), findsOneWidget);
     expect(find.text('状态'), findsNothing);
@@ -94,10 +90,10 @@ void main() {
 
     // Dock is 首页/代理/工具; config list opens from home capsule.
     expect(find.text('代理'), findsWidgets);
-    expect(find.text('工具'), findsOneWidget);
+    expect(find.text('工具').last, findsOneWidget);
     // Interrupt the entrance. Even during motion there must be one page,
     // with the dock stationary and no outgoing glass capsule left behind.
-    final dock = find.byType(prism.FloatingNavigationBar);
+    final dock = find.byType(lgw.GlassTabBar);
     final dockRect = tester.getRect(dock);
     await tester.tap(find.text('尚未选择配置'));
     await tester.pump();
@@ -144,7 +140,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('＋ 添加代理集'), findsOneWidget);
 
-    await tester.tap(find.text('工具'));
+    await tester.tap(find.text('工具').last);
     await tester.pumpAndSettle();
     for (final entry in [
       'Tailscale',

@@ -243,13 +243,16 @@ void main() {
         expect(a.top, b.top);
         expect(a.left, lessThan(0));
         expect(b.left, greaterThan(0));
-        expect(
+        // Trial GlassTabBar adds its own FadeTransitions (opacity 1);
+        // page slide itself must not fade.
+        for (final fade in t.widgetList<FadeTransition>(
           find.descendant(
             of: find.byType(PageDeck),
             matching: find.byType(FadeTransition),
           ),
-          findsNothing,
-        );
+        )) {
+          expect(fade.opacity.value, 1);
+        }
       }
       final x = t.getTopLeft(page(0)).dx;
       await t.tapAt(t.getCenter(find.text('首页').first));
@@ -257,7 +260,7 @@ void main() {
       expect(t.getTopLeft(page(0)).dx, closeTo(x, 1));
       await t.pump(const Duration(milliseconds: 32));
       expect(t.getTopLeft(page(0)).dx, greaterThan(x));
-      await t.tapAt(t.getCenter(find.text('工具').first));
+      await t.tapAt(t.getCenter(find.text('工具').last.first));
       await t.pump();
       expect(page(2), findsNothing);
       await t.pumpAndSettle();

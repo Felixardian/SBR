@@ -330,7 +330,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.pump(const Duration(milliseconds: 700));
 
-    await tester.tap(find.byType(prism.PopupAnchor).first);
+    await tester.tap(find.text('⋮').first);
     await tester.pumpAndSettle();
     await tester.pump(const Duration(milliseconds: 700));
     await tester.tap(find.text('删除'));

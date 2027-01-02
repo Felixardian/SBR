@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:sbr_flutter_ui/sbr_liquid.dart';
 import 'dart:convert';
 
 import 'package:flutter/widgets.dart';
@@ -275,8 +276,7 @@ class _GroupManagementPageState extends State<GroupManagementPage> {
                   const SizedBox(height: 12),
                 ],
                 if (groupRawIndices.isNotEmpty) ...[
-                  prism.SearchField(
-                    fill: prism.Theme.of(context).colorScheme.surfaceBright,
+                  SbrLiquidSearch(
                     onChanged: (value) => setState(() => query = value),
                     hintText: '搜索策略组 Tag、类型或成员节点',
                   ),
@@ -322,16 +322,10 @@ class _GroupManagementPageState extends State<GroupManagementPage> {
                             if (visible[i]['url'] is String)
                               visible[i]['url'] as String,
                           ].join(' · '),
-                          trailing: prism.PopupAnchor(
-                            targetBuilder: (open) => prism.IconButton(
-                              tooltip: '操作',
-                              onPressed: saving || loading ? null : open,
-                              icon: Icon(
-                                material.Icons.more_vert_rounded,
-                                color: colors.onSurfaceVariant,
-                              ),
-                            ),
-                            popupBuilder: (ctx) {
+                          trailing: SbrLiquidMenuAnchor(
+                            title: '操作',
+                            enabled: !(saving || loading),
+                            itemsBuilder: () {
                               final rawIndex = groupRawIndices.firstWhere(
                                 (index) =>
                                     _groupAt(index)?['tag'] ==
@@ -340,34 +334,79 @@ class _GroupManagementPageState extends State<GroupManagementPage> {
                               final position = groupRawIndices.indexOf(
                                 rawIndex,
                               );
-                              return prism.PopupMenu(
-                                items: [
-                                  prism.PopupMenuItem(
-                                    label: '编辑',
-                                    onPressed: () =>
-                                        unawaited(edit(rawIndex: rawIndex)),
+                              return [
+                                (
+                                  label: '编辑',
+                                  danger: false,
+                                  onTap: () =>
+                                      unawaited(edit(rawIndex: rawIndex)),
+                                ),
+                                if (position > 0)
+                                  (
+                                    label: '上移',
+                                    danger: false,
+                                    onTap: () => unawaited(_move(rawIndex, -1)),
                                   ),
-                                  if (position > 0)
-                                    prism.PopupMenuItem(
-                                      label: '上移',
-                                      onPressed: () =>
-                                          unawaited(_move(rawIndex, -1)),
-                                    ),
-                                  if (position < groupRawIndices.length - 1)
-                                    prism.PopupMenuItem(
-                                      label: '下移',
-                                      onPressed: () =>
-                                          unawaited(_move(rawIndex, 1)),
-                                    ),
-                                  prism.PopupMenuItem(
-                                    label: '删除',
-                                    danger: true,
-                                    onPressed: () =>
-                                        unawaited(_delete(rawIndex)),
+                                if (position < groupRawIndices.length - 1)
+                                  (
+                                    label: '下移',
+                                    danger: false,
+                                    onTap: () => unawaited(_move(rawIndex, 1)),
                                   ),
-                                ],
-                              );
+                                (
+                                  label: '删除',
+                                  danger: true,
+                                  onTap: () => unawaited(_delete(rawIndex)),
+                                ),
+                              ];
                             },
+                            fallback: prism.PopupAnchor(
+                              targetBuilder: (open) => prism.IconButton(
+                                tooltip: '操作',
+                                onPressed: saving || loading ? null : open,
+                                icon: Icon(
+                                  material.Icons.more_vert_rounded,
+                                  color: colors.onSurfaceVariant,
+                                ),
+                              ),
+                              popupBuilder: (ctx) {
+                                final rawIndex = groupRawIndices.firstWhere(
+                                  (index) =>
+                                      _groupAt(index)?['tag'] ==
+                                      visible[i]['tag'],
+                                );
+                                final position = groupRawIndices.indexOf(
+                                  rawIndex,
+                                );
+                                return prism.PopupMenu(
+                                  items: [
+                                    prism.PopupMenuItem(
+                                      label: '编辑',
+                                      onPressed: () =>
+                                          unawaited(edit(rawIndex: rawIndex)),
+                                    ),
+                                    if (position > 0)
+                                      prism.PopupMenuItem(
+                                        label: '上移',
+                                        onPressed: () =>
+                                            unawaited(_move(rawIndex, -1)),
+                                      ),
+                                    if (position < groupRawIndices.length - 1)
+                                      prism.PopupMenuItem(
+                                        label: '下移',
+                                        onPressed: () =>
+                                            unawaited(_move(rawIndex, 1)),
+                                      ),
+                                    prism.PopupMenuItem(
+                                      label: '删除',
+                                      danger: true,
+                                      onPressed: () =>
+                                          unawaited(_delete(rawIndex)),
+                                    ),
+                                  ],
+                                );
+                              },
+                            ),
                           ),
                         ),
                     ],

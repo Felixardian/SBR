@@ -3,6 +3,7 @@ import 'dart:ui' as ui;
 import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
 import 'package:prism_ui/prism_ui.dart' as prism;
+import 'sbr_liquid.dart';
 
 enum GlassMode { off, standard, ultra }
 
@@ -84,13 +85,17 @@ class SbrGlassButton extends StatelessWidget {
   final Widget child;
 
   @override
-  Widget build(BuildContext context) => ClipRect(
-    child: prism.LiquidGlass(
-      style: prism.LiquidGlassStyle.pill(prism.Theme.of(context).colorScheme),
-      pressed: pressed,
-      child: child,
-    ),
-  );
+  Widget build(BuildContext context) => SbrLiquid.enabled
+      ? SbrLiquidButton(child: child, fallback: child)
+      : ClipRect(
+          child: prism.LiquidGlass(
+            style: prism.LiquidGlassStyle.pill(
+              prism.Theme.of(context).colorScheme,
+            ),
+            pressed: pressed,
+            child: child,
+          ),
+        );
 }
 
 /// Only controls that build their own moving panes get a live Prism scope.
@@ -107,6 +112,10 @@ class SbrGlassControl extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if (SbrLiquid.enabled && _child is prism.Switch) {
+      final sw = _child;
+      return SbrLiquidSwitch(key: sw.key, value: sw.value, onChanged: sw.onChanged);
+    }
     final enabled = _GlassAccess.of(context);
     return prism.LiquidGlassScope(
       enabled: enabled,

@@ -28,6 +28,8 @@ import 'package:sbr_flutter_ui/system_settings_page.dart';
 import 'package:sbr_flutter_ui/tool_detail_page.dart';
 import 'package:sbr_flutter_ui/prism_editor_kit.dart';
 import 'package:sbr_flutter_ui/sbr_glass.dart';
+import 'package:sbr_flutter_ui/sbr_liquid.dart';
+import 'package:liquid_glass_widgets/liquid_glass_widgets.dart' as lgw;
 
 import 'earth.dart';
 import 'page_deck.dart';
@@ -54,8 +56,7 @@ class SbrHomePage extends StatefulWidget {
   State<SbrHomePage> createState() => _SbrHomePageState();
 }
 
-class _SbrHomePageState extends State<SbrHomePage>
-    with WidgetsBindingObserver {
+class _SbrHomePageState extends State<SbrHomePage> with WidgetsBindingObserver {
   final SbrBridgeClient _bridge = SbrBridgeClient();
   final SbrSequenceGate _sequenceGate = SbrSequenceGate();
   StreamSubscription<SbrBridgeEvent>? _events;
@@ -140,7 +141,8 @@ class _SbrHomePageState extends State<SbrHomePage>
 
   void _syncHomeTimer() {
     final session = _snapshot?.runtimeStatus == 'Started'
-        ? '${_snapshot?.profiles.selectedProfileId}/${_snapshot?.startedAtSeconds}' : null;
+        ? '${_snapshot?.profiles.selectedProfileId}/${_snapshot?.startedAtSeconds}'
+        : null;
     if (session != _session) {
       _session = session;
       _homeTimer?.cancel();
@@ -155,7 +157,11 @@ class _SbrHomePageState extends State<SbrHomePage>
       _exit = null;
       _exitLoading = false;
     }
-    final active = _foreground && _selectedTab == 0 && _editingProfile == null && _homeDetail == null &&
+    final active =
+        _foreground &&
+        _selectedTab == 0 &&
+        _editingProfile == null &&
+        _homeDetail == null &&
         _snapshot?.runtimeStatus == 'Started';
     if (!active) {
       _homeMoving = false;
@@ -202,7 +208,11 @@ class _SbrHomePageState extends State<SbrHomePage>
   }
 
   Future<void> _readMetrics(Timer owner) async {
-    if (_sampling || !_cards.any((id) => id == 'network' || id == 'insights' || id == 'connection')) return;
+    if (_sampling ||
+        !_cards.any(
+          (id) => id == 'network' || id == 'insights' || id == 'connection',
+        ))
+      return;
     _sampling = true;
     try {
       final values = await _bridge.dashboardRead('metrics');
@@ -211,7 +221,8 @@ class _SbrHomePageState extends State<SbrHomePage>
       final next = prev.next(values, _clock.elapsedMilliseconds);
       // Idle session: identical totals and DNS state need no repaint of
       // the waveform, network or DNS cards every second.
-      final idle = prev.up != null &&
+      final idle =
+          prev.up != null &&
           prev.up == next.up &&
           prev.down == next.down &&
           prev.cache == next.cache &&
@@ -259,8 +270,11 @@ class _SbrHomePageState extends State<SbrHomePage>
   // MethodChannel preserves send order. Issue stop immediately, even if the
   // last start/snapshot is still awaiting a reply. Never replay an old result.
   void _syncRuntimeStream() {
-    final target = _foreground && _selectedTab == 3 &&
-            (_moreRoute == 'connections' || (_moreRoute == 'logs' && !_logsPaused))
+    final target =
+        _foreground &&
+            _selectedTab == 3 &&
+            (_moreRoute == 'connections' ||
+                (_moreRoute == 'logs' && !_logsPaused))
         ? _moreRoute
         : null;
     if (target == _activeStream) return;
@@ -285,7 +299,8 @@ class _SbrHomePageState extends State<SbrHomePage>
 
   Future<void> _startStream(String route, int generation) async {
     final deliveries = _streamDeliveries;
-    bool current() => mounted && generation == _streamGeneration && route == _activeStream;
+    bool current() =>
+        mounted && generation == _streamGeneration && route == _activeStream;
     try {
       if (route == 'connections') {
         await _bridge.startConnections();
@@ -617,13 +632,13 @@ class _SbrHomePageState extends State<SbrHomePage>
     bool activeDot = true,
   }) {
     Widget letter() => Text(
-          fallbackLetter,
-          style: TextStyle(
-            color: colors.onSurfaceVariant,
-            fontSize: size * 0.42,
-            fontWeight: FontWeight.w700,
-          ),
-        );
+      fallbackLetter,
+      style: TextStyle(
+        color: colors.onSurfaceVariant,
+        fontSize: size * 0.42,
+        fontWeight: FontWeight.w700,
+      ),
+    );
     final tile = Container(
       width: size,
       height: size,
@@ -709,9 +724,9 @@ class _SbrHomePageState extends State<SbrHomePage>
     if (event.name == 'global.error') {
       final message = event.payload['message'];
       if (message is String && message.trim().isNotEmpty) {
-        material.ScaffoldMessenger.of(context).showSnackBar(
-          material.SnackBar(content: Text(message.trim())),
-        );
+        material.ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(material.SnackBar(content: Text(message.trim())));
       }
       return;
     }
@@ -749,14 +764,17 @@ class _SbrHomePageState extends State<SbrHomePage>
           // for loading, latency or expansion updates.
           final previous = current.groups.groups;
           final next = groups.groups;
-          final home = _selectedTab == 0 &&
+          final home =
+              _selectedTab == 0 &&
               _homeDetail == null &&
               _editingProfile == null;
           if (home &&
               previous.length == next.length &&
-              !previous.asMap().keys.any((i) =>
-                  previous[i].tag != next[i].tag ||
-                  previous[i].selected != next[i].selected)) {
+              !previous.asMap().keys.any(
+                (i) =>
+                    previous[i].tag != next[i].tag ||
+                    previous[i].selected != next[i].selected,
+              )) {
             _snapshot = current.copyWith(groups: groups);
           } else {
             setState(() => _snapshot = current.copyWith(groups: groups));
@@ -992,17 +1010,18 @@ class _SbrHomePageState extends State<SbrHomePage>
                   if (_editingProfile != null)
                     Padding(
                       padding: EdgeInsets.fromLTRB(
-                          16,
-                          (_sectionEditorMode == null &&
-                                  !_routeRulesEditorMode &&
-                                  !_inboundsEditorMode &&
-                                  !_dnsRulesEditorMode &&
-                                  !_dnsEditorMode &&
-                                  !_generalEditorMode)
-                              ? 6
-                              : 14,
-                          16,
-                          4),
+                        16,
+                        (_sectionEditorMode == null &&
+                                !_routeRulesEditorMode &&
+                                !_inboundsEditorMode &&
+                                !_dnsRulesEditorMode &&
+                                !_dnsEditorMode &&
+                                !_generalEditorMode)
+                            ? 6
+                            : 14,
+                        16,
+                        4,
+                      ),
                       child: Row(
                         crossAxisAlignment: CrossAxisAlignment.center,
                         children: [
@@ -1026,20 +1045,19 @@ class _SbrHomePageState extends State<SbrHomePage>
                               children: [
                                 Text(
                                   (_sectionEditorMode != null
-                                          ? _SbrProfileDomain(this)
-                                                ._sectionTitle(
-                                                  _sectionEditorMode!,
-                                                )
+                                          ? _SbrProfileDomain(
+                                              this,
+                                            )._sectionTitle(_sectionEditorMode!)
                                           : (_routeRulesEditorMode
-                                          ? '路由规则'
-                                          : (_dnsRulesEditorMode
-                                                ? 'DNS 规则'
-                                                : (_dnsEditorMode
-                                                      ? 'DNS'
-                                                      : (_generalEditorMode
-                                                            ? '通用设置'
-                                                            : _editingProfile
-                                                                  ?.name))))) ??
+                                                ? '路由规则'
+                                                : (_dnsRulesEditorMode
+                                                      ? 'DNS 规则'
+                                                      : (_dnsEditorMode
+                                                            ? 'DNS'
+                                                            : (_generalEditorMode
+                                                                  ? '通用设置'
+                                                                  : _editingProfile
+                                                                        ?.name))))) ??
                                       switch (_moreRoute) {
                                         'connections' => '连接管理',
                                         'logs' => '运行日志',
@@ -1054,7 +1072,8 @@ class _SbrHomePageState extends State<SbrHomePage>
                                         _ => '工具',
                                       },
                                   style: TextStyle(
-                                    fontSize: (_sectionEditorMode == null &&
+                                    fontSize:
+                                        (_sectionEditorMode == null &&
                                             !_routeRulesEditorMode &&
                                             !_inboundsEditorMode &&
                                             !_dnsRulesEditorMode &&
@@ -1071,14 +1090,14 @@ class _SbrHomePageState extends State<SbrHomePage>
                                     !_dnsRulesEditorMode &&
                                     !_dnsEditorMode &&
                                     !_generalEditorMode)) ...[
-                                const SizedBox(height: 3),
-                                Text(
-                                  'RsBox  ·  网络代理',
-                                  style: TextStyle(
-                                    color: colors.onSurfaceVariant,
-                                    fontSize: 12,
+                                  const SizedBox(height: 3),
+                                  Text(
+                                    'RsBox  ·  网络代理',
+                                    style: TextStyle(
+                                      color: colors.onSurfaceVariant,
+                                      fontSize: 12,
+                                    ),
                                   ),
-                                ),
                                 ],
                               ],
                             ),
@@ -1097,41 +1116,45 @@ class _SbrHomePageState extends State<SbrHomePage>
                         reduced: MediaQuery.disableAnimationsOf(context),
                         fade: sbrTheme.fade,
                         child: KeyedSubtree(
-                          key: ValueKey('$_selectedTab:$_moreRoute:$_homeDetail'),
+                          key: ValueKey(
+                            '$_selectedTab:$_moreRoute:$_homeDetail',
+                          ),
                           child: _editingProfile != null
                               ? (_sectionEditorMode != null
                                     ? _SbrProfileDomain(
                                         this,
                                       )._buildSectionEditor(colors)
                                     : (_routeRulesEditorMode
-                                    ? _SbrProfileDomain(
-                                        this,
-                                      )._buildRouteRulesEditor(colors)
-                                    : (_inboundsEditorMode
                                           ? _SbrProfileDomain(
                                               this,
-                                            )._buildInboundsEditor(colors)
-                                          : (_dnsRulesEditorMode
+                                            )._buildRouteRulesEditor(colors)
+                                          : (_inboundsEditorMode
                                                 ? _SbrProfileDomain(
                                                     this,
-                                                  )._buildDnsRulesEditor(colors)
-                                                : (_dnsEditorMode
+                                                  )._buildInboundsEditor(colors)
+                                                : (_dnsRulesEditorMode
                                                       ? _SbrProfileDomain(
                                                           this,
-                                                        )._buildDnsEditor(
+                                                        )._buildDnsRulesEditor(
                                                           colors,
                                                         )
-                                                      : (_generalEditorMode
+                                                      : (_dnsEditorMode
                                                             ? _SbrProfileDomain(
                                                                 this,
-                                                              )._buildGeneralEditor(
+                                                              )._buildDnsEditor(
                                                                 colors,
                                                               )
-                                                            : _SbrProfileDomain(
-                                                                this,
-                                                              )._buildProfileEditor(
-                                                                colors,
-                                                              )))))))
+                                                            : (_generalEditorMode
+                                                                  ? _SbrProfileDomain(
+                                                                      this,
+                                                                    )._buildGeneralEditor(
+                                                                      colors,
+                                                                    )
+                                                                  : _SbrProfileDomain(
+                                                                      this,
+                                                                    )._buildProfileEditor(
+                                                                      colors,
+                                                                    )))))))
                               : _homeDetail != null
                               ? _detailPage()
                               : _selectedTab == 0
@@ -1139,7 +1162,9 @@ class _SbrHomePageState extends State<SbrHomePage>
                                   // Compact dashboard labels share a common scale limit.
                                   maxScaleFactor: 1.3,
                                   child: _SbrDashboardPage(this)._buildHome(
-                                    colors, snapshot, selectedProfile,
+                                    colors,
+                                    snapshot,
+                                    selectedProfile,
                                   ),
                                 )
                               : _selectedTab == 1
@@ -1155,7 +1180,9 @@ class _SbrHomePageState extends State<SbrHomePage>
                       ),
                     ),
                   ),
-                  if (_editingProfile == null && _homeDetail == null && _moreRoute != 'theme')
+                  if (_editingProfile == null &&
+                      _homeDetail == null &&
+                      _moreRoute != 'theme')
                     _BottomNavigation(
                       destinations: destinations,
                       selectedIndex: dockIndex,

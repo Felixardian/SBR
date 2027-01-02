@@ -4,6 +4,7 @@ import 'package:flutter/material.dart' as material;
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:prism_ui/prism_ui.dart' as prism;
+import 'package:liquid_glass_widgets/liquid_glass_widgets.dart' as lgw;
 import 'package:sbr_flutter_ui/section_editor.dart';
 
 class _TestUiLocalizations extends prism.UiLocalizations {
@@ -125,7 +126,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.pump(const Duration(milliseconds: 700));
     expect(find.textContaining('未知类型'), findsOneWidget);
-    await tester.enterText(find.byType(prism.TextField).first, 'ep2');
+    await tester.enterText(find.byType(lgw.GlassTextField).first, 'ep2');
     await tester.tap(find.text('应用'));
     await tester.pumpAndSettle();
     await tester.pump(const Duration(milliseconds: 700));
@@ -199,7 +200,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 700));
     expect(find.text('wireguard'), findsWidgets);
     expect(find.text('JSON 编辑'), findsOneWidget);
-    await tester.enterText(find.byType(prism.TextField).first, 'wg2');
+    await tester.enterText(find.byType(lgw.GlassTextField).first, 'wg2');
     await tester.tap(find.text('应用'));
     await tester.pumpAndSettle();
     await tester.pump(const Duration(milliseconds: 700));
@@ -235,7 +236,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.pump(const Duration(milliseconds: 700));
     await tester.enterText(
-      find.byType(prism.TextField).first,
+      find.byType(lgw.GlassTextField).first,
       'time.example',
     );
     await tester.tap(find.text('应用'));

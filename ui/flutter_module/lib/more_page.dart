@@ -66,15 +66,14 @@ extension _SbrMorePage on _SbrHomePageState {
     String value = '',
     bool blueLabel = false,
     VoidCallback? onTap,
-  }) =>
-      SbrIconRow(
-        icon: icon,
-        tint: tint,
-        label: label,
-        value: value,
-        blueLabel: blueLabel,
-        onTap: onTap,
-      );
+  }) => SbrIconRow(
+    icon: icon,
+    tint: tint,
+    label: label,
+    value: value,
+    blueLabel: blueLabel,
+    onTap: onTap,
+  );
 
   /// Grouped card built row by row from prism Cards: each row is a
   /// real press surface (ink highlight, 200ms fastOutSlowIn like
@@ -149,8 +148,7 @@ extension _SbrMorePage on _SbrHomePageState {
   }
 
   void _syncToolsValues() {
-    if (_toolsValuesLoading ||
-        _toolsAppVersion != null) {
+    if (_toolsValuesLoading || _toolsAppVersion != null) {
       return;
     }
     _toolsValuesLoading = true;
@@ -244,13 +242,13 @@ extension _SbrMorePage on _SbrHomePageState {
           bridge: _bridge,
           profileId: profileId,
           onBack: () => setState(() {
-              _moreRoute = _moreReturnRoute;
-              _moreReturnRoute = null;
-              if (_moreRoute == null) {
-                _selectedTab = _moreReturnTab;
-                _moreReturnTab = 3;
-              }
-            }),
+            _moreRoute = _moreReturnRoute;
+            _moreReturnRoute = null;
+            if (_moreRoute == null) {
+              _selectedTab = _moreReturnTab;
+              _moreReturnTab = 3;
+            }
+          }),
         );
       }
       if (_moreRoute == 'nodes') {
@@ -259,13 +257,13 @@ extension _SbrMorePage on _SbrHomePageState {
           bridge: _bridge,
           profileId: profileId,
           onBack: () => setState(() {
-              _moreRoute = _moreReturnRoute;
-              _moreReturnRoute = null;
-              if (_moreRoute == null) {
-                _selectedTab = _moreReturnTab;
-                _moreReturnTab = 3;
-              }
-            }),
+            _moreRoute = _moreReturnRoute;
+            _moreReturnRoute = null;
+            if (_moreRoute == null) {
+              _selectedTab = _moreReturnTab;
+              _moreReturnTab = 3;
+            }
+          }),
         );
       }
       if (_moreRoute == 'providers') {
@@ -274,13 +272,13 @@ extension _SbrMorePage on _SbrHomePageState {
           bridge: _bridge,
           profileId: profileId,
           onBack: () => setState(() {
-              _moreRoute = _moreReturnRoute;
-              _moreReturnRoute = null;
-              if (_moreRoute == null) {
-                _selectedTab = _moreReturnTab;
-                _moreReturnTab = 3;
-              }
-            }),
+            _moreRoute = _moreReturnRoute;
+            _moreReturnRoute = null;
+            if (_moreRoute == null) {
+              _selectedTab = _moreReturnTab;
+              _moreReturnTab = 3;
+            }
+          }),
         );
       }
       return RuleSetsManagementPage(
@@ -288,36 +286,36 @@ extension _SbrMorePage on _SbrHomePageState {
         bridge: _bridge,
         profileId: profileId,
         onBack: () => setState(() {
-              _moreRoute = _moreReturnRoute;
-              _moreReturnRoute = null;
-              if (_moreRoute == null) {
-                _selectedTab = _moreReturnTab;
-                _moreReturnTab = 3;
-              }
-            }),
+          _moreRoute = _moreReturnRoute;
+          _moreReturnRoute = null;
+          if (_moreRoute == null) {
+            _selectedTab = _moreReturnTab;
+            _moreReturnTab = 3;
+          }
+        }),
       );
     }
     if (_moreRoute == 'connections') {
       final items = _connections?.connections ?? const <SbrConnectionSummary>[];
-      final filtered = items.where((item) {
-        final query = _connectionQuery.trim().toLowerCase();
-        final matches =
-            query.isEmpty ||
-            item.displayDestination.toLowerCase().contains(query) ||
-            item.destination.toLowerCase().contains(query) ||
-            item.outbound.toLowerCase().contains(query) ||
-            item.rule.toLowerCase().contains(query) ||
-            item.packageName.toLowerCase().contains(query) ||
-            item.chain.any((part) => part.toLowerCase().contains(query));
-        return matches &&
-            (_connectionNetwork == 'all' ||
-                item.network.toLowerCase() == _connectionNetwork);
-      }).toList()
-        ..sort(
-          (a, b) => _connectionSortDesc
-              ? b.createdAt.compareTo(a.createdAt)
-              : a.createdAt.compareTo(b.createdAt),
-        );
+      final filtered =
+          items.where((item) {
+            final query = _connectionQuery.trim().toLowerCase();
+            final matches =
+                query.isEmpty ||
+                item.displayDestination.toLowerCase().contains(query) ||
+                item.destination.toLowerCase().contains(query) ||
+                item.outbound.toLowerCase().contains(query) ||
+                item.rule.toLowerCase().contains(query) ||
+                item.packageName.toLowerCase().contains(query) ||
+                item.chain.any((part) => part.toLowerCase().contains(query));
+            return matches &&
+                (_connectionNetwork == 'all' ||
+                    item.network.toLowerCase() == _connectionNetwork);
+          }).toList()..sort(
+            (a, b) => _connectionSortDesc
+                ? b.createdAt.compareTo(a.createdAt)
+                : a.createdAt.compareTo(b.createdAt),
+          );
       final networks =
           items.map((item) => item.network.toLowerCase()).toSet().toList()
             ..sort();
@@ -526,8 +524,7 @@ extension _SbrMorePage on _SbrHomePageState {
                         ],
                       ),
                       const SizedBox(height: 16),
-                      SearchField(
-                        fill: colors.surfaceBright,
+                      SbrLiquidSearch(
                         onChanged: (value) =>
                             setState(() => _connectionQuery = value),
                         hintText: '搜索主机、出站、规则或应用',
@@ -548,9 +545,7 @@ extension _SbrMorePage on _SbrHomePageState {
                             () {
                               final options = ['all', ...networks];
                               final next =
-                                  options[(options.indexOf(
-                                            _connectionNetwork,
-                                          ) +
+                                  options[(options.indexOf(_connectionNetwork) +
                                           1) %
                                       options.length];
                               setState(() => _connectionNetwork = next);
@@ -623,171 +618,228 @@ extension _SbrMorePage on _SbrHomePageState {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-          _backRow(
-            colors,
-            onTap: () {
-              unawaited(_stopMoreRoute('logs'));
-              setState(() {
-                _moreRoute = null;
-                _selectedTab = _moreReturnTab;
-                _moreReturnTab = 3;
-              });
-            },
-          ),
-          SearchField(
-            fill: colors.surfaceBright,
-            onChanged: (value) => setState(() => _logQuery = value),
-            hintText: '搜索日志内容或级别',
-          ),
-          const SizedBox(height: 12),
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.center,
-            children: [
-              Expanded(
-                child: EditorGroup(rows: [
-                  EditorSelectRow(
-                    title: '级别',
-                    value: const {
-                      'all': '全部级别',
-                      'trace': 'Trace',
-                      'debug': 'Debug',
-                      'info': 'Info',
-                      'warn': 'Warn',
-                      'error': 'Error',
-                      'fatal': 'Fatal',
-                      'panic': 'Panic',
-                    }[_logLevel]!,
-                    options: const [
-                      '全部级别',
-                      'Trace',
-                      'Debug',
-                      'Info',
-                      'Warn',
-                      'Error',
-                      'Fatal',
-                      'Panic',
-                    ],
-                    onChanged: (label) => setState(
-                      () => _logLevel = const {
-                        '全部级别': 'all',
-                        'Trace': 'trace',
-                        'Debug': 'debug',
-                        'Info': 'info',
-                        'Warn': 'warn',
-                        'Error': 'error',
-                        'Fatal': 'fatal',
-                        'Panic': 'panic',
-                      }[label]!,
-                    ),
-                  ),
-                ]),
-              ),
-              GestureDetector(
-                onTap: () => setState(() {
-                  _logsPaused = !_logsPaused;
-                  _syncRuntimeStream();
-                }),
-                child: Container(
-                  margin: const EdgeInsets.only(left: 8),
-                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-                  decoration: BoxDecoration(
-                    color: colors.surfaceBright,
-                    borderRadius: BorderRadius.circular(999),
-                  ),
-                  child: Text(_logsPaused ? '继续' : '暂停'),
-                ),
-              ),
-              GestureDetector(
-                onTap: () async {
-                  try {
-                    final generation = _streamGeneration;
-                    await _bridge.clearLogs();
-                    if (mounted && _moreRoute == 'logs' && generation == _streamGeneration) {
-                      setState(() => _logs = const SbrLogsSnapshot(defaultLevel: null, logs: []));
-                    }
-                  } catch (error) {
-                    if (mounted) setState(() => _error = error);
-                  }
-                },
-                child: Container(
-                  margin: const EdgeInsets.only(left: 8),
-                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-                  decoration: BoxDecoration(
-                    color: colors.surfaceBright,
-                    borderRadius: BorderRadius.circular(999),
-                  ),
-                  child: const Text('清空'),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 12),
-          Text(
-            '日志（${filtered.length}）${_logs?.defaultLevel == null ? '' : ' · 配置级别 ${_logs!.defaultLevel}'}',
-          ),
-          Wrap(spacing: 16, children: [
-            for (final action in ['复制', '分享', '保存', '崩溃报告'])
-              GestureDetector(
-                onTap: () async {
-                  final text = filtered.reversed
-                      .map((e) => '[${e.level}] ${e.message}')
-                      .join('\n');
-                  if (action == '复制') {
-                    await Clipboard.setData(ClipboardData(text: text));
-                    if (mounted) BannerHost.maybeOf(context)?.show('日志已复制', level: BannerLevel.success);
-                  } else if (action == '分享') {
-                    await const MethodChannel('sbr/navigation')
-                        .invokeMethod('shareText', {'text': text});
-                  } else if (action == '保存') {
-                    await const MethodChannel('sbr/navigation').invokeMethod(
-                        'saveText', {'text': text, 'name': 'sbr-log.txt'});
-                  } else {
-                    final reports = await _bridge.crashReports();
-                    if (!mounted) return;
-                    await showFullScreenEditor<void>(
-                      context: context,
-                      child: AlertDialog(
-                        title: '崩溃报告',
-                        child: Text(reports.isEmpty
-                            ? '暂无崩溃报告'
-                            : reports
-                                .map((r) => '${r['name']}\n${r['text']}')
-                                .join('\n\n')),
-                        actions: [
-                          FilledButton(
-                            onPressed: () => Navigator.of(context).pop(),
-                            child: const Text('关闭'),
+                      _backRow(
+                        colors,
+                        onTap: () {
+                          unawaited(_stopMoreRoute('logs'));
+                          setState(() {
+                            _moreRoute = null;
+                            _selectedTab = _moreReturnTab;
+                            _moreReturnTab = 3;
+                          });
+                        },
+                      ),
+                      SbrLiquidSearch(
+                        onChanged: (value) => setState(() => _logQuery = value),
+                        hintText: '搜索日志内容或级别',
+                      ),
+                      const SizedBox(height: 12),
+                      Row(
+                        crossAxisAlignment: CrossAxisAlignment.center,
+                        children: [
+                          Expanded(
+                            child: EditorGroup(
+                              rows: [
+                                EditorSelectRow(
+                                  title: '级别',
+                                  value: const {
+                                    'all': '全部级别',
+                                    'trace': 'Trace',
+                                    'debug': 'Debug',
+                                    'info': 'Info',
+                                    'warn': 'Warn',
+                                    'error': 'Error',
+                                    'fatal': 'Fatal',
+                                    'panic': 'Panic',
+                                  }[_logLevel]!,
+                                  options: const [
+                                    '全部级别',
+                                    'Trace',
+                                    'Debug',
+                                    'Info',
+                                    'Warn',
+                                    'Error',
+                                    'Fatal',
+                                    'Panic',
+                                  ],
+                                  onChanged: (label) => setState(
+                                    () => _logLevel = const {
+                                      '全部级别': 'all',
+                                      'Trace': 'trace',
+                                      'Debug': 'debug',
+                                      'Info': 'info',
+                                      'Warn': 'warn',
+                                      'Error': 'error',
+                                      'Fatal': 'fatal',
+                                      'Panic': 'panic',
+                                    }[label]!,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          GestureDetector(
+                            onTap: () => setState(() {
+                              _logsPaused = !_logsPaused;
+                              _syncRuntimeStream();
+                            }),
+                            child: Container(
+                              margin: const EdgeInsets.only(left: 8),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 16,
+                                vertical: 12,
+                              ),
+                              decoration: BoxDecoration(
+                                color: colors.surfaceBright,
+                                borderRadius: BorderRadius.circular(999),
+                              ),
+                              child: Text(_logsPaused ? '继续' : '暂停'),
+                            ),
+                          ),
+                          GestureDetector(
+                            onTap: () async {
+                              try {
+                                final generation = _streamGeneration;
+                                await _bridge.clearLogs();
+                                if (mounted &&
+                                    _moreRoute == 'logs' &&
+                                    generation == _streamGeneration) {
+                                  setState(
+                                    () => _logs = const SbrLogsSnapshot(
+                                      defaultLevel: null,
+                                      logs: [],
+                                    ),
+                                  );
+                                }
+                              } catch (error) {
+                                if (mounted) setState(() => _error = error);
+                              }
+                            },
+                            child: Container(
+                              margin: const EdgeInsets.only(left: 8),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 16,
+                                vertical: 12,
+                              ),
+                              decoration: BoxDecoration(
+                                color: colors.surfaceBright,
+                                borderRadius: BorderRadius.circular(999),
+                              ),
+                              child: const Text('清空'),
+                            ),
                           ),
                         ],
                       ),
-                    );
-                    // The dialog has been seen and closed: clear the
-                    // unread markers so boot auto-start resumes on
-                    // the next boot. Done even when the list looked
-                    // empty -- a report without log text still gates
-                    // BootReceiver until it is marked read.
-                    var marked = false;
-                    try {
-                      marked = await _bridge.markCrashReportsRead();
-                    } catch (_) {
-                      marked = false;
-                    }
-                    if (!marked && mounted) {
-                      BannerHost.maybeOf(context)?.show(
-                        '崩溃报告已读标记保存失败，下次开机仍可能跳过自启',
-                      );
-                    }
-                  }
-                },
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 12),
-                  child: Text(action,
-                      style: TextStyle(color: colors.primary, fontSize: 15)),
-                ),
-              ),
-          ]),
-          if (_logs == null) const Column(children: [SkeletonText(width: 160), SizedBox(height: 12), SkeletonPill(width: 320, height: 44)]),
-          if (_logs != null && filtered.isEmpty) const SizedBox(height: 320, child: NullStatus(label: '暂无日志', description: '调整级别或搜索词', illustration: Illustration.search)),
+                      const SizedBox(height: 12),
+                      Text(
+                        '日志（${filtered.length}）${_logs?.defaultLevel == null ? '' : ' · 配置级别 ${_logs!.defaultLevel}'}',
+                      ),
+                      Wrap(
+                        spacing: 16,
+                        children: [
+                          for (final action in ['复制', '分享', '保存', '崩溃报告'])
+                            GestureDetector(
+                              onTap: () async {
+                                final text = filtered.reversed
+                                    .map((e) => '[${e.level}] ${e.message}')
+                                    .join('\n');
+                                if (action == '复制') {
+                                  await Clipboard.setData(
+                                    ClipboardData(text: text),
+                                  );
+                                  if (mounted)
+                                    BannerHost.maybeOf(context)?.show(
+                                      '日志已复制',
+                                      level: BannerLevel.success,
+                                    );
+                                } else if (action == '分享') {
+                                  await const MethodChannel(
+                                    'sbr/navigation',
+                                  ).invokeMethod('shareText', {'text': text});
+                                } else if (action == '保存') {
+                                  await const MethodChannel(
+                                    'sbr/navigation',
+                                  ).invokeMethod('saveText', {
+                                    'text': text,
+                                    'name': 'sbr-log.txt',
+                                  });
+                                } else {
+                                  final reports = await _bridge.crashReports();
+                                  if (!mounted) return;
+                                  await showFullScreenEditor<void>(
+                                    context: context,
+                                    child: AlertDialog(
+                                      title: '崩溃报告',
+                                      child: Text(
+                                        reports.isEmpty
+                                            ? '暂无崩溃报告'
+                                            : reports
+                                                  .map(
+                                                    (r) =>
+                                                        '${r['name']}\n${r['text']}',
+                                                  )
+                                                  .join('\n\n'),
+                                      ),
+                                      actions: [
+                                        FilledButton(
+                                          onPressed: () =>
+                                              Navigator.of(context).pop(),
+                                          child: const Text('关闭'),
+                                        ),
+                                      ],
+                                    ),
+                                  );
+                                  // The dialog has been seen and closed: clear the
+                                  // unread markers so boot auto-start resumes on
+                                  // the next boot. Done even when the list looked
+                                  // empty -- a report without log text still gates
+                                  // BootReceiver until it is marked read.
+                                  var marked = false;
+                                  try {
+                                    marked = await _bridge
+                                        .markCrashReportsRead();
+                                  } catch (_) {
+                                    marked = false;
+                                  }
+                                  if (!marked && mounted) {
+                                    BannerHost.maybeOf(
+                                      context,
+                                    )?.show('崩溃报告已读标记保存失败，下次开机仍可能跳过自启');
+                                  }
+                                }
+                              },
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  vertical: 12,
+                                ),
+                                child: Text(
+                                  action,
+                                  style: TextStyle(
+                                    color: colors.primary,
+                                    fontSize: 15,
+                                  ),
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+                      if (_logs == null)
+                        const Column(
+                          children: [
+                            SkeletonText(width: 160),
+                            SizedBox(height: 12),
+                            SkeletonPill(width: 320, height: 44),
+                          ],
+                        ),
+                      if (_logs != null && filtered.isEmpty)
+                        const SizedBox(
+                          height: 320,
+                          child: NullStatus(
+                            label: '暂无日志',
+                            description: '调整级别或搜索词',
+                            illustration: Illustration.search,
+                          ),
+                        ),
                     ],
                   ),
                 ),
@@ -922,7 +974,11 @@ extension _SbrMorePage on _SbrHomePageState {
       ('http_clients', 'HTTP 客户端', material.Icons.http_rounded),
       ('ntp', 'NTP', material.Icons.schedule_rounded),
       ('certificate', '证书', material.Icons.verified_user_rounded),
-      ('certificate_providers', '证书提供商', material.Icons.workspace_premium_rounded),
+      (
+        'certificate_providers',
+        '证书提供商',
+        material.Icons.workspace_premium_rounded,
+      ),
       ('services', '服务', material.Icons.dns_rounded),
       ('network_namespaces', '网络命名空间', material.Icons.account_tree_rounded),
     ];
@@ -931,130 +987,148 @@ extension _SbrMorePage on _SbrHomePageState {
       slivers: [
         SliverPadding(
           padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
-          sliver: SliverList.list(children: [
-        _backRow(colors),
-        _groupTitle(colors, '通用'),
-        _groupCard(
-          hairlineInset: 58,
-          rows: [
-            _iconRow(
-              colors,
-              material.Icons.tune_rounded,
-              SbrSemantic.grey,
-              '通用',
-              onTap: profile == null
-                  ? null
-                  : () => unawaited(
-                      _SbrProfileDomain(this)._openGeneralEditor(profile),
+          sliver: SliverList.list(
+            children: [
+              _backRow(colors),
+              _groupTitle(colors, '通用'),
+              _groupCard(
+                hairlineInset: 58,
+                rows: [
+                  _iconRow(
+                    colors,
+                    material.Icons.tune_rounded,
+                    SbrSemantic.grey,
+                    '通用',
+                    onTap: profile == null
+                        ? null
+                        : () => unawaited(
+                            _SbrProfileDomain(this)._openGeneralEditor(profile),
+                          ),
+                  ),
+                  _iconRow(
+                    colors,
+                    material.Icons.location_on_rounded,
+                    SbrSemantic.blue,
+                    'DNS',
+                    value:
+                        '${count('dnsServers')} 服务器 · ${count('dnsRules')} 规则',
+                    onTap: () =>
+                        unawaited(_SbrProfileDomain(this)._openDnsEditor()),
+                  ),
+                ],
+              ),
+              Padding(
+                padding: const EdgeInsets.only(left: 4, top: 8),
+                child: Text(
+                  '日志级别和 DNS 设置。',
+                  style: TextStyle(
+                    color: colors.onSurfaceVariant,
+                    fontSize: 13,
+                  ),
+                ),
+              ),
+              _groupTitle(colors, '代理'),
+              _groupCard(
+                hairlineInset: 58,
+                rows: [
+                  _iconRow(
+                    colors,
+                    material.Icons.list_rounded,
+                    SbrSemantic.blue,
+                    '本地代理',
+                    value: count('localNodes'),
+                    onTap: () => unawaited(_openMoreRoute('nodes')),
+                  ),
+                  _iconRow(
+                    colors,
+                    material.Icons.layers_rounded,
+                    SbrSemantic.teal,
+                    '策略组',
+                    value: count('groups'),
+                    onTap: () => unawaited(_openMoreRoute('groups')),
+                  ),
+                  _iconRow(
+                    colors,
+                    material.Icons.download_rounded,
+                    SbrSemantic.teal,
+                    '代理集',
+                    value: count('providers'),
+                    onTap: () => unawaited(_openMoreRoute('providers')),
+                  ),
+                ],
+              ),
+              Padding(
+                padding: const EdgeInsets.only(left: 4, top: 8),
+                child: Text(
+                  '策略组与代理集。',
+                  style: TextStyle(
+                    color: colors.onSurfaceVariant,
+                    fontSize: 13,
+                  ),
+                ),
+              ),
+              _groupTitle(colors, '规则'),
+              _groupCard(
+                hairlineInset: 58,
+                rows: [
+                  _iconRow(
+                    colors,
+                    material.Icons.task_alt_rounded,
+                    SbrSemantic.purple,
+                    '规则',
+                    value: count('rules'),
+                    onTap: () => unawaited(
+                      _SbrProfileDomain(this)._openRouteRulesEditor(),
                     ),
-            ),
-            _iconRow(
-              colors,
-              material.Icons.location_on_rounded,
-              SbrSemantic.blue,
-              'DNS',
-              value: '${count('dnsServers')} 服务器 · ${count('dnsRules')} 规则',
-              onTap: () => unawaited(_SbrProfileDomain(this)._openDnsEditor()),
-            ),
-          ],
-        ),
-        Padding(
-          padding: const EdgeInsets.only(left: 4, top: 8),
-          child: Text(
-            '日志级别和 DNS 设置。',
-            style: TextStyle(color: colors.onSurfaceVariant, fontSize: 13),
+                  ),
+                  _iconRow(
+                    colors,
+                    material.Icons.description_rounded,
+                    SbrSemantic.purple,
+                    '规则集',
+                    value: count('ruleSets'),
+                    onTap: () => unawaited(_openMoreRoute('rulesets')),
+                  ),
+                ],
+              ),
+              Padding(
+                padding: const EdgeInsets.only(left: 4, top: 8),
+                child: Text(
+                  '路由规则与规则集。',
+                  style: TextStyle(
+                    color: colors.onSurfaceVariant,
+                    fontSize: 13,
+                  ),
+                ),
+              ),
+              _groupTitle(colors, '入站'),
+              _groupCard(
+                hairlineInset: 58,
+                rows: [
+                  _iconRow(
+                    colors,
+                    material.Icons.download_rounded,
+                    SbrSemantic.blue,
+                    '入站',
+                    value: count('inbounds'),
+                    onTap: () => unawaited(
+                      _SbrProfileDomain(this)._openInboundsEditor(),
+                    ),
+                  ),
+                ],
+              ),
+              Padding(
+                padding: const EdgeInsets.only(left: 4, top: 8),
+                child: Text(
+                  '入站接收本机或局域网连接，如 TUN、混合端口、SOCKS、HTTP。',
+                  style: TextStyle(
+                    color: colors.onSurfaceVariant,
+                    fontSize: 13,
+                  ),
+                ),
+              ),
+            ],
           ),
-        ),
-        _groupTitle(colors, '代理'),
-        _groupCard(
-          hairlineInset: 58,
-          rows: [
-            _iconRow(
-              colors,
-              material.Icons.list_rounded,
-              SbrSemantic.blue,
-              '本地代理',
-              value: count('localNodes'),
-              onTap: () => unawaited(_openMoreRoute('nodes')),
-            ),
-            _iconRow(
-              colors,
-              material.Icons.layers_rounded,
-              SbrSemantic.teal,
-              '策略组',
-              value: count('groups'),
-              onTap: () => unawaited(_openMoreRoute('groups')),
-            ),
-            _iconRow(
-              colors,
-              material.Icons.download_rounded,
-              SbrSemantic.teal,
-              '代理集',
-              value: count('providers'),
-              onTap: () => unawaited(_openMoreRoute('providers')),
-            ),
-          ],
-        ),
-        Padding(
-          padding: const EdgeInsets.only(left: 4, top: 8),
-          child: Text(
-            '策略组与代理集。',
-            style: TextStyle(color: colors.onSurfaceVariant, fontSize: 13),
-          ),
-        ),
-        _groupTitle(colors, '规则'),
-        _groupCard(
-          hairlineInset: 58,
-          rows: [
-            _iconRow(
-              colors,
-              material.Icons.task_alt_rounded,
-              SbrSemantic.purple,
-              '规则',
-              value: count('rules'),
-              onTap: () =>
-                  unawaited(_SbrProfileDomain(this)._openRouteRulesEditor()),
-            ),
-            _iconRow(
-              colors,
-              material.Icons.description_rounded,
-              SbrSemantic.purple,
-              '规则集',
-              value: count('ruleSets'),
-              onTap: () => unawaited(_openMoreRoute('rulesets')),
-            ),
-          ],
-        ),
-        Padding(
-          padding: const EdgeInsets.only(left: 4, top: 8),
-          child: Text(
-            '路由规则与规则集。',
-            style: TextStyle(color: colors.onSurfaceVariant, fontSize: 13),
-          ),
-        ),
-        _groupTitle(colors, '入站'),
-        _groupCard(
-          hairlineInset: 58,
-          rows: [
-            _iconRow(
-              colors,
-              material.Icons.download_rounded,
-              SbrSemantic.blue,
-              '入站',
-              value: count('inbounds'),
-              onTap: () =>
-                  unawaited(_SbrProfileDomain(this)._openInboundsEditor()),
-            ),
-          ],
-        ),
-        Padding(
-          padding: const EdgeInsets.only(left: 4, top: 8),
-          child: Text(
-            '入站接收本机或局域网连接，如 TUN、混合端口、SOCKS、HTTP。',
-            style: TextStyle(color: colors.onSurfaceVariant, fontSize: 13),
-          ),
-        ),
-          ]),
         ),
         SliverPadding(
           padding: const EdgeInsets.fromLTRB(16, 0, 16, 28),
@@ -1084,7 +1158,6 @@ extension _SbrMorePage on _SbrHomePageState {
 
   Widget _emptyPanel(String message, dynamic colors) =>
       SbrEmptyPanel(message: message);
-
 }
 
 typedef _PressRow = SbrPressRow;

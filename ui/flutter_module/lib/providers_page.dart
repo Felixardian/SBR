@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:sbr_flutter_ui/sbr_liquid.dart';
 import 'dart:convert';
 
 import 'package:flutter/widgets.dart';
@@ -272,12 +273,16 @@ class _ProviderManagementPageState extends State<ProviderManagementPage> {
         final outbounds = root['outbounds'];
         if (outbounds is List) {
           for (final item in outbounds) {
-              if (item is! Map || item['use_all_providers'] == true ||
-                  !selectedGroups.contains(item['tag'])) continue;
-              final refs = List<Object?>.from(item['providers'] as List? ?? const []);
-              if (!refs.contains(provider.tag)) {
-                item['providers'] = [...refs, provider.tag];
-              }
+            if (item is! Map ||
+                item['use_all_providers'] == true ||
+                !selectedGroups.contains(item['tag']))
+              continue;
+            final refs = List<Object?>.from(
+              item['providers'] as List? ?? const [],
+            );
+            if (!refs.contains(provider.tag)) {
+              item['providers'] = [...refs, provider.tag];
+            }
           }
         }
         await widget.bridge.saveProfileContent(
@@ -471,8 +476,7 @@ class _ProviderManagementPageState extends State<ProviderManagementPage> {
                   const SizedBox(height: 12),
                 ],
                 if (items.isNotEmpty) ...[
-                  prism.SearchField(
-                    fill: prism.Theme.of(context).colorScheme.surfaceBright,
+                  SbrLiquidSearch(
                     onChanged: (value) => setState(() => query = value),
                     hintText: '搜索名称、Tag、类型、URL 或策略组',
                   ),

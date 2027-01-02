@@ -4,7 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:prism_ui/prism_ui.dart' as prism;
+import 'package:liquid_glass_widgets/liquid_glass_widgets.dart' as lgw;
 import 'package:sbr_flutter_ui/bridge/sbr_bridge.dart';
 import 'package:sbr_flutter_ui/main.dart' show SbrUiLocalizations;
 import 'package:sbr_flutter_ui/providers_page.dart';
@@ -180,7 +180,7 @@ void main() {
     ));
     await tester.pumpAndSettle();
 
-    await tester.enterText(find.byType(prism.TextField).first, 'inline');
+    await tester.enterText(find.byType(lgw.GlassTextField).first, 'inline');
     await tester.pumpAndSettle();
     expect(find.text('inline-a'), findsNWidgets(2));
     expect(find.text('Remote A'), findsNothing);
@@ -199,7 +199,7 @@ void main() {
     ));
     await tester.pumpAndSettle();
 
-    await tester.tap(find.byType(prism.PopupAnchor));
+    await tester.tap(find.text('⋮').first);
     await tester.pumpAndSettle();
     await tester.tap(find.text('删除'));
     await tester.pumpAndSettle();

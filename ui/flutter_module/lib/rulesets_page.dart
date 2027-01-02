@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:sbr_flutter_ui/sbr_liquid.dart';
 import 'dart:convert';
 
 import 'package:flutter/widgets.dart';
@@ -329,61 +330,114 @@ class _RuleSetsManagementPageState extends State<RuleSetsManagementPage> {
                                   .join(' · '),
                           trailing: updating.contains(items[i]['tag'])
                               ? const prism.ActivityIndicator(size: 20)
-                              : prism.PopupAnchor(
-                                  targetBuilder: (open) => prism.IconButton(
-                                    tooltip: '操作',
-                                    onPressed: saving || loading ? null : open,
-                                    icon: Icon(
-                                      material.Icons.more_vert_rounded,
-                                      color: colors.onSurfaceVariant,
+                              : SbrLiquidMenuAnchor(
+                                  title: '操作',
+                                  enabled: !(saving || loading),
+                                  itemsBuilder: () => [
+                                    (
+                                      label: '编辑 JSON',
+                                      danger: false,
+                                      onTap: () => unawaited(edit(index: i)),
                                     ),
-                                  ),
-                                  popupBuilder: (ctx) => prism.PopupMenu(
-                                    items: [
-                                      prism.PopupMenuItem(
-                                        label: '编辑 JSON',
-                                        onPressed: () =>
-                                            unawaited(edit(index: i)),
+                                    if (items[i]['type'] == 'remote')
+                                      (
+                                        label: '立即更新',
+                                        danger: false,
+                                        onTap: () =>
+                                            unawaited(updateItem(items[i])),
                                       ),
-                                      if (items[i]['type'] == 'remote')
+                                    if (i > 0)
+                                      (
+                                        label: '上移',
+                                        danger: false,
+                                        onTap: () {
+                                          final next =
+                                              List<Map<String, dynamic>>.from(
+                                                items,
+                                              );
+                                          final v = next.removeAt(i);
+                                          next.insert(i - 1, v);
+                                          unawaited(saveItems(next));
+                                        },
+                                      ),
+                                    if (i < items.length - 1)
+                                      (
+                                        label: '下移',
+                                        danger: false,
+                                        onTap: () {
+                                          final next =
+                                              List<Map<String, dynamic>>.from(
+                                                items,
+                                              );
+                                          final v = next.removeAt(i);
+                                          next.insert(i + 1, v);
+                                          unawaited(saveItems(next));
+                                        },
+                                      ),
+                                    (
+                                      label: '删除',
+                                      danger: true,
+                                      onTap: () => unawaited(deleteItem(i)),
+                                    ),
+                                  ],
+                                  fallback: prism.PopupAnchor(
+                                    targetBuilder: (open) => prism.IconButton(
+                                      tooltip: '操作',
+                                      onPressed: saving || loading
+                                          ? null
+                                          : open,
+                                      icon: Icon(
+                                        material.Icons.more_vert_rounded,
+                                        color: colors.onSurfaceVariant,
+                                      ),
+                                    ),
+                                    popupBuilder: (ctx) => prism.PopupMenu(
+                                      items: [
                                         prism.PopupMenuItem(
-                                          label: '立即更新',
+                                          label: '编辑 JSON',
                                           onPressed: () =>
-                                              unawaited(updateItem(items[i])),
+                                              unawaited(edit(index: i)),
                                         ),
-                                      if (i > 0)
+                                        if (items[i]['type'] == 'remote')
+                                          prism.PopupMenuItem(
+                                            label: '立即更新',
+                                            onPressed: () =>
+                                                unawaited(updateItem(items[i])),
+                                          ),
+                                        if (i > 0)
+                                          prism.PopupMenuItem(
+                                            label: '上移',
+                                            onPressed: () {
+                                              final next =
+                                                  List<
+                                                    Map<String, dynamic>
+                                                  >.from(items);
+                                              final v = next.removeAt(i);
+                                              next.insert(i - 1, v);
+                                              unawaited(saveItems(next));
+                                            },
+                                          ),
+                                        if (i < items.length - 1)
+                                          prism.PopupMenuItem(
+                                            label: '下移',
+                                            onPressed: () {
+                                              final next =
+                                                  List<
+                                                    Map<String, dynamic>
+                                                  >.from(items);
+                                              final v = next.removeAt(i);
+                                              next.insert(i + 1, v);
+                                              unawaited(saveItems(next));
+                                            },
+                                          ),
                                         prism.PopupMenuItem(
-                                          label: '上移',
-                                          onPressed: () {
-                                            final next =
-                                                List<Map<String, dynamic>>.from(
-                                                  items,
-                                                );
-                                            final v = next.removeAt(i);
-                                            next.insert(i - 1, v);
-                                            unawaited(saveItems(next));
-                                          },
+                                          label: '删除',
+                                          danger: true,
+                                          onPressed: () =>
+                                              unawaited(deleteItem(i)),
                                         ),
-                                      if (i < items.length - 1)
-                                        prism.PopupMenuItem(
-                                          label: '下移',
-                                          onPressed: () {
-                                            final next =
-                                                List<Map<String, dynamic>>.from(
-                                                  items,
-                                                );
-                                            final v = next.removeAt(i);
-                                            next.insert(i + 1, v);
-                                            unawaited(saveItems(next));
-                                          },
-                                        ),
-                                      prism.PopupMenuItem(
-                                        label: '删除',
-                                        danger: true,
-                                        onPressed: () =>
-                                            unawaited(deleteItem(i)),
-                                      ),
-                                    ],
+                                      ],
+                                    ),
                                   ),
                                 ),
                         ),

@@ -7,6 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:prism_ui/prism_ui.dart' as prism;
 import 'package:sbr_flutter_ui/prism_editor_kit.dart';
 import 'package:sbr_flutter_ui/sbr_glass.dart';
+import 'package:sbr_flutter_ui/theme_settings.dart';
 
 const _size = Size(360, 780);
 const _screen = ValueKey('screen');
@@ -105,6 +106,8 @@ Future<Uint8List> _pixels(WidgetTester tester) async {
 }
 
 void main() {
+  setUp(() => sbrTheme.restore({'glass': 'off'}));
+  tearDown(() => sbrTheme.restore({}));
   testWidgets(
     'QHD panels share a single local capture and reuse the static backdrop',
     (tester) async {

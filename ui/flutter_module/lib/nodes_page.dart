@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:sbr_flutter_ui/sbr_liquid.dart';
 import 'dart:convert';
 
 import 'package:flutter/widgets.dart';
@@ -258,7 +259,10 @@ class _NodeManagementPageState extends State<NodeManagementPage> {
     final text = controller.text.trim();
     // Sheet exit animation still builds the field; dispose after it.
     unawaited(
-      Future<void>.delayed(const Duration(milliseconds: 600), controller.dispose),
+      Future<void>.delayed(
+        const Duration(milliseconds: 600),
+        controller.dispose,
+      ),
     );
     if (!accepted || text.isEmpty || !mounted) return;
     setState(() => error = null);
@@ -403,8 +407,7 @@ class _NodeManagementPageState extends State<NodeManagementPage> {
                   const SizedBox(height: 12),
                 ],
                 if (nodeRawIndices.isNotEmpty) ...[
-                  prism.SearchField(
-                    fill: prism.Theme.of(context).colorScheme.surfaceBright,
+                  SbrLiquidSearch(
                     onChanged: (value) => setState(() => query = value),
                     hintText: '搜索 Tag、类型、服务器或用户名',
                   ),
@@ -450,49 +453,88 @@ class _NodeManagementPageState extends State<NodeManagementPage> {
                             if (visible[i]['server_port'] != null)
                               visible[i]['server_port'].toString(),
                           ].join(' · '),
-                          trailing: prism.PopupAnchor(
-                            targetBuilder: (open) => prism.IconButton(
-                              tooltip: '操作',
-                              onPressed: saving || loading ? null : open,
-                              icon: Icon(
-                                material.Icons.more_vert_rounded,
-                                color: colors.onSurfaceVariant,
-                              ),
-                            ),
-                            popupBuilder: (ctx) {
+                          trailing: SbrLiquidMenuAnchor(
+                            title: '操作',
+                            enabled: !(saving || loading),
+                            itemsBuilder: () {
                               final rawIndex = nodeRawIndices.firstWhere(
                                 (index) =>
                                     _nodeAt(index)?['tag'] == visible[i]['tag'],
                               );
                               final position = nodeRawIndices.indexOf(rawIndex);
-                              return prism.PopupMenu(
-                                items: [
-                                  prism.PopupMenuItem(
-                                    label: '编辑',
-                                    onPressed: () =>
-                                        unawaited(edit(rawIndex: rawIndex)),
+                              return [
+                                (
+                                  label: '编辑',
+                                  danger: false,
+                                  onTap: () =>
+                                      unawaited(edit(rawIndex: rawIndex)),
+                                ),
+                                if (position > 0)
+                                  (
+                                    label: '上移',
+                                    danger: false,
+                                    onTap: () => unawaited(_move(rawIndex, -1)),
                                   ),
-                                  if (position > 0)
-                                    prism.PopupMenuItem(
-                                      label: '上移',
-                                      onPressed: () =>
-                                          unawaited(_move(rawIndex, -1)),
-                                    ),
-                                  if (position < nodeRawIndices.length - 1)
-                                    prism.PopupMenuItem(
-                                      label: '下移',
-                                      onPressed: () =>
-                                          unawaited(_move(rawIndex, 1)),
-                                    ),
-                                  prism.PopupMenuItem(
-                                    label: '删除',
-                                    danger: true,
-                                    onPressed: () =>
-                                        unawaited(_delete(rawIndex)),
+                                if (position < nodeRawIndices.length - 1)
+                                  (
+                                    label: '下移',
+                                    danger: false,
+                                    onTap: () => unawaited(_move(rawIndex, 1)),
                                   ),
-                                ],
-                              );
+                                (
+                                  label: '删除',
+                                  danger: true,
+                                  onTap: () => unawaited(_delete(rawIndex)),
+                                ),
+                              ];
                             },
+                            fallback: prism.PopupAnchor(
+                              targetBuilder: (open) => prism.IconButton(
+                                tooltip: '操作',
+                                onPressed: saving || loading ? null : open,
+                                icon: Icon(
+                                  material.Icons.more_vert_rounded,
+                                  color: colors.onSurfaceVariant,
+                                ),
+                              ),
+                              popupBuilder: (ctx) {
+                                final rawIndex = nodeRawIndices.firstWhere(
+                                  (index) =>
+                                      _nodeAt(index)?['tag'] ==
+                                      visible[i]['tag'],
+                                );
+                                final position = nodeRawIndices.indexOf(
+                                  rawIndex,
+                                );
+                                return prism.PopupMenu(
+                                  items: [
+                                    prism.PopupMenuItem(
+                                      label: '编辑',
+                                      onPressed: () =>
+                                          unawaited(edit(rawIndex: rawIndex)),
+                                    ),
+                                    if (position > 0)
+                                      prism.PopupMenuItem(
+                                        label: '上移',
+                                        onPressed: () =>
+                                            unawaited(_move(rawIndex, -1)),
+                                      ),
+                                    if (position < nodeRawIndices.length - 1)
+                                      prism.PopupMenuItem(
+                                        label: '下移',
+                                        onPressed: () =>
+                                            unawaited(_move(rawIndex, 1)),
+                                      ),
+                                    prism.PopupMenuItem(
+                                      label: '删除',
+                                      danger: true,
+                                      onPressed: () =>
+                                          unawaited(_delete(rawIndex)),
+                                    ),
+                                  ],
+                                );
+                              },
+                            ),
                           ),
                         ),
                     ],

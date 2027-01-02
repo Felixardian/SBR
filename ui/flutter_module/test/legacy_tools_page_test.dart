@@ -3,7 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:prism_ui/prism_ui.dart' as prism;
+import 'package:liquid_glass_widgets/liquid_glass_widgets.dart' as lgw;
 import 'package:sbr_flutter_ui/bridge/sbr_bridge.dart';
 import 'package:sbr_flutter_ui/main.dart' show SbrUiLocalizations;
 import 'package:sbr_flutter_ui/tool_detail_page.dart';
@@ -236,9 +236,9 @@ void main() {
       },
     });
 
-    await tester.enterText(find.byType(prism.TextField).at(0), 'Home');
-    await tester.enterText(find.byType(prism.TextField).at(1), 'https://remote.example');
-    await tester.enterText(find.byType(prism.TextField).at(2), 'secret-value');
+    await tester.enterText(find.byType(lgw.GlassTextField).at(0), 'Home');
+    await tester.enterText(find.byType(lgw.GlassTextField).at(1), 'https://remote.example');
+    await tester.enterText(find.byType(lgw.GlassTextField).at(2), 'secret-value');
     // The unimplemented-connect notice pushes the save button below
     // the fold; scroll it into view before tapping.
     await tester.ensureVisible(find.text('保存服务器'));
@@ -311,7 +311,7 @@ void main() {
       'diagnostics.execute': 'matched by test rule',
     });
 
-    await tester.enterText(find.byType(prism.TextField).at(2), 'example.com');
+    await tester.enterText(find.byType(lgw.GlassTextField).at(2), 'example.com');
     await tester.ensureVisible(find.text('路由匹配'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('路由匹配'));
@@ -351,7 +351,7 @@ void main() {
       },
     });
 
-    await tester.tap(find.byType(prism.Switch).first);
+    await tester.tap(find.byType(lgw.GlassSwitch).first);
     await tester.pumpAndSettle();
 
     final args = calls['tailscale.update'] as Map;
@@ -372,7 +372,7 @@ void main() {
       'warp.register': {'schemaVersion': 1, 'registration': 'registration-test'},
     });
 
-    await tester.enterText(find.byType(prism.TextField).first, 'Test WARP');
+    await tester.enterText(find.byType(lgw.GlassTextField).first, 'Test WARP');
     await tester.tap(find.text('注册并添加到当前配置'));
     await tester.pumpAndSettle();
 

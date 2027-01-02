@@ -1,5 +1,6 @@
 import 'package:flutter/widgets.dart';
 import 'package:prism_ui/prism_ui.dart' as prism;
+import 'sbr_liquid.dart';
 
 /// Content panels only. Capsules, switches, buttons and inset controls keep
 /// their own shapes. Prism still owns the tint, focus ring and pressed state.
@@ -45,6 +46,14 @@ class SbrCard extends StatelessWidget {
       style: SbrCardTokens.figures,
       child: child,
     );
+    if (SbrLiquid.enabled && !flat) {
+      return SbrLiquidCard(
+        padding: padding,
+        radius: SbrCardTokens.radius,
+        onTap: onPressed,
+        child: isolateContent ? RepaintBoundary(child: content) : content,
+      );
+    }
     return SbrCardFrame(
       flat: flat,
       child: prism.Card(
@@ -131,8 +140,12 @@ class _SegmentShadow extends CustomPainter {
     // a middle segment's shadow stays beside its own rows: no darkening of
     // the rows above/below, and the side shadow stays continuous.
     canvas.clipRect(
-      Rect.fromLTRB(-72, top ? -72 : 0, size.width + 72,
-          size.height + (bottom ? 72 : 0)),
+      Rect.fromLTRB(
+        -72,
+        top ? -72 : 0,
+        size.width + 72,
+        size.height + (bottom ? 72 : 0),
+      ),
     );
     final exterior = Path()
       ..fillType = PathFillType.evenOdd

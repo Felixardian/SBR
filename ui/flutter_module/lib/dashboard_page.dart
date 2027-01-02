@@ -60,7 +60,10 @@ class _HomeMeter {
     final downRate = rate(down, received);
     List<int> extend(List<int> history, int? value) => value == null
         ? history
-        : [...history.skip(history.length >= 60 ? history.length - 59 : 0), value];
+        : [
+            ...history.skip(history.length >= 60 ? history.length - 59 : 0),
+            value,
+          ];
     return _HomeMeter(
       up: sent,
       down: received,
@@ -402,37 +405,37 @@ extension _SbrDashboardPage on _SbrHomePageState {
                   Row(
                     children: [
                       Expanded(
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      crossAxisAlignment: running
-                          ? CrossAxisAlignment.end
-                          : CrossAxisAlignment.start,
-                      children: [
-                        fit(status, 30, text, weight: FontWeight.w700),
-                        const SizedBox(height: 4),
-                        if (running) ...[
-                          RepaintBoundary(
-                            child: ValueListenableBuilder<int>(
-                              valueListenable: _homeSeconds,
-                              builder: (_, tick, child) =>
-                                  fit(_uptimeLabel(snapshot), 19, text),
-                            ),
-                          ),
-                          const SizedBox(height: 3),
-                          fit(
-                            _exit?.ip ??
-                                (_exitLoading ? '获取出口 IP…' : '出口 IP 暂不可用'),
-                            14,
-                            text,
-                            weight: FontWeight.w500,
-                          ),
-                        ] else
-                          Text(
-                            busy ? '请稍候' : '轻点连接',
-                            style: TextStyle(color: muted, fontSize: 14),
-                          ),
-                      ],
-                    ),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          crossAxisAlignment: running
+                              ? CrossAxisAlignment.end
+                              : CrossAxisAlignment.start,
+                          children: [
+                            fit(status, 30, text, weight: FontWeight.w700),
+                            const SizedBox(height: 4),
+                            if (running) ...[
+                              RepaintBoundary(
+                                child: ValueListenableBuilder<int>(
+                                  valueListenable: _homeSeconds,
+                                  builder: (_, tick, child) =>
+                                      fit(_uptimeLabel(snapshot), 19, text),
+                                ),
+                              ),
+                              const SizedBox(height: 3),
+                              fit(
+                                _exit?.ip ??
+                                    (_exitLoading ? '获取出口 IP…' : '出口 IP 暂不可用'),
+                                14,
+                                text,
+                                weight: FontWeight.w500,
+                              ),
+                            ] else
+                              Text(
+                                busy ? '请稍候' : '轻点连接',
+                                style: TextStyle(color: muted, fontSize: 14),
+                              ),
+                          ],
+                        ),
                       ),
                       if (busy) ...[
                         const SizedBox(width: 12),
@@ -720,8 +723,8 @@ extension _SbrDashboardPage on _SbrHomePageState {
                       '总流量',
                       m.up == null ? null : m.up! + m.down!,
                       speed: false,
-                  ),
-                ],
+                    ),
+                  ],
                 );
               },
             ),
@@ -752,35 +755,35 @@ extension _SbrDashboardPage on _SbrHomePageState {
                     // the card shadow (same rule as waveform/network).
                     RepaintBoundary(
                       child: ValueListenableBuilder<_HomeMeter>(
-                      valueListenable: _meter,
-                      builder: (_, m, child) => Column(
-                        crossAxisAlignment: CrossAxisAlignment.end,
-                        children: [
-                          fit(
-                            m.ms == null
-                                ? '—'
-                                : m.ms == 0
-                                ? '<1 ms'
-                                : '${m.ms} ms',
-                            25,
-                            ink,
-                            weight: FontWeight.w700,
-                          ),
-                          const SizedBox(height: 2),
-                          fit(
-                            m.cache == null
-                                ? '接口不可用'
-                                : '${m.failed == null
-                                      ? '待查询'
-                                      : m.failed!
-                                      ? '异常'
-                                      : '正常'} · 总计 ${m.cache}',
-                            12,
-                            m.failed == true ? colors.error : muted,
-                            weight: FontWeight.w500,
-                          ),
-                        ],
-                      ),
+                        valueListenable: _meter,
+                        builder: (_, m, child) => Column(
+                          crossAxisAlignment: CrossAxisAlignment.end,
+                          children: [
+                            fit(
+                              m.ms == null
+                                  ? '—'
+                                  : m.ms == 0
+                                  ? '<1 ms'
+                                  : '${m.ms} ms',
+                              25,
+                              ink,
+                              weight: FontWeight.w700,
+                            ),
+                            const SizedBox(height: 2),
+                            fit(
+                              m.cache == null
+                                  ? '接口不可用'
+                                  : '${m.failed == null
+                                        ? '待查询'
+                                        : m.failed!
+                                        ? '异常'
+                                        : '正常'} · 总计 ${m.cache}',
+                              12,
+                              m.failed == true ? colors.error : muted,
+                              weight: FontWeight.w500,
+                            ),
+                          ],
+                        ),
                       ),
                     )
                   else
@@ -844,12 +847,12 @@ extension _SbrDashboardPage on _SbrHomePageState {
               if (traffic)
                 RepaintBoundary(
                   child: ValueListenableBuilder<int?>(
-                  valueListenable: _todayBytes,
-                  builder: (_, n, child) => fit(
-                    n == null ? '查看' : '今天 ${_formatBytes(n)}',
-                    13,
-                    muted,
-                    weight: FontWeight.w500,
+                    valueListenable: _todayBytes,
+                    builder: (_, n, child) => fit(
+                      n == null ? '查看' : '今天 ${_formatBytes(n)}',
+                      13,
+                      muted,
+                      weight: FontWeight.w500,
                     ),
                   ),
                 )
@@ -1080,7 +1083,7 @@ extension _SbrDashboardPage on _SbrHomePageState {
           ],
         ),
         const SizedBox(height: 16),
-        SegmentedControl<String>(
+        SbrLiquidSegmented<String>(
           segments: const [('today', '日'), ('week', '周'), ('month', '月')],
           value: _trafficPeriod,
           onChanged: (value) {
@@ -1293,7 +1296,7 @@ extension _SbrDashboardPage on _SbrHomePageState {
           ),
         ),
         const SizedBox(height: 12),
-        SegmentedControl<int>(
+        SbrLiquidSegmented<int>(
           segments: const [(0, '应用'), (1, '域名'), (2, '节点')],
           value: _trafficRankTab,
           onChanged: (value) => setState(() => _trafficRankTab = value),
@@ -1675,7 +1678,6 @@ extension _SbrDashboardPage on _SbrHomePageState {
     // keeps scroll transforms from changing cache hints on each frame.
     return SbrRasterBudget(fixedOrder: true, child: list);
   }
-
 }
 
 /// Red PSS curve with dashed peak line and end dot (FlClash style).

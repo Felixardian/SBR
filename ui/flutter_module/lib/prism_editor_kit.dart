@@ -13,6 +13,8 @@ import 'package:flutter/material.dart' as material;
 import 'package:prism_ui/prism_ui.dart' as prism;
 import 'package:sbr_flutter_ui/sbr_glass.dart';
 import 'package:sbr_flutter_ui/sbr_card.dart';
+import 'package:sbr_flutter_ui/sbr_liquid.dart';
+import 'package:liquid_glass_widgets/liquid_glass_widgets.dart' as lgw;
 
 export 'package:sbr_flutter_ui/sbr_card.dart';
 
@@ -99,18 +101,21 @@ abstract final class SbrSemantic {
 
 /// Seed adjusted per style: soft desaturates, monochrome greys.
 Color _sbrStyleSeed(Color seed, prism.ColorStyle style) => switch (style) {
-      prism.ColorStyle.soft => Color.lerp(seed, const Color(0xFF808080), 0.45)!,
-      prism.ColorStyle.monochrome => const Color(0xFF808080),
-      _ => seed,
-    };
+  prism.ColorStyle.soft => Color.lerp(seed, const Color(0xFF808080), 0.45)!,
+  prism.ColorStyle.monochrome => const Color(0xFF808080),
+  _ => seed,
+};
 
 /// Card fill: theme pale tint, never plain white, always
 /// lighter than the page gradient (checked in tests for every
 /// accent x style). Dark: deep grey with a whisper of theme.
 Color sbrCardColor(Color seed, prism.ColorStyle style, Brightness brightness) {
   if (brightness == Brightness.dark) {
-    return Color.lerp(const Color(0xFF242424), _sbrStyleSeed(seed, style),
-        style == prism.ColorStyle.tinted ? 0.17 : 0.10)!;
+    return Color.lerp(
+      const Color(0xFF242424),
+      _sbrStyleSeed(seed, style),
+      style == prism.ColorStyle.tinted ? 0.17 : 0.10,
+    )!;
   }
   final factor = switch (style) {
     prism.ColorStyle.tinted => 0.85,
@@ -118,24 +123,35 @@ Color sbrCardColor(Color seed, prism.ColorStyle style, Brightness brightness) {
     prism.ColorStyle.monochrome => 0.92,
     prism.ColorStyle.vivid => 0.90,
   };
-  return Color.lerp(_sbrStyleSeed(seed, style), const Color(0xFFFFFFFF), factor)!;
+  return Color.lerp(
+    _sbrStyleSeed(seed, style),
+    const Color(0xFFFFFFFF),
+    factor,
+  )!;
 }
 
 /// Inset/block fill below the card: same tint family, one step
 /// deeper than the card so card > block > inset stays readable.
-Color sbrInsetColor(
-    Color seed, prism.ColorStyle style, double whiteFactor) {
+Color sbrInsetColor(Color seed, prism.ColorStyle style, double whiteFactor) {
   final adjusted = switch (style) {
     prism.ColorStyle.tinted => whiteFactor - 0.06,
     prism.ColorStyle.soft => whiteFactor + 0.04,
     _ => whiteFactor,
   };
   return Color.lerp(
-      _sbrStyleSeed(seed, style), const Color(0xFFFFFFFF), adjusted.clamp(0.0, 1.0))!;
+    _sbrStyleSeed(seed, style),
+    const Color(0xFFFFFFFF),
+    adjusted.clamp(0.0, 1.0),
+  )!;
 }
+
 const sbrAccentSeeds = [
-  Color(0xFF0066CC), Color(0xFF0A84FF), Color(0xFF8E2FB8),
-  Color(0xFF1E7A34), Color(0xFFB25E00), Color(0xFFD70015),
+  Color(0xFF0066CC),
+  Color(0xFF0A84FF),
+  Color(0xFF8E2FB8),
+  Color(0xFF1E7A34),
+  Color(0xFFB25E00),
+  Color(0xFFD70015),
   Color(0xFF007A75),
 ];
 const sbrAccentNames = ['蓝薄荷', 'iOS 蓝', '紫', '绿', '橙', '红', '青'];
@@ -150,15 +166,23 @@ String get sbrSeedLabel => sbrTheme.custom
 Color sbrDarkSurface(Color seed, prism.ColorStyle style, double depth) {
   final tint = _sbrStyleSeed(seed, style);
   final mix = style == prism.ColorStyle.tinted ? .55 : .36;
-  return Color.lerp(const Color(0xff0a0b0d),
-      Color.lerp(const Color(0xffa0a0a0), tint, mix)!, depth)!;
+  return Color.lerp(
+    const Color(0xff0a0b0d),
+    Color.lerp(const Color(0xffa0a0a0), tint, mix)!,
+    depth,
+  )!;
 }
 
 List<Color> get _gradientStops {
   if (!sbrTheme.custom) return _sbrGradients[sbrTheme.accent];
   // Keep a lightness gap below cards even for near-white RGB choices.
-  final tint = material.HSLColor.fromColor(sbrSeed).withLightness(.46).toColor();
-  return [for (final t in [.69, .75, .81]) Color.lerp(tint, const Color(0xffffffff), t)!];
+  final tint = material.HSLColor.fromColor(
+    sbrSeed,
+  ).withLightness(.46).toColor();
+  return [
+    for (final t in [.69, .75, .81])
+      Color.lerp(tint, const Color(0xffffffff), t)!,
+  ];
 }
 
 const _sbrGradients = [
@@ -173,22 +197,23 @@ const _sbrGradients = [
 
 BoxDecoration sbrPageDecoration(prism.ColorScheme colors) {
   if (colors.brightness == Brightness.dark) {
-    return BoxDecoration(
-      color: colors.surface,
-    );
+    return BoxDecoration(color: colors.surface);
   }
   final seed = sbrSeed;
   final stops = switch (sbrTheme.style) {
     prism.ColorStyle.monochrome => const [
-        Color(0xFFD9D9D9), Color(0xFFE2E2E2), Color(0xFFE8E8E8)],
+      Color(0xFFD9D9D9),
+      Color(0xFFE2E2E2),
+      Color(0xFFE8E8E8),
+    ],
     prism.ColorStyle.tinted => [
-        for (final stop in _gradientStops)
-          Color.lerp(stop, seed, 0.10)!],
+      for (final stop in _gradientStops) Color.lerp(stop, seed, 0.10)!,
+    ],
     prism.ColorStyle.soft => [
-        for (final stop in _gradientStops)
-          Color.lerp(stop, const Color(0xFFFFFFFF), 0.35)!],
-    prism.ColorStyle.vivid =>
-      _gradientStops,
+      for (final stop in _gradientStops)
+        Color.lerp(stop, const Color(0xFFFFFFFF), 0.35)!,
+    ],
+    prism.ColorStyle.vivid => _gradientStops,
   };
   return BoxDecoration(
     gradient: LinearGradient(
@@ -203,12 +228,11 @@ BoxDecoration sbrPageDecoration(prism.ColorScheme colors) {
 /// null in dark.
 Color? sbrGradientGlowColor(prism.ColorScheme colors) =>
     colors.brightness == Brightness.dark
-        ? null
-        : _sbrStyleSeed(
-                sbrSeed,
-                sbrTheme.style)
-            .withValues(
-                alpha: sbrTheme.style == prism.ColorStyle.soft ? 0.2 : 0.35);
+    ? null
+    : _sbrStyleSeed(
+        sbrSeed,
+        sbrTheme.style,
+      ).withValues(alpha: sbrTheme.style == prism.ColorStyle.soft ? 0.2 : 0.35);
 
 /// Host for secondary pages. Back navigation is owned solely by
 /// the Android system back gesture/button: left-edge left-to-right
@@ -340,10 +364,17 @@ Future<T?> showFullScreenEditor<T>({
   // HIG sheet presentation (user 2026-12-24: conflicts also change):
   // editors rise as a prism sheet with detents/drag-dismiss instead
   // of a full-screen page.
+  // Long editors stay full-screen: fields + keyboard do not fit a
+  // half sheet. Short menus/selectors use GlassModalSheet instead.
+  if (SbrLiquid.enabled) {
+    return Navigator.of(context).push<T>(
+      material.MaterialPageRoute<T>(fullscreenDialog: true, builder: page),
+    );
+  }
   Widget sheetBody(BuildContext sheetContext) => SizedBox(
-        height: MediaQuery.sizeOf(sheetContext).height * 0.80,
-        child: page(sheetContext),
-      );
+    height: MediaQuery.sizeOf(sheetContext).height * 0.80,
+    child: page(sheetContext),
+  );
   if (context.getInheritedWidgetOfExactType<prism.ViewScope>() == null) {
     // Bare test/host trees without the app ViewScope: same sheet
     // presentation via material instead of asserting in prism.
@@ -374,15 +405,46 @@ class PrismPageHeader extends StatelessWidget {
   Widget build(BuildContext context) {
     final colors = prism.Theme.of(context).colorScheme;
     Widget glassButton(IconData icon, VoidCallback? onTap, String tip) {
-      return SbrGlassButton(
-        child: prism.IconButton(
-          tooltip: tip,
-          onPressed: onTap,
-          icon: Icon(icon, size: 20, color: colors.onSurface),
+      return SbrLiquidIconButton(
+        icon: Icon(icon, size: 20, color: colors.onSurface),
+        onPressed: onTap,
+        fallback: SbrGlassButton(
+          child: prism.IconButton(
+            tooltip: tip,
+            onPressed: onTap,
+            icon: Icon(icon, size: 20, color: colors.onSurface),
+          ),
         ),
       );
     }
 
+    if (SbrLiquid.enabled) {
+      return lgw.GlassAppBar(
+        centerTitle: false,
+        toolbarHeight: 56,
+        leading: onBack == null
+            ? null
+            : glassButton(material.Icons.chevron_left_rounded, onBack, '返回'),
+        title: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              title,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w700),
+            ),
+            if (subtitle != null)
+              Text(
+                subtitle!,
+                style: TextStyle(color: colors.onSurfaceVariant, fontSize: 12),
+              ),
+          ],
+        ),
+        actions: trailing == null ? null : [trailing!],
+      );
+    }
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
       child: Row(
@@ -425,7 +487,6 @@ class PrismPageHeader extends StatelessWidget {
   }
 }
 
-
 /// Marks a grouped row's press action; [SbrGroupCard] turns it into
 /// a prism Card press surface with the right outer corners.
 class SbrPressRow extends StatelessWidget {
@@ -461,19 +522,26 @@ class SbrGroupCard extends StatelessWidget {
         _ => null,
       };
       final child = row is SbrPressRow ? row.child : row;
-      final card = prism.Card(
-        inert: onTap == null,
-        onPressed: onTap,
-        shape: prism.AppShape.vertical(
-          top: i == 0 ? SbrTokens.radiusCard : 0,
-          bottom: i == rows.length - 1 ? SbrTokens.radiusCard : 0,
-        ),
-        padding: EdgeInsets.zero,
-        child: DefaultTextStyle.merge(
-          style: SbrCardTokens.figures,
-          child: child,
-        ),
+      final content = DefaultTextStyle.merge(
+        style: SbrCardTokens.figures,
+        child: child,
       );
+      final card = SbrLiquid.enabled
+          ? GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: onTap,
+              child: content,
+            )
+          : prism.Card(
+              inert: onTap == null,
+              onPressed: onTap,
+              shape: prism.AppShape.vertical(
+                top: i == 0 ? SbrTokens.radiusCard : 0,
+                bottom: i == rows.length - 1 ? SbrTokens.radiusCard : 0,
+              ),
+              padding: EdgeInsets.zero,
+              child: content,
+            );
       return long ? RepaintBoundary(child: card) : card;
     }
 
@@ -493,9 +561,13 @@ class SbrGroupCard extends StatelessWidget {
         ],
       ],
     );
-    return SbrCardFrame(
-      child: long ? column : RepaintBoundary(child: column),
-    );
+    if (SbrLiquid.enabled) {
+      return SbrLiquidCard(
+        radius: SbrTokens.radiusCard,
+        child: long ? column : RepaintBoundary(child: column),
+      );
+    }
+    return SbrCardFrame(child: long ? column : RepaintBoundary(child: column));
   }
 }
 
@@ -579,7 +651,8 @@ class SbrIconRow extends StatelessWidget {
     material.Icons.task_alt_rounded: material.Icons.task_alt_outlined,
     material.Icons.tune_rounded: material.Icons.tune_outlined,
     material.Icons.verified_user_rounded: material.Icons.verified_user_outlined,
-    material.Icons.workspace_premium_rounded: material.Icons.workspace_premium_outlined,
+    material.Icons.workspace_premium_rounded:
+        material.Icons.workspace_premium_outlined,
   };
 
   const SbrIconRow({
@@ -604,45 +677,65 @@ class SbrIconRow extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: SbrTokens.pageMargin),
       minHeight: 52,
       minVerticalPadding: 11,
-      leading: sbrTheme.filledIcons ? Container(
-        key: ValueKey('filled-$label'),
-        width: 30,
-        height: 30,
-        decoration: BoxDecoration(
-          color: SbrSemantic.resolve(tint, colors.brightness),
-          borderRadius: BorderRadius.circular(SbrTokens.radiusIcon),
-        ),
-        child: Icon(icon,
-            color: const Color(0xFFFFFFFF), size: SbrTokens.iconRow),
-      ) : SizedBox.square(
-        key: ValueKey('outline-$label'),
-        dimension: 30,
-        child: Icon(_outline[icon] ?? icon, size: 23,
-            color: SbrSemantic.resolve(tint, colors.brightness)),
-      ),
+      leading: sbrTheme.filledIcons
+          ? Container(
+              key: ValueKey('filled-$label'),
+              width: 30,
+              height: 30,
+              decoration: BoxDecoration(
+                color: SbrSemantic.resolve(tint, colors.brightness),
+                borderRadius: BorderRadius.circular(SbrTokens.radiusIcon),
+              ),
+              child: Icon(
+                icon,
+                color: const Color(0xFFFFFFFF),
+                size: SbrTokens.iconRow,
+              ),
+            )
+          : SizedBox.square(
+              key: ValueKey('outline-$label'),
+              dimension: 30,
+              child: Icon(
+                _outline[icon] ?? icon,
+                size: 23,
+                color: SbrSemantic.resolve(tint, colors.brightness),
+              ),
+            ),
       horizontalTitleGap: SbrTokens.space12,
-      title: Text(label,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: TextStyle(
-              color: blueLabel ? colors.primary : colors.onSurface,
-              fontSize: SbrTokens.typeRowTitle)),
-      trailing: Row(mainAxisSize: MainAxisSize.min, children: [
-        if (value.isNotEmpty)
-          Flexible(
-            child: Text(value,
+      title: Text(
+        label,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: TextStyle(
+          color: blueLabel ? colors.primary : colors.onSurface,
+          fontSize: SbrTokens.typeRowTitle,
+        ),
+      ),
+      trailing: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (value.isNotEmpty)
+            Flexible(
+              child: Text(
+                value,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 textAlign: TextAlign.end,
                 style: TextStyle(
-                    color: colors.onSurfaceVariant,
-                    fontSize: SbrTokens.typeRowTitle)),
-          ),
-        Text(' ›',
+                  color: colors.onSurfaceVariant,
+                  fontSize: SbrTokens.typeRowTitle,
+                ),
+              ),
+            ),
+          Text(
+            ' ›',
             style: TextStyle(
-                color: colors.onSurfaceVariant,
-                fontSize: SbrTokens.typeGroupTitle)),
-      ]),
+              color: colors.onSurfaceVariant,
+              fontSize: SbrTokens.typeGroupTitle,
+            ),
+          ),
+        ],
+      ),
     );
     return SbrPressRow(onTap: onTap, child: row);
   }
@@ -670,6 +763,13 @@ class SbrEmptyPanel extends StatelessWidget {
 /// Grouped glass card: prism Card rows, squircle only on outer edges,
 /// hairlines between. Rows may be [EditorRow]s (pressable) or any
 /// widget (inert).
+Widget _editorGroupFrame({required Widget child}) {
+  if (SbrLiquid.enabled) {
+    return SbrLiquidCard(radius: SbrTokens.radiusCard, child: child);
+  }
+  return SbrCardFrame(child: child);
+}
+
 class EditorGroup extends StatelessWidget {
   const EditorGroup({super.key, this.title, this.trailing, required this.rows});
   final String? title;
@@ -703,7 +803,7 @@ class EditorGroup extends StatelessWidget {
             ),
           ),
         if (visible.isNotEmpty)
-          SbrCardFrame(
+          _editorGroupFrame(
             // Long editor lists (local nodes/groups) isolate per row past a
             // screenful instead of rasterizing one tall column layer; see
             // SbrGroupCard.
@@ -716,21 +816,26 @@ class EditorGroup extends StatelessWidget {
                   // EditorRows, so EditorSelectRow / EditorCheckboxRow
                   // (which build an EditorRow internally) were dead to taps
                   // (.39 condition editor). Card stays inert.
-                  final card = prism.Card(
-                    inert: true,
-                    onPressed: null,
-                    shape: prism.AppShape.vertical(
-                      top: i == 0 ? SbrTokens.radiusCard : 0,
-                      bottom: i == visible.length - 1
-                          ? SbrTokens.radiusCard
-                          : 0,
-                    ),
-                    padding: EdgeInsets.zero,
-                    child: DefaultTextStyle.merge(
-                      style: SbrCardTokens.figures,
-                      child: visible[i],
-                    ),
-                  );
+                  final card = SbrLiquid.enabled
+                      ? DefaultTextStyle.merge(
+                          style: SbrCardTokens.figures,
+                          child: visible[i],
+                        )
+                      : prism.Card(
+                          inert: true,
+                          onPressed: null,
+                          shape: prism.AppShape.vertical(
+                            top: i == 0 ? SbrTokens.radiusCard : 0,
+                            bottom: i == visible.length - 1
+                                ? SbrTokens.radiusCard
+                                : 0,
+                          ),
+                          padding: EdgeInsets.zero,
+                          child: DefaultTextStyle.merge(
+                            style: SbrCardTokens.figures,
+                            child: visible[i],
+                          ),
+                        );
                   return long ? RepaintBoundary(child: card) : card;
                 }
 
@@ -796,6 +901,50 @@ class EditorRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = prism.Theme.of(context).colorScheme;
+    if (SbrLiquid.enabled && onSwipeDelete == null && dragIndex == null) {
+      return lgw.GlassListTile(
+        leading: leading,
+        title: Text(
+          title,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(color: titleColor ?? colors.onSurface, fontSize: 16),
+        ),
+        subtitle: subtitle == null || subtitle!.isEmpty
+            ? null
+            : Text(
+                subtitle!,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(color: colors.onSurfaceVariant, fontSize: 13),
+              ),
+        trailing: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (value != null && value!.isNotEmpty)
+              Flexible(
+                child: Text(
+                  value!,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  textAlign: TextAlign.end,
+                  style: TextStyle(
+                    color: colors.onSurfaceVariant,
+                    fontSize: 15,
+                  ),
+                ),
+              ),
+            if (trailing != null) trailing!,
+            if (chevron)
+              Text(
+                ' ›',
+                style: TextStyle(color: colors.onSurfaceVariant, fontSize: 17),
+              ),
+          ],
+        ),
+        onTap: onTap,
+      );
+    }
     Widget row = prism.ListRow(
       padding: const EdgeInsets.symmetric(horizontal: 16),
       minHeight: 52,
@@ -912,24 +1061,25 @@ class _SwipeDeleteRowState extends State<SwipeDeleteRow> {
           // at rest.
           if (_offset < 0)
             Positioned.fill(
-            child: Align(
-              alignment: Alignment.centerRight,
-              child: SizedBox(
-                width: SwipeDeleteRow.actionWidth,
-                child: material.Material(
-                  color: colors.error,
-                  child: material.InkWell(
-                    onTap: () {
-                      setState(() => _offset = 0);
-                      widget.onDelete();
-                    },
-                    child: const Center(
-                      child: Text(
-                        '删除',
-                        style: TextStyle(
-                          color: Color(0xFFFFFFFF),
-                          fontSize: 15,
-                          fontWeight: FontWeight.w600,
+              child: Align(
+                alignment: Alignment.centerRight,
+                child: SizedBox(
+                  width: SwipeDeleteRow.actionWidth,
+                  child: material.Material(
+                    color: colors.error,
+                    child: material.InkWell(
+                      onTap: () {
+                        setState(() => _offset = 0);
+                        widget.onDelete();
+                      },
+                      child: const Center(
+                        child: Text(
+                          '删除',
+                          style: TextStyle(
+                            color: Color(0xFFFFFFFF),
+                            fontSize: 15,
+                            fontWeight: FontWeight.w600,
+                          ),
                         ),
                       ),
                     ),
@@ -937,7 +1087,6 @@ class _SwipeDeleteRowState extends State<SwipeDeleteRow> {
                 ),
               ),
             ),
-          ),
           GestureDetector(
             behavior: HitTestBehavior.translucent,
             onHorizontalDragStart: (d) {
@@ -989,8 +1138,12 @@ class EditorSwitchRow extends StatelessWidget {
   Widget build(BuildContext context) => EditorRow(
     title: title,
     subtitle: subtitle,
-    trailing: SbrGlassControl.toggle(
-      child: prism.Switch(value: value, onChanged: onChanged),
+    trailing: SbrLiquidSwitch(
+      value: value,
+      onChanged: onChanged,
+      fallback: SbrGlassControl.toggle(
+        child: prism.Switch(value: value, onChanged: onChanged),
+      ),
     ),
   );
 }
@@ -1052,7 +1205,18 @@ class EditorTextRow extends StatelessWidget {
             style: TextStyle(color: colors.onSurfaceVariant, fontSize: 13),
           ),
           const SizedBox(height: 6),
-          if (obscureText)
+          if (SbrLiquid.enabled)
+            lgw.GlassTextField(
+              controller: controller,
+              placeholder: hint,
+              keyboardType: keyboardType,
+              onChanged: onChanged,
+              maxLines: maxLines,
+              enabled: enabled,
+              obscureText: obscureText,
+              quality: SbrLiquid.chrome,
+            )
+          else if (obscureText)
             prism.SecretTextFormField(
               controller: controller,
               decoration: prism.InputDecoration(hintText: hint, isDense: true),
@@ -1122,6 +1286,14 @@ Future<String?> showEditorSelectDialog(
   required List<String> options,
 }) {
   final all = <String>{...options, if (value.isNotEmpty) value}.toList();
+  if (SbrLiquid.enabled) {
+    return showSbrLiquidSelectSheet(
+      context,
+      title: title,
+      value: value,
+      options: all,
+    );
+  }
   return showFullScreenEditor<String>(
     context: context,
     child: prism.AlertDialog(
@@ -1166,6 +1338,27 @@ Future<bool> showEditorConfirm(
   String confirmLabel = '确定',
   bool destructive = false,
 }) async {
+  if (SbrLiquid.enabled) {
+    final result = await lgw.GlassDialog.show<bool>(
+      context: context,
+      title: title,
+      message: message,
+      quality: SbrLiquid.chrome,
+      actions: [
+        lgw.GlassDialogAction(
+          label: '取消',
+          onPressed: () => Navigator.of(context).pop(false),
+        ),
+        lgw.GlassDialogAction(
+          label: confirmLabel,
+          isPrimary: !destructive,
+          isDestructive: destructive,
+          onPressed: () => Navigator.of(context).pop(true),
+        ),
+      ],
+    );
+    return result ?? false;
+  }
   final result = await prism.showFloatingDialog<bool>(
     context: context,
     child: prism.AlertDialog(
@@ -1233,6 +1426,24 @@ class EditorActionButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if (SbrLiquid.enabled) {
+      return SizedBox(
+        width: double.infinity,
+        child: lgw.GlassButton.custom(
+          onTap: busy ? () {} : (onPressed ?? () {}),
+          useOwnLayer: true,
+          quality: SbrLiquid.chrome,
+          style: lgw.GlassButtonStyle.prominent,
+          child: busy
+              ? const SizedBox(
+                  width: 18,
+                  height: 18,
+                  child: prism.ActivityIndicator(size: 20),
+                )
+              : Text(label),
+        ),
+      );
+    }
     return SizedBox(
       width: double.infinity,
       child: prism.FilledButton(
@@ -1307,13 +1518,15 @@ class JsonHighlightController extends TextEditingController {
     TextStyle? style,
     required bool withComposing,
   }) {
-    final dark = prism.Theme.of(context).colorScheme.brightness ==
-        Brightness.dark;
+    final dark =
+        prism.Theme.of(context).colorScheme.brightness == Brightness.dark;
     final keyColor = dark ? const Color(0xFF64B5F6) : const Color(0xFF1976D2);
-    final stringColor =
-        dark ? const Color(0xFFCE93D8) : const Color(0xFF8E24AA);
-    final literalColor =
-        dark ? const Color(0xFFFFB74D) : const Color(0xFFE65100);
+    final stringColor = dark
+        ? const Color(0xFFCE93D8)
+        : const Color(0xFF8E24AA);
+    final literalColor = dark
+        ? const Color(0xFFFFB74D)
+        : const Color(0xFFE65100);
     final spans = <TextSpan>[];
     var last = 0;
     for (final match in _token.allMatches(text)) {
@@ -1382,10 +1595,7 @@ class EditorValueTextRow extends StatelessWidget {
               keyboardType: keyboardType,
               obscureText: obscureText,
               textAlign: TextAlign.end,
-              style: TextStyle(
-                color: colors.onSurfaceVariant,
-                fontSize: 15,
-              ),
+              style: TextStyle(color: colors.onSurfaceVariant, fontSize: 15),
               decoration: prism.InputDecoration(
                 hintText: hint ?? '未设置',
                 isDense: true,
@@ -1518,8 +1728,9 @@ class _JsonCodeEditorState extends State<JsonCodeEditor> {
   void _format() {
     try {
       final decoded = jsonDecode(widget.controller.text);
-      widget.controller.text =
-          const JsonEncoder.withIndent('  ').convert(decoded);
+      widget.controller.text = const JsonEncoder.withIndent(
+        '  ',
+      ).convert(decoded);
       setState(() => _notice = '已格式化');
     } catch (e) {
       setState(() => _notice = 'JSON 无效，无法格式化：$e');
@@ -1540,8 +1751,9 @@ class _JsonCodeEditorState extends State<JsonCodeEditor> {
       extentOffset: start + _searchController.text.length,
     );
     // Scroll the match line into view.
-    final line =
-        '\n'.allMatches(widget.controller.text.substring(0, start)).length;
+    final line = '\n'
+        .allMatches(widget.controller.text.substring(0, start))
+        .length;
     if (_editorScroll.hasClients) {
       final target = (line * _lineHeight - 80).clamp(
         0.0,
@@ -1648,76 +1860,76 @@ class _JsonCodeEditorState extends State<JsonCodeEditor> {
           ),
         Expanded(
           child: LayoutBuilder(
-              builder: (context, constraints) {
-                // Gutter 46 + gap 10 + right inset 12; the field gets
-                // the rest, and wrapped heights are measured at
-                // exactly that width.
-                final textWidth = constraints.maxWidth - 46 - 10 - 12;
-                final heights = _lineHeights(
-                  textWidth,
-                  MediaQuery.textScalerOf(context),
-                );
-                final current = _currentLine;
-                return Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 16),
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      SizedBox(
-                        width: 46,
-                        child: ListView.builder(
-                          controller: _gutterScroll,
-                          physics: const NeverScrollableScrollPhysics(),
-                          itemCount: _lineCount,
-                          itemBuilder: (context, index) => SizedBox(
-                            height: heights[index],
-                            child: Align(
-                              alignment: Alignment.topRight,
-                              child: Text(
-                                '${index + 1}',
-                                style: _codeStyle.copyWith(
-                                  color: index == current
-                                      ? colors.primary
-                                      : colors.onSurfaceVariant,
-                                  fontWeight: index == current
-                                      ? FontWeight.w700
-                                      : null,
-                                ),
+            builder: (context, constraints) {
+              // Gutter 46 + gap 10 + right inset 12; the field gets
+              // the rest, and wrapped heights are measured at
+              // exactly that width.
+              final textWidth = constraints.maxWidth - 46 - 10 - 12;
+              final heights = _lineHeights(
+                textWidth,
+                MediaQuery.textScalerOf(context),
+              );
+              final current = _currentLine;
+              return Padding(
+                padding: const EdgeInsets.symmetric(vertical: 16),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    SizedBox(
+                      width: 46,
+                      child: ListView.builder(
+                        controller: _gutterScroll,
+                        physics: const NeverScrollableScrollPhysics(),
+                        itemCount: _lineCount,
+                        itemBuilder: (context, index) => SizedBox(
+                          height: heights[index],
+                          child: Align(
+                            alignment: Alignment.topRight,
+                            child: Text(
+                              '${index + 1}',
+                              style: _codeStyle.copyWith(
+                                color: index == current
+                                    ? colors.primary
+                                    : colors.onSurfaceVariant,
+                                fontWeight: index == current
+                                    ? FontWeight.w700
+                                    : null,
                               ),
                             ),
                           ),
                         ),
                       ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: prism.TextField(
-                          controller: widget.controller,
-                          undoController: _undo,
-                          scrollController: _editorScroll,
-                          expands: true,
-                          maxLines: null,
-                          textAlignVertical: TextAlignVertical.top,
-                          keyboardType: TextInputType.multiline,
-                          autocorrect: false,
-                          enableSuggestions: false,
-                          style: _codeStyle,
-                          decoration: const prism.InputDecoration(
-                            hintText: '配置 JSON',
-                            isDense: true,
-                            filled: false,
-                            border: prism.NoInputBorder(),
-                            enabledBorder: prism.NoInputBorder(),
-                            focusedBorder: prism.NoInputBorder(),
-                            contentPadding: EdgeInsets.zero,
-                          ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: prism.TextField(
+                        controller: widget.controller,
+                        undoController: _undo,
+                        scrollController: _editorScroll,
+                        expands: true,
+                        maxLines: null,
+                        textAlignVertical: TextAlignVertical.top,
+                        keyboardType: TextInputType.multiline,
+                        autocorrect: false,
+                        enableSuggestions: false,
+                        style: _codeStyle,
+                        decoration: const prism.InputDecoration(
+                          hintText: '配置 JSON',
+                          isDense: true,
+                          filled: false,
+                          border: prism.NoInputBorder(),
+                          enabledBorder: prism.NoInputBorder(),
+                          focusedBorder: prism.NoInputBorder(),
+                          contentPadding: EdgeInsets.zero,
                         ),
                       ),
-                      const SizedBox(width: 12),
-                    ],
-                  ),
-                );
-              },
-            ),
+                    ),
+                    const SizedBox(width: 12),
+                  ],
+                ),
+              );
+            },
+          ),
         ),
       ],
     );

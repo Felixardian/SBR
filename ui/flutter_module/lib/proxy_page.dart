@@ -54,10 +54,12 @@ extension _SbrProxyPage on _SbrHomePageState {
   Future<void> _setGroupDefault(String groupTag, String member) async {
     final profileId = _snapshot?.profiles.selectedProfileId ?? -1;
     final revision = _configDocumentRevision;
-    if (profileId <= 0 || _modeProfileId != profileId || revision == null) return;
+    if (profileId <= 0 || _modeProfileId != profileId || revision == null)
+      return;
     try {
       final document = await _bridge.getProfileDocument(profileId);
-      if (!mounted || _snapshot?.profiles.selectedProfileId != profileId) return;
+      if (!mounted || _snapshot?.profiles.selectedProfileId != profileId)
+        return;
       if (document.revision != revision) {
         setState(() => _modeProfileId = null);
         throw StateError('配置已更新，请重试');
@@ -181,8 +183,7 @@ extension _SbrProxyPage on _SbrHomePageState {
       slivers.add(const SliverToBoxAdapter(child: SizedBox(height: 12)));
     }
 
-    void addBox(Widget child) =>
-        slivers.add(SliverToBoxAdapter(child: child));
+    void addBox(Widget child) => slivers.add(SliverToBoxAdapter(child: child));
 
     Widget nodeRow({
       required String title,
@@ -200,14 +201,10 @@ extension _SbrProxyPage on _SbrHomePageState {
           margin: const EdgeInsets.fromLTRB(12, 4, 12, 4),
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
           decoration: BoxDecoration(
-            color: selected
-                ? colors.primaryContainer
-                : colors.surfaceContainer,
+            color: selected ? colors.primaryContainer : colors.surfaceContainer,
             borderRadius: BorderRadius.circular(12),
             border: selected
-                ? Border.all(
-                    color: colors.primary.withValues(alpha: 0.55),
-                  )
+                ? Border.all(color: colors.primary.withValues(alpha: 0.55))
                 : null,
           ),
           child: Row(
@@ -238,8 +235,9 @@ extension _SbrProxyPage on _SbrHomePageState {
                             ? colors.onPrimaryContainer
                             : colors.onSurface,
                         fontSize: 15,
-                        fontWeight:
-                            selected ? FontWeight.w600 : FontWeight.normal,
+                        fontWeight: selected
+                            ? FontWeight.w600
+                            : FontWeight.normal,
                       ),
                     ),
                     if (subtitle.isNotEmpty)
@@ -343,7 +341,7 @@ extension _SbrProxyPage on _SbrHomePageState {
             ),
           ),
           const SizedBox(height: 12),
-          SegmentedControl<bool>(
+          SbrLiquidSegmented<bool>(
             segments: const [(false, '代理'), (true, '提供商')],
             value: _providerTab,
             onChanged: (value) => setState(() => _providerTab = value),
@@ -404,49 +402,47 @@ extension _SbrProxyPage on _SbrHomePageState {
           final testing = _urlTestingGroups.contains(group.tag);
           addGroup([
             () => groupHeader(
-                title: group.tag,
-                subtitle: group.selected,
-                onToggle: () => setState(() {
-                  if (!_expandedGroups.add(group.tag)) {
-                    _expandedGroups.remove(group.tag);
-                  }
-                }),
-                onEdit: openGroupsEditor,
-                actionLabel: '测速',
-                actionBusy: testing,
-                onAction: running
-                    ? () => unawaited(_urlTestGroup(group))
-                    : null,
-              ),
+              title: group.tag,
+              subtitle: group.selected,
+              onToggle: () => setState(() {
+                if (!_expandedGroups.add(group.tag)) {
+                  _expandedGroups.remove(group.tag);
+                }
+              }),
+              onEdit: openGroupsEditor,
+              actionLabel: '测速',
+              actionBusy: testing,
+              onAction: running ? () => unawaited(_urlTestGroup(group)) : null,
+            ),
             if (expanded)
               for (final item in group.items)
                 () => nodeRow(
-                    title: item.tag,
-                    subtitle: item.displayType,
-                    selected: item.tag == group.selected,
-                    trailing: _selectingNode == '${group.tag}::${item.tag}'
-                        ? Text(
-                            '切换中…',
-                            style: TextStyle(
-                              color: colors.onSurfaceVariant,
-                              fontSize: 12,
-                            ),
-                          )
-                        : testing && item.urlTestDelay <= 0
-                        ? Text(
-                            '测速中',
-                            style: TextStyle(
-                              color: colors.onSurfaceVariant,
-                              fontSize: 12,
-                            ),
-                          )
-                        : item.urlTestDelay > 0
-                        ? _delayChip(colors, item.urlTestDelay)
-                        : const SizedBox.shrink(),
-                    onTap: group.selectable && _selectingNode == null
-                        ? () => unawaited(_selectProxyNode(group, item))
-                        : null,
-                  ),
+                  title: item.tag,
+                  subtitle: item.displayType,
+                  selected: item.tag == group.selected,
+                  trailing: _selectingNode == '${group.tag}::${item.tag}'
+                      ? Text(
+                          '切换中…',
+                          style: TextStyle(
+                            color: colors.onSurfaceVariant,
+                            fontSize: 12,
+                          ),
+                        )
+                      : testing && item.urlTestDelay <= 0
+                      ? Text(
+                          '测速中',
+                          style: TextStyle(
+                            color: colors.onSurfaceVariant,
+                            fontSize: 12,
+                          ),
+                        )
+                      : item.urlTestDelay > 0
+                      ? _delayChip(colors, item.urlTestDelay)
+                      : const SizedBox.shrink(),
+                  onTap: group.selectable && _selectingNode == null
+                      ? () => unawaited(_selectProxyNode(group, item))
+                      : null,
+                ),
           ]);
         }
       } else if (_configGroups.isEmpty) {
@@ -470,59 +466,57 @@ extension _SbrProxyPage on _SbrHomePageState {
           final expanded = _expandedGroups.contains(tag);
           addGroup([
             () => groupHeader(
-                title: tag,
-                subtitle: [
-                  type,
-                  defaultMember,
-                ].where((v) => v.isNotEmpty).join(' · '),
-                onToggle: () => setState(() {
-                  if (!_expandedGroups.add(tag)) {
-                    _expandedGroups.remove(tag);
-                  }
-                }),
-                onEdit: openGroupsEditor,
-              ),
-              if (expanded) ...[
-                if (members.isEmpty &&
-                    providerRefs.isEmpty &&
-                    group['use_all_providers'] != true)
-                  () => _SbrMorePage(
-                    this,
-                  )._formRow(colors, '暂无成员，点 ⋯ 编辑添加', '', chevron: false),
-                for (final member in members)
-                  () => nodeRow(
-                    title: member,
-                    subtitle: '',
-                    selected: member == defaultMember,
-                    trailing: Text(
-                      '设为默认',
-                      style: TextStyle(
-                        color: colors.onSurfaceVariant,
-                        fontSize: 12,
-                      ),
+              title: tag,
+              subtitle: [
+                type,
+                defaultMember,
+              ].where((v) => v.isNotEmpty).join(' · '),
+              onToggle: () => setState(() {
+                if (!_expandedGroups.add(tag)) {
+                  _expandedGroups.remove(tag);
+                }
+              }),
+              onEdit: openGroupsEditor,
+            ),
+            if (expanded) ...[
+              if (members.isEmpty &&
+                  providerRefs.isEmpty &&
+                  group['use_all_providers'] != true)
+                () => _SbrMorePage(
+                  this,
+                )._formRow(colors, '暂无成员，点 ⋯ 编辑添加', '', chevron: false),
+              for (final member in members)
+                () => nodeRow(
+                  title: member,
+                  subtitle: '',
+                  selected: member == defaultMember,
+                  trailing: Text(
+                    '设为默认',
+                    style: TextStyle(
+                      color: colors.onSurfaceVariant,
+                      fontSize: 12,
                     ),
-                    onTap: () => unawaited(_setGroupDefault(tag, member)),
                   ),
-                for (final ref in providerRefs)
-                  () => _SbrMorePage(this)
-                      ._formRow(colors, ref, '代理集 · 启动后显示节点'),
-                if (group['use_all_providers'] == true)
-                  () => _SbrMorePage(this)
-                      ._formRow(colors, '全部代理集', '启动后显示节点'),
-              ],
+                  onTap: () => unawaited(_setGroupDefault(tag, member)),
+                ),
+              for (final ref in providerRefs)
+                () => _SbrMorePage(this)._formRow(colors, ref, '代理集 · 启动后显示节点'),
+              if (group['use_all_providers'] == true)
+                () => _SbrMorePage(this)._formRow(colors, '全部代理集', '启动后显示节点'),
+            ],
           ]);
         }
       }
     } else {
       addGroup([
         () => _SbrMorePage(this)._formRow(
-            colors,
-            '＋ 添加代理集',
-            '',
-            labelColor: colors.primary,
-            chevron: false,
-            onTap: profileId > 0 ? openProvidersEditor : null,
-          ),
+          colors,
+          '＋ 添加代理集',
+          '',
+          labelColor: colors.primary,
+          chevron: false,
+          onTap: profileId > 0 ? openProvidersEditor : null,
+        ),
       ]);
       if (profileId <= 0) {
         addBox(_SbrMorePage(this)._emptyPanel('请先创建并选择一个配置。', colors));
@@ -549,108 +543,107 @@ extension _SbrProxyPage on _SbrHomePageState {
           }
           addGroup([
             () => _PressRow(
-                onTap: () => setState(() {
-                  if (!_expandedProviders.add(provider.tag)) {
-                    _expandedProviders.remove(provider.tag);
-                  }
-                }),
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 8, 8, 8),
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(vertical: 4),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                provider.tag,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  color: colors.onSurface,
-                                  fontSize: 16,
+              onTap: () => setState(() {
+                if (!_expandedProviders.add(provider.tag)) {
+                  _expandedProviders.remove(provider.tag);
+                }
+              }),
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(16, 8, 8, 8),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 4),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              provider.tag,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                color: colors.onSurface,
+                                fontSize: 16,
+                              ),
+                            ),
+                            Text(
+                              _providerSubtitle(provider),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                color: colors.onSurfaceVariant,
+                                fontSize: 12,
+                              ),
+                            ),
+                            if (provider.total > 0) ...[
+                              const SizedBox(height: 6),
+                              ClipRRect(
+                                borderRadius: BorderRadius.circular(999),
+                                child: LinearProgressIndicator(
+                                  value:
+                                      ((provider.upload + provider.download) /
+                                              provider.total)
+                                          .clamp(0.0, 1.0),
+                                  minHeight: 5,
+                                  backgroundColor: colors.outlineVariant,
                                 ),
                               ),
-                              Text(
-                                _providerSubtitle(provider),
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  color: colors.onSurfaceVariant,
-                                  fontSize: 12,
-                                ),
-                              ),
-                              if (provider.total > 0) ...[
-                                const SizedBox(height: 6),
-                                ClipRRect(
-                                  borderRadius: BorderRadius.circular(999),
-                                  child: LinearProgressIndicator(
-                                    value:
-                                        ((provider.upload + provider.download) /
-                                                provider.total)
-                                            .clamp(0.0, 1.0),
-                                    minHeight: 5,
-                                    backgroundColor: colors.outlineVariant,
-                                  ),
-                                ),
-                              ],
                             ],
-                          ),
+                          ],
                         ),
                       ),
-                      TextButton(
-                        onPressed: _providerBusy.contains(provider.tag)
-                            ? null
-                            : () => unawaited(
-                                _refreshProvider(profileId, provider.tag),
-                              ),
-                        child: Text(
-                          _providerBusy.contains(provider.tag) ? '刷新中…' : '刷新',
-                        ),
+                    ),
+                    TextButton(
+                      onPressed: _providerBusy.contains(provider.tag)
+                          ? null
+                          : () => unawaited(
+                              _refreshProvider(profileId, provider.tag),
+                            ),
+                      child: Text(
+                        _providerBusy.contains(provider.tag) ? '刷新中…' : '刷新',
                       ),
-                      TextButton(
-                        onPressed: openProvidersEditor,
-                        child: const Text('⋯', style: TextStyle(fontSize: 17)),
-                      ),
-                    ],
-                  ),
+                    ),
+                    TextButton(
+                      onPressed: openProvidersEditor,
+                      child: const Text('⋯', style: TextStyle(fontSize: 17)),
+                    ),
+                  ],
                 ),
               ),
-              if (expanded) ...[
-                if (nodes.isNotEmpty)
-                  for (final (group, item) in nodes)
-                    () => nodeRow(
-                      title: item.tag.substring(provider.tag.length + 1),
-                      subtitle: '${group.tag} · ${item.displayType}',
-                      selected: item.tag == group.selected,
-                      trailing: item.urlTestDelay > 0
-                          ? _delayChip(colors, item.urlTestDelay)
-                          : const SizedBox.shrink(),
-                      onTap: group.selectable && _selectingNode == null
-                          ? () => unawaited(_selectProxyNode(group, item))
-                          : null,
-                    )
-                else ...[
-                  if (provider.url.isNotEmpty)
-                    () => _SbrMorePage(this)
-                        ._formRow(colors, '链接', provider.url),
-                  if (provider.updatedAt > 0)
-                    () => _SbrMorePage(this)._formRow(colors, '更新于', () {
-                      final d = DateTime.fromMillisecondsSinceEpoch(
-                        provider.updatedAt,
-                      );
-                      return '${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')} ${d.hour.toString().padLeft(2, '0')}:${d.minute.toString().padLeft(2, '0')}';
-                    }()),
-                  () => _SbrMorePage(this)._formRow(
-                    colors,
-                    running ? '节点在代理组内显示' : '启动后显示节点',
-                    '',
-                    chevron: false,
-                  ),
-                ],
+            ),
+            if (expanded) ...[
+              if (nodes.isNotEmpty)
+                for (final (group, item) in nodes)
+                  () => nodeRow(
+                    title: item.tag.substring(provider.tag.length + 1),
+                    subtitle: '${group.tag} · ${item.displayType}',
+                    selected: item.tag == group.selected,
+                    trailing: item.urlTestDelay > 0
+                        ? _delayChip(colors, item.urlTestDelay)
+                        : const SizedBox.shrink(),
+                    onTap: group.selectable && _selectingNode == null
+                        ? () => unawaited(_selectProxyNode(group, item))
+                        : null,
+                  )
+              else ...[
+                if (provider.url.isNotEmpty)
+                  () => _SbrMorePage(this)._formRow(colors, '链接', provider.url),
+                if (provider.updatedAt > 0)
+                  () => _SbrMorePage(this)._formRow(colors, '更新于', () {
+                    final d = DateTime.fromMillisecondsSinceEpoch(
+                      provider.updatedAt,
+                    );
+                    return '${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')} ${d.hour.toString().padLeft(2, '0')}:${d.minute.toString().padLeft(2, '0')}';
+                  }()),
+                () => _SbrMorePage(this)._formRow(
+                  colors,
+                  running ? '节点在代理组内显示' : '启动后显示节点',
+                  '',
+                  chevron: false,
+                ),
               ],
+            ],
           ]);
         }
       }
@@ -666,5 +659,4 @@ extension _SbrProxyPage on _SbrHomePageState {
       ],
     );
   }
-
 }
