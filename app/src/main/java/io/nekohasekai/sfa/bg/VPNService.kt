@@ -29,6 +29,10 @@ class VPNService :
 
     private val service = BoxService(this, this)
 
+    override fun dump(fd: java.io.FileDescriptor, writer: java.io.PrintWriter, args: Array<out String>?) {
+        if (!PowerSnapshot.dump(writer, args)) super.dump(fd, writer, args)
+    }
+
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int) =
         service.onStartCommand(BoxService.requestTime(intent))
 
