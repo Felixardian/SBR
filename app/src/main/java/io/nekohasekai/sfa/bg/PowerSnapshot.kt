@@ -73,6 +73,8 @@ internal object PowerSnapshot {
                 comm.startsWith("Binder:") || comm.startsWith("binder:") -> "binder"
                 comm.startsWith("DefaultDispatch") -> "coroutine"
                 comm.startsWith("tokio-runtime") -> "tokio"
+                comm.matches(Regex("sb-w\\d+")) -> comm
+                comm.matches(Regex("sb-wg\\d+")) -> comm
                 comm.startsWith("sbffi-hub") -> "hub"
                 else -> "other"
             }

@@ -7,6 +7,9 @@ import android.system.Os
 import android.system.OsConstants
 import android.util.Log
 import com.sbr.box.BuildConfig
+import com.sbr.box.core.SingBoxNative
+import io.nekohasekai.libbox.RustCore
+import org.json.JSONObject
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -24,6 +27,15 @@ import java.util.concurrent.atomic.AtomicBoolean
  * Cost: one /proc scan per interval (500ms for 60s, then 2s to
  * 180s), then the sampler thread exits. The sampler's own thread
  * (cpu-sampler) is included in the output so its cost is visible.
+ *
+ * .111: the :core sampler also polls the kernel power counters
+ * each interval and appends per-second rates (TUN packets/bytes
+ * in/out, DNS queries vs upstream sends, dial attempts/failures).
+ * The .110 sample showed the data plane burning ~1.9 cores with
+ * tun read/write and all workers hot together, which fits a
+ * packet loop; packet+byte rates separate a small-packet loop
+ * (huge pkt/s, tiny B/s) from real traffic or expensive
+ * per-packet work (normal pkt/s, still hot).
  */
 object CpuSampler {
     private const val TAG = "RsBoxCpu"
@@ -46,6 +58,47 @@ object CpuSampler {
         val stime = rest[12].toLongOrNull() ?: return null
         return ThreadStat(tid, name, rest[0], utime + stime)
     }
+
+    /** Kernel power-counter fields reported as per-second rates. */
+    internal val counterFields = listOf(
+        "tun_read", "tun_read_bytes", "tun_written", "tun_written_bytes",
+        "tun_dns_read", "tun_dns_written", "tun_write_dropped",
+        "dns_query", "dns_udp_sent", "dns_stream_written",
+        "dns_https_submitted", "dns_quic_submitted",
+        "dial_attempts", "dial_failures", "dial_suppressed",
+    )
+
+    /** Format counter deltas as per-second rates. Pure function
+     * over plain maps so it is unit-testable without Android JSON.
+     * Missing fields count as 0 (older kernel without the field). */
+    internal fun counterRates(
+        prev: Map<String, Long>,
+        cur: Map<String, Long>,
+        intervalMs: Long,
+    ): String {
+        fun rate(field: String): Long {
+            val delta = ((cur[field] ?: 0L) - (prev[field] ?: 0L)).coerceAtLeast(0L)
+            return delta * 1000L / intervalMs.coerceAtLeast(1L)
+        }
+        val dnsUpstream = rate("dns_udp_sent") + rate("dns_stream_written") +
+            rate("dns_https_submitted") + rate("dns_quic_submitted")
+        return "counters/s tunR=${rate("tun_read")}pkt/${rate("tun_read_bytes")}B" +
+            " tunW=${rate("tun_written")}pkt/${rate("tun_written_bytes")}B" +
+            " tunDnsR=${rate("tun_dns_read")} tunDnsW=${rate("tun_dns_written")}" +
+            " tunDropW=${rate("tun_write_dropped")}" +
+            " dnsQ=${rate("dns_query")} dnsUp=$dnsUpstream" +
+            " dial=${rate("dial_attempts")} dialFail=${rate("dial_failures")}" +
+            " dialSupp=${rate("dial_suppressed")}"
+    }
+
+    /** Poll kernel power counters; null when the service is not
+     * running (never call nativeStatus on a stopped service: the
+     * kernel lazily recreates an empty engine for snapshots). */
+    private fun pollCounters(): Map<String, Long>? = runCatching {
+        val handle = RustCore.requireServer().requireRunningHandle()
+        val power = JSONObject(SingBoxNative.nativeStatus(handle)).getJSONObject("power")
+        counterFields.associateWith { field -> power.optLong(field, 0L) }
+    }.getOrNull()
 
     fun start(context: Context, label: String) {
         if (!started.compareAndSet(false, true)) return
@@ -85,6 +138,9 @@ object CpuSampler {
         emit("RsBox CPU sample proc=$label pid=$pid version=${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})")
         emit("device=${Build.MANUFACTURER} ${Build.MODEL} sdk=${Build.VERSION.SDK_INT} cores=${Runtime.getRuntime().availableProcessors()} ticksPerSecond=$ticksPerSecond start=$stamp")
         emit("interval: 500ms x 60s, then 2s to 180s; cpu% is percent of one core")
+        if (label == "core") {
+            emit("counters/s: kernel power-counter rates per interval (na = service not running)")
+        }
         Log.i(TAG, "sampling started proc=$label pid=$pid file=${file.name}")
 
         val startNs = System.nanoTime()
@@ -94,6 +150,12 @@ object CpuSampler {
         val names = HashMap<Int, String>()
         prev.values.forEach { names[it.tid] = it.name }
         emit("t=+0.0s threads=${prev.size} (baseline)")
+        // Counter baseline: first successful poll only sets the
+        // baseline (rates start next interval) so a service that
+        // was already running does not fake a huge first rate.
+        var prevCounters: Map<String, Long>? = if (label == "core") pollCounters() else null
+        var firstCounters: Map<String, Long>? = prevCounters
+        var lastCounters: Map<String, Long>? = prevCounters
 
         while (true) {
             val elapsedMs = (System.nanoTime() - startNs) / 1_000_000L
@@ -124,10 +186,38 @@ object CpuSampler {
                 "${stat.name}[${stat.tid},${stat.state}] ${ms}ms ${ms * 100 / intervalMs}% cum=${ticksToMs(cum)}ms"
             }
             emit("t=+%.1fs threads=%d total=%dms %d%% %s".format(Locale.US, tSec, cur.size, totalMs, totalMs * 100 / intervalMs, top))
+            if (label == "core") {
+                val curCounters = pollCounters()
+                when {
+                    curCounters == null -> {
+                        emit("t=+%.1fs counters/s na (service not running)".format(Locale.US, tSec))
+                        prevCounters = null
+                    }
+                    prevCounters == null -> {
+                        emit("t=+%.1fs counters baseline (rates from next interval)".format(Locale.US, tSec))
+                        if (firstCounters == null) firstCounters = curCounters
+                        prevCounters = curCounters
+                        lastCounters = curCounters
+                    }
+                    else -> {
+                        emit("t=+%.1fs %s".format(Locale.US, tSec, counterRates(prevCounters!!, curCounters, intervalMs)))
+                        prevCounters = curCounters
+                        lastCounters = curCounters
+                    }
+                }
+            }
             prev = cur
             prevNs = nowNs
         }
 
+        val first = firstCounters
+        val last = lastCounters
+        if (label == "core" && first != null && last != null && first !== last) {
+            emit("=== counter totals over sampling window ===")
+            emit(counterFields.joinToString(" ") { field ->
+                "$field=${((last[field] ?: 0L) - (first[field] ?: 0L)).coerceAtLeast(0L)}"
+            })
+        }
         emit("=== cumulative top threads (whole sampling window) ===")
         cumulative.entries.sortedByDescending { it.value }.take(30).forEach { (tid, ticks) ->
             emit("${names[tid] ?: "?"}[$tid] ${ticksToMs(ticks)}ms")
