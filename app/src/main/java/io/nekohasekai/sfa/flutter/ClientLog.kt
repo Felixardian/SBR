@@ -65,6 +65,19 @@ object ClientLog {
         runCatching { d.listFiles()?.forEach { it.delete() } }
     }
 
+    /** Latest CPU sampler output for both processes (.110 diagnostic). */
+    fun cpuSample(context: Context): String {
+        val dir = File(context.getExternalFilesDir(null), "cpu-sample")
+        val parts = listOf("ui", "core").mapNotNull { label ->
+            val f = File(dir, "latest-$label.log")
+            if (f.isFile && f.length() > 0) {
+                "===== $label (${f.name}) =====\n" +
+                    runCatching { f.readText().takeLast(60000) }.getOrDefault("")
+            } else null
+        }
+        return if (parts.isEmpty()) "" else parts.joinToString("\n\n")
+    }
+
     fun crashReports(context: Context): List<Map<String, Any?>> {
         val roots = listOf(
             File(context.filesDir, "crash_reports"),

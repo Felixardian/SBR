@@ -21,6 +21,7 @@ import io.nekohasekai.sfa.utils.MemoryPressure
 import kotlinx.coroutines.CoroutineScope
 import io.nekohasekai.libbox.SetupOptions
 import io.nekohasekai.sfa.bg.AppChangeReceiver
+import io.nekohasekai.sfa.bg.CpuSampler
 import io.nekohasekai.sfa.bg.CrashReportManager
 import io.nekohasekai.sfa.bg.UpdateProfileWork
 import io.nekohasekai.sfa.constant.Bugs
@@ -87,6 +88,9 @@ class Application : Application() {
         if (!isCoreProcess) {
             AppLifecycleObserver.register(this)
         }
+        // .110 startup CPU diagnostic: sample this process's threads
+        // (UI and :core each) for the first 3 minutes.
+        CpuSampler.start(this, if (isCoreProcess) "core" else "ui")
 
 //        Seq.setContext(this)
         runCatching {
