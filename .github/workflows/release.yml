@@ -108,7 +108,7 @@ jobs:
           apk=$(find app/build/outputs/apk -name "*arm64-v8a*.apk" | head -1); test -n "$apk"
           echo "APK: $apk"
           case "$version" in *rusttest*) ;; *) echo "::error::version $version is not a rusttest version; refusing to publish"; exit 1;; esac
-          gh release create "v$version" "$apk" --repo "$GITHUB_REPOSITORY" --title "RsBox $version" --draft --notes "RsBox $version（applicationId com.sbr.box.rusttest，可覆盖 .103，同签名保留配置）。内核 netlab-core @368367c：失败退避熔断（DialGate 指数退避/半开/容量上限/网络重置）+ power 计数与线程采样。本地静置未复现真机耗电，不证明已解决；真机验收：熄屏静置1小时累计CPU增量<60秒、dial_suppressed计数、包量来源。draft 需登录 GitHub 下载。" || gh release upload "v$version" "$apk" --repo "$GITHUB_REPOSITORY" --clobber
+          gh release create "v$version" "$apk" --repo "$GITHUB_REPOSITORY" --title "RsBox $version" --draft --notes "RsBox $version（applicationId com.sbr.box.rusttest，可覆盖 .104，同签名保留配置）。内核 netlab-core @9da98cc：上传优化（QUIC 向量写合并上限64KiB + TUN 校验和本机序累加折叠去 rev32，桌面样本噪声大、未宣称追平官方）+ auto_redirect DNS 解析/ICMP 重复包修复。真机验收：hy2 上传/下载/温度与 .104 A/B、熄屏静置1小时累计CPU增量<60秒。draft 需登录 GitHub 下载。" || gh release upload "v$version" "$apk" --repo "$GITHUB_REPOSITORY" --clobber
       - name: Remove signing key
         if: always()
         run: rm -f app/release.keystore
