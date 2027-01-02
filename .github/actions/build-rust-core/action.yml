@@ -93,9 +93,35 @@ runs:
         fi
         ls "$LIBCLANG_PATH"/libclang.so*
         export BINDGEN_EXTRA_CLANG_ARGS="--target=${TARGET}21 --sysroot=$NDK_LLVM/sysroot"
+        # Cargo gives these overrides precedence over rust-core/.cargo/config.toml.
+        # With neither set, keep all target-specific flags from the pinned kernel.
+        if [[ "$TARGET" == aarch64-linux-android ]]; then
+          if [[ -n "${CARGO_ENCODED_RUSTFLAGS+x}" ]]; then
+            sep=$'\x1f'
+            export CARGO_ENCODED_RUSTFLAGS="${CARGO_ENCODED_RUSTFLAGS:+$CARGO_ENCODED_RUSTFLAGS$sep}--cfg=aes_armv8${sep}--cfg=polyval_armv8"
+          elif [[ -n "${RUSTFLAGS+x}" ]]; then
+            export RUSTFLAGS="${RUSTFLAGS:+$RUSTFLAGS }--cfg aes_armv8 --cfg polyval_armv8"
+          fi
+        fi
         cargo build --release -p sing-box-ffi --target "$TARGET"
         SO="target/$TARGET/release/libsingbox_ffi.so"
         test -f "$SO"
+        if [[ "$TARGET" == aarch64-linux-android ]]; then
+          # Check the linked RustCrypto backends before stripping. Other libraries
+          # (ring, aws-lc) also contain AES/PMULL and cannot prove these cfgs.
+          "$NDK_BIN/llvm-nm" --defined-only --demangle "$SO" | awk '
+            /aes::armv8::/ { aes = 1 }
+            /polyval::backend::pmull::/ { pmull = 1 }
+            /aes::autodetect::aes_intrinsics::/ { aes_dispatch = 1 }
+            /polyval::backend::autodetect::mul_intrinsics::/ { mul_dispatch = 1 }
+            END {
+              printf "RustCrypto arm64: AES=%d PMULL=%d AES-dispatch=%d POLYVAL-dispatch=%d\n", aes, pmull, aes_dispatch, mul_dispatch
+              if (!(aes && pmull && aes_dispatch && mul_dispatch)) {
+                print "::error::Missing RustCrypto ARMv8 dispatch. Check core pin, Rust flags and pre-strip symbols."
+                exit 1
+              }
+            }'
+        fi
         "$NDK_BIN/llvm-strip" "$SO"
         echo "JNI exports:"
         "$NDK_BIN/llvm-nm" -D "$SO" | grep -c "Java_com_sbr_box_core_SingBoxNative_" || true
