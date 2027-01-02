@@ -1244,6 +1244,9 @@ class SbrBridgeClient {
   /// Marks all archived crash reports read. Call only after the
   /// user has viewed them: this clears the boot auto-start gate.
   /// Returns false when an unread marker could not be written.
+  Future<String> cpuSample() async =>
+      await _methods.invokeMethod<String>('logs.cpuSample') ?? '';
+
   Future<bool> markCrashReportsRead() async =>
       await _methods.invokeMethod<bool>('logs.markCrashReportsRead') ?? false;
 

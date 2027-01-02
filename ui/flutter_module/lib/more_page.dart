@@ -726,7 +726,7 @@ extension _SbrMorePage on _SbrHomePageState {
             '日志（${filtered.length}）${_logs?.defaultLevel == null ? '' : ' · 配置级别 ${_logs!.defaultLevel}'}',
           ),
           Wrap(spacing: 16, children: [
-            for (final action in ['复制', '分享', '保存', '崩溃报告'])
+            for (final action in ['复制', '分享', '保存', '崩溃报告', 'CPU采样'])
               GestureDetector(
                 onTap: () async {
                   final text = filtered.reversed
@@ -741,6 +741,15 @@ extension _SbrMorePage on _SbrHomePageState {
                   } else if (action == '保存') {
                     await const MethodChannel('sbr/navigation').invokeMethod(
                         'saveText', {'text': text, 'name': 'sbr-log.txt'});
+                  } else if (action == 'CPU采样') {
+                    final sample = await _bridge.cpuSample();
+                    if (!mounted) return;
+                    if (sample.isEmpty) {
+                      BannerHost.maybeOf(context)?.show('暂无 CPU 采样（启动后 3 分钟内生成）');
+                    } else {
+                      await const MethodChannel('sbr/navigation')
+                          .invokeMethod('shareText', {'text': sample});
+                    }
                   } else {
                     final reports = await _bridge.crashReports();
                     if (!mounted) return;

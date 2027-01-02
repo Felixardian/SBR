@@ -124,6 +124,7 @@ internal class FlutterRuntimeMethodBridge(
             }
             "logs.snapshot" -> result.success(subscriptions.logsSnapshot())
             "logs.crashReports" -> result.success(ClientLog.crashReports(host))
+            "logs.cpuSample" -> result.success(ClientLog.cpuSample(host))
             // Sent by the crash report dialog after it closes, i.e.
             // after the user has seen the reports. Clearing the
             // unread markers here is what lets BootReceiver
