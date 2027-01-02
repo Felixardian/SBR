@@ -165,6 +165,12 @@ class _SystemSettingsPageState extends State<SystemSettingsPage>
                             settings,
                           ),
                           _switch(
+                            'auto_redirect（需 root）',
+                            'autoRedirectEnabled',
+                            '安卓 root netfilter 重定向，默认关；失败自动回退普通 TUN，重启服务生效。',
+                            settings,
+                          ),
+                          _switch(
                             '允许绕过 VPN',
                             'allowBypass',
                             '允许应用通过 Android VPN bypass 机制绕过隧道。',

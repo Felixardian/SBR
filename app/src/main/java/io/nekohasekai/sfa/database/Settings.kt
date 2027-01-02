@@ -77,6 +77,9 @@ object Settings {
     }
 
     var allowBypass by dataStore.boolean(SettingsKey.ALLOW_BYPASS) { false }
+    // Android auto_redirect (root netfilter), default off;
+    // failure falls back to plain TUN.
+    var autoRedirectEnabled by dataStore.boolean(SettingsKey.AUTO_REDIRECT_ENABLED) { false }
     var systemProxyEnabled by dataStore.boolean(SettingsKey.SYSTEM_PROXY_ENABLED) { true }
 
 

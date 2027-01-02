@@ -592,7 +592,18 @@ class CommandServer(
                 inbound.put("exclude_package", JSONArray(mergePackages(inbound, "exclude_package", exclude)))
                 changed = true
             }
-            if (inbound.has("auto_redirect")) {
+            if (io.nekohasekai.sfa.database.Settings.autoRedirectEnabled) {
+                // Android marks avoid netd fwmark ranges
+                // (sing-tun redirect.go defaults).
+                inbound.put("auto_route", true)
+                inbound.put("auto_redirect", true)
+                inbound.put("auto_redirect_input_mark", 0x400000)
+                inbound.put("auto_redirect_output_mark", 0x200000)
+                inbound.put("auto_redirect_reset_mark", 0x600000)
+                inbound.put("auto_redirect_nfqueue", 100)
+                inbound.remove("auto_redirect_disable_mark_mode")
+                changed = true
+            } else if (inbound.has("auto_redirect")) {
                 inbound.remove("auto_redirect")
                 changed = true
                 strippedAutoRedirect = true
@@ -601,8 +612,7 @@ class CommandServer(
         if (strippedAutoRedirect) {
             RustCore.dispatchLog(
                 3,
-                "rust-core: 配置 tun 入站的 auto_redirect 已忽略：" +
-                    "当前内核不支持自动重定向，保存的配置未修改",
+                "rust-core: auto_redirect 开关未开，配置里的已忽略，保存的配置未修改",
             )
         }
         // Tailscale endpoints run on the Rust backend (env

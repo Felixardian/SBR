@@ -14,6 +14,7 @@ object SettingsKey {
     const val PER_APP_PROXY_PACKAGE_QUERY_MODE = "per_app_proxy_package_query_mode"
 
     const val ALLOW_BYPASS = "allow_bypass"
+    const val AUTO_REDIRECT_ENABLED = "auto_redirect_enabled"
     const val SYSTEM_PROXY_ENABLED = "system_proxy_enabled"
 
 

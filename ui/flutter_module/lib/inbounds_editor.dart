@@ -200,6 +200,7 @@ const _typeFields = <String, List<_InboundField>>{
     _InboundField('mtu', 'MTU', kind: 'number'),
     _InboundField('auto_route', '自动路由', kind: 'bool'),
     _InboundField('strict_route', '严格路由', kind: 'bool'),
+    _InboundField('auto_redirect', 'auto_redirect（需 root）', kind: 'bool'),
     _InboundField(
       'stack',
       '协议栈 stack（官方 1.15 仅 go）',
