@@ -567,7 +567,11 @@ class _LiquidGlassHostLayer extends ContainerLayer {
     final storage = entry.toHost.storage;
     final stretch = math.max(storage[0].abs(), storage[5].abs());
     final device = entry.device;
-    if (stretch == 0 || device.isEmpty || !device.overlaps(bounds)) {
+    if (!(stretch > 0) ||
+        !stretch.isFinite ||
+        device.isEmpty ||
+        bounds.isEmpty ||
+        !device.overlaps(bounds)) {
       pane
         .._held = null
         .._heldHaze = null;
@@ -635,6 +639,15 @@ class _LiquidGlassHostLayer extends ContainerLayer {
       pane._heldHaze = hold == null ? null : placement;
     } else {
       pane._held = hold == null ? null : placement;
+    }
+    // A slot that rounds to no texels (pane at the host edge, vanishing
+    // stretch) would make the atlas zero-sized and toImageSync throw
+    // "Invalid image dimensions"; skip the pane for this pass instead.
+    if (!(placement.texels.width >= 1) || !(placement.texels.height >= 1)) {
+      pane
+        .._held = null
+        .._heldHaze = null;
+      return false;
     }
     entry
       ..texelsPerDp = placement.texelsPerDp
@@ -775,7 +788,10 @@ class _LiquidGlassHostLayer extends ContainerLayer {
       picture.dispose();
     }
     final picture = recorder.endRecording();
-    final image = picture.toImageSync(size.width.toInt(), size.height.toInt());
+    final image = picture.toImageSync(
+      math.max(1, size.width.toInt()),
+      math.max(1, size.height.toInt()),
+    );
     picture.dispose();
     if (previous == null) {
       _atlases.add((image: image, bands: bands));

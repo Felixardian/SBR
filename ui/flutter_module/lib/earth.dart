@@ -253,7 +253,10 @@ class EarthPainter extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     final rect = Offset.zero & size;
     final paint = Paint()..color = sea;
-    if (atlas == null || size.isEmpty) {
+    if (atlas == null ||
+        size.isEmpty ||
+        !size.width.isFinite ||
+        !size.height.isFinite) {
       canvas.drawRect(rect, paint);
       return;
     }
